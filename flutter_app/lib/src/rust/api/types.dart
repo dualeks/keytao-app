@@ -1941,6 +1941,7 @@ class UserDictionaryDeletionDto {
 }
 
 class UserDictionarySyncDto {
+  final bool overlayChanged;
   final String fileName;
   final BigInt count;
   final String message;
@@ -1949,6 +1950,7 @@ class UserDictionarySyncDto {
   final List<UserDictionaryDeletionDto> serverDeletions;
 
   const UserDictionarySyncDto({
+    this.overlayChanged = false,
     required this.fileName,
     required this.count,
     required this.message,
@@ -1959,6 +1961,7 @@ class UserDictionarySyncDto {
 
   @override
   int get hashCode =>
+      overlayChanged.hashCode ^
       fileName.hashCode ^
       count.hashCode ^
       message.hashCode ^
@@ -1971,6 +1974,7 @@ class UserDictionarySyncDto {
       identical(this, other) ||
       other is UserDictionarySyncDto &&
           runtimeType == other.runtimeType &&
+          overlayChanged == other.overlayChanged &&
           fileName == other.fileName &&
           count == other.count &&
           message == other.message &&

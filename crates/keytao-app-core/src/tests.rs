@@ -8,7 +8,7 @@ impl EventSink for NullSink {
     fn emit(&self, _event: CoreEvent) {}
 }
 
-fn open_core(data_dir: &Path) -> Result<Arc<Core>, CoreError> {
+pub(crate) fn open_core(data_dir: &Path) -> Result<Arc<Core>, CoreError> {
     Core::new(
         AppEnv {
             data_dir: data_dir.to_owned(),
@@ -25,7 +25,7 @@ fn open_core(data_dir: &Path) -> Result<Arc<Core>, CoreError> {
 fn state_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let core = open_core(dir.path()).unwrap();
-    let expected = AppState {
+    let mut expected = AppState {
         auth_token: Some("test-token".into()),
         user: Some(json!({"id": 7, "name": "test"})),
         onboarding_completed: true,
@@ -40,6 +40,7 @@ fn state_round_trip() {
     };
     core.update_state(|state| *state = expected.clone())
         .unwrap();
+    expected.account_generation = core.state().account_generation;
     assert!(core.state() == expected);
     assert!(open_core(dir.path()).unwrap().state() == expected);
     let mut snapshot = core.state();

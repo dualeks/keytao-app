@@ -182,8 +182,36 @@ pub async fn import_package(
     key: &str,
     schema_id: Option<&str>,
 ) -> Result<usize, CoreError> {
+    build_package(core, root, key, schema_id, true).await
+}
+
+/// Refresh only the dictionary already converted for this package.
+pub async fn refresh_package(
+    core: &Arc<Core>,
+    root: &Path,
+    key: &str,
+    schema_id: Option<&str>,
+) -> Result<Option<usize>, CoreError> {
+    let Some((_, schema)) = libjd::imported_dictionary(&core.env().data_dir, key) else {
+        return Ok(None);
+    };
+    if schema_id.is_some_and(|id| id != schema.id) {
+        return Ok(None);
+    }
+    build_package(core, root, key, Some(&schema.id), false)
+        .await
+        .map(Some)
+}
+
+async fn build_package(
+    core: &Arc<Core>,
+    root: &Path,
+    key: &str,
+    schema_id: Option<&str>,
+    select: bool,
+) -> Result<usize, CoreError> {
     let _operation = AppOperation::start("import_libjd_package");
-    if engine_choice::preferred(root) != PackageEngine::LibjdEngine {
+    if select && engine_choice::preferred(root) != PackageEngine::LibjdEngine {
         return Err(CoreError::Other("请先在首页选择 ime-jd 引擎".into()));
     }
     let library = bundled_library()
@@ -236,6 +264,14 @@ pub async fn import_package(
         )?;
         let _engine_selection = lock_engine_selection();
         let activate = || {
+            if !select {
+                if engine_choice::active_package(&root).as_deref() == Some(key.as_str())
+                    && engine_choice::preferred(&root) == PackageEngine::LibjdEngine
+                {
+                    keytao_core::ReloadStamp::write(&root).map_err(CoreError::Other)?;
+                }
+                return Ok(());
+            }
             emit_progress(&core, "converting", 98, "正在切换方案…");
             update_settings(
                 &root,

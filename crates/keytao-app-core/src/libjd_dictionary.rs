@@ -138,6 +138,10 @@ pub(crate) fn convert(
         .collect();
     let runtime = RuntimeDirs::isolated_user_data_dir(root, package)
         .ok_or_else(|| CoreError::Other("Rime 方案目录无效".into()))?;
+    let _runtime_guard = runtime
+        .is_dir()
+        .then(|| crate::runtime_materialize::lock_runtime(&runtime, true))
+        .transpose()?;
     let mut configs = Vec::new();
     let mut config_bytes = 0;
     for (name, source) in files.iter().filter(|(path, _)| {
@@ -189,23 +193,33 @@ pub(crate) fn convert(
         .map(|path| runtime_yaml(&runtime, &path))
         .transpose()?
         .flatten();
-    let dictionary = compiled
+    let dictionary = match compiled
         .as_ref()
         .and_then(translator_dictionary)
-        .or_else(|| translator_dictionary(&config))
-        .ok_or_else(|| CoreError::Unsupported(format!("{name} 没有可导入的主词库")))?;
+        .filter(|name| *name != crate::dictionary_editor::projected_name(id))
+    {
+        Some(dictionary) => dictionary.to_owned(),
+        None => {
+            let live = runtime_source(&runtime, &filename)?.map(|s| s.config()).transpose()?;
+            let custom = runtime_source(&runtime, &format!("{id}.custom.yaml"))?
+                .map(|s| s.config()).transpose()?.unwrap_or_default();
+            crate::dictionary_editor::schema_dictionary(
+                live.as_deref().unwrap_or(bytes),
+                std::str::from_utf8(&custom).map_err(|e| CoreError::Other(e.to_string()))?,
+                |relative| runtime_source(&runtime, relative)?.or_else(|| files.get(relative).cloned())
+                    .ok_or_else(|| CoreError::Other(format!("缺少 Rime 配置：{relative}")))?.config(),
+            )?.1
+        }
+    };
 
-    let dictionaries = collect_tables(dictionary, &files, &runtime, root)?;
+    let manifest = crate::runtime_materialize::current_manifest(&runtime, package)?;
+    let dictionaries = collect_tables(&dictionary, &files, &runtime, root, &manifest)?;
     let removals: BTreeSet<(String, String)> =
         if matches!(id.as_str(), "keytao" | "keytao-dz" | "keytao-bj" | "keytao-yjl") {
-            crate::user_words::read_user_word_removals(root)
-                .map(|entries| {
-                    entries
-                        .into_iter()
-                        .map(|entry| (entry.word, entry.code))
-                        .collect()
-                })
-                .unwrap_or_default()
+            crate::user_words::read_user_word_removals(root)?
+                .into_iter()
+                .map(|entry| (entry.word, entry.code))
+                .collect()
         } else {
             BTreeSet::new()
         };
@@ -216,10 +230,25 @@ pub(crate) fn convert(
         text: Vec::new(),
         skipped: 0,
     };
+    let overlay = crate::dictionary_editor::Overlay::load(&runtime, id)?;
+    for row in &overlay.rows {
+        append_pair(
+            row.word.as_bytes(),
+            row.code.as_bytes(),
+            &mut converted.text,
+            &mut converted.skipped,
+        )?;
+    }
     for (index, table) in dictionaries.into_iter().enumerate() {
         progress(index + 1, total);
         let filter = if table.is_user { None } else { Some(&removals) };
-        append_rows(&table, filter, &mut converted.text, &mut converted.skipped)?;
+        append_rows(
+            &table,
+            filter,
+            &overlay,
+            &mut converted.text,
+            &mut converted.skipped,
+        )?;
     }
     if converted.text.is_empty() {
         return Err(CoreError::Unsupported(format!(
@@ -252,11 +281,15 @@ fn addon_inventory(
 }
 
 fn translator_dictionary(schema: &Value) -> Option<&str> {
-    if let Some(dictionary) = schema["translator"]["dictionary"]
+    dictionary_namespace(schema).and_then(|namespace| schema[namespace]["dictionary"].as_str())
+}
+
+pub(crate) fn dictionary_namespace(schema: &Value) -> Option<&str> {
+    if schema["translator"]["dictionary"]
         .as_str()
-        .filter(|name| !name.is_empty())
+        .is_some_and(|name| !name.is_empty())
     {
-        return Some(dictionary);
+        return Some("translator");
     }
     if let Some(translators) = schema["engine"]["translators"].as_sequence() {
         for component in translators.iter().filter_map(Value::as_str) {
@@ -264,11 +297,11 @@ fn translator_dictionary(schema: &Value) -> Option<&str> {
                 .split_once('@')
                 .unwrap_or((component, "translator"));
             if matches!(name, "table_translator" | "script_translator")
-                && let Some(dictionary) = schema[namespace.trim_start_matches('~')]["dictionary"]
+                && schema[namespace.trim_start_matches('~')]["dictionary"]
                     .as_str()
-                    .filter(|name| !name.is_empty())
+                    .is_some_and(|name| !name.is_empty())
             {
-                return Some(dictionary);
+                return Some(namespace.trim_start_matches('~'));
             }
         }
     }
@@ -288,6 +321,7 @@ fn collect_tables<'a>(
     files: &BTreeMap<String, Source<'a>>,
     runtime: &Path,
     control_root: &Path,
+    manifest: &crate::runtime_materialize::Manifest,
 ) -> Result<Vec<Table<'a>>, CoreError> {
     let mut all = Vec::new();
     let mut completed = BTreeSet::new();
@@ -310,14 +344,23 @@ fn collect_tables<'a>(
         crate::packages::validate_relative(&relative).map_err(CoreError::Other)?;
         let stored = files.get(&relative);
         let is_user = name.ends_with(".user");
-        let live = if is_user {
-            runtime_source(control_root, &relative)?
-                .or(runtime_source(runtime, &relative)?)
-        } else if stored.is_none() {
-            runtime_source(runtime, &relative)?
-        } else {
-            None
+        let mut live = runtime_source(runtime, &relative)?;
+        // A materialized copy may predate a package upgrade.
+        let tracked = manifest.fingerprint(&relative);
+        let modified = manifest.manually_edited(&relative) || match (&live, tracked) {
+            (Some(live), Some(hash)) => sha256_reader(live.open(MAX_DICTIONARY_BYTES)?)? != *hash,
+            _ => false,
         };
+        if !modified {
+            if is_user {
+                live = runtime_source(control_root, &relative)?.or(live);
+            } else if stored.is_some()
+                && tracked.is_some()
+                && !manifest.generated.contains_key(&relative)
+            {
+                live = None;
+            }
+        }
         let source = live
             .or_else(|| stored.cloned())
             .ok_or_else(|| CoreError::Other(format!("缺少 Rime 词库：{name}")))?;
@@ -402,6 +445,7 @@ fn dictionary_columns(config: &Value, name: &str) -> Result<(usize, Option<usize
 fn append_rows(
     table: &Table<'_>,
     removals: Option<&BTreeSet<(String, String)>>,
+    overlay: &crate::dictionary_editor::Overlay,
     output: &mut Vec<u8>,
     skipped: &mut usize,
 ) -> Result<(), CoreError> {
@@ -443,18 +487,21 @@ fn append_rows(
         };
         let word = trim_spaces(word);
         let code = trim_spaces(code);
-        if !compatible(word, code) {
-            *skipped += 1;
-            continue;
-        }
-        if let Some(removals) = removals
-            && !removals.is_empty()
+        if (!overlay.is_empty() || removals.is_some_and(|set| !set.is_empty()))
             && let (Ok(word_str), Ok(code_str)) =
                 (std::str::from_utf8(word), std::str::from_utf8(code))
-            && removals.contains(&(word_str.to_owned(), code_str.to_owned()))
+            && (overlay.suppresses(word_str, code_str)
+                || removals.is_some_and(|set| set.contains(&(word_str.into(), code_str.into()))))
         {
             continue;
         }
+        append_pair(word, code, output, skipped)?;
+    }
+    Ok(())
+}
+
+fn append_pair(word: &[u8], code: &[u8], output: &mut Vec<u8>, skipped: &mut usize) -> Result<(), CoreError> {
+        if !compatible(word, code) { *skipped += 1; return Ok(()); }
         if output.len() + word.len() + code.len() + 2 > MAX_DICTIONARY_TEXT_BYTES {
             return Err(CoreError::Other("转换后的 ime-jd 词库超过 64 MiB".into()));
         }
@@ -462,7 +509,6 @@ fn append_rows(
         output.push(b'\t');
         output.extend_from_slice(code);
         output.push(b'\n');
-    }
     Ok(())
 }
 
@@ -510,6 +556,45 @@ mod tests {
             Arc::new(Sink),
         )
         .unwrap()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "requires the bundled ime-jd engine"]
+    async fn refreshing_an_inactive_dictionary_keeps_the_selected_package() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let core = core(root);
+        crate::package_migration::ensure_before_write(&core, root).await.unwrap();
+        crate::libjd::set_input_engine(&core, root, "libjd_engine").unwrap();
+        let original = "name: fixture\nversion: '1'\nsort: original\n...\n旧\tf\n";
+        for key in ["keytao", "xmjd"] {
+            let files = [
+                (format!("{key}.schema.yaml"), format!("schema: {{schema_id: {key}, name: {key}}}\ntranslator: {{dictionary: fixture}}\n").into_bytes()),
+                ("fixture.dict.yaml".to_owned(), original.as_bytes().to_vec()),
+            ];
+            let archive = packages::archive_from_files(&files).unwrap();
+            packages::store_cloud_archive(&core, key, None, "official", None, &archive, root).unwrap();
+            crate::dictionary_editor::ensure_runtime(&core, root, key).unwrap();
+            crate::libjd::import_package(&core, root, key, Some(key)).await.unwrap();
+        }
+        let library = keytao_core::libjd::bundled_engine_library().unwrap();
+        let stamp = keytao_core::ReloadStamp::path(root);
+        for (engine, word) in [("libjd_engine", "新"), ("rime", "改")] {
+            crate::libjd::set_input_engine(&core, root, engine).unwrap();
+            let previous = fs::read(&stamp).unwrap();
+            fs::write(root.join("runtime/keytao/fixture.dict.yaml"), original.replace('旧', word)).unwrap();
+            assert_eq!(crate::libjd::refresh_package(&core, root, "keytao", Some("keytao-yjl")).await.unwrap(), None);
+            assert_eq!(crate::libjd::refresh_package(&core, root, "keytao", Some("keytao")).await.unwrap(), Some(0));
+            assert_eq!(RuntimeDirs::active_package_key(root).as_deref(), Some("xmjd"));
+            assert_eq!(fs::read(&stamp).unwrap(), previous);
+            for (key, expected) in [("keytao", word), ("xmjd", "旧")] {
+                let (dict, schema) = keytao_core::libjd::imported_dictionary(&core.env().data_dir, key).unwrap();
+                let preview = unsafe { keytao_core::jd_backend::JdBackend::load_dictionary(&library, &dict, 5, schema) }
+                    .unwrap().preview_candidates();
+                assert_eq!(preview.candidates[0].text, expected);
+            }
+        }
     }
 
     #[test]
@@ -650,7 +735,9 @@ mod tests {
                 format!("name: main\nimport_tables: ['{import}']\n...\n"),
             )
             .unwrap();
-            assert!(collect_tables("main", &BTreeMap::new(), root, root).is_err());
+            assert!(
+                collect_tables("main", &BTreeMap::new(), root, root, &Default::default()).is_err()
+            );
         }
     }
 
@@ -706,5 +793,91 @@ mod tests {
         assert!(text.contains("新自造词\txzzc\n"));
         assert!(!text.contains("移除词\tycci\n"));
         assert!(!text.contains("旧词\tjuci\n"));
+    }
+
+    #[test]
+    fn dictionary_editor_converts_live_rows_and_preserves_scheme_order() {
+        use crate::dictionary_editor::{browse, edit, ensure_runtime};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let core = core(root);
+        let dictionary = "name: sample\nversion: '1'\nsort: original\n...\n甲\tf\n乙\tf\n丙\tf\n";
+        let files = [
+            (
+                "keytao.schema.yaml",
+                "schema: {schema_id: keytao}\ntranslator: {dictionary: sample}\n",
+            ),
+            ("sample.dict.yaml", dictionary),
+            (
+                "keytao-yjl.schema.yaml",
+                "schema: {schema_id: keytao-yjl}\ntranslator: {dictionary: sample}\n",
+            ),
+        ]
+        .into_iter()
+        .map(|(name, text)| (name.into(), text.as_bytes().to_vec()))
+        .collect::<Vec<_>>();
+        let archive = packages::archive_from_files(&files).unwrap();
+        packages::store_cloud_archive(&core, "keytao", None, "official", None, &archive, root)
+            .unwrap();
+        ensure_runtime(&core, root, "keytao").unwrap();
+        let words = ["甲", "乙", "丙"].map(String::from);
+        let order = ["乙", "甲"].map(String::from);
+        edit(
+            &core,
+            None,
+            root,
+            "keytao",
+            "keytao",
+            "f",
+            &words,
+            &order,
+            Some(("丙", "g")),
+            false,
+        )
+        .unwrap();
+        fs::write(
+            root.join("runtime/keytao/sample.dict.yaml"),
+            format!("{dictionary}丁\tf\n"),
+        )
+        .unwrap();
+        let other = browse(root, "keytao", "keytao-yjl", "f", true, 0, 10).unwrap();
+        assert_eq!(
+            other
+                .rows
+                .iter()
+                .map(|r| r.word.as_str())
+                .collect::<Vec<_>>(),
+            ["甲", "乙", "丙", "丁"]
+        );
+        let converted = convert(&core, root, "keytao", Some("keytao"), |_, _| {}).unwrap();
+        assert_eq!(converted.text, "乙\tf\n甲\tf\n丙\tg\n丁\tf\n".as_bytes());
+        #[cfg(target_os = "macos")]
+        if let Some(library) = std::env::var_os("LIBJD_TEST_ENGINE_LIBRARY") {
+            let library = Path::new(&library);
+            let dictionary = root.join("test.bin");
+            let schema = keytao_core::SchemaInfo {
+                id: "keytao".into(),
+                name: "Fixture".into(),
+            };
+            let preview = unsafe {
+                keytao_core::jd_backend::JdBackend::build_dictionary(
+                    library,
+                    &converted.text,
+                    &dictionary,
+                )
+                .unwrap();
+                keytao_core::jd_backend::JdBackend::load_dictionary(library, &dictionary, 5, schema)
+                    .unwrap()
+                    .preview_candidates()
+            };
+            assert_eq!(
+                preview
+                    .candidates
+                    .iter()
+                    .map(|c| c.text.as_str())
+                    .collect::<Vec<_>>(),
+                ["乙", "甲", "丁"]
+            );
+        }
     }
 }

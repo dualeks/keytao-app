@@ -6,6 +6,7 @@ mod build_prune;
 pub use build_prune::{is_rime_compiled_output, prune_rime_build_artifacts};
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub mod deploy_child;
+pub mod lua_action;
 mod deployment_log;
 mod deployment_state;
 pub use deployment_state::{
@@ -8094,6 +8095,17 @@ impl ImeRuntimeSession {
 
     pub fn raw_input(&self) -> Option<String> {
         self.with_engine(|engine| engine.raw_input()).flatten()
+    }
+
+    /// The package backing the live candidates can differ from the next package on disk.
+    pub fn loaded_package_key(&self) -> Option<String> {
+        self.with_engine(|_| {
+            if let Some(jd) = lock_ignore_poison(&PROCESS_RIME.libjd).as_ref() {
+                jd.package_key.clone()
+            } else {
+                desktop::loaded_runtime()?.active_package_key
+            }
+        }).flatten()
     }
 
     pub fn all_candidates_limited(&self, max_count: usize) -> Option<Vec<Candidate>> {

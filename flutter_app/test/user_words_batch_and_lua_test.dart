@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
 import 'package:keytao/src/app/controller.dart';
 import 'package:keytao/src/rust/api/core.dart';
 import 'package:keytao/src/rust/api/types.dart';
@@ -12,9 +14,21 @@ import 'package:keytao/src/ui/user_words.dart';
 import 'controller_parity_test.dart' show FakeCore, installedLocal;
 
 class _BatchLuaCore extends FakeCore {
+  static const packages = [
+    InstalledPackageDto(schemeKey: 'keytao', active: true, hasPackageZip: true, source: 'official'),
+    InstalledPackageDto(schemeKey: 'rime_ice', active: false, hasPackageZip: true),
+  ];
+
+  @override
+  Future<List<InstalledPackageDto>> crateApiCoreListInstalledPackages() async => packages;
+
   final addedSingles = <(String, String, String)>[];
   final addedBatches = <(String, String)>[];
   final submittedPreviews = <String>[];
+  final drafts = <(int, String, Object?)>[];
+  bool automaticDrafts = false;
+  bool failDraft = false;
+  Completer<void>? saveGate;
   LuaActionDto? pendingLuaAction;
 
   @override
@@ -37,6 +51,7 @@ class _BatchLuaCore extends FakeCore {
     String? weight,
   }) async {
     addedSingles.add((schemeKey, word, code));
+    await saveGate?.future;
     return const UserWordMutationDto(alreadyExists: false);
   }
 
@@ -58,17 +73,18 @@ class _BatchLuaCore extends FakeCore {
   }
 
   @override
-  Future<String> crateApiCoreAccountPrepareSubmission({
+  Future<bool> crateApiCoreContributionEnabled() async => automaticDrafts;
+
+  @override
+  Future<String> crateApiCoreDraftDictionaryContribution({
+    required int expectedAccountId,
+    required String schema,
     required String entriesJson,
+    String? orderJson,
   }) async {
-    final entries = jsonDecode(entriesJson) as List<dynamic>;
-    return jsonEncode({
-      'items': entries,
-      'conflicts': const [],
-      'warnings': const [],
-      'already_published': const [],
-      'already_pending': const [],
-    });
+    drafts.add((expectedAccountId, schema, jsonDecode(entriesJson)));
+    if (failDraft) throw StateError('offline');
+    return jsonEncode({'message': '已创建公共草稿'});
   }
 
   @override
@@ -99,26 +115,16 @@ void main() {
   setUp(() {
     core = _BatchLuaCore();
     RustLib.initMock(api: core);
-    controller = AppController(
-      info: const BridgeInfo(
-        platform: BridgePlatform.macOs,
-        appVersion: 'test',
-        userRoot: '/isolated/keytao',
-      ),
-    )
-      ..local = installedLocal
-      ..installedPackages = const [
-        InstalledPackageDto(
-          schemeKey: 'keytao',
-          active: true,
-          hasPackageZip: true,
-        ),
-        InstalledPackageDto(
-          schemeKey: 'rime_ice',
-          active: false,
-          hasPackageZip: true,
-        ),
-      ];
+    controller =
+        AppController(
+            info: const BridgeInfo(
+              platform: BridgePlatform.macOs,
+              appVersion: 'test',
+              userRoot: '/isolated/keytao',
+            ),
+          )
+          ..local = installedLocal
+          ..installedPackages = _BatchLuaCore.packages;
   });
 
   tearDown(() async {
@@ -127,29 +133,65 @@ void main() {
     RustLib.dispose();
   });
 
-  test('handleLuaActionUrl and pollPendingLuaAction queue add_user_word', () async {
-    expect(
-      controller.handleLuaActionUrl(
-        'keytao://ime/add-word?schema=keytao-yjl&word=%E8%AF%AD%E5%8F%A5%E6%B5%81&code=yjlu',
+  Future<void> openQuickAdd(
+    WidgetTester tester, {
+    String schema = 'keytao-yjl',
+  }) async {
+    await tester.pumpWidget(
+      KeyTaoTheme(
+        platform: controller.info.platform,
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () => showQuickAddUserWordDialog(
+                context,
+                controller,
+                schemaId: schema,
+                initialWord: '合成词',
+                initialCode: 'hcce',
+              ),
+              child: const Text('打开加词'),
+            ),
+          ),
+        ),
       ),
-      isTrue,
     );
-    expect(controller.hasPendingLuaAction, isTrue);
-    final fromUrl = controller.takePendingLuaAction()!;
-    expect(fromUrl.action, 'add_user_word');
-    expect(fromUrl.schema, 'keytao-yjl');
-    expect(fromUrl.word, '语句流');
-    expect(fromUrl.code, 'yjlu');
-    expect(controller.hasPendingLuaAction, isFalse);
+    await tester.tap(find.text('打开加词'));
+    await tester.pumpAndSettle();
+  }
 
-    core.pendingLuaAction = const LuaActionDto(
-      action: 'add_user_word',
-      schema: 'keytao',
-    );
-    await controller.pollPendingLuaAction();
-    expect(controller.hasPendingLuaAction, isTrue);
-    expect(controller.takePendingLuaAction()?.schema, 'keytao');
-  });
+  Future<void> saveQuickAdd(WidgetTester tester) async {
+    await tester.tap(find.text('添加并部署'));
+    await tester.pumpAndSettle();
+    controller.onPause();
+  }
+
+  test(
+    'handleLuaActionUrl and pollPendingLuaAction queue add_user_word',
+    () async {
+      expect(
+        controller.handleLuaActionUrl(
+          'keytao://ime/add-word?schema=keytao-yjl&word=%E8%AF%AD%E5%8F%A5%E6%B5%81&code=yjlu',
+        ),
+        isTrue,
+      );
+      expect(controller.hasPendingLuaAction, isTrue);
+      final fromUrl = controller.takePendingLuaAction()!;
+      expect(fromUrl.action, 'add_user_word');
+      expect(fromUrl.schema, 'keytao-yjl');
+      expect(fromUrl.word, '语句流');
+      expect(fromUrl.code, 'yjlu');
+      expect(controller.hasPendingLuaAction, isFalse);
+
+      core.pendingLuaAction = const LuaActionDto(
+        action: 'add_user_word',
+        schema: 'keytao',
+      );
+      await controller.pollPendingLuaAction();
+      expect(controller.hasPendingLuaAction, isTrue);
+      expect(controller.takePendingLuaAction()?.schema, 'keytao');
+    },
+  );
 
   testWidgets('libjd active scheme auto-deploys user word edits', (
     tester,
@@ -176,33 +218,30 @@ void main() {
     expect(core.calls.where((c) => c == 'deployActivePackage'), hasLength(1));
   });
 
+  testWidgets('a targeted retry keeps a different package scheduled for deployment', (tester) async {
+    controller
+      ..inputEngine = 'libjd_engine'
+      ..local = const LocalSchemaDto(installed: true, deployed: true, installedScheme: 'xmjd', schemas: ['xmjd6'])
+      ..installedPackages = const [
+        InstalledPackageDto(schemeKey: 'xmjd', active: true, hasPackageZip: true, engine: 'libjd_engine'),
+      ]
+      ..currentSchemaId = 'xmjd6';
+    controller.markUserWordsChanged('xmjd');
+    await controller.deployActivePackage(schemeKey: 'keytao', dictionaryPackage: 'keytao', dictionarySchema: 'keytao-yjl');
+    await tester.pump(AppController.userWordsDeployDebounceDuration);
+    expect(core.deployedPackages, [('keytao', 'keytao-yjl'), ('xmjd', 'xmjd6')]);
+    controller.onPause();
+  });
+
   testWidgets(
-    'quick add dialog supports Rime dict batch mode, immediate deploy, and KeyTao submission',
+    'batch save deploys once and explicit consent creates one draft without submitting',
     (tester) async {
       controller.accountUser = const AccountUserDto(id: 7, name: 'tester');
-      await tester.pumpWidget(
-        KeyTaoTheme(
-          platform: controller.info.platform,
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: ElevatedButton(
-                onPressed: () => showQuickAddUserWordDialog(
-                  context,
-                  controller,
-                  schemaId: 'keytao-yjl',
-                ),
-                child: const Text('打开加词'),
-              ),
-            ),
-          ),
-        ),
-      );
-
-      await tester.tap(find.text('打开加词'));
-      await tester.pumpAndSettle();
+      await openQuickAdd(tester);
 
       expect(find.text('快捷添加自造词'), findsOneWidget);
-      expect(find.text('提交到加词平台'), findsOneWidget);
+      expect(find.text('提交到加词平台'), findsNothing);
+      expect(tester.widget<FCheckbox>(find.byType(FCheckbox)).value, isFalse);
       expect(find.text('添加并部署'), findsOneWidget);
 
       await tester.tap(find.text('批量添加（Rime 格式）'));
@@ -215,23 +254,164 @@ void main() {
 
       expect(find.text('已识别 2 条词条'), findsOneWidget);
 
-      await tester.tap(find.text('提交到加词平台'));
-      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('自动提交到 KeyTao 加词网站'));
+      await tester.tap(find.text('自动提交到 KeyTao 加词网站'));
+      await saveQuickAdd(tester);
 
       expect(core.addedBatches, hasLength(1));
       expect(core.addedBatches.single.$1, 'keytao');
       expect(core.calls.where((c) => c == 'deployActivePackage'), hasLength(1));
 
-      // Confirm submission sheet
-      expect(find.text('确认提交'), findsOneWidget);
-      await tester.tap(find.text('确认提交'));
-      await tester.pumpAndSettle();
-
-      expect(core.submittedPreviews, hasLength(1));
+      expect(core.drafts, hasLength(1));
+      expect(core.drafts.single.$1, 7);
+      expect(core.drafts.single.$2, 'keytao-yjl');
+      expect(core.drafts.single.$3, {
+        'package': 'keytao',
+        'explicitConsent': true,
+        'entries': [
+          {'word': '语句流', 'code': 'yjlu'},
+          {'word': '键道输入', 'code': 'jdsr'},
+        ],
+      });
+      expect(find.text('确认提交'), findsNothing);
+      expect(core.submittedPreviews, isEmpty);
     },
   );
 
-  testWidgets('non-KeyTao quick add dialog hides platform submission button', (
+  testWidgets('logged out users can save with the website option disabled', (
+    tester,
+  ) async {
+    await openQuickAdd(tester);
+    final checkbox = tester.widget<FCheckbox>(find.byType(FCheckbox));
+    expect(checkbox.enabled, isFalse);
+    expect(checkbox.value, isFalse);
+    expect(find.textContaining('登录或注册'), findsOneWidget);
+    await saveQuickAdd(tester);
+    expect(core.addedSingles.single, ('keytao', '合成词', 'hcce'));
+    expect(core.drafts, isEmpty);
+  });
+
+  testWidgets('an account preference can be unchecked for a private entry', (
+    tester,
+  ) async {
+    controller.accountUser = const AccountUserDto(id: 7, name: 'tester');
+    core.automaticDrafts = true;
+    await openQuickAdd(tester);
+    expect(tester.widget<FCheckbox>(find.byType(FCheckbox)).value, isTrue);
+    await tester.tap(find.text('自动提交到 KeyTao 加词网站'));
+    await saveQuickAdd(tester);
+    expect(core.addedSingles, hasLength(1));
+    expect(core.drafts, isEmpty);
+  });
+
+  testWidgets(
+    'a failed automatic draft preserves the saved word and reports the failure',
+    (tester) async {
+      controller.accountUser = const AccountUserDto(id: 7, name: 'tester');
+      core.automaticDrafts = true;
+      core.failDraft = true;
+      await openQuickAdd(tester);
+      await saveQuickAdd(tester);
+      expect(core.drafts.single.$3, {
+        'package': 'keytao',
+        'entries': [
+          {'word': '合成词', 'code': 'hcce'},
+        ],
+      });
+      expect(core.addedSingles, hasLength(1));
+      expect(controller.takePendingToast(), contains('词条已保存，公共草稿未完成'));
+    },
+  );
+
+  testWidgets('an account switch during local save invalidates consent', (
+    tester,
+  ) async {
+    controller.accountUser = const AccountUserDto(id: 7);
+    core.saveGate = Completer<void>();
+    await openQuickAdd(tester);
+    await tester.tap(find.text('自动提交到 KeyTao 加词网站'));
+    await tester.tap(find.text('添加并部署'));
+    await tester.pump();
+    expect(core.addedSingles, hasLength(1));
+    controller.accountUser = const AccountUserDto(id: 8);
+    core.saveGate!.complete();
+    await tester.pumpAndSettle();
+    controller.onPause();
+    expect(core.drafts, isEmpty);
+    expect(core.submittedPreviews, isEmpty);
+  });
+
+  testWidgets('a different account must opt in again for an already open form', (
+    tester,
+  ) async {
+    core.automaticDrafts = true;
+    controller.accountUser = const AccountUserDto(id: 7);
+    await openQuickAdd(tester);
+    expect(tester.widget<FCheckbox>(find.byType(FCheckbox)).value, isTrue);
+    controller.accountUser = const AccountUserDto(id: 8);
+    controller.showToast('account changed');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FCheckbox>(find.byType(FCheckbox)).value, isFalse);
+    await saveQuickAdd(tester);
+    expect(core.drafts, isEmpty);
+    expect(core.addedSingles, hasLength(1));
+  });
+
+  for (final batch in [false, true]) {
+    testWidgets(
+      'retrying deployment keeps the saved ${batch ? 'batch' : 'word'} and its consent',
+      (tester) async {
+        controller.accountUser = const AccountUserDto(id: 7);
+        core.deployFailure = 'dictionary read error';
+        await openQuickAdd(tester);
+        if (batch) {
+          await tester.tap(find.text('批量添加（Rime 格式）'));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byType(EditableText).first,
+            '语句流\tyjlu\n键道输入\tjdsr',
+          );
+        }
+        await tester.ensureVisible(find.text('自动提交到 KeyTao 加词网站'));
+        await tester.tap(find.text('自动提交到 KeyTao 加词网站'));
+        await tester.tap(find.text('添加并部署'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('dictionary read error'), findsOneWidget);
+        expect(find.text('重试部署'), findsOneWidget);
+        expect(
+          tester.widget<FCheckbox>(find.byType(FCheckbox)).enabled,
+          isFalse,
+        );
+        expect(core.drafts, isEmpty);
+        controller.local = const LocalSchemaDto(
+          installed: true,
+          deployed: true,
+          installedScheme: 'rime_ice',
+          schemas: ['rime_ice'],
+        );
+        controller.currentSchemaId = 'rime_ice';
+        core.deployFailure = null;
+        await tester.tap(find.text('重试部署'));
+        await tester.pumpAndSettle();
+        controller.onPause();
+        expect(
+          core.calls.where((c) => c == 'deployActivePackage'),
+          hasLength(2),
+        );
+        expect(core.deployedPackages, [
+          ('keytao', 'keytao-yjl'),
+          ('keytao', 'keytao-yjl'),
+        ]);
+        expect(core.addedSingles, hasLength(batch ? 0 : 1));
+        expect(core.addedBatches, hasLength(batch ? 1 : 0));
+        expect(core.drafts, hasLength(1));
+        expect(core.submittedPreviews, isEmpty);
+        expect(find.text('快捷添加自造词'), findsNothing);
+      },
+    );
+  }
+
+  testWidgets('non-KeyTao quick add dialog hides website contribution', (
     tester,
   ) async {
     controller.local = const LocalSchemaDto(
@@ -240,29 +420,11 @@ void main() {
       installedScheme: 'rime_ice',
       schemas: ['rime_ice'],
     );
-    await tester.pumpWidget(
-      KeyTaoTheme(
-        platform: controller.info.platform,
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: ElevatedButton(
-              onPressed: () => showQuickAddUserWordDialog(
-                context,
-                controller,
-                schemaId: 'rime_ice',
-              ),
-              child: const Text('打开加词'),
-            ),
-          ),
-        ),
-      ),
-    );
-
-    await tester.tap(find.text('打开加词'));
-    await tester.pumpAndSettle();
+    await openQuickAdd(tester, schema: 'rime_ice');
 
     expect(find.text('快捷添加自造词'), findsOneWidget);
-    expect(find.text('提交到加词平台'), findsNothing);
+    expect(find.byType(FCheckbox), findsNothing);
+    expect(find.text('自动提交到 KeyTao 加词网站'), findsNothing);
     expect(find.text('添加并部署'), findsOneWidget);
   });
 }

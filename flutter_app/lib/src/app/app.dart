@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 
 import '../rust/api/types.dart';
 import '../ui/color_picker.dart';
+import '../ui/dictionary_editor.dart';
 import '../ui/menus.dart';
 import '../ui/onboarding.dart';
 import '../ui/package_schema_selection.dart';
@@ -204,18 +205,21 @@ class _MigrationNoticePresenterState extends State<_MigrationNoticePresenter> {
       }
       if (!_luaActionDialogOpen) {
         if (c.takePendingLuaAction() case final action?) {
-          if (action.action == 'add_user_word') {
+          if (action.action == 'add_user_word' || action.action == 'edit_code_order') {
             _luaActionDialogOpen = true;
             try {
-              await showQuickAddUserWordDialog(
-                context,
-                c,
-                schemaId: action.schema,
-                initialWord: action.word,
-                initialCode: action.code,
-              );
+              final package = await c.resolveLuaActionPackage(action);
+              if (!mounted) return;
+              if (package != null && action.action == 'edit_code_order') {
+                await openDictionaryEditor(context, c, schema: action.schema,
+                  packageKey: package, code: action.code, word: action.word);
+              } else if (package != null) {
+                await showQuickAddUserWordDialog(context, c, schemaId: action.schema,
+                  packageKey: package, initialWord: action.word, initialCode: action.code);
+              }
             } finally {
               _luaActionDialogOpen = false;
+              if (mounted && c.hasPendingLuaAction) _onChanged();
             }
             if (!mounted) return;
           }

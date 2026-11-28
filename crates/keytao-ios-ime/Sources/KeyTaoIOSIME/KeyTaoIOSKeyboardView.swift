@@ -7,6 +7,8 @@ protocol KeyTaoIOSKeyboardViewDelegate: AnyObject {
     func keyboardView(_ view: KeyTaoIOSKeyboardView, didTriggerChordKey event: KeyTaoChordKeyEvent)
     func keyboardView(_ view: KeyTaoIOSKeyboardView, didSelectCandidate index: Int, global: Bool)
     func keyboardView(_ view: KeyTaoIOSKeyboardView, candidateIsUserPhrase index: Int) -> Bool
+    func candidateEditCode(index: Int, word: String) -> String?
+    func editCandidate(index: Int, word: String, schema: String, code: String)
     func keyboardView(_ view: KeyTaoIOSKeyboardView, deleteCandidate index: Int) -> Bool
     func keyboardView(_ view: KeyTaoIOSKeyboardView, requestExpandedCandidates completion: @escaping ([KeyTaoCandidate]) -> Void)
     func keyboardView(_ view: KeyTaoIOSKeyboardView, requestClipboardHistory completion: @escaping ([ClipboardEntry]) -> Void)
@@ -188,6 +190,8 @@ final class KeyTaoIOSKeyboardView: UIView {
         var pageIndex: Int
         var text: String
         var code: String
+        var schema: String
+        var editCode: String?
         var deletionUnavailable: Bool = false
     }
 
@@ -1343,6 +1347,11 @@ final class KeyTaoIOSKeyboardView: UIView {
             pressedCandidateMenuAction = nil
             if let action, action.rect.contains(point) {
                 switch action.action {
+                case "edit":
+                    candidateMenu = nil
+                    if let code = menu.editCode {
+                        delegate?.editCandidate(index: menu.pageIndex, word: menu.text, schema: menu.schema, code: code)
+                    }
                 case "delete":
                     if delegate?.keyboardView(self, deleteCandidate: menu.pageIndex) == true {
                         candidateMenu = nil
@@ -1648,6 +1657,8 @@ final class KeyTaoIOSKeyboardView: UIView {
                     : ((self.state.candidatePanel.preedit ?? self.state.preedit).isEmpty
                         ? "暂无编码"
                         : (self.state.candidatePanel.preedit ?? self.state.preedit)),
+                schema: self.state.schemaId,
+                editCode: self.delegate?.candidateEditCode(index: candidate.pageIndex, word: candidate.label),
                 deletionUnavailable: self.delegate?.keyboardView(
                     self,
                     candidateIsUserPhrase: candidate.pageIndex
@@ -2225,7 +2236,11 @@ final class KeyTaoIOSKeyboardView: UIView {
         let leftPadding = panelGap * 1.5
         let top: CGFloat = 7
         let bottom = config.candidateBarHeightDp - 7
-        let codeRight = menu.deletionUnavailable ? bounds.width - leftPadding : bounds.width * 0.62
+        var buttons: [String] = []
+        if menu.editCode != nil { buttons.append("edit") }
+        if !menu.deletionUnavailable { buttons.append("delete") }
+        let buttonWidth = bounds.width * (buttons.count == 2 ? 0.28 : 0.38)
+        let codeRight = bounds.width - leftPadding - CGFloat(buttons.count) * buttonWidth
         let codeRect = CGRect(
             x: leftPadding,
             y: top,
@@ -2233,14 +2248,15 @@ final class KeyTaoIOSKeyboardView: UIView {
             height: max(0, bottom - top)
         )
         var actions = [CandidateMenuActionRect(action: "close", rect: codeRect)]
-        if !menu.deletionUnavailable {
+        for (index, action) in buttons.enumerated() {
+            let left = codeRight + CGFloat(index) * buttonWidth
             actions.append(
                 CandidateMenuActionRect(
-                    action: "delete",
+                    action: action,
                     rect: CGRect(
-                        x: codeRight + gap / 2,
+                        x: left + gap / 2,
                         y: top,
-                        width: max(0, bounds.width - leftPadding - codeRight - gap / 2),
+                        width: max(0, buttonWidth - gap / 2),
                         height: max(0, bottom - top)
                     )
                 )
@@ -2525,31 +2541,28 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func drawCandidateMenu(_ menu: CandidateMenuState) {
-        let codeText = "\(menu.text) · 编码 \(menu.code)"
+        let codeText = "\(menu.text) · 编码 \(menu.editCode ?? menu.code)"
         guard let codeRect = candidateMenuActionRects.first(where: { $0.action == "close" })?.rect else {
             return
         }
         keyBackgroundColor().setFill()
         UIBezierPath(roundedRect: codeRect, cornerRadius: candidateCornerRadius()).fill()
         drawText(
-            menu.deletionUnavailable ? "\(codeText) · 系统词不可删除" : codeText,
+            menu.deletionUnavailable && menu.editCode == nil ? "\(codeText) · 系统词不可删除" : codeText,
             in: codeRect,
             color: theme.mobile.candidateBar.foreground.uiColor,
             size: candidateLabelSize(),
             weight: theme.font.weight,
             alignment: .center
         )
-        if !menu.deletionUnavailable {
-            guard let deleteRect = candidateMenuActionRects.first(where: { $0.action == "delete" })?.rect else {
-                return
-            }
-            let pressed = pressedCandidateMenuAction?.action == "delete"
-            drawSurfaceShadow(deleteRect, pressed: pressed)
+        for button in candidateMenuActionRects.dropFirst() {
+            let pressed = pressedCandidateMenuAction?.action == button.action
+            drawSurfaceShadow(button.rect, pressed: pressed)
             (pressed ? theme.mobile.candidateBar.selectedBackground.uiColor : keyBackgroundColor()).setFill()
-            UIBezierPath(roundedRect: deleteRect, cornerRadius: candidateCornerRadius()).fill()
+            UIBezierPath(roundedRect: button.rect, cornerRadius: candidateCornerRadius()).fill()
             drawText(
-                "删除该词",
-                in: deleteRect,
+                button.action == "edit" ? "调序 / 改码" : "删除该词",
+                in: button.rect,
                 color: pressed ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.candidateBar.foreground.uiColor,
                 size: candidateLabelSize(),
                 weight: theme.font.weight,

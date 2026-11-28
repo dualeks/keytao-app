@@ -268,14 +268,24 @@ class AppController extends ChangeNotifier {
       return false;
     }
     final normalizedPath = uri.path.replaceAll(RegExp(r'^/+|/+$'), '');
-    if (normalizedPath != 'add-word') return false;
+    if (normalizedPath == 'open') {
+      unawaited(pollPendingLuaAction());
+      return false;
+    }
+    final action = switch (normalizedPath) {
+      'add-word' => 'add_user_word',
+      'edit-code-order' => 'edit_code_order',
+      _ => null,
+    };
+    if (action == null) return false;
     String? nonEmpty(String? value) {
       final trimmed = value?.trim();
       return trimmed == null || trimmed.isEmpty ? null : trimmed;
     }
 
     _pendingLuaAction = core.LuaActionDto(
-      action: 'add_user_word',
+      action: action,
+      packageKey: nonEmpty(uri.queryParameters['packageKey']),
       schema: nonEmpty(uri.queryParameters['schema']),
       word: nonEmpty(uri.queryParameters['word']),
       code: nonEmpty(uri.queryParameters['code']),
@@ -284,13 +294,39 @@ class AppController extends ChangeNotifier {
     return true;
   }
 
+  Future<String?> resolveLuaActionPackage(core.LuaActionDto action) async {
+    final key = action.packageKey;
+    final schema = action.schema;
+    try {
+      final packages = await core.isolatedPackages();
+      final matches = <String>[];
+      for (final package in packages) {
+        if (key != null && key != package.packageKey) continue;
+        if (schema == null || package.schemas.any((item) => item.id == schema) ||
+            (await packageSchemas(package.packageKey)).any((item) => item.id == schema)) {
+          matches.add(package.packageKey);
+        }
+      }
+      if (matches.length == 1) return matches.single;
+      if (matches.isEmpty && packages.isEmpty && local?.installed == true &&
+          installedPackages.length <= 1 && (key == null || key == activeSchemeKey) &&
+          schema != null && local!.schemas.contains(schema)) {
+        return activeSchemeKey;
+      }
+    } catch (failure) {
+      debugPrint('Could not resolve the dictionary action source: ${errorText(failure)}');
+    }
+    showToast('无法确认触发请求的方案包，请回到输入法重新触发。');
+    return null;
+  }
+
   Future<void> pollPendingLuaAction() async {
     if (_disposed || _luaActionPollInFlight) return;
     _luaActionPollInFlight = true;
     try {
       final action = await core.claimPendingLuaAction();
       if (_disposed || action == null) return;
-      if (action.action == 'add_user_word') {
+      if (action.action == 'add_user_word' || action.action == 'edit_code_order') {
         _pendingLuaAction = action;
         _changed();
       }
@@ -835,7 +871,7 @@ class AppController extends ChangeNotifier {
   Timer? _dictionarySyncDebounce;
   Timer? _dictionaryPullTimer;
   Timer? _dictionaryPullCooldown;
-  Timer? _userWordsDeployDebounce;
+  final _userWordsDeployTimers = <(String, String?), Timer>{};
   bool _foreground = true;
   String? accountError;
   String? accountMessage;
@@ -930,13 +966,13 @@ class AppController extends ChangeNotifier {
           (local?.installed == true || isUsingLibjd)) ||
       isUsingLibjd;
 
-  void markUserWordsChanged(String key) {
+  void markUserWordsChanged(String key, {bool autoDeploy = true}) {
     userWordsRevision++;
     final affectsActive = userWordsAffectActiveScheme(key);
     if (isKeytaoScheme(key)) {
-      if (affectsActive) _scheduleUserWordsDeploy();
+      if (affectsActive && autoDeploy) _scheduleUserWordsDeploy();
       scheduleUserDictionarySync();
-    } else if (affectsActive && isUsingLibjd) {
+    } else if (affectsActive && isUsingLibjd && autoDeploy) {
       _scheduleUserWordsDeploy();
     } else if (affectsActive) {
       userWordsPendingDeploy.add(activeSchemeKey);
@@ -945,22 +981,50 @@ class AppController extends ChangeNotifier {
   }
 
   void _scheduleUserWordsDeploy() {
-    _userWordsDeployDebounce?.cancel();
     if (_disposed || !_canAutoDeployUserWords) {
       return;
     }
-    _userWordsDeployDebounce = Timer(userWordsDeployDebounceDuration, () {
-      if (_disposed || !_canAutoDeployUserWords) return;
+    final package = activeIsolatedPackageKey ?? activeSchemeKey;
+    final scheme = activeSchemeKey;
+    final schema = currentSchemaId;
+    final target = (package, schema);
+    _userWordsDeployTimers.remove(target)?.cancel();
+    void deployWhenReady() {
+      if (_disposed) return;
       if (busy) {
-        _scheduleUserWordsDeploy();
+        _userWordsDeployTimers[target] = Timer(userWordsDeployDebounceDuration, deployWhenReady);
       } else {
-        unawaited(deployActivePackage(schemeKey: activeSchemeKey));
+        _userWordsDeployTimers.remove(target);
+        unawaited(deployActivePackage(
+          schemeKey: scheme,
+          dictionaryPackage: package,
+          dictionarySchema: schema,
+        ));
       }
-    });
+    }
+    _userWordsDeployTimers[target] = Timer(userWordsDeployDebounceDuration, deployWhenReady);
   }
 
   bool isKeytaoScheme(String key) =>
       const {'keytao', 'keytao-dz', 'keytao-bj', 'keytao-yjl'}.contains(key);
+
+  String userDictionaryPackage(String key) {
+    if (!isKeytaoScheme(key)) return key;
+    if (installedPackageFor('keytao') == null &&
+        activeIsolatedPackageKey == 'builtin/keytao') {
+      return 'builtin/keytao';
+    }
+    return 'keytao';
+  }
+
+  bool canContributeDictionary(String package, String? schema) {
+    if (schema == null || !isKeytaoScheme(schema)) return false;
+    if (package == 'builtin/keytao') return true;
+    final installed = installedPackageFor(package);
+    return package == 'keytao' &&
+        installed?.hasPackageZip == true &&
+        installed?.source == 'official';
+  }
 
   bool userWordsAffectActiveScheme(String key) =>
       key == activeSchemeKey ||
@@ -3496,8 +3560,8 @@ class AppController extends ChangeNotifier {
   Future<bool> deploy({int? imeActionId, String? schemeKey}) =>
       run(() => _deploy(imeActionId: imeActionId, schemeKey: schemeKey));
 
-  Future<bool> deployActivePackage({String? schemeKey}) =>
-      run(() => _deploy(schemeKey: schemeKey, activeOnly: true));
+  Future<bool> deployActivePackage({String? schemeKey, String? dictionaryPackage, String? dictionarySchema}) =>
+      run(() => _deploy(schemeKey: schemeKey, activeOnly: true, dictionaryPackage: dictionaryPackage, dictionarySchema: dictionarySchema));
 
   Future<void> _readInputEngineEnabled() async {
     try {
@@ -3527,6 +3591,8 @@ class AppController extends ChangeNotifier {
     int? imeActionId,
     String? schemeKey,
     bool activeOnly = false,
+    String? dictionaryPackage,
+    String? dictionarySchema,
   }) async {
     _pendingCloudPackageUploads.clear();
     _packageDeployProgress.clear();
@@ -3540,14 +3606,18 @@ class AppController extends ChangeNotifier {
     if (_activeBuildHasChanges && deployingSchemeKey == activeSchemeKey) {
       _attemptedAutoDeployKey = activeSchemeKey;
     }
-    _userWordsDeployDebounce?.cancel();
+    final deployTarget = (
+      dictionaryPackage ?? activeIsolatedPackageKey ?? activeSchemeKey,
+      dictionarySchema ?? currentSchemaId,
+    );
+    _userWordsDeployTimers.remove(deployTarget)?.cancel();
     final deploying = prefersLibjd
         ? AppStrings.deployingLibjd
         : AppStrings.deployingLibrime;
     _startOperation(OperationKind.deploy, deploying);
     deploySteps.clear();
     try {
-      if (!activeSchemeDownloaded) {
+      if (dictionaryPackage == null && !activeSchemeDownloaded) {
         throw StateError(
           _localSchemaError == null
               ? AppStrings.noSchemeForDeploy
@@ -3561,7 +3631,7 @@ class AppController extends ChangeNotifier {
       Future<String> runAndroidDeployCallback({
         void Function(Map<String, dynamic> response)? onResponse,
       }) async {
-        if (!isAndroid || prefersLibjd) return '';
+        if (!isAndroid) return '';
         try {
           final response = await android.deployImeData();
           onResponse?.call(response);
@@ -3577,6 +3647,8 @@ class AppController extends ChangeNotifier {
 
       if (activeOnly && imeActionId == null) {
         final result = await core.deployActivePackage(
+          packageKey: dictionaryPackage,
+          schemaId: dictionarySchema,
           androidDeploy: () => runAndroidDeployCallback(),
         );
         if (!result.success) throw StateError(result.message);
@@ -3600,7 +3672,7 @@ class AppController extends ChangeNotifier {
         warning = result.warning;
       }
       await _readState();
-      if (!prefersLibjd && !hasPackageDeployProgress && local?.deployed != true) {
+      if ((dictionaryPackage == null || dictionaryPackage == activeSchemeKey) && !prefersLibjd && !hasPackageDeployProgress && local?.deployed != true) {
         throw StateError(AppStrings.deployCheckFailed);
       }
       final effectiveWarning =
@@ -3613,11 +3685,16 @@ class AppController extends ChangeNotifier {
         }
         addOperationLogs(['[WARN] $effectiveWarning']);
       }
-      userWordsPendingDeploy.removeWhere(userWordsAffectActiveScheme);
+      if (dictionaryPackage == null) {
+        userWordsPendingDeploy.removeWhere(userWordsAffectActiveScheme);
+      } else {
+        userWordsPendingDeploy.remove(dictionaryPackage);
+        if (schemeKey != null) userWordsPendingDeploy.remove(schemeKey);
+      }
       addOperationLogs(['[DEPLOY] $message']);
       progress = message;
       scheduleSchemeProfileSync(
-        packageKey: activeSchemeKey,
+        packageKey: dictionaryPackage ?? activeSchemeKey,
         afterSuccessfulDeploy: true,
       );
     } catch (failure) {
@@ -4386,6 +4463,9 @@ class AppController extends ChangeNotifier {
               ),
       );
       accountMessage = result.message;
+      if (result.overlayChanged && accountUser?.id == account && activeSchemeKey == 'keytao') {
+        _scheduleUserWordsDeploy();
+      }
       pendingDictionarySync =
           result.pending &&
               accountUser?.id == account &&
@@ -5708,7 +5788,10 @@ class AppController extends ChangeNotifier {
     _dictionarySyncDebounce?.cancel();
     _dictionaryPullTimer?.cancel();
     _dictionaryPullCooldown?.cancel();
-    _userWordsDeployDebounce?.cancel();
+    for (final timer in _userWordsDeployTimers.values) {
+      timer.cancel();
+    }
+    _userWordsDeployTimers.clear();
     _schemaSwitchPoll?.cancel();
     _schemeSyncDebounce?.cancel();
     if (info.platform == BridgePlatform.macOs && _events != null) {

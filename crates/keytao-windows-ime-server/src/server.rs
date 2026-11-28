@@ -542,9 +542,8 @@ pub fn run() -> Result<(), String> {
                         keytao_core::deploy_child::claim_lua_action(&watched_dir)
                     {
                         keytao_core::deploy_child::stage_pending_app_action(&watched_dir, &action);
-                        let uri = keytao_core::deploy_child::lua_action_uri(&action);
                         let _ = std::process::Command::new("rundll32.exe")
-                            .args(["url.dll,FileProtocolHandler", &uri])
+                            .args(["url.dll,FileProtocolHandler", "keytao://ime/open"])
                             .spawn();
                         continue;
                     }

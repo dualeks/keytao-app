@@ -1,0 +1,125 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keytao/src/app/app.dart';
+import 'package:keytao/src/app/controller.dart';
+import 'package:keytao/src/rust/api/core.dart';
+import 'package:keytao/src/rust/api/types.dart';
+import 'package:keytao/src/rust/frb_generated.dart';
+
+import 'controller_parity_test.dart' show FakeCore;
+
+class _Origins extends FakeCore {
+  final added = <String>[];
+
+  @override
+  Future<UserWordComparisonDto> crateApiCoreLookupUserWord({
+    required String schemeKey,
+    required String word,
+    required String code,
+  }) async => UserWordComparisonDto(
+    entry: UserWordDto(id: 0, word: word, code: code),
+    status: 'none',
+    words: const [],
+    codes: const [],
+  );
+
+  @override
+  Future<UserWordMutationDto> crateApiCoreAddUserWord({
+    required String schemeKey,
+    required String word,
+    required String code,
+    String? weight,
+  }) async {
+    added.add(schemeKey);
+    return const UserWordMutationDto(alreadyExists: false);
+  }
+
+  @override
+  Future<List<IsolatedPackageDto>> crateApiCoreIsolatedPackages() async =>
+      const [
+        IsolatedPackageDto(
+          packageKey: 'keytao',
+          displayName: 'Official',
+          active: false,
+          ready: true,
+          schemas: [SchemaDto(id: 'keytao', name: 'KeyTao')],
+        ),
+        IsolatedPackageDto(
+          packageKey: 'local-other',
+          displayName: 'Custom',
+          active: true,
+          ready: true,
+          schemas: [
+            SchemaDto(id: 'keytao', name: 'Custom'),
+            SchemaDto(id: 'custom', name: 'Unique'),
+          ],
+        ),
+      ];
+}
+
+void main() {
+  late _Origins api;
+  late AppController controller;
+  setUp(() {
+    api = _Origins();
+    RustLib.initMock(api: api);
+    controller = AppController(
+      info: const BridgeInfo(
+        platform: BridgePlatform.macOs,
+        appVersion: 'test',
+        userRoot: '/isolated/keytao',
+      ),
+    );
+  });
+  tearDown(() async {
+    controller.dispose();
+    await api.events.close();
+    RustLib.dispose();
+  });
+
+  testWidgets(
+    'ozz received after switching packages saves and deploys to its source',
+    (tester) async {
+      controller.isolatedPackages = await api.crateApiCoreIsolatedPackages();
+      expect(controller.activeIsolatedPackageKey, 'local-other');
+      await tester.pumpWidget(
+        KeyTaoApp(
+          controller: controller,
+          initialOnboarding: const OnboardingDto(completed: false),
+        ),
+      );
+      controller.handleLuaActionUrl(
+        'keytao://ime/add-word?packageKey=keytao&schema=keytao&word=example&code=ex',
+      );
+      await tester.pump();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('添加并部署'));
+      await tester.pumpAndSettle();
+      expect(api.added, ['keytao']);
+      expect(api.deployedPackages, [('keytao', 'keytao')]);
+    },
+  );
+
+  test('delayed dictionary actions resolve their originating package with duplicate schema IDs', () async {
+    for (final path in ['add-word', 'edit-code-order']) {
+      expect(
+        controller.handleLuaActionUrl(
+          'keytao://ime/$path?packageKey=keytao&schema=keytao',
+        ),
+        isTrue,
+      );
+      final action = controller.takePendingLuaAction()!;
+      expect(action.packageKey, 'keytao');
+      expect(await controller.resolveLuaActionPackage(action), 'keytao');
+    }
+    const ambiguous = LuaActionDto(action: 'add_user_word', schema: 'keytao');
+    const unique = LuaActionDto(action: 'add_user_word', schema: 'custom');
+    expect(await controller.resolveLuaActionPackage(ambiguous), isNull);
+    expect(await controller.resolveLuaActionPackage(unique), 'local-other');
+    const uninstalled = LuaActionDto(
+      action: 'edit_code_order',
+      packageKey: 'removed',
+      schema: 'keytao',
+    );
+    expect(await controller.resolveLuaActionPackage(uninstalled), isNull);
+  });
+}

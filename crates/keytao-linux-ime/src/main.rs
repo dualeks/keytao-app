@@ -236,8 +236,7 @@ fn install_reload_watcher(
                 if let Some(root) = gate.path().parent() {
                     if let Some(action) = keytao_core::deploy_child::claim_lua_action(root) {
                         keytao_core::deploy_child::stage_pending_app_action(root, &action);
-                        let uri = keytao_core::deploy_child::lua_action_uri(&action);
-                        let _ = std::process::Command::new("xdg-open").arg(&uri).spawn();
+                        let _ = std::process::Command::new("keytao-app").spawn();
                     }
                     if keytao_core::deploy_child::claim_redeploy_request(root) {
                         tracing::info!("redeploy requested from runtime directory");

@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
 import '../app/options.dart';
+import 'dictionary_editor.dart';
 import 'settings.dart';
 import 'user_words.dart';
 import 'widgets.dart';
@@ -63,6 +64,19 @@ class LibraryPage extends StatelessWidget {
                   ],
                 ),
               ),
+            HairlineGridCell(
+              child: Section(
+                title: 'Rime 词库',
+                trailing: ActionButton(
+                  '浏览与编辑',
+                  icon: FLucideIcons.bookOpen,
+                  onPress: c.busy || (c.installedPackages.isEmpty && c.local?.installed != true)
+                      ? null
+                      : () => openDictionaryEditor(context, c),
+                ),
+                children: const [],
+              ),
+            ),
             HairlineGridCell(child: AccountCard(controller: c)),
             HairlineGridCell(
               child: Section(

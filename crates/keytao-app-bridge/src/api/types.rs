@@ -707,7 +707,10 @@ pub struct AccountStatsDto {
     pub published_batches: u32,
 }
 
+#[flutter_rust_bridge::frb]
 pub struct UserDictionarySyncDto {
+    #[frb(default = false)]
+    pub overlay_changed: bool,
     pub file_name: String,
     pub count: u64,
     pub message: String,

@@ -5,12 +5,22 @@ use crate::{
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashSet, io::Write, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    io::Write,
+    time::Duration,
+};
 use tokio::{sync::Mutex, time::Instant};
 
+#[path = "submission_contribution.rs"]
+mod contribution;
 #[cfg(test)]
 #[path = "submission_tests.rs"]
 mod submission_tests;
+pub use contribution::{
+    ContributionEntries, ContributionOrder, ContributionOutcome, contribution_enabled, dictionary_contribution_drafts,
+    draft_dictionary_contribution, set_contribution_enabled,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubmissionWord {
@@ -31,6 +41,10 @@ pub struct SubmissionPreview {
     pub batch_id: Option<String>,
     pub content_version: Option<u64>,
     pub warning_digest: Option<String>,
+    #[serde(default)]
+    pub dictionary_contribution: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub order_weights: BTreeMap<String, i32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -108,9 +122,7 @@ async fn pending_user_words_at(
             }
             if count > preview_count {
                 let id = batch["id"].as_str().ok_or_else(invalid_response)?;
-                let response = api
-                    .request(Method::GET, &batch_path(id)?, None)
-                    .await?;
+                let response = api.request(Method::GET, &batch_path(id)?, None).await?;
                 if response["batch"]["id"].as_str() != Some(id) {
                     return Err(invalid_response());
                 }
@@ -147,9 +159,27 @@ async fn pending_user_words_at(
 
 pub async fn prepare_submission(
     core: &Core,
+    package: &str,
+    schema: &str,
     entries: Vec<SubmissionWord>,
 ) -> Result<SubmissionPreview, CoreError> {
+    validate_source(core, package, schema)?;
     prepare_submission_at(core, entries, API_BASE).await
+}
+
+fn validate_source(core: &Core, package: &str, schema: &str) -> Result<(), CoreError> {
+    let official = match package {
+        "builtin/keytao" => true,
+        "keytao" => crate::package_store::PackageStore::new(core)
+            .read_meta(package)?
+            .is_some_and(|meta| meta.source == "official"),
+        _ => false,
+    };
+    if official && matches!(schema, "keytao" | "keytao-dz" | "keytao-bj" | "keytao-yjl") {
+        Ok(())
+    } else {
+        Err(CoreError::Other("公共词库贡献仅支持官方键道6方案包及其子方案".into()))
+    }
 }
 
 async fn prepare_submission_at(
@@ -177,6 +207,8 @@ async fn prepare_submission_at(
         batch_id: None,
         content_version: None,
         warning_digest: None,
+        dictionary_contribution: false,
+        order_weights: BTreeMap::new(),
     };
     let mut seen = HashSet::new();
     for mut entry in entries {
@@ -238,10 +270,9 @@ async fn prepare_submission_at(
             .clone();
     }
     if !preview.items.is_empty() {
-        if let Some(draft) = read_drafts(core, account_id)?
-            .into_iter()
-            .find(|draft| same_items(&draft.items, &preview.items))
-        {
+        if let Some(draft) = read_drafts(core, account_id)?.into_iter().find(|draft| {
+            !draft.dictionary_contribution && same_items(&draft.items, &preview.items)
+        }) {
             preview.batch_id = draft.batch_id;
             preview.content_version = draft.content_version;
         }
@@ -327,6 +358,9 @@ async fn submit_at(
         return Err(CoreError::Other("没有可提交的词条".into()));
     }
     let api = ApiClient::new(core, base_url);
+    if preview.dictionary_contribution && preview.batch_id.is_none() {
+        return Err(CoreError::Other("请重新打开云端草稿".into()));
+    }
     if let Some(batch_id) = preview.batch_id.clone() {
         let response = api
             .request(Method::GET, &batch_path(&batch_id)?, None)
@@ -342,7 +376,13 @@ async fn submit_at(
             .ok_or_else(invalid_response)?
             .iter()
             .map(|pr| {
-                if pr["action"] != "Create" || pr["type"] != "Phrase" {
+                let word = pr["word"].as_str().ok_or_else(invalid_response)?;
+                let matches_action = if let Some(weight) = preview.order_weights.get(word) {
+                    pr["action"] == "Change" && pr["oldWord"] == word && pr["weight"] == *weight
+                } else {
+                    pr["action"] == "Create"
+                };
+                if !matches_action || pr["type"] != "Phrase" {
                     return Err(invalid_response());
                 }
                 Ok(SubmissionWord {
@@ -375,6 +415,11 @@ async fn submit_at(
                     .as_u64()
                     .ok_or_else(invalid_response)?;
                 if preview.content_version != Some(remote_version) {
+                    if preview.dictionary_contribution {
+                        return Err(CoreError::Other(
+                            "云端草稿已变更，请在加词平台核对后提交".into(),
+                        ));
+                    }
                     preview.warning_digest = None;
                 }
                 preview.content_version = Some(remote_version);

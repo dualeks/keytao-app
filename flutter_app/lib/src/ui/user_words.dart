@@ -20,22 +20,17 @@ List<Map<String, dynamic>> _submissionObjects(Object? value) =>
     (value as List<dynamic>).cast<Map<String, dynamic>>();
 
 ({int valid, int invalid}) _previewRimeDictText(String text) {
-  final lines = const LineSplitter().convert(text);
+  final lines = const LineSplitter().convert(text.replaceFirst(RegExp(r'^\uFEFF'), ''));
   var index = 0;
   var firstNonBlank = 0;
   while (firstNonBlank < lines.length &&
-      lines[firstNonBlank].trim().isEmpty) {
+      (lines[firstNonBlank].trim().isEmpty || lines[firstNonBlank].trimLeft().startsWith('#'))) {
     firstNonBlank++;
   }
   if (firstNonBlank < lines.length && lines[firstNonBlank].trim() == '---') {
-    var cursor = firstNonBlank + 1;
-    while (cursor < lines.length) {
-      if (lines[cursor].trim() == '...') {
-        index = cursor + 1;
-        break;
-      }
-      cursor++;
-    }
+    final end = lines.indexWhere((line) => line.trim() == '...', firstNonBlank + 1);
+    if (end == -1) return (valid: 0, invalid: 1);
+    index = end + 1;
   }
   var valid = 0;
   var invalid = 0;
@@ -55,7 +50,7 @@ List<Map<String, dynamic>> _submissionObjects(Object? value) =>
       code = parts[1].trim();
     } else {
       final parts = trimmed.split(RegExp(r'\s+'));
-      if (parts.length < 2) {
+      if (parts.length < 2 || parts.length > 3) {
         invalid++;
         continue;
       }
@@ -81,6 +76,7 @@ Future<bool> _confirmSubmissionSheet(
   final items = _submissionObjects(preview['items']);
   final conflicts = _submissionObjects(preview['conflicts']);
   final warnings = _submissionObjects(preview['warnings']);
+  final weights = preview['order_weights'] as Map<String, dynamic>? ?? const {};
   return await showFSheet<bool>(
         context: context,
         side: FLayout.btt,
@@ -102,7 +98,8 @@ Future<bool> _confirmSubmissionSheet(
                   style: sheetContext.theme.typography.display.lg,
                 ),
                 for (final item in items)
-                  Text('${item['word']} · ${item['code']}'),
+                  Text('${item['word']} · ${item['code']}'
+                    '${weights.containsKey(item['word']) ? ' → 权重 ${weights[item['word']]}' : ''}'),
                 if (conflicts.isNotEmpty) ...[
                   Text('冲突 ${conflicts.length}'),
                   for (final conflict in conflicts)
@@ -139,28 +136,90 @@ Future<bool> _confirmSubmissionSheet(
       false;
 }
 
+Future<bool> reviewDictionaryDraft(
+  BuildContext context, Map<String, dynamic> preview,
+) async {
+  while (context.mounted && await _confirmSubmissionSheet(context, preview)) {
+    final result = jsonDecode(await core.accountSubmitWords(previewJson: jsonEncode(preview)))
+        as Map<String, dynamic>;
+    if (result['confirmation'] case final Map<String, dynamic> next) {
+      preview = next;
+      continue;
+    }
+    if (result['status'] != 'Submitted') throw StateError('${result['status']}');
+    return true;
+  }
+  return false;
+}
+
+Future<void> draftAddedWords(
+  AppController controller,
+  AccountUserDto account,
+  String package,
+  String schema,
+  List<UserWordDto> entries, {
+  bool explicitConsent = false,
+}) async {
+  if (controller.accountUser?.id != account.id) return;
+  if (!controller.canContributeDictionary(package, schema)) {
+    controller.showToast('词条已保存，只有官方键道6方案可以创建公共草稿');
+    return;
+  }
+  try {
+    for (var start = 0; start < entries.length; start += 500) {
+      if (controller.accountUser?.id != account.id) return;
+      final rows = [
+        for (final entry in entries.skip(start).take(500))
+          {'word': entry.word, 'code': entry.code},
+      ];
+      final result = await core.draftDictionaryContribution(
+        expectedAccountId: account.id,
+        schema: schema,
+        entriesJson: jsonEncode({
+          'package': package,
+          if (explicitConsent) 'explicitConsent': true,
+          'entries': rows,
+        }),
+      );
+      if (controller.accountUser?.id == account.id) {
+        final outcome = jsonDecode(result) as Map<String, dynamic>;
+        controller.showToast(outcome['message'] as String);
+      }
+    }
+  } catch (failure) {
+    if (controller.accountUser?.id == account.id) {
+      controller.showToast('词条已保存，公共草稿未完成：${errorText(failure)}');
+    }
+  }
+}
+
 Future<void> showQuickAddUserWordDialog(
   BuildContext context,
   AppController controller, {
+  String? packageKey,
   String? schemaId,
   String? initialWord,
   String? initialCode,
 }) async {
-  final resolvedScheme = (schemaId != null && schemaId.isNotEmpty
-          ? schemeKeyFromSchemas([schemaId])
-          : null) ??
-      controller.activeSchemeKey;
+  final package = packageKey ?? controller.activeIsolatedPackageKey ?? controller.activeSchemeKey;
+  final resolvedScheme = package.startsWith('builtin/')
+      ? package.substring('builtin/'.length)
+      : package;
+  final schema = schemaId?.isNotEmpty == true ? schemaId :
+      (package == (controller.activeIsolatedPackageKey ?? controller.activeSchemeKey)
+          ? controller.currentSchemaId : null);
   _UserWordEditor editor([Animation<double>? animation]) => _UserWordEditor(
     controller: controller,
     schemeKey: resolvedScheme,
-    schemaId: schemaId,
+    sourcePackage: package,
+    schemaId: schema,
     initialWord: initialWord,
     initialCode: initialCode,
     quickAdd: true,
     animation: animation,
     lookup: (word, code) =>
         core.lookupUserWord(schemeKey: resolvedScheme, word: word, code: code),
-    onChanged: () => controller.markUserWordsChanged(resolvedScheme),
+    onChanged: () => controller.markUserWordsChanged(resolvedScheme, autoDeploy: false),
   );
   if (MediaQuery.sizeOf(context).width >= 640) {
     await showFDialog<bool>(
@@ -261,6 +320,7 @@ class UserWordsPage extends StatefulWidget {
 class _UserWordsPageState extends State<UserWordsPage> {
   final _search = TextEditingController();
   late String _scheme = widget.schemeKey;
+  String get _wordPackage => widget.controller.userDictionaryPackage(_scheme);
   late bool _conflictsOnly = widget.conflictsOnly;
   List<UserWordComparisonDto> _entries = [];
   List<UserWordDto> _stockWords = [];
@@ -415,7 +475,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
     return widget.controller.accountUser != null &&
         !entry.remove &&
         comparison.status != 'stock' &&
-        widget.controller.isKeytaoScheme(_scheme) &&
+        widget.controller.canContributeDictionary(_wordPackage, _scheme) &&
         _comparisonAvailable &&
         comparison.status != 'identical' &&
         !_pending.contains(key) &&
@@ -791,7 +851,8 @@ class _UserWordsPageState extends State<UserWordsPage> {
   Future<void> _submitSelected() async {
     if (!await _commitPendingDelete() || !mounted) return;
     final c = widget.controller;
-    if (_saving ||
+    if (!c.canContributeDictionary(_wordPackage, _scheme) ||
+        _saving ||
         _pendingLoading ||
         c.busy ||
         c.accountUser == null ||
@@ -803,14 +864,18 @@ class _UserWordsPageState extends State<UserWordsPage> {
       _error = null;
     });
     try {
-      final entriesJson = jsonEncode([
-        for (final comparison in _entries)
-          if (_canSubmit(comparison) &&
-              _selected.contains(
-                _wordKey(comparison.entry.word, comparison.entry.code),
-              ))
-            {'word': comparison.entry.word, 'code': comparison.entry.code},
-      ]);
+      final entriesJson = jsonEncode({
+        'package': _wordPackage,
+        'schema': _scheme,
+        'entries': [
+          for (final comparison in _entries)
+            if (_canSubmit(comparison) &&
+                _selected.contains(
+                  _wordKey(comparison.entry.word, comparison.entry.code),
+                ))
+              {'word': comparison.entry.word, 'code': comparison.entry.code},
+        ],
+      });
       final previewJson = await core.accountPrepareSubmission(
         entriesJson: entriesJson,
       );
@@ -869,6 +934,29 @@ class _UserWordsPageState extends State<UserWordsPage> {
     }
   }
 
+  Future<void> _draftSelected() async {
+    final account = widget.controller.accountUser;
+    if (account == null || _saving) return;
+    final entries = [
+      for (final row in _entries)
+        if (_canSubmit(row) && _selected.contains(_wordKey(row.entry.word, row.entry.code))) row.entry,
+    ];
+    setState(() => _saving = true);
+    try {
+      if (!await core.contributionEnabled()) {
+        if (mounted) setState(() => _error = '请先在「Rime 词库」开启公共词库草稿');
+        return;
+      }
+      if (mounted) {
+        await draftAddedWords(widget.controller, account, _wordPackage, _scheme, entries);
+      }
+    } catch (failure) {
+      if (mounted) setState(() => _error = errorText(failure));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
@@ -877,6 +965,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
       final horizontalPadding = MediaQuery.sizeOf(context).width >= 720
           ? 32.0
           : 16.0;
+      final canContribute = c.canContributeDictionary(_wordPackage, _scheme);
       final blocked =
           c.busyWithoutPendingUserWordDeletes ||
           _loading ||
@@ -1021,19 +1110,22 @@ class _UserWordsPageState extends State<UserWordsPage> {
                             ),
                             if (c.isKeytaoScheme(_scheme) &&
                                 c.accountUser != null) ...[
+                              if (_selected.isNotEmpty && canContribute)
+                                ActionButton('生成公共草稿', onPress: blocked ? null : _draftSelected),
                               ActionButton(
                                 '同步',
                                 icon: FLucideIcons.refreshCw,
                                 onPress: blocked ? null : _sync,
                               ),
-                              ActionButton(
-                                _selected.isEmpty
-                                    ? '提交到加词平台'
-                                    : '提交到加词平台 (${_selected.length})',
-                                onPress: blocked || _selected.isEmpty
-                                    ? null
-                                    : _submitSelected,
-                              ),
+                              if (canContribute)
+                                ActionButton(
+                                  _selected.isEmpty
+                                      ? '提交到加词平台'
+                                      : '提交到加词平台 (${_selected.length})',
+                                  onPress: blocked || _selected.isEmpty
+                                      ? null
+                                      : _submitSelected,
+                                ),
                             ],
                             if (!c.isKeytaoScheme(_scheme) &&
                                 c.userWordsAffectActiveScheme(_scheme) &&
@@ -1258,6 +1350,7 @@ class _UserWordEditor extends StatefulWidget {
     this.entry,
     this.animation,
     this.quickAdd = false,
+    this.sourcePackage,
     this.schemaId,
     this.initialWord,
     this.initialCode,
@@ -1269,6 +1362,8 @@ class _UserWordEditor extends StatefulWidget {
   final UserWordDto? entry;
   final Animation<double>? animation;
   final bool quickAdd;
+  final String? sourcePackage;
+  String get packageKey => sourcePackage ?? controller.userDictionaryPackage(schemeKey);
   final String? schemaId;
   final String? initialWord;
   final String? initialCode;
@@ -1276,6 +1371,13 @@ class _UserWordEditor extends StatefulWidget {
   @override
   State<_UserWordEditor> createState() => _UserWordEditorState();
 }
+
+typedef _SavedWords = ({
+  List<UserWordDto> entries,
+  String summary,
+  AccountUserDto? account,
+  bool explicitConsent,
+});
 
 class _UserWordEditorState extends State<_UserWordEditor> {
   late final _word = TextEditingController(
@@ -1286,14 +1388,24 @@ class _UserWordEditorState extends State<_UserWordEditor> {
   );
   final _batch = TextEditingController();
   bool _batchMode = false;
+  AccountUserDto? _draftAccount;
+  bool _draftByDefault = false;
+  bool? _draftChoice;
   Timer? _debounce;
   int _request = 0;
   bool _submitted = false;
   bool _saving = false;
+  _SavedWords? _pendingDeployment;
+  bool _finished = false;
   String? _error;
   String? _hint;
 
-  bool get _isKeytao => widget.controller.isKeytaoScheme(widget.schemeKey);
+  bool get _offerDraft =>
+      widget.entry == null &&
+      widget.controller.canContributeDictionary(
+        widget.packageKey,
+        widget.schemaId ?? widget.schemeKey,
+      );
 
   String? get _wordError => _word.text.trim().isEmpty
       ? '请输入词语'
@@ -1318,11 +1430,39 @@ class _UserWordEditorState extends State<_UserWordEditor> {
     _word.addListener(_lookup);
     _code.addListener(_lookup);
     _batch.addListener(_batchChanged);
+    if (_offerDraft) {
+      final account = _draftAccount = widget.controller.accountUser;
+      widget.controller.addListener(_draftAccountChanged);
+      if (account != null) unawaited(_loadDraftPreference(account));
+    }
     _lookup();
+  }
+
+  void _draftAccountChanged() {
+    final account = widget.controller.accountUser;
+    if (_draftAccount?.id == account?.id) return;
+    setState(() {
+      _draftAccount = account;
+      _draftByDefault = false;
+      // An open form may still contain the previous account's words.
+      _draftChoice = false;
+    });
+  }
+
+  Future<void> _loadDraftPreference(AccountUserDto account) async {
+    try {
+      final enabled = await core.contributionEnabled();
+      if (mounted && _draftAccount?.id == account.id && enabled) {
+        setState(() => _draftByDefault = true);
+      }
+    } catch (_) {
+      // Local entry stays available when the preference cannot be read.
+    }
   }
 
   @override
   void dispose() {
+    widget.controller.removeListener(_draftAccountChanged);
     _debounce?.cancel();
     _word.dispose();
     _code.dispose();
@@ -1367,40 +1507,10 @@ class _UserWordEditorState extends State<_UserWordEditor> {
     });
   }
 
-  Future<int?> _submitToPlatform(List<UserWordDto> entries) async {
-    if (entries.isEmpty || !mounted) return 0;
-    final entriesJson = jsonEncode([
-      for (final entry in entries) {'word': entry.word, 'code': entry.code},
-    ]);
-    final previewJson = await core.accountPrepareSubmission(
-      entriesJson: entriesJson,
-    );
-    var preview = jsonDecode(previewJson) as Map<String, dynamic>;
-    if (!mounted) return null;
-    final items = _submissionObjects(preview['items']);
-    if (items.isEmpty) return 0;
-    while (mounted && await _confirmSubmissionSheet(context, preview)) {
-      final result =
-          jsonDecode(
-                await core.accountSubmitWords(previewJson: jsonEncode(preview)),
-              )
-              as Map<String, dynamic>;
-      if (!mounted) return null;
-      if (result['confirmation']
-          case final Map<String, dynamic> confirmation) {
-        preview = confirmation;
-        continue;
-      }
-      if (result['status'] != 'Submitted') {
-        throw StateError('${result['status']}');
-      }
-      return _submissionObjects(result['items']).length;
-    }
-    return null;
-  }
-
-  Future<void> _submit({bool submitToPlatform = false}) async {
-    if (_saving) return;
+  Future<void> _submit() async {
+    if (_saving || _finished) return;
+    _debounce?.cancel();
+    _request++;
     setState(() {
       _submitted = true;
       _error = null;
@@ -1410,14 +1520,18 @@ class _UserWordEditorState extends State<_UserWordEditor> {
     } else {
       if (_wordError != null || _codeError != null) return;
     }
-    if (submitToPlatform && widget.controller.accountUser == null) {
-      setState(() => _error = '请先在账号页面登录 KeyTao 账号后再提交到加词平台');
-      return;
-    }
+    final draftAccount = (_draftChoice ?? _draftByDefault)
+        ? _draftAccount
+        : null;
+    final explicitConsent = _draftChoice == true;
     setState(() => _saving = true);
     try {
+      if (_pendingDeployment case final pending?) {
+        await _deploySaved(pending);
+        return;
+      }
       final addedEntries = <UserWordDto>[];
-      String? summaryToast;
+      final String summaryToast;
       if (_batchMode) {
         core.BatchAddUserWordsDto? batchResult;
         final saved = await widget.controller.run(() async {
@@ -1496,40 +1610,19 @@ class _UserWordEditorState extends State<_UserWordEditor> {
         summaryToast = '已添加「${_word.text}」';
       }
 
+      if (!mounted) return;
+      final saved = (
+        entries: addedEntries,
+        summary: summaryToast,
+        account: draftAccount,
+        explicitConsent: explicitConsent,
+      );
       if (widget.quickAdd) {
-        final deployed = await widget.controller.deployActivePackage(
-          schemeKey: widget.schemeKey,
-        );
-        if (!deployed && mounted) {
-          setState(
-            () => _error = widget.controller.error ?? AppStrings.deployFailed,
-          );
-          return;
-        }
-        summaryToast = '$summaryToast并已部署生效';
+        setState(() => _pendingDeployment = saved);
+        await _deploySaved(saved);
+      } else {
+        _finishSave(saved);
       }
-
-      if (submitToPlatform && _isKeytao && addedEntries.isNotEmpty) {
-        try {
-          final submittedCount = await _submitToPlatform(addedEntries);
-          if (submittedCount != null && submittedCount > 0) {
-            summaryToast = '$summaryToast，已提交 $submittedCount 条到加词平台';
-          } else if (submittedCount == 0) {
-            summaryToast = '$summaryToast（加词平台已有或审核中）';
-          }
-        } catch (failure) {
-          await widget.controller.reloadAccountSession();
-          if (mounted) {
-            setState(() => _error = '本地已保存，提交加词平台失败：${errorText(failure)}');
-          }
-          return;
-        }
-      }
-
-      if (widget.quickAdd || _batchMode || submitToPlatform) {
-        widget.controller.showToast(summaryToast);
-      }
-      if (mounted) Navigator.pop(context, true);
     } catch (failure) {
       if (!mounted) return;
       final message = errorText(failure);
@@ -1543,9 +1636,57 @@ class _UserWordEditorState extends State<_UserWordEditor> {
     }
   }
 
+  Future<void> _deploySaved(_SavedWords saved) async {
+    final controller = widget.controller;
+    if (controller.busy) {
+      setState(() => _error = '词条已保存到本地，请在当前操作完成后重试部署。');
+      return;
+    }
+    final deployed = await controller.deployActivePackage(
+      schemeKey: widget.schemeKey,
+      dictionaryPackage: widget.packageKey,
+      dictionarySchema: widget.schemaId,
+    );
+    if (!mounted) return;
+    if (!deployed) {
+      final reason = controller.deploySteps.reversed
+              .where((step) => step.state == DeployStepState.failed)
+              .firstOrNull?.message ??
+          controller.error ??
+          AppStrings.deployFailed;
+      setState(() => _error = '词条已保存到本地，部署失败：$reason');
+      return;
+    }
+    _finishSave(saved);
+  }
+
+  void _finishSave(_SavedWords saved) {
+    _finished = true;
+    if (widget.quickAdd || _batchMode) {
+      widget.controller.showToast(
+        widget.quickAdd ? '${saved.summary}，已部署到目标方案' : saved.summary,
+      );
+    }
+    final account = saved.account;
+    if (account != null && widget.controller.accountUser?.id == account.id) {
+      unawaited(
+        draftAddedWords(
+          widget.controller,
+          account,
+          widget.packageKey,
+          widget.schemaId ?? widget.schemeKey,
+          saved.entries,
+          explicitConsent: saved.explicitConsent,
+        ),
+      );
+    }
+    Navigator.pop(context, true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final isNew = widget.entry == null;
+    final canEdit = !_saving && _pendingDeployment == null;
     final title = widget.quickAdd
         ? '快捷添加自造词'
         : isNew
@@ -1575,7 +1716,7 @@ class _UserWordEditorState extends State<_UserWordEditor> {
                   variant: !_batchMode
                       ? FButtonVariant.outline
                       : FButtonVariant.ghost,
-                  onPress: _saving
+                  onPress: !canEdit
                       ? null
                       : () => setState(() {
                           _batchMode = false;
@@ -1588,7 +1729,7 @@ class _UserWordEditorState extends State<_UserWordEditor> {
                   variant: _batchMode
                       ? FButtonVariant.outline
                       : FButtonVariant.ghost,
-                  onPress: _saving
+                  onPress: !canEdit
                       ? null
                       : () => setState(() {
                           _batchMode = true;
@@ -1605,7 +1746,7 @@ class _UserWordEditorState extends State<_UserWordEditor> {
               label: const Text('词语'),
               control: FTextFieldControl.managed(controller: _word),
               autofocus: true,
-              enabled: !_saving,
+              enabled: canEdit,
               textInputAction: TextInputAction.done,
               onSubmit: (_) => _submit(),
               error: _submitted && _wordError != null ? Text(_wordError!) : null,
@@ -1615,7 +1756,7 @@ class _UserWordEditorState extends State<_UserWordEditor> {
               control: FTextFieldControl.managed(controller: _code),
               autocorrect: false,
               enableSuggestions: false,
-              enabled: !_saving,
+              enabled: canEdit,
               textInputAction: TextInputAction.done,
               onSubmit: (_) => _submit(),
               error: _submitted && _codeError != null ? Text(_codeError!) : null,
@@ -1634,7 +1775,7 @@ class _UserWordEditorState extends State<_UserWordEditor> {
                   '每行一条，支持 Rime dict 格式（Tab 分隔）：\n词语\t编码\t权重(可选)\n自动跳过 --- ... 头部和 # 注释行',
               control: FTextFieldControl.managed(controller: _batch),
               autofocus: true,
-              enabled: !_saving,
+              enabled: canEdit,
               minLines: 5,
               maxLines: 8,
               error: _submitted && _batchError != null
@@ -1650,6 +1791,18 @@ class _UserWordEditorState extends State<_UserWordEditor> {
                 ),
               ),
           ],
+          if (_offerDraft)
+            FCheckbox(
+              label: const Text('自动提交到 KeyTao 加词网站'),
+              description: Text(
+                _draftAccount == null
+                    ? '登录或注册后可创建公共草稿。当前可以直接保存到本地。'
+                    : '勾选后将本次新增词条加入公共草稿，确认后送审。',
+              ),
+              value: _draftChoice ?? _draftByDefault,
+              enabled: _draftAccount != null && canEdit,
+              onChange: (value) => setState(() => _draftChoice = value),
+            ),
           if (_error case final error?) ErrorMessage(error),
         ],
       ),
@@ -1659,16 +1812,14 @@ class _UserWordEditorState extends State<_UserWordEditor> {
         AppStrings.cancel,
         onPress: _saving ? null : () => Navigator.pop(context),
       ),
-      if (isNew && _isKeytao)
-        ActionButton(
-          '提交到加词平台',
-          icon: FLucideIcons.upload,
-          onPress: _saving ? null : () => _submit(submitToPlatform: true),
-        ),
       ActionButton(
-        widget.quickAdd ? '添加并部署' : '保存',
+        _pendingDeployment != null
+            ? (_saving ? '正在部署…' : '重试部署')
+            : widget.quickAdd
+            ? '添加并部署'
+            : '保存',
         primary: true,
-        onPress: _saving ? null : () => _submit(),
+        onPress: _saving ? null : _submit,
       ),
     ];
     if (widget.animation case final animation?) {

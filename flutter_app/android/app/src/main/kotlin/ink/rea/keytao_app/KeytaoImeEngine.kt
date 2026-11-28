@@ -318,6 +318,13 @@ class KeytaoImeEngine(context: Context) {
     }
 
     @Synchronized
+    fun rawInput(): String? = KeytaoNativeBridge.rawInput(session)
+
+    @Synchronized
+    fun loadedPackageKey(): String? =
+        if (nativeReady && session != 0L) KeytaoNativeBridge.nativeLoadedPackageKey(session) else null
+
+    @Synchronized
     fun allCandidates(limit: Int): List<KeytaoCandidate> {
         if (!nativeReady || session == 0L) return emptyList()
         return KeytaoNativeBridge.allCandidates(session, limit)

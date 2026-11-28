@@ -379,7 +379,13 @@ pub(crate) fn store_cloud_archive_reader(
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs(),
-        source: if source == "official" {
+        source: if scheme_key == "keytao"
+            && ((source == "official" && origin.is_some())
+                || (source == "cloud" && existing.as_ref().is_some_and(|meta| meta.source == "official")))
+        {
+            // A cloud copy retains official provenance only for the exact verified archive.
+            "official"
+        } else if source == "official" {
             existing
                 .as_ref()
                 .map_or(source, |meta| meta.source.as_str())

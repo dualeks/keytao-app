@@ -476,8 +476,7 @@ pub extern "C" fn keytao_claim_lua_action_url(buf: *mut c_char, cap: usize) -> b
             return false;
         };
         keytao_core::deploy_child::stage_pending_app_action(&root, &request);
-        let uri = keytao_core::deploy_child::lua_action_uri(&request);
-        let bytes = uri.as_bytes();
+        let bytes = b"keytao://ime/open";
         let len = bytes.len().min(cap - 1);
         unsafe {
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf as *mut u8, len);
@@ -1068,6 +1067,27 @@ pub extern "C" fn keytao_session_candidate_is_user_phrase(
             .session
             .candidate_is_user_phrase_on_page(index as usize)
             .unwrap_or(false)
+    })
+}
+
+/// Read the literal input without applying the schema's preedit formatting.
+/// Free the returned string with keytao_free_string().
+#[no_mangle]
+pub extern "C" fn keytao_session_raw_input(session: *mut c_void) -> *mut c_char {
+    guard("keytao_session_raw_input", std::ptr::null_mut(), || {
+        session_handle(session)
+            .and_then(|handle| handle.session.raw_input())
+            .map_or(std::ptr::null_mut(), |code| to_cstring(&code))
+    })
+}
+
+/// Return the live candidate package key. Free the result with keytao_free_string().
+#[no_mangle]
+pub extern "C" fn keytao_session_loaded_package_key(session: *mut c_void) -> *mut c_char {
+    guard("keytao_session_loaded_package_key", std::ptr::null_mut(), || {
+        session_handle(session)
+            .and_then(|handle| handle.session.loaded_package_key())
+            .map_or(std::ptr::null_mut(), |key| to_cstring(&key))
     })
 }
 

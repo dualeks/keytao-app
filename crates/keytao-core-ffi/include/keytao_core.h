@@ -221,6 +221,17 @@ void keytao_destroy_session(void *session);
 bool keytao_session_candidate_is_user_phrase(void *session, uint32_t index);
 
 /**
+ * Read the literal input without applying the schema's preedit formatting.
+ * Free the returned string with keytao_free_string().
+ */
+char *keytao_session_raw_input(void *session);
+
+/**
+ * Return the live candidate package key. Free the result with keytao_free_string().
+ */
+char *keytao_session_loaded_package_key(void *session);
+
+/**
  * Return whether a per-client session is in ASCII mode.
  */
 bool keytao_session_get_ascii_mode(void *session);

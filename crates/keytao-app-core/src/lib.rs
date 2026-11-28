@@ -11,6 +11,7 @@ pub mod logs;
 pub mod app_actions;
 pub mod component_versions;
 pub mod deploy;
+pub mod dictionary_editor;
 pub mod ime_host;
 pub mod ime_paths;
 pub mod ime_settings;
@@ -253,6 +254,11 @@ impl Core {
         update(&mut next);
         if next.active_scheme != state.active_scheme {
             next.last_deploy = None;
+        }
+        if state.authenticated_account_id() != next.authenticated_account_id() {
+            // A restored or recreated app state must not adopt an earlier dictionary session.
+            next.account_generation =
+                getrandom::u64().map_err(|e| CoreError::Other(e.to_string()))?;
         }
         if state.user.as_ref().and_then(|user| user["id"].as_i64())
             != next.user.as_ref().and_then(|user| user["id"].as_i64())

@@ -279,6 +279,9 @@ object KeytaoNativeBridge {
             runCatching { nativeCandidateIsUserPhrase(session, index) }.getOrDefault(false)
     }
 
+    fun rawInput(session: Long): String? =
+        if (loaded && session != 0L) runCatching { nativeRawInput(session) }.getOrNull() else null
+
     fun selectCandidateGlobal(session: Long, index: Int): KeytaoImeState? {
         if (!loaded || session == 0L) return null
         return KeytaoImeState.fromJson(
@@ -535,6 +538,10 @@ object KeytaoNativeBridge {
     external fun nativeDeleteCandidate(session: Long, index: Int): String?
 
     external fun nativeCandidateIsUserPhrase(session: Long, index: Int): Boolean
+
+    external fun nativeRawInput(session: Long): String?
+
+    external fun nativeLoadedPackageKey(session: Long): String?
 
     external fun nativeSelectCandidateGlobal(session: Long, index: Int): String?
 

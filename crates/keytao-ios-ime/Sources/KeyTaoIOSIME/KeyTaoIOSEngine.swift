@@ -906,6 +906,16 @@ final class KeyTaoIOSEngine {
         return keytao_session_candidate_is_user_phrase(session, UInt32(max(index, 0)))
     }
 
+    func rawInput() -> String? {
+        guard let session else { return nil }
+        return ownedCString(keytao_session_raw_input(session))
+    }
+
+    func loadedPackageKey() -> String? {
+        guard let session else { return nil }
+        return ownedCString(keytao_session_loaded_package_key(session))
+    }
+
     func allCandidates(limit: Int) -> [KeyTaoCandidate] {
         guard let session, let json = ownedCString(keytao_session_all_candidates_json(session, UInt32(max(limit, 0)))) else {
             return []

@@ -269,7 +269,11 @@ struct Pending {
 }
 
 impl Manifest {
-    fn fingerprint(&self, path: &str) -> Option<&String> {
+    pub(crate) fn manually_edited(&self, path: &str) -> bool {
+        self.runtime_overrides.contains(path)
+    }
+
+    pub(crate) fn fingerprint(&self, path: &str) -> Option<&String> {
         self.generated
             .get(path)
             .or_else(|| self.owned.get(path))
@@ -606,7 +610,6 @@ pub fn materialize_all_installed_packages(
     Ok(())
 }
 
-#[cfg(target_os = "ios")]
 pub(crate) fn materialize_installed_package(
     core: &Core,
     root: &Path,
@@ -1308,6 +1311,50 @@ fn prepare_runtime(
         &user,
         &mut generated,
     )?;
+    if runtime
+        .join(crate::dictionary_editor::DIRECTORY)
+        .try_exists()?
+    {
+        for id in &selected {
+            let Some(schema) = schema_sources.get(&format!("{id}.schema.yaml")) else {
+                continue;
+            };
+            let custom_file = format!("{id}.custom.yaml");
+            let source = |relative: &str| -> Result<Option<Vec<u8>>, CoreError> {
+                if let Some(bytes) = generated.get(relative).or_else(|| user.get(relative)) {
+                    return Ok(Some(bytes.clone()));
+                }
+                owned
+                    .get(relative)
+                    .or_else(|| bundled_files.get(relative))
+                    .map(|source| source.read().map(Cow::into_owned))
+                    .transpose()
+            };
+            let custom = source(&custom_file)?.unwrap_or_default();
+            if let Some((patched, tables)) = crate::dictionary_editor::project(
+                &runtime,
+                id,
+                schema,
+                utf8(&custom)?,
+                |relative| {
+                    source(relative)?
+                        .ok_or_else(|| CoreError::Other(format!("缺少 Rime 词库：{relative}")))
+                },
+            )? {
+                for (name, bytes) in tables {
+                    if owned.contains_key(&name)
+                        || user.contains_key(&name)
+                        || bundled_files.contains_key(&name)
+                        || generated.contains_key(&name)
+                    {
+                        return Err(CoreError::Other(format!("词库名称冲突：{name}")));
+                    }
+                    generated.insert(name, bytes);
+                }
+                generated.insert(custom_file, patched.into_bytes());
+            }
+        }
+    }
     if windows_lua
         && let Some(entry) = user.get("rime.lua").or_else(|| generated.get("rime.lua"))
     {
@@ -2091,7 +2138,7 @@ pub(crate) fn orphan_manifest(runtime: &Path, key: &str) -> Result<Option<Manife
     Ok((manifest.package == key).then_some(manifest))
 }
 
-fn current_manifest(runtime: &Path, key: &str) -> Result<Manifest, CoreError> {
+pub(crate) fn current_manifest(runtime: &Path, key: &str) -> Result<Manifest, CoreError> {
     let read = |path| read_optional(&safe(runtime, path)?);
     if let Some(bytes) = read(PENDING)? {
         let Pending { mut previous, next } = serde_json::from_slice(&bytes)?;
@@ -2409,6 +2456,124 @@ mod tests {
             b"learned words"
         );
         assert!(runtime.join("images/.nomedia").is_file());
+    }
+
+    #[test]
+    fn dictionary_editor_redeploys_reordered_recoded_and_hand_edited_words() {
+        if crate::run_librime_test_in_child(
+            "runtime_materialize::tests::dictionary_editor_redeploys_reordered_recoded_and_hand_edited_words",
+        ) {
+            return;
+        }
+        struct Sink;
+        impl crate::EventSink for Sink {
+            fn emit(&self, _: crate::CoreEvent) {}
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let bundled = root.join("rime-data");
+        let core = Core::new(
+            crate::AppEnv {
+                data_dir: root.into(),
+                cache_dir: root.join("cache"),
+                resource_dir: root.into(),
+                app_version: "test".into(),
+                platform: crate::Platform::MacOs,
+            },
+            std::sync::Arc::new(Sink),
+        )
+        .unwrap();
+        smoke_fixture::write_with_user_dictionary(&bundled, true).unwrap();
+        let id = smoke_fixture::SCHEMA_ID;
+        let main = format!("{id}.dict.yaml");
+        let base = fs::read_to_string(bundled.join(&main))
+            .unwrap()
+            .replace(id, "base");
+        put(&bundled, "base.dict.yaml", &base);
+        put(
+            &bundled,
+            "extra.dict.yaml",
+            "name: extra\nversion: '1'\n...\n",
+        );
+        put(
+            &bundled,
+            &main,
+            &format!(
+                "name: {id}\nversion: '1'\nsort: original\nuse_preset_vocabulary: false\nimport_tables: [base, extra]\n...\n"
+            ),
+        );
+        let key = "builtin/keytao";
+        put(
+            root,
+            RuntimeDirs::MIGRATION_MARKER,
+            &serde_json::json!({"version":1, "runtime_package":key}).to_string(),
+        );
+        let deploy = |key| {
+            let (targets, _stages) = prepare_deploy_targets(&core, root, &bundled, key).unwrap();
+            keytao_core::isolated_deploy::deploy_packages(root, &bundled, None, &targets, |_| {})
+                .unwrap();
+        };
+        deploy(None);
+        let schemas = crate::dictionary_editor::package_schemas(&core, root, key).unwrap();
+        assert_eq!(schemas.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), [id]);
+        let run = RuntimeDirs::isolated_user_data_dir(root, key).unwrap();
+        let words: Vec<String> = smoke_fixture::WORDS
+            .iter()
+            .map(|word| word.to_string())
+            .collect();
+        let mut ordered = words.clone();
+        ordered.swap(0, 1);
+        crate::dictionary_editor::edit(
+            &core,
+            None,
+            root,
+            key,
+            id,
+            "aa",
+            &words,
+            &ordered,
+            Some(("丙", "bc")),
+            false,
+        )
+        .unwrap();
+        assert!(
+            crate::dictionary_editor::edit(&core, None, root, key, id, "aa", &words, &ordered, None, false)
+                .is_err()
+        );
+        let manual = base + "手改\tcd\n";
+        put(&run, "base.dict.yaml", &manual);
+        deploy(Some(key));
+        put(
+            &bundled,
+            "extra.dict.yaml",
+            "name: extra\nversion: '2'\n...\n升级\tef\n",
+        );
+        deploy(None);
+        assert_eq!(
+            fs::read_to_string(run.join("base.dict.yaml")).unwrap(),
+            manual
+        );
+        let ime = keytao_core::ImeRuntime::with_dirs(root, bundled.to_string_lossy().into_owned());
+        ime.init_without_deploy().unwrap();
+        let session = ime.create_session().unwrap();
+        let candidates = |code: &str| {
+            session.reset().unwrap();
+            for key in code.bytes() {
+                session.process_key_result(key.into(), 0).unwrap();
+            }
+            session
+                .state()
+                .candidates
+                .into_iter()
+                .map(|candidate| candidate.text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(&candidates("aa")[..2], ["乙", "甲"]);
+        assert!(!candidates("aa").contains(&"丙".into()));
+        assert_eq!(candidates("bc"), ["丙"]);
+        assert_eq!(candidates("cd"), ["手改"]);
+        assert_eq!(candidates("ef"), ["升级"]);
+        assert!(run.join(format!("{id}.userdb")).is_dir());
     }
 
     #[test]

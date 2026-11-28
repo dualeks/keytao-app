@@ -4,13 +4,15 @@ pub const LIBJD_DICTIONARY_MISSING: &str =
     "ime-jd dictionary is missing or invalid; reconvert the scheme in the KeyTao app";
 
 pub(super) struct ActiveJd {
+    pub(super) package_key: Option<String>,
     source: jd_backend::PreparedJd,
     first_session: Option<jd_backend::JdBackend>,
 }
 
 impl ActiveJd {
-    fn new(backend: jd_backend::JdBackend) -> Self {
+    fn new(backend: jd_backend::JdBackend, package_key: Option<String>) -> Self {
         Self {
+            package_key,
             source: backend.source(),
             first_session: Some(backend),
         }
@@ -147,7 +149,7 @@ impl ImeRuntime {
         }
         // Without a converted scheme the host remains in passthrough mode.
         if let Some(backend) = backend {
-            *lock_ignore_poison(&PROCESS_RIME.libjd) = Some(ActiveJd::new(backend));
+            *lock_ignore_poison(&PROCESS_RIME.libjd) = Some(ActiveJd::new(backend, key));
             *initialized = Some(dirs.clone());
         }
         Ok(true)

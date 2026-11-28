@@ -1367,6 +1367,41 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         return inputAvailable && engine.candidateIsUserPhrase(index)
     }
 
+    override fun candidateEditCode(index: Int, word: String): String? {
+        if (!inputAvailable || !privacyMode.allowsLearning ||
+            currentState.schemaId !in setOf("keytao", "keytao-bj", "keytao-dz", "keytao-yjl") ||
+            currentState.candidates.getOrNull(index)?.text != word) return null
+        return engine.rawInput()?.takeIf { code ->
+            code.isNotEmpty() && code.all { it in 'a'..'z' || it == ';' }
+        }
+    }
+
+    override fun onEditCandidate(index: Int, word: String, schema: String, code: String) {
+        if (schema != currentState.schemaId || candidateEditCode(index, word) != code) return
+        val result = runCatching {
+            val root = KeytaoAndroidPaths.userRoot(this)
+            val file = File(root, ".keytao-pending-action.json")
+            val payload = JSONObject().put("action", "edit_code_order").put("schema", schema)
+                .put("packageKey", engine.loadedPackageKey())
+                .put("word", word).put("code", code).toString()
+            val temporary = File.createTempFile(".keytao-action-", ".tmp", root)
+            try {
+                temporary.writeText(payload)
+                check(temporary.renameTo(file))
+            } finally {
+                temporary.delete()
+            }
+        }
+        if (result.isFailure) {
+            keyboardView?.showMessage("无法写入词库编辑请求")
+            return
+        }
+        applyState(engine.clearComposition().withoutTransientCommit())
+        runCatching { openAppPage("library") }.onFailure {
+            Toast.makeText(this, "请打开 KeyTao App 继续编辑词条", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onDeleteCandidate(index: Int): Boolean {
         onUserInteraction()
         if (!inputAvailable) {

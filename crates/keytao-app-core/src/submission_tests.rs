@@ -30,6 +30,13 @@ fn open_core(path: &Path) -> Arc<Core> {
 }
 
 async fn server(responses: Vec<(&str, Value)>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    server_with_hook(responses, |_| {}).await
+}
+
+async fn server_with_hook(
+    responses: Vec<(&str, Value)>,
+    received: impl Fn(usize) + Send + Sync + 'static,
+) -> (String, tokio::task::JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let responses: Vec<_> = responses
@@ -54,6 +61,7 @@ async fn server(responses: Vec<(&str, Value)>) -> (String, tokio::task::JoinHand
                         if bytes.len() >= end + 4 + length { break; }
                     }
                 }
+                received(requests.len());
                 stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
                 String::from_utf8(bytes).unwrap()
             }).await.expect("local HTTP fixture timed out");
@@ -80,8 +88,288 @@ fn word(word: &str, code: &str) -> SubmissionWord {
     }
 }
 
+fn automatic(entries: Vec<SubmissionWord>) -> ContributionEntries {
+    ContributionEntries { package: "builtin/keytao".into(), entries, explicit_consent: None }
+}
+
 fn payload(request: &str) -> Value {
     serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+#[tokio::test]
+async fn automatic_contributions_require_owner_schema_consent_and_filter_private_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_core(dir.path());
+    let run = |account, schema, entries| {
+        contribution::draft_at(&core, account, schema, automatic(entries), None, "http://127.0.0.1:1")
+    };
+    assert!(!contribution_enabled(&core).unwrap());
+    assert!(matches!(
+        run(7, "keytao", vec![]).await,
+        Err(CoreError::Permission(_))
+    ));
+    set_contribution_enabled(&core, 7, true).unwrap();
+    assert!(matches!(
+        run(8, "keytao", vec![]).await,
+        Err(CoreError::Permission(_))
+    ));
+    assert!(run(7, "pinyin", vec![]).await.is_err());
+    let mut annotated = word("私人", "abc");
+    annotated.remark = Some("personal".into());
+    let result = run(
+        7,
+        "keytao",
+        vec![annotated, word("123456", "abc"), word("电话", "123")],
+    )
+    .await
+    .unwrap();
+    assert!(result.preview.is_none());
+    core.import_legacy_state(Some("second-token".into()), Some(json!({"id":8})), true)
+        .unwrap();
+    core.update_state(|state| state.user = Some(json!({"id":8})))
+        .unwrap();
+    assert!(!contribution_enabled(&core).unwrap());
+    assert!(set_contribution_enabled(&core, 7, false).is_err());
+}
+
+#[tokio::test]
+async fn automatic_new_words_batch_checks_official_pending_and_only_writes_a_draft() {
+    check_new_words_draft(false).await;
+}
+
+#[tokio::test]
+async fn matching_schema_in_an_imported_package_cannot_contribute() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_core(dir.path());
+    set_contribution_enabled(&core, 7, true).unwrap();
+    for schema in ["keytao", "keytao-dz", "keytao-bj", "keytao-yjl"] {
+        for (consent, reorder) in [(None, false), (Some(true), false), (None, true)] {
+            let entries = ContributionEntries {
+                package: "local-keytao".into(),
+                entries: if reorder { vec![] } else { vec![word("私词", "sss")] },
+                explicit_consent: consent,
+            };
+            let order = reorder.then(|| ContributionOrder { code: "sss".into(), words: vec!["私词".into(), "示词".into()] });
+            let error = contribution::draft_at(&core, 7, schema, entries, order, "http://127.0.0.1:1").await.unwrap_err();
+            assert!(error.to_string().contains("官方键道6方案包"));
+        }
+        assert!(validate_source(&core, "keytao", schema).is_err());
+        assert!(validate_source(&core, "builtin/keytao", schema).is_ok());
+        assert!(prepare_submission(&core, "local-keytao", schema, vec![]).await.unwrap_err()
+            .to_string().contains("官方键道6方案包"));
+    }
+    assert!(validate_source(&core, "builtin/keytao", "custom").is_err());
+    assert!(serde_json::from_value::<ContributionEntries>(json!({"entries":[]})).is_err());
+    assert!(dictionary_contribution_drafts(&core).unwrap().is_empty());
+}
+
+#[test]
+fn personal_cloud_archive_requires_matching_official_content_to_contribute() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_core(dir.path());
+    let archive = |body: &str| crate::packages::archive_from_files(&[
+        ("keytao.schema.yaml".into(), body.as_bytes().to_vec()),
+    ]).unwrap();
+    let official = archive("official bytes");
+    let changed = archive("different bytes");
+    let store = |source: &str, bytes: &[u8], origin| {
+        crate::packages::store_cloud_archive_reader(
+            &core, "keytao", None, source, None, std::io::Cursor::new(bytes), dir.path(), origin,
+        ).unwrap();
+    };
+    let eligible = || validate_source(&core, "keytao", "keytao-yjl").is_ok();
+    store("cloud", &official, Some("https://storage.invalid/package"));
+    assert!(!eligible());
+    store("official", &official, None);
+    assert!(!eligible());
+    store("official", &official, Some("https://release.invalid/KeyTao.zip"));
+    assert!(eligible());
+    store("cloud", &official, Some("https://storage.invalid/package"));
+    assert!(eligible());
+    store("cloud", &changed, Some("https://storage.invalid/package"));
+    assert!(!eligible());
+}
+
+#[tokio::test]
+async fn one_time_consent_checks_official_pending_and_creates_only_one_draft() {
+    check_new_words_draft(true).await;
+}
+
+#[tokio::test]
+async fn one_time_consent_rejects_unchecked_foreign_accounts_and_orders() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_core(dir.path());
+    set_contribution_enabled(&core, 7, true).unwrap();
+    let selected = |checked| serde_json::from_value(json!({
+        "package": "builtin/keytao", "explicitConsent": checked, "entries": [word("新词", "aaa")]
+    })).unwrap();
+    let run = |account, schema, checked, order| contribution::draft_at(
+        &core, account, schema, selected(checked), order, "http://127.0.0.1:1"
+    );
+    assert!(matches!(run(7, "keytao", false, None).await, Err(CoreError::Permission(_))));
+    assert!(matches!(run(8, "keytao", true, None).await, Err(CoreError::Permission(_))));
+    assert!(matches!(run(7, "pinyin", true, None).await, Err(CoreError::Other(_))));
+    let order = ContributionOrder { code: "aaa".into(), words: vec!["后词".into(), "前词".into()] };
+    assert!(matches!(run(7, "keytao", true, Some(order)).await, Err(CoreError::Permission(_))));
+    assert!(contribution_enabled(&core).unwrap());
+    assert!(dictionary_contribution_drafts(&core).unwrap().is_empty());
+    core.update_state(|state| { state.user = None; state.auth_token = None; }).unwrap();
+    assert!(matches!(run(7, "keytao", true, None).await, Err(CoreError::Permission(_))));
+}
+
+#[tokio::test]
+async fn consent_client_never_uses_the_account_present_at_construction_by_accident() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_core(dir.path());
+    core.update_state(|state| {
+        state.user = Some(json!({"id":8}));
+        state.auth_token = Some("other-token".into());
+    }).unwrap();
+    let (url, requests) = server(vec![("200 OK", batches_empty())]).await;
+    let api = ApiClient::for_account(&core, &url, 7);
+    assert!(matches!(api.request(Method::GET, "/probe", None).await, Err(CoreError::Permission(_))));
+    core.update_state(|state| {
+        state.user = Some(json!({"id":7}));
+        state.auth_token = Some("owner-token".into());
+    }).unwrap();
+    api.request(Method::GET, "/probe", None).await.unwrap();
+    let requests = requests.await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].contains("Bearer owner-token"));
+}
+
+#[tokio::test]
+async fn one_time_consent_stops_before_upload_if_account_switches_during_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_core(dir.path());
+    let changed = Arc::clone(&core);
+    let (url, handle) = server_with_hook(vec![("200 OK", batches_empty())], move |_| {
+        changed.update_state(|state| {
+            state.user = Some(json!({"id":8}));
+            state.auth_token = Some("second-test-token".into());
+        }).unwrap();
+    }).await;
+    let selected = ContributionEntries { explicit_consent: Some(true), ..automatic(vec![word("新词", "aaa")]) };
+    let result = contribution::draft_at(&core, 7, "keytao", selected, None, &url).await;
+    assert!(matches!(result, Err(CoreError::Permission(_))));
+    let requests = handle.await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("GET /api/batches?status=Draft"));
+    for account in [7, 8] {
+        assert!(read_drafts(&core, account).unwrap().is_empty());
+    }
+}
+
+async fn check_new_words_draft(explicit: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_core(dir.path());
+    if !explicit {
+        set_contribution_enabled(&core, 7, true).unwrap();
+    }
+    let (url, handle) = server(vec![
+        ("200 OK",batches_empty()),
+        ("200 OK",json!({"batches":[{"status":"Submitted","pullRequests":[{"status":"Pending","code":"bbbb","word":"待审"}],"_count":{"pullRequests":1}}],"pagination":{"page":1,"totalPages":1}})),
+        ("200 OK",json!({"results":[
+            {"word":"已有","type":"Phrase","suggestion":"ccc","suggestionStatus":"available","wordExists":[{"code":"ccc"}]},
+            {"word":"新词","type":"Phrase","suggestion":"aaa","suggestionStatus":"available","wordExists":[]}
+        ]})),
+        ("200 OK",json!({"results":[{"id":"0","conflict":{"hasConflict":false}}],"warnings":[]})),
+        ("200 OK",json!({"batch":{"id":"draft-1","status":"Draft","creatorId":7},"contentVersion":1})),
+    ]).await;
+    let mut private = word("私人", "abc");
+    private.remark = Some("personal".into());
+    let entries = vec![private, word("123456", "abc"), word("新词", "aaa"), word("已有", "ccc"), word("待审", "bbbb")];
+    let payload = if explicit {
+        json!({"package":"builtin/keytao","explicitConsent":true,"entries":entries})
+    } else {
+        json!({"package":"builtin/keytao","entries":entries})
+    };
+    let result = contribution::draft_at(
+        &core,
+        7,
+        "keytao-yjl",
+        serde_json::from_value(payload).unwrap(),
+        None,
+        &url,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.preview.unwrap().items, vec![word("新词", "aaa")]);
+    assert_eq!(dictionary_contribution_drafts(&core).unwrap().len(), 1);
+    assert_eq!(contribution_enabled(&core).unwrap(), !explicit);
+    let requests = handle.await.unwrap();
+    assert!(requests.iter().all(|request| !request.contains("私人") && !request.contains("123456")));
+    assert!(requests[2].starts_with("POST /api/phrases/infer-batch "));
+    assert!(
+        !requests
+            .iter()
+            .any(|r| r.lines().next().unwrap().contains("/submit "))
+    );
+}
+
+#[tokio::test]
+async fn order_draft_uses_free_cloud_weight_and_validates_it_again_on_explicit_submit() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_core(dir.path());
+    set_contribution_enabled(&core, 7, true).unwrap();
+    let (url,handle) = server(vec![
+        ("200 OK",json!({"at":[{"word":"后词","code":"abc","weight":101},{"word":"前词","code":"abc","weight":100}]})),
+        ("200 OK",json!({"chains":[{"type":"Phrase","code":"abc","status":"reorder","orderedWords":["后词","前词"]}],"reservedWeights":{"abc|Phrase":[100,101,102]}})),
+        ("200 OK",batches_empty()),("200 OK",batches_empty()),
+        ("200 OK",json!({"results":[{"id":"0","conflict":{"hasConflict":false}}],"warnings":[]})),
+        ("200 OK",json!({"batch":{"id":"order","status":"Draft","creatorId":7},"contentVersion":1})),
+        ("200 OK",json!({"batch":{"id":"order","creatorId":7,"status":"Draft","contentVersion":1,"pullRequests":[{"word":"前词","oldWord":"前词","code":"abc","action":"Change","type":"Phrase","weight":104}]}})),
+        ("200 OK",json!({"batch":{"id":"order","creatorId":7,"status":"Draft","contentVersion":1,"pullRequests":[{"word":"前词","oldWord":"前词","code":"abc","action":"Change","type":"Phrase","weight":103}]}})),
+        ("200 OK",json!({"batch":{"id":"order","status":"Submitted","contentVersion":2}})),
+    ]).await;
+    let order = ContributionOrder {
+        code: "abc".into(),
+        words: vec!["后词".into(), "前词".into()],
+    };
+    let preview = contribution::draft_at(&core, 7, "keytao", automatic(vec![]), Some(order), &url)
+        .await
+        .unwrap()
+        .preview
+        .unwrap();
+    assert_eq!(preview.order_weights["前词"], 103);
+    assert!(submit_at(&core, preview.clone(), &url).await.is_err());
+    assert_eq!(
+        submit_at(&core, preview, &url).await.unwrap().status,
+        "Submitted"
+    );
+    let requests = handle.await.unwrap();
+    assert_eq!(
+        payload(&requests[1])["chains"][0]["entries"][0]["word"],
+        "前词"
+    );
+    assert_eq!(payload(&requests[5])["items"][0]["action"], "Change");
+    assert!(requests[8].starts_with("POST /api/batches/order/submit "));
+}
+
+#[tokio::test]
+async fn lost_draft_response_is_recovered_from_owner_batch_without_a_second_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_core(dir.path());
+    set_contribution_enabled(&core, 7, true).unwrap();
+    let draft = json!({"id":"recovered","status":"Draft","creatorId":7,"contentVersion":4,
+        "description":"KeyTao 词库编辑器","_count":{"pullRequests":1},"pullRequests":[
+            {"word":"新词","code":"aaa","type":"Phrase","action":"Create","status":"Pending"}]});
+    let (url, handle) = server(vec![
+        (
+            "200 OK",
+            json!({"batches":[draft.clone()],"pagination":{"page":1,"totalPages":1}}),
+        ),
+        ("200 OK", json!({"batch":draft})),
+    ])
+    .await;
+    let outcome = contribution::draft_at(&core, 7, "keytao", automatic(vec![word("新词", "aaa")]), None, &url)
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome.preview.unwrap().batch_id.as_deref(),
+        Some("recovered")
+    );
+    assert!(handle.await.unwrap().iter().all(|r| r.starts_with("GET ")));
 }
 
 #[test]

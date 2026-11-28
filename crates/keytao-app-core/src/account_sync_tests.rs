@@ -193,6 +193,259 @@ fn remote_marker(word: &str, code: &str, id: i64) -> Value {
     entry
 }
 
+fn overlay_result() -> UserDictionarySyncResult {
+    UserDictionarySyncResult {
+        file_name: String::new(),
+        path: String::new(),
+        count: 0,
+        updated_at: String::new(),
+        import_table_patched: false,
+        reload_stamp_path: None,
+        overlay_changed: false,
+        message: "已同步用户词条".into(),
+        pending: false,
+        local_deletions: vec![],
+        server_deletions: vec![],
+    }
+}
+
+#[tokio::test]
+async fn private_overlays_pull_push_guard_versions_and_keep_both_conflicting_files() {
+    let (_dir, core, host) = fixture();
+    let runtime = host.0.join("runtime/keytao");
+    std::fs::create_dir_all(&runtime).unwrap();
+    std::fs::write(runtime.join("keytao.schema.yaml"), "schema: {}").unwrap();
+    let doc = |version, word| json!({"schema":"keytao","version":version,"override":"","remove":format!("{word}\tab\n")});
+    let initial = doc(1, "下载");
+    let uploaded = doc(2, "上传");
+    let competing = doc(3, "远端");
+    let mock = server(vec![
+        ("200 OK", json!({"overlays":[initial.clone()]})),
+        ("200 OK", json!({"overlays":[initial.clone()]})),
+        ("200 OK", json!({"overlays":[initial]})),
+        ("200 OK", json!({"overlay":uploaded})),
+        ("200 OK", json!({"overlays":[competing]})),
+        ("200 OK", json!({"overlays":[]})),
+    ])
+    .await;
+    let api = ApiClient::new(&core, &mock.url);
+    let mut result = overlay_result();
+    dictionary_overlays::sync(&api, &host, &mut result)
+        .await
+        .unwrap();
+    assert!(result.overlay_changed);
+    let directory = runtime.join(".keytao-dictionary/keytao");
+    let removals = directory.join("remove.txt");
+    assert_eq!(std::fs::read_to_string(&removals).unwrap(), "下载\tab\n");
+    let mut result = overlay_result();
+    dictionary_overlays::sync(&api, &host, &mut result)
+        .await
+        .unwrap();
+    assert!(!result.overlay_changed);
+    std::fs::write(&removals, "上传\tab\n").unwrap();
+    dictionary_overlays::sync(&api, &host, &mut result)
+        .await
+        .unwrap();
+    std::fs::write(&removals, "本地\tab\n").unwrap();
+    dictionary_overlays::sync(&api, &host, &mut result)
+        .await
+        .unwrap();
+    assert!(result.message.contains("云端副本"), "{}", result.message);
+    assert_eq!(std::fs::read_to_string(&removals).unwrap(), "本地\tab\n");
+    let conflict: Value =
+        serde_json::from_slice(&std::fs::read(directory.join("cloud-conflict-7-v3.json")).unwrap())
+            .unwrap();
+    assert_eq!(conflict["remove"], "远端\tab\n");
+    core.update_state(|state| state.user = Some(json!({"id":8})))
+        .unwrap();
+    let mut result = overlay_result();
+    dictionary_overlays::sync(&ApiClient::new(&core, &mock.url), &host, &mut result)
+        .await
+        .unwrap();
+    assert!(result.message.contains("另一个账号"));
+    let requests = mock.finish().await;
+    assert_eq!(requests.len(), 6);
+    let put = requests
+        .iter()
+        .filter(|r| r.starts_with("PUT "))
+        .collect::<Vec<_>>();
+    assert_eq!(put.len(), 1);
+    let body: Value = serde_json::from_str(put[0].split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(
+        body,
+        json!({"schema":"keytao","override":"","remove":"上传\tab\n","expectedVersion":1})
+    );
+}
+
+#[tokio::test]
+async fn private_overlays_older_server_and_failed_cas_leave_local_files_intact() {
+    let (_dir, core, host) = fixture();
+    let runtime = host.0.join("runtime/keytao");
+    let overlay = runtime.join(".keytao-dictionary/keytao-yjl");
+    std::fs::create_dir_all(&overlay).unwrap();
+    std::fs::write(runtime.join("keytao-yjl.schema.yaml"), "translator: {dictionary: base}\n").unwrap();
+    std::fs::write(runtime.join("base.dict.yaml"), "name: base\n...\n私词\tab\n").unwrap();
+    crate::dictionary_editor::edit(
+        &core, Some(7), &host.0, "keytao", "keytao-yjl", "ab", &["私词".into()], &[], None, false,
+    ).unwrap();
+    let mock = server(vec![
+        ("404 Not Found", json!({})),
+        ("200 OK", json!({"overlays":[]})),
+        ("409 Conflict", json!({"error":"版本已变化"})),
+        ("200 OK", json!({"overlays":[]})),
+    ])
+    .await;
+    let api = ApiClient::new(&core, &mock.url);
+    let mut result = overlay_result();
+    dictionary_overlays::sync(&api, &host, &mut result)
+        .await
+        .unwrap();
+    assert!(result.message.contains("尚未提供"));
+    let mut result = overlay_result();
+    dictionary_overlays::sync(&api, &host, &mut result)
+        .await
+        .unwrap();
+    assert!(result.message.contains("409"));
+    assert!(!result.overlay_changed);
+    core.update_state(|state| state.user = Some(json!({"id":8})))
+        .unwrap();
+    let mut result = overlay_result();
+    dictionary_overlays::sync(&ApiClient::new(&core, &mock.url), &host, &mut result)
+        .await
+        .unwrap();
+    assert!(result.message.contains("另一个账号"));
+    assert_eq!(
+        std::fs::read_to_string(overlay.join("remove.txt")).unwrap(),
+        "私词\tab\n"
+    );
+    let requests = mock.finish().await;
+    assert_eq!(requests.iter().filter(|r| r.starts_with("PUT ")).count(), 1);
+}
+
+#[tokio::test]
+async fn private_overlays_account_round_trip_keeps_offline_edits_local() {
+    let (_dir, core, host) = fixture();
+    let runtime = host.0.join("runtime/keytao");
+    std::fs::create_dir_all(&runtime).unwrap();
+    std::fs::write(runtime.join("keytao.schema.yaml"), "translator: {dictionary: base}\n").unwrap();
+    std::fs::write(runtime.join("base.dict.yaml"), "name: base\n...\n私词\tab\n").unwrap();
+    let cloud = json!({"overlays":[{"schema":"keytao","version":1,"override":"","remove":"原词\tcd\n"}]});
+    let mock = server(vec![("200 OK", cloud.clone()), ("200 OK", cloud.clone()), ("200 OK", cloud.clone()), ("200 OK", cloud)]).await;
+    let api = ApiClient::new(&core, &mock.url);
+    dictionary_overlays::sync(&api, &host, &mut overlay_result()).await.unwrap();
+    let directory = runtime.join(".keytao-dictionary/keytao");
+    let removals = directory.join("remove.txt");
+    core.update_state(|s| s.user = Some(json!({"id":8}))).unwrap();
+    for stale_account in [None, Some(7)] {
+        let error = crate::dictionary_editor::edit(
+            &core, stale_account, &host.0, "keytao", "keytao", "ab", &["私词".into()], &[], None, false,
+        ).unwrap_err();
+        assert!(error.to_string().contains("登录状态已更改"));
+        assert_eq!(std::fs::read_to_string(&removals).unwrap(), "原词\tcd\n");
+    }
+    crate::dictionary_editor::edit(
+        &core, Some(8), &host.0, "keytao", "keytao", "ab", &["私词".into()], &[], None, false,
+    ).unwrap();
+    core.update_state(|s| s.user = Some(json!({"id":7}))).unwrap();
+    let mut result = overlay_result();
+    dictionary_overlays::sync(&api, &host, &mut result).await.unwrap();
+    assert!(result.message.contains("无法确认本地修改"));
+    assert!(std::fs::read_to_string(&removals).unwrap().contains("私词\tab"));
+    core.clear_auth().unwrap();
+    std::fs::write(&removals, "未登录私词\tef\n").unwrap();
+    core.update_state(|s| { s.user = Some(json!({"id":7})); s.auth_token = Some("new-token".into()); }).unwrap();
+    let mut result = overlay_result();
+    dictionary_overlays::sync(&api, &host, &mut result).await.unwrap();
+    assert!(result.message.contains("无法确认本地修改"));
+    assert_eq!(std::fs::read_to_string(&removals).unwrap(), "未登录私词\tef\n");
+    std::fs::write(&removals, "").unwrap();
+    let mut result = overlay_result();
+    dictionary_overlays::sync(&api, &host, &mut result).await.unwrap();
+    assert!(result.overlay_changed);
+    assert_eq!(std::fs::read_to_string(removals).unwrap(), "原词\tcd\n");
+    let requests = mock.finish().await;
+    assert_eq!(requests.len(), 4);
+    assert!(requests.iter().all(|r| r.starts_with("GET ")));
+}
+
+#[tokio::test]
+async fn private_overlays_without_an_owner_stay_local_on_first_sync() {
+    let (_dir, core, host) = fixture();
+    let runtime = host.0.join("runtime/keytao");
+    let directory = runtime.join(".keytao-dictionary/keytao");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(runtime.join("keytao.schema.yaml"), "schema: {}").unwrap();
+    let removals = directory.join("remove.txt");
+    std::fs::write(&removals, "旧词\tab\n").unwrap();
+    let mock = server(vec![("200 OK", json!({"overlays":[]}))]).await;
+    let mut result = overlay_result();
+    dictionary_overlays::sync(&ApiClient::new(&core, &mock.url), &host, &mut result).await.unwrap();
+    assert!(result.message.contains("无法确认本地修改"));
+    assert_eq!(std::fs::read_to_string(removals).unwrap(), "旧词\tab\n");
+    let requests = mock.finish().await;
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("GET "));
+}
+
+#[tokio::test]
+async fn private_overlays_saved_by_owner_resume_after_login() {
+    let (_dir, core, host) = fixture();
+    let runtime = host.0.join("runtime/keytao");
+    std::fs::create_dir_all(&runtime).unwrap();
+    std::fs::write(runtime.join("keytao.schema.yaml"), "translator: {dictionary: base}\n").unwrap();
+    std::fs::write(runtime.join("base.dict.yaml"), "name: base\n...\n私词\tab\n").unwrap();
+    crate::dictionary_editor::edit(
+        &core, Some(7), &host.0, "keytao", "keytao", "ab", &["私词".into()], &[], None, false,
+    ).unwrap();
+    core.update_state(|s| s.user = Some(json!({"id":8}))).unwrap();
+    core.update_state(|s| s.user = Some(json!({"id":7}))).unwrap();
+    let mock = server(vec![
+        ("200 OK", json!({"overlays":[]})),
+        ("200 OK", json!({"overlay":{"schema":"keytao","version":1,"override":"","remove":"私词\tab\n"}})),
+    ]).await;
+    dictionary_overlays::sync(&ApiClient::new(&core, &mock.url), &host, &mut overlay_result()).await.unwrap();
+    let requests = mock.finish().await;
+    assert_eq!(requests.len(), 2);
+    let (headers, body) = requests[1].split_once("\r\n\r\n").unwrap();
+    assert!(headers.starts_with("PUT "));
+    assert_eq!(serde_json::from_str::<Value>(body).unwrap()["remove"], "私词\tab\n");
+}
+
+#[tokio::test]
+async fn private_overlays_acknowledge_upload_while_owner_keeps_editing() {
+    let (_dir, core, host) = fixture();
+    let runtime = host.0.join("runtime/keytao");
+    std::fs::create_dir_all(&runtime).unwrap();
+    std::fs::write(runtime.join("keytao.schema.yaml"), "schema: {}").unwrap();
+    let removals = runtime.join(".keytao-dictionary/keytao/remove.txt");
+    let snapshot = |version, word| json!({"schema":"keytao","version":version,"override":"","remove":format!("{word}\tab\n")});
+    let first = snapshot(1, "初稿");
+    let final_doc = snapshot(2, "修订");
+    let edit_path = removals.clone();
+    let mock = server_with_hook(vec![
+        ("200 OK", json!({"overlays":[]})),
+        ("200 OK", json!({"overlays":[]})),
+        ("200 OK", json!({"overlay":first})),
+        ("200 OK", json!({"overlays":[first]})),
+        ("200 OK", json!({"overlay":final_doc})),
+    ], move |request| {
+        if request.starts_with("PUT ") && request.contains("初稿") {
+            std::fs::write(&edit_path, "修订\tab\n").unwrap();
+        }
+    }).await;
+    let api = ApiClient::new(&core, &mock.url);
+    dictionary_overlays::sync(&api, &host, &mut overlay_result()).await.unwrap();
+    std::fs::write(&removals, "初稿\tab\n").unwrap();
+    for _ in 0..2 {
+        let mut result = overlay_result();
+        dictionary_overlays::sync(&api, &host, &mut result).await.unwrap();
+        assert!(!result.message.contains("未完成"), "{}", result.message);
+    }
+    let requests = mock.finish().await;
+    assert_eq!(requests.len(), 5);
+    assert!(requests[4].starts_with("PUT ") && requests[4].contains("修订"));
+}
+
 #[test]
 fn old_remote_entries_and_sync_bases_default_to_personal_words() {
     let entry: RemoteEntry = serde_json::from_value(remote("word", "aaaa", 12)).unwrap();
@@ -576,6 +829,40 @@ async fn confirmed_deletions_match_remove_flag() {
             base.entries,
             BTreeSet::from([("same".into(), "aaaa".into(), !remove)])
         );
+    }
+}
+
+#[tokio::test]
+async fn private_weights_round_trip_without_applying_public_phrase_minimum() {
+    let (_dir, core, host) = fixture();
+    let mut uploaded = Vec::new();
+    for (id, weight) in [0, 80, 90, 1_000_000].into_iter().enumerate() {
+        let code = format!("code{id}");
+        user_words::add_user_word(&core, "keytao", &host.0, "word", &code, Some(weight.to_string())).unwrap();
+        let mut entry = remote("word", &code, id as i64 + 1);
+        entry["weight"] = json!(weight);
+        uploaded.push(entry);
+    }
+    let mut responses = vec![("200 OK", json!({"entries":[],"total":0}))];
+    responses.extend(uploaded.iter().map(|entry| ("200 OK", json!({"entry":entry}))));
+    let api = server(responses).await;
+    sync_user_dictionary_at(&core, &host, "fixture-token".into(), &api.url, None).await.unwrap();
+    let requests = api.finish().await;
+    assert_eq!(requests.len(), 5);
+    for (request, expected) in requests[1..].iter().zip(&uploaded) {
+        let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["weight"], expected["weight"]);
+    }
+
+    let (_second, core, host) = fixture();
+    let api = server(vec![("200 OK", json!({"entries":uploaded,"total":4}))]).await;
+    sync_user_dictionary_at(&core, &host, "fixture-token".into(), &api.url, None).await.unwrap();
+    assert_eq!(api.finish().await.len(), 1);
+    let rows = user_words::list_user_words(&core, "keytao", &host.0).unwrap();
+    assert_eq!(rows.len(), 4);
+    for (row, expected) in rows.iter().zip(uploaded) {
+        assert_eq!(row.code, expected["code"].as_str().unwrap());
+        assert_eq!(row.weight, Some(expected["weight"].to_string()));
     }
 }
 

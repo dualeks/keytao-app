@@ -94,6 +94,7 @@ const addonUpdate = AddonStatusDto(
 // Only the external contract is mocked: no native libraries, HTTP or live roots.
 class FakeCore implements RustLibApi {
   final calls = <String>[];
+  final deployedPackages = <(String?, String?)>[];
   final events = StreamController<BridgeEvent>.broadcast();
   LocalSchemaDto local = installedLocal;
   final latestRequests = <Completer<ReleaseInfoDto>>[];
@@ -566,7 +567,10 @@ class FakeCore implements RustLibApi {
   @override
   Future<DeployResultDto> crateApiCoreDeployActivePackage({
     required FutureOr<String> Function() androidDeploy,
+    String? packageKey,
+    String? schemaId,
   }) async {
+    deployedPackages.add((packageKey, schemaId));
     calls.add('deployActivePackage');
     if (!deployStarted.isCompleted) deployStarted.complete();
     await deployGate?.future;

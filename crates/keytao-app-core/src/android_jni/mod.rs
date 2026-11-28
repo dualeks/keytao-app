@@ -1391,6 +1391,33 @@ pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeDeleteC
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeRawInput(
+    mut env: JNIEnv<'_>,
+    _receiver: JObject<'_>,
+    session: jlong,
+) -> jstring {
+    android_jni_guard("nativeRawInput", std::ptr::null_mut(), || {
+        android_session(session)
+            .and_then(|session| session.raw_input())
+            .map_or(std::ptr::null_mut(), |code| jni_string(&mut env, &code))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeLoadedPackageKey(
+    mut env: JNIEnv<'_>,
+    _receiver: JObject<'_>,
+    session: jlong,
+) -> jstring {
+    android_jni_guard("nativeLoadedPackageKey", std::ptr::null_mut(), || {
+        android_session(session)
+            .and_then(|session| session.loaded_package_key())
+            .map_or(std::ptr::null_mut(), |key| jni_string(&mut env, &key))
+    })
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeCandidateIsUserPhrase(
     _env: JNIEnv<'_>,
     _receiver: JObject<'_>,

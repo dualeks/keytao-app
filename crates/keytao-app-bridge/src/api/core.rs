@@ -95,8 +95,14 @@ pub fn complete_onboarding() -> Result<(), String> {
 }
 
 pub fn package_schemas(scheme_key: String) -> Result<Vec<PackageSchemaDto>, String> {
+    let state = runtime::state()?;
+    if scheme_key == "builtin/keytao" {
+        return runtime::dto(keytao_app_core::dictionary_editor::package_schemas(
+            &state.core, &state.host.user_root()?, &scheme_key,
+        ).map_err(|error| error.to_string())?);
+    }
     runtime::dto(
-        keytao_app_core::package_schemas::package_schemas(&runtime::state()?.core, &scheme_key)
+        keytao_app_core::package_schemas::package_schemas(&state.core, &scheme_key)
             .map_err(|error| error.to_string())?,
     )
 }
@@ -538,6 +544,7 @@ pub async fn add_user_words_batch(
 #[serde(rename_all = "camelCase")]
 pub struct LuaActionDto {
     pub action: String,
+    pub package_key: Option<String>,
     pub schema: Option<String>,
     pub word: Option<String>,
     pub code: Option<String>,
@@ -546,25 +553,15 @@ pub struct LuaActionDto {
 pub fn claim_pending_lua_action() -> Result<Option<LuaActionDto>, String> {
     let state = runtime::state()?;
     let root = state.host.user_root()?;
-    let request = keytao_core::deploy_child::claim_pending_app_action(&root)
-        .or_else(|| keytao_core::deploy_child::claim_lua_action(&root))
-        .or_else(|| {
-            let entries = std::fs::read_dir(root.join("runtime")).ok()?;
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    if let Some(action) = keytao_core::deploy_child::claim_lua_action(&path) {
-                        return Some(action);
-                    }
-                }
-            }
-            None
-        });
+    let request = keytao_core::lua_action::claim_pending_app_action(&root);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let request = request.or_else(|| keytao_core::lua_action::claim_lua_action(&root));
     let Some(request) = request else {
         return Ok(None);
     };
     Ok(Some(LuaActionDto {
         action: request.action,
+        package_key: request.package_key,
         schema: request.schema,
         word: request.word,
         code: request.code,
@@ -974,6 +971,7 @@ pub async fn account_sync_user_dictionary(
     .await
     .map_err(|error| error.to_string())?;
     Ok(UserDictionarySyncDto {
+        overlay_changed: result.overlay_changed,
         file_name: result.file_name,
         count: result.count as u64,
         message: result.message,
@@ -1008,12 +1006,99 @@ pub async fn account_pending_words() -> Result<String, String> {
     serde_json::to_string(&words).map_err(|error| error.to_string())
 }
 
-pub async fn account_prepare_submission(entries_json: String) -> Result<String, String> {
-    let entries: Vec<keytao_app_core::submission::SubmissionWord> =
-        serde_json::from_str(&entries_json).map_err(|error| error.to_string())?;
+#[derive(serde::Deserialize)]
+pub struct DictionaryRowDto {
+    pub word: String,
+    pub code: String,
+    pub weight: String,
+    pub table: String,
+    pub overridden: bool,
+}
+
+#[derive(serde::Deserialize)]
+pub struct DictionaryPageDto {
+    pub rows: Vec<DictionaryRowDto>,
+    pub total: u32,
+    pub tables: Vec<String>,
+}
+
+pub fn browse_dictionary(
+    package: String, schema: String, query: String, exact_code: bool, offset: u32, limit: u32,
+    table: Option<String>, modified_only: bool, homographs_only: bool,
+) -> Result<DictionaryPageDto, String> {
+    let state = runtime::state()?;
+    let root = state.host.user_root()?;
+    keytao_app_core::dictionary_editor::ensure_runtime(&state.core, &root, &package)
+        .map_err(|error| error.to_string())?;
+    runtime::dto(keytao_app_core::dictionary_editor::browse_filtered(
+        &root, &package, &schema, &query, exact_code, offset as usize, limit as usize,
+        table.as_deref(), modified_only, homographs_only,
+    ).map_err(|error| error.to_string())?)
+}
+
+pub async fn edit_dictionary(
+    package: String, schema: String, code: String, expected: Vec<String>, ordered: Vec<String>,
+    recode_word: Option<String>, new_code: Option<String>, restore: bool, expected_account_id: Option<i64>,
+) -> Result<(), String> {
     let state = runtime::state()?;
     let _guard = state.install_lock.lock().await;
-    let preview = keytao_app_core::submission::prepare_submission(&state.core, entries)
+    let root = state.host.user_root()?;
+    let recode = match (recode_word.as_deref(), new_code.as_deref()) {
+        (Some(word), Some(code)) => Some((word, code)),
+        (None, None) => None,
+        _ => return Err("请选择词条并填写新编码".into()),
+    };
+    keytao_app_core::dictionary_editor::ensure_runtime(&state.core, &root, &package)
+        .map_err(|error| error.to_string())?;
+    keytao_app_core::dictionary_editor::edit(
+        &state.core, expected_account_id, &root, &package, &schema, &code, &expected, &ordered, recode, restore,
+    ).map_err(|error| error.to_string())
+}
+
+pub fn contribution_enabled() -> Result<bool, String> {
+    keytao_app_core::submission::contribution_enabled(&runtime::state()?.core)
+        .map_err(|error| error.to_string())
+}
+
+pub async fn set_contribution_enabled(expected_account_id: i64, enabled: bool) -> Result<(), String> {
+    let state = runtime::state()?;
+    let _guard = state.install_lock.lock().await;
+    keytao_app_core::submission::set_contribution_enabled(&state.core, expected_account_id, enabled)
+        .map_err(|error| error.to_string())
+}
+
+pub async fn draft_dictionary_contribution(
+    expected_account_id: i64, schema: String, entries_json: String, order_json: Option<String>,
+) -> Result<String, String> {
+    let entries: keytao_app_core::submission::ContributionEntries =
+        serde_json::from_str(&entries_json).map_err(|error| error.to_string())?;
+    let order = order_json.as_deref().map(serde_json::from_str).transpose().map_err(|error| error.to_string())?;
+    let state = runtime::state()?;
+    let result = keytao_app_core::submission::draft_dictionary_contribution(
+        &state.core, expected_account_id, &schema, entries, order,
+    ).await.map_err(|error| error.to_string())?;
+    serde_json::to_string(&result).map_err(|error| error.to_string())
+}
+
+pub fn dictionary_contribution_drafts() -> Result<String, String> {
+    let drafts = keytao_app_core::submission::dictionary_contribution_drafts(&runtime::state()?.core)
+        .map_err(|error| error.to_string())?;
+    serde_json::to_string(&drafts).map_err(|error| error.to_string())
+}
+
+pub async fn account_prepare_submission(entries_json: String) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Selection {
+        package: String,
+        schema: String,
+        entries: Vec<keytao_app_core::submission::SubmissionWord>,
+    }
+    let selected: Selection = serde_json::from_str(&entries_json).map_err(|error| error.to_string())?;
+    let state = runtime::state()?;
+    let _guard = state.install_lock.lock().await;
+    let preview = keytao_app_core::submission::prepare_submission(
+        &state.core, &selected.package, &selected.schema, selected.entries,
+    )
         .await
         .map_err(|error| error.to_string())?;
     serde_json::to_string(&preview).map_err(|error| error.to_string())
@@ -1313,34 +1398,42 @@ pub async fn deploy_default() -> Result<DeployResultDto, String> {
     Err("Use deployImeData on Android; deployment is unavailable on this platform".into())
 }
 
-/// Fast-path deployment for user-word edits: rebuilds ONLY the active package
-/// instead of re-verifying and staging every installed package.
+/// Rebuild the edited package, or the active package when no target was supplied.
 pub async fn deploy_active_package(
     android_deploy: impl Fn() -> DartFnFuture<String>,
+    package_key: Option<String>,
+    schema_id: Option<String>,
 ) -> Result<DeployResultDto, String> {
     let state = runtime::state()?;
     let _guard = state.install_lock.lock().await;
     let root = state.host.user_root()?;
     use keytao_core::engine_choice::{self, PackageEngine};
-    if keytao_app_core::libjd::input_engine(&root) == PackageEngine::LibjdEngine {
-        let key = engine_choice::active_package(&root).ok_or("当前没有可重新部署的 ime-jd 方案")?;
-        let (_, schema) = keytao_core::libjd::imported_dictionary(&state.core.env().data_dir, &key)
-            .ok_or("请先转换此方案的词库")?;
-        let skipped = keytao_app_core::libjd::import_package(
-            &state.core,
-            &root,
-            &key,
-            Some(&schema.id),
-        )
-        .await
-        .map_err(format_libjd_error)?;
-        return Ok(DeployResultDto {
-            success: true,
-            message: "已更新 ime-jd 词库".into(),
-            warning: (skipped > 0).then(|| format!("跳过 {skipped} 条不兼容词条")),
-        });
+    let active_jd = engine_choice::active_package(&root);
+    let uses_jd = keytao_app_core::libjd::input_engine(&root) == PackageEngine::LibjdEngine;
+    let requested = package_key.as_deref();
+    let mut warning = None;
+    if uses_jd
+        || requested.is_some_and(|key| keytao_app_core::libjd::imported_package_ready(&state.core, key))
+    {
+        let key = requested.or(active_jd.as_deref()).ok_or("当前没有可重新部署的 ime-jd 方案")?;
+        if let Some(skipped) =
+            keytao_app_core::libjd::refresh_package(&state.core, &root, key, schema_id.as_deref())
+                .await
+                .map_err(format_libjd_error)?
+        {
+            warning = (skipped > 0).then(|| format!("ime-jd 跳过 {skipped} 条不兼容词条"));
+            if uses_jd {
+                return Ok(DeployResultDto {
+                    success: true,
+                    message: "已更新 ime-jd 词库".into(),
+                    warning,
+                });
+            }
+        } else if uses_jd && active_jd.as_deref() == Some(key) && schema_id.is_none() {
+            return Err("请先转换此方案的词库".into());
+        }
     }
-    if let Some(key) = keytao_core::RuntimeDirs::active_package_key(&root) {
+    if let Some(key) = package_key.or_else(|| keytao_core::RuntimeDirs::active_package_key(&root)) {
         keytao_app_core::deploy::deploy_package(
             &state.core,
             &root,
@@ -1353,8 +1446,12 @@ pub async fn deploy_active_package(
         let _ = android_deploy;
         return Ok(DeployResultDto {
             success: true,
-            message: "已快速部署当前方案".into(),
-            warning: None,
+            message: if schema_id.is_some() && uses_jd {
+                "已部署 Rime 词库，切换到此子方案的 ime-jd 模式时可转换使用"
+            } else {
+                "已部署词库所属方案"
+            }.into(),
+            warning,
         });
     }
     #[cfg(not(target_os = "android"))]

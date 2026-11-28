@@ -133,6 +133,7 @@ pub struct InstalledPackage {
 pub struct AppState {
     pub auth_token: Option<String>,
     pub user: Option<serde_json::Value>,
+    pub account_generation: u64,
     pub onboarding_completed: bool,
     // Existing files already finalized onboarding; fresh/recovered defaults have
     // not. Persist this distinction when auth writes precede root resolution.
@@ -160,6 +161,8 @@ pub struct AppState {
 struct StoredAppState {
     auth_token: Option<String>,
     user: Option<serde_json::Value>,
+    #[serde(default)]
+    account_generation: u64,
     onboarding_completed: bool,
     #[serde(default = "existing_onboarding_initialized")]
     onboarding_initialized: bool,
@@ -208,6 +211,7 @@ impl From<StoredAppState> for AppState {
         Self {
             auth_token: state.auth_token,
             user: state.user,
+            account_generation: state.account_generation,
             onboarding_completed: state.onboarding_completed,
             onboarding_initialized: state.onboarding_initialized,
             legacy_imported: state.legacy_imported,
@@ -233,6 +237,11 @@ fn existing_onboarding_initialized() -> bool {
 }
 
 impl AppState {
+    pub(crate) fn authenticated_account_id(&self) -> Option<i64> {
+        self.auth_token.as_deref().filter(|token| !token.trim().is_empty())?;
+        self.user.as_ref()?.get("id")?.as_i64().filter(|id| *id > 0)
+    }
+
     pub fn load(data_dir: &Path) -> Result<Self, CoreError> {
         match fs::read(data_dir.join(STATE_FILE)) {
             Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),

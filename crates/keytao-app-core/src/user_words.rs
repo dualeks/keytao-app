@@ -330,7 +330,7 @@ fn header(bytes: &[u8]) -> Result<serde_yaml::Value, CoreError> {
     dictionary_header(bytes).map(|(yaml, _)| yaml)
 }
 
-fn dictionary_header(bytes: &[u8]) -> Result<(serde_yaml::Value, &str), CoreError> {
+pub(crate) fn dictionary_header(bytes: &[u8]) -> Result<(serde_yaml::Value, &str), CoreError> {
     let text = std::str::from_utf8(bytes).map_err(|error| CoreError::Other(error.to_string()))?;
     let end = text
         .split_inclusive('\n')
@@ -565,6 +565,7 @@ pub(crate) fn supports_user_words(core: &Core, scheme: &str) -> Result<bool, Cor
 
 impl Core {
     pub fn release_user_words_stock_cache(&self) {
+        crate::dictionary_editor::release_index();
         self.user_words
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -821,7 +822,7 @@ fn entry_body(line: &str) -> Option<&str> {
     (!trimmed.is_empty() && !trimmed.starts_with('#')).then_some(body)
 }
 
-fn dictionary_columns(yaml: &serde_yaml::Value) -> Result<Vec<String>, CoreError> {
+pub(crate) fn dictionary_columns(yaml: &serde_yaml::Value) -> Result<Vec<String>, CoreError> {
     match yaml.get("columns") {
         Some(value) => value
             .as_sequence()

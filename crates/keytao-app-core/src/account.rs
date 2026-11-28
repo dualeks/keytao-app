@@ -6,6 +6,8 @@ use crate::{
     user_words::UserWord,
 };
 use keytao_core::runtime_log::AppOperation;
+#[path = "account_dictionary_overlays.rs"]
+pub(crate) mod dictionary_overlays;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -54,6 +56,7 @@ pub struct UserDictionarySyncResult {
     pub updated_at: String,
     pub import_table_patched: bool,
     pub reload_stamp_path: Option<String>,
+    pub overlay_changed: bool,
     pub message: String,
     pub pending: bool,
     pub local_deletions: Vec<UserDictionaryDeletion>,
@@ -90,6 +93,10 @@ pub(crate) struct ApiClient<'a> {
 }
 
 impl<'a> ApiClient<'a> {
+    pub(crate) fn for_account(core: &'a Core, api_base: &'a str, account_id: i64) -> Self {
+        Self { core, api_base, account_id: Some(account_id) }
+    }
+
     pub(crate) fn new(core: &'a Core, api_base: &'a str) -> Self {
         Self {
             core,
@@ -157,6 +164,10 @@ impl<'a> ApiClient<'a> {
                     .json()
                     .await
                     .map_err(|error| CoreError::Other(format!("解析响应失败: {error}")));
+            }
+            if method == reqwest::Method::GET && path == dictionary_overlays::ENDPOINT
+                && status == reqwest::StatusCode::NOT_FOUND {
+                return Ok(Value::Null);
             }
             let value: Value = response
                 .json()
@@ -338,12 +349,7 @@ pub(crate) fn account_id(core: &Core) -> Option<i64> {
 }
 
 pub(crate) fn same_account(state: &crate::AppState, expected: Option<i64>) -> bool {
-    expected.is_some_and(|id| id > 0)
-        && state.user.as_ref().and_then(|user| user["id"].as_i64()) == expected
-        && state
-            .auth_token
-            .as_deref()
-            .is_some_and(|token| !token.trim().is_empty())
+    expected.is_some() && state.authenticated_account_id() == expected
 }
 
 pub async fn startup_refresh(core: &Core) -> Result<(), CoreError> {
@@ -406,6 +412,7 @@ where
 }
 
 const INSTANCE_PREFIX: &str = "# keytao-sync-instance: ";
+const PRIVATE_WEIGHTS: std::ops::RangeInclusive<i64> = 0..=1_000_000;
 pub(crate) const USER_DICTIONARY: &str = "keytao.user.dict.yaml";
 pub(crate) const USER_WORD_REMOVALS: &str = "keytao.user.remove.txt";
 
@@ -941,7 +948,14 @@ pub async fn sync_user_dictionary(
     confirmed_deletions: Option<UserDictionaryDeletionConfirmation>,
 ) -> Result<UserDictionarySyncResult, CoreError> {
     let _operation = AppOperation::start("sync_user_dictionary");
-    sync_user_dictionary_at(core, host, token, API_BASE, confirmed_deletions).await
+    let api = ApiClient::new(core, API_BASE);
+    let mut result = sync_user_dictionary_at(core, host, token, API_BASE, confirmed_deletions).await?;
+    if !result.pending {
+        if let Err(error) = dictionary_overlays::sync(&api, host, &mut result).await {
+            result.message.push_str(&format!("；方案覆盖同步未完成：{error}"));
+        }
+    }
+    Ok(result)
 }
 
 async fn sync_user_dictionary_at(
@@ -980,7 +994,7 @@ async fn sync_user_dictionary_at(
                 || entry.code.chars().any(char::is_whitespace)
                 || entry.word.starts_with('#')
                 || entry.code.starts_with('#')
-                || !(0..=1_000_000).contains(&entry.weight)
+                || !PRIVATE_WEIGHTS.contains(&entry.weight)
                 || !matches!(
                     entry.kind.as_str(),
                     "Single"
@@ -1089,6 +1103,7 @@ async fn sync_user_dictionary_at(
             updated_at: String::new(),
             import_table_patched: false,
             reload_stamp_path: None,
+            overlay_changed: false,
             message: "批量删除需要确认".into(),
             pending: true,
             local_deletions,
@@ -1150,10 +1165,11 @@ async fn sync_user_dictionary_at(
                         .find(|entry| !entry.remove && entry.word == key.0 && entry.code == key.1)
                         .and_then(|entry| entry.weight.as_deref())
                         .and_then(|value| value.trim().parse::<i64>().ok())
-                        .filter(|value| (0..=1_000_000).contains(value))
+                        .filter(|value| PRIVATE_WEIGHTS.contains(value))
                     {
                         body["weight"] = Value::from(weight);
                     }
+                    let expected_weight = body["weight"].as_i64();
                     let uploaded = api
                         .request(reqwest::Method::POST, "/api/user/dictionary", Some(body))
                         .await?;
@@ -1164,7 +1180,8 @@ async fn sync_user_dictionary_at(
                         || uploaded.user_id != account
                         || uploaded.id <= 0
                         || uploaded.kind != "Phrase"
-                        || !(100..=1_000_000).contains(&uploaded.weight)
+                        || !PRIVATE_WEIGHTS.contains(&uploaded.weight)
+                        || expected_weight.is_some_and(|weight| weight != uploaded.weight)
                     {
                         return Err(CoreError::Other("保存用户词条响应格式不正确".into()));
                     }
@@ -1304,6 +1321,7 @@ async fn sync_user_dictionary_at(
         updated_at: String::new(),
         import_table_patched,
         reload_stamp_path,
+        overlay_changed: false,
         message: format!("已同步 {} 条用户词条", resulting.len()),
         pending: false,
         local_deletions: Vec::new(),

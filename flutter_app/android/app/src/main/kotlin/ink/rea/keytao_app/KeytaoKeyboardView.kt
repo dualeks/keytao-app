@@ -75,6 +75,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         fun onChordKey(text: String, released: Boolean)
         fun onCandidate(index: Int, global: Boolean)
         fun onCandidateIsUserPhrase(index: Int): Boolean
+        fun candidateEditCode(index: Int, word: String): String?
+        fun onEditCandidate(index: Int, word: String, schema: String, code: String)
         fun onDeleteCandidate(index: Int): Boolean
         fun onDismissKeyboard()
         fun onRequestExpandCandidates(callback: (List<KeytaoCandidate>) -> Unit)
@@ -132,6 +134,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val pageIndex: Int,
         val text: String,
         val code: String,
+        val schema: String,
+        val editCode: String?,
         val deletionUnavailable: Boolean = false,
     )
     private data class CandidateMenuActionRect(val action: String, val rect: RectF)
@@ -504,6 +508,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         candidateMenu = CandidateMenuState(
             pageIndex = candidate.pageIndex,
             text = candidate.label,
+            schema = state.schemaId,
+            editCode = listener?.candidateEditCode(candidate.pageIndex, candidate.label),
             code = candidate.comment?.takeIf(String::isNotBlank)
                 ?: state.candidatePanel.preedit?.takeIf(String::isNotBlank)
                 ?: state.preedit.ifBlank { "暂无编码" },
@@ -1915,31 +1921,33 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         menu: CandidateMenuState,
     ) {
         val codeRect = candidateMenuActionRects.firstOrNull { it.action == "close" }?.rect ?: return
-        val codeText = "${menu.text} · 编码 ${menu.code}"
+        val codeText = "${menu.text} · 编码 ${menu.editCode ?: menu.code}"
         paint.style = Paint.Style.FILL
         paint.color = theme.keyBackground.toArgb()
         canvas.drawRoundRect(codeRect, dp(candidateCornerRadiusDp()), dp(candidateCornerRadiusDp()), paint)
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.textSize = sp(candidateLabelSizeSp())
         textPaint.color = theme.keyForeground.toArgb()
+        canvas.save()
+        canvas.clipRect(codeRect)
         canvas.drawText(
-            if (menu.deletionUnavailable) "$codeText · 系统词不可删除" else codeText,
+            if (menu.deletionUnavailable && menu.editCode == null) "$codeText · 系统词不可删除" else codeText,
             codeRect.centerX(),
             codeRect.centerY() + textBaselineOffset(textPaint),
             textPaint,
         )
-        if (!menu.deletionUnavailable) {
-            val deleteRect = candidateMenuActionRects.firstOrNull { it.action == "delete" }?.rect ?: return
-            val pressed = pressedCandidateMenuAction?.action == "delete"
-            drawSurfaceShadow(canvas, deleteRect)
+        canvas.restore()
+        for ((action, rect) in candidateMenuActionRects.drop(1)) {
+            val pressed = pressedCandidateMenuAction?.action == action
+            drawSurfaceShadow(canvas, rect)
             paint.style = Paint.Style.FILL
             paint.color = if (pressed) theme.keySelectedBackground.toArgb() else theme.keyBackground.toArgb()
-            canvas.drawRoundRect(deleteRect, dp(candidateCornerRadiusDp()), dp(candidateCornerRadiusDp()), paint)
+            canvas.drawRoundRect(rect, dp(candidateCornerRadiusDp()), dp(candidateCornerRadiusDp()), paint)
             textPaint.color = if (pressed) theme.keySelectedForeground.toArgb() else theme.keyForeground.toArgb()
             canvas.drawText(
-                "删除该词",
-                deleteRect.centerX(),
-                deleteRect.centerY() + textBaselineOffset(textPaint),
+                if (action == "edit") "调序 / 改码" else "删除该词",
+                rect.centerX(),
+                rect.centerY() + textBaselineOffset(textPaint),
                 textPaint,
             )
         }
@@ -1953,17 +1961,23 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val gap = dp(panelGapDp).coerceAtLeast(dp(4f))
         val top = dp(7f)
         val bottom = barHeight - dp(7f)
-        val codeRight = if (menu.deletionUnavailable) width - leftPadding else width * 0.62f
+        val buttons = buildList {
+            if (menu.editCode != null) add("edit")
+            if (!menu.deletionUnavailable) add("delete")
+        }
+        val buttonWidth = if (buttons.size == 2) width * 0.28f else width * 0.38f
+        val codeRight = width - leftPadding - buttons.size * buttonWidth
         val actions = mutableListOf(
             CandidateMenuActionRect(
                 "close",
                 RectF(leftPadding, top, codeRight - gap / 2f, bottom),
             )
         )
-        if (!menu.deletionUnavailable) {
+        buttons.forEachIndexed { index, action ->
+            val left = codeRight + index * buttonWidth
             actions += CandidateMenuActionRect(
-                "delete",
-                RectF(codeRight + gap / 2f, top, width - leftPadding, bottom),
+                action,
+                RectF(left + gap / 2f, top, left + buttonWidth, bottom),
             )
         }
         candidateMenuActionRects = actions
@@ -6598,6 +6612,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             pressedCandidateMenuAction = null
             if (action != null && action.rect.contains(x, y)) {
                 when (action.action) {
+                    "edit" -> {
+                        candidateMenu = null
+                        rebuildInteractiveRects()
+                        menu.editCode?.let { listener?.onEditCandidate(menu.pageIndex, menu.text, menu.schema, it) }
+                    }
                     "delete" -> {
                         if (listener?.onDeleteCandidate(menu.pageIndex) == true) {
                             candidateMenu = null

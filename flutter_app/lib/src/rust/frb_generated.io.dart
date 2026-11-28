@@ -129,6 +129,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GitSchemeConfigDto dco_decode_box_autoadd_git_scheme_config_dto(dynamic raw);
 
   @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
   InstallProgressDto dco_decode_box_autoadd_install_progress_dto(dynamic raw);
 
   @protected
@@ -203,6 +206,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DictionaryPageDto dco_decode_dictionary_page_dto(dynamic raw);
+
+  @protected
+  DictionaryRowDto dco_decode_dictionary_row_dto(dynamic raw);
+
+  @protected
   DownloadUrlsDto dco_decode_download_urls_dto(dynamic raw);
 
   @protected
@@ -270,6 +279,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<DictionaryRowDto> dco_decode_list_dictionary_row_dto(dynamic raw);
 
   @protected
   List<GrammarModelItemDto> dco_decode_list_grammar_model_item_dto(dynamic raw);
@@ -393,6 +405,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GitSchemeConfigDto? dco_decode_opt_box_autoadd_git_scheme_config_dto(
     dynamic raw,
   );
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
   InstallProgressDto? dco_decode_opt_box_autoadd_install_progress_dto(
@@ -674,6 +689,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
   InstallProgressDto sse_decode_box_autoadd_install_progress_dto(
     SseDeserializer deserializer,
   );
@@ -764,6 +782,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DesktopEnglishSwitchKeyDto sse_decode_desktop_english_switch_key_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  DictionaryPageDto sse_decode_dictionary_page_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DictionaryRowDto sse_decode_dictionary_row_dto(SseDeserializer deserializer);
 
   @protected
   DownloadUrlsDto sse_decode_download_urls_dto(SseDeserializer deserializer);
@@ -859,6 +885,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<DictionaryRowDto> sse_decode_list_dictionary_row_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<GrammarModelItemDto> sse_decode_list_grammar_model_item_dto(
@@ -1018,6 +1049,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GitSchemeConfigDto? sse_decode_opt_box_autoadd_git_scheme_config_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   InstallProgressDto? sse_decode_opt_box_autoadd_install_progress_dto(
@@ -1386,6 +1420,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_install_progress_dto(
     InstallProgressDto self,
     SseSerializer serializer,
@@ -1496,6 +1536,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_desktop_english_switch_key_dto(
     DesktopEnglishSwitchKeyDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_dictionary_page_dto(
+    DictionaryPageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_dictionary_row_dto(
+    DictionaryRowDto self,
     SseSerializer serializer,
   );
 
@@ -1621,6 +1673,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_dictionary_row_dto(
+    List<DictionaryRowDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_grammar_model_item_dto(
@@ -1815,6 +1873,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_git_scheme_config_dto(
     GitSchemeConfigDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
     SseSerializer serializer,
   );
 

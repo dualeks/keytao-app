@@ -741,6 +741,36 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         refreshInputDocumentIfNeeded() && inputAvailable && engineCapabilities.candidateDeletion && engine.candidateIsUserPhrase(index)
     }
 
+    func candidateEditCode(index: Int, word: String) -> String? {
+        guard inputAvailable, !hostTraits.isSensitive,
+              ["keytao", "keytao-bj", "keytao-dz", "keytao-yjl"].contains(currentState.schemaId),
+              currentState.candidates.indices.contains(index), currentState.candidates[index].text == word,
+              let code = engine.rawInput(), !code.isEmpty,
+              code.utf8.allSatisfy({ (97...122).contains($0) || $0 == 59 }) else { return nil }
+        return code
+    }
+
+    func editCandidate(index: Int, word: String, schema: String, code: String) {
+        guard refreshInputDocumentIfNeeded(), schema == currentState.schemaId,
+              candidateEditCode(index: index, word: word) == code else { return }
+        guard hasFullAccess, FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: KeyTaoIOSPaths.appGroupIdentifier
+        ) != nil else {
+            showMessage("请开启键盘「允许完全访问」以编辑词库")
+            return
+        }
+        do {
+            var request = ["action": "edit_code_order", "schema": schema, "word": word, "code": code]
+            request["packageKey"] = engine.loadedPackageKey()
+            let url = KeyTaoIOSPaths.userRoot().appendingPathComponent(".keytao-pending-action.json")
+            try JSONEncoder().encode(request).write(to: url, options: .atomic)
+            apply(engine.clearComposition())
+            openContainingApp(page: "ime/open")
+        } catch {
+            showMessage("无法写入词库编辑请求")
+        }
+    }
+
     func keyboardView(_ view: KeyTaoIOSKeyboardView, deleteCandidate index: Int) -> Bool {
         defer { releaseMemoryIfNeeded() }
         guard refreshInputDocumentIfNeeded() else { return false }

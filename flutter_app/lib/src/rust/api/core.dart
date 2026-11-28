@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
 // These functions are ignored because they are not marked as `pub`: `downloaded_archive_path`, `format_libjd_error`, `install_result_dto`, `package_engine`, `theme_library_host`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
 /// Creates the process-wide Core, or returns its existing info when the resolved
 /// directories, platform and user root match. Restart the process to change them.
@@ -397,6 +397,76 @@ Future<UserDictionarySyncDto> accountSyncUserDictionary({
 Future<String> accountPendingWords() =>
     RustLib.instance.api.crateApiCoreAccountPendingWords();
 
+Future<DictionaryPageDto> browseDictionary({
+  required String package,
+  required String schema,
+  required String query,
+  required bool exactCode,
+  required int offset,
+  required int limit,
+  String? table,
+  required bool modifiedOnly,
+  required bool homographsOnly,
+}) => RustLib.instance.api.crateApiCoreBrowseDictionary(
+  package: package,
+  schema: schema,
+  query: query,
+  exactCode: exactCode,
+  offset: offset,
+  limit: limit,
+  table: table,
+  modifiedOnly: modifiedOnly,
+  homographsOnly: homographsOnly,
+);
+
+Future<void> editDictionary({
+  required String package,
+  required String schema,
+  required String code,
+  required List<String> expected,
+  required List<String> ordered,
+  String? recodeWord,
+  String? newCode,
+  required bool restore,
+  PlatformInt64? expectedAccountId,
+}) => RustLib.instance.api.crateApiCoreEditDictionary(
+  package: package,
+  schema: schema,
+  code: code,
+  expected: expected,
+  ordered: ordered,
+  recodeWord: recodeWord,
+  newCode: newCode,
+  restore: restore,
+  expectedAccountId: expectedAccountId,
+);
+
+Future<bool> contributionEnabled() =>
+    RustLib.instance.api.crateApiCoreContributionEnabled();
+
+Future<void> setContributionEnabled({
+  required PlatformInt64 expectedAccountId,
+  required bool enabled,
+}) => RustLib.instance.api.crateApiCoreSetContributionEnabled(
+  expectedAccountId: expectedAccountId,
+  enabled: enabled,
+);
+
+Future<String> draftDictionaryContribution({
+  required PlatformInt64 expectedAccountId,
+  required String schema,
+  required String entriesJson,
+  String? orderJson,
+}) => RustLib.instance.api.crateApiCoreDraftDictionaryContribution(
+  expectedAccountId: expectedAccountId,
+  schema: schema,
+  entriesJson: entriesJson,
+  orderJson: orderJson,
+);
+
+Future<String> dictionaryContributionDrafts() =>
+    RustLib.instance.api.crateApiCoreDictionaryContributionDrafts();
+
 Future<String> accountPrepareSubmission({required String entriesJson}) =>
     RustLib.instance.api.crateApiCoreAccountPrepareSubmission(
       entriesJson: entriesJson,
@@ -480,12 +550,15 @@ Future<InstallResultDto> finishAndroidInstall({
 Future<DeployResultDto> deployDefault() =>
     RustLib.instance.api.crateApiCoreDeployDefault();
 
-/// Fast-path deployment for user-word edits: rebuilds ONLY the active package
-/// instead of re-verifying and staging every installed package.
+/// Rebuild the edited package, or the active package when no target was supplied.
 Future<DeployResultDto> deployActivePackage({
   required FutureOr<String> Function() androidDeploy,
+  String? packageKey,
+  String? schemaId,
 }) => RustLib.instance.api.crateApiCoreDeployActivePackage(
   androidDeploy: androidDeploy,
+  packageKey: packageKey,
+  schemaId: schemaId,
 );
 
 Future<AndroidImeInputSettingsDto> getAndroidImeInputSettings() =>
@@ -1024,6 +1097,65 @@ class DesktopEnglishSwitchKeyDto {
           schemaKeys == other.schemaKeys;
 }
 
+class DictionaryPageDto {
+  final List<DictionaryRowDto> rows;
+  final int total;
+  final List<String> tables;
+
+  const DictionaryPageDto({
+    required this.rows,
+    required this.total,
+    required this.tables,
+  });
+
+  @override
+  int get hashCode => rows.hashCode ^ total.hashCode ^ tables.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DictionaryPageDto &&
+          runtimeType == other.runtimeType &&
+          rows == other.rows &&
+          total == other.total &&
+          tables == other.tables;
+}
+
+class DictionaryRowDto {
+  final String word;
+  final String code;
+  final String weight;
+  final String table;
+  final bool overridden;
+
+  const DictionaryRowDto({
+    required this.word,
+    required this.code,
+    required this.weight,
+    required this.table,
+    required this.overridden,
+  });
+
+  @override
+  int get hashCode =>
+      word.hashCode ^
+      code.hashCode ^
+      weight.hashCode ^
+      table.hashCode ^
+      overridden.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DictionaryRowDto &&
+          runtimeType == other.runtimeType &&
+          word == other.word &&
+          code == other.code &&
+          weight == other.weight &&
+          table == other.table &&
+          overridden == other.overridden;
+}
+
 class GrammarModelItemDto {
   final String id;
   final String name;
@@ -1098,15 +1230,26 @@ class GrammarModelsOverviewDto {
 
 class LuaActionDto {
   final String action;
+  final String? packageKey;
   final String? schema;
   final String? word;
   final String? code;
 
-  const LuaActionDto({required this.action, this.schema, this.word, this.code});
+  const LuaActionDto({
+    required this.action,
+    this.packageKey,
+    this.schema,
+    this.word,
+    this.code,
+  });
 
   @override
   int get hashCode =>
-      action.hashCode ^ schema.hashCode ^ word.hashCode ^ code.hashCode;
+      action.hashCode ^
+      packageKey.hashCode ^
+      schema.hashCode ^
+      word.hashCode ^
+      code.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1114,6 +1257,7 @@ class LuaActionDto {
       other is LuaActionDto &&
           runtimeType == other.runtimeType &&
           action == other.action &&
+          packageKey == other.packageKey &&
           schema == other.schema &&
           word == other.word &&
           code == other.code;
