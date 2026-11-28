@@ -426,7 +426,7 @@ void main() {
     expect(await controller.manageRimeAddon('rime_ice', true), isTrue);
     expect(
       controller.takePendingSchemaSelectionPrompt(),
-      (packageKey: 'rime_ice', activateOnConfirm: false),
+      (packageKey: 'rime_ice', activateOnConfirm: false, convert: false),
     );
     expect(core.calls, isNot(contains('deployImeData')));
   });
@@ -898,7 +898,7 @@ void main() {
   );
 
   test(
-    'packages with up to 3 schemas auto-deploy while >3 schemas prompt before deploying',
+    'packages with two schemas auto-deploy while three schemas prompt before deploying',
     () async {
       core.packages[1] = const InstalledPackageDto(
         schemeKey: 'xmjd',
@@ -909,12 +909,11 @@ void main() {
       core.schemasByPackage['xmjd'] = const [
         PackageSchemaDto(id: 's1', name: 'S1', selected: true),
         PackageSchemaDto(id: 's2', name: 'S2', selected: true),
-        PackageSchemaDto(id: 's3', name: 'S3', selected: false),
       ];
       await controller.refreshSchemeUpdates();
       core.calls.clear();
 
-      // Exactly 3 schemas (not > 3) deploys immediately without prompting.
+      // Two schemas deploy immediately without prompting.
       expect(await controller.downloadSchemePackage('xmjd'), isTrue);
       expect(controller.hasPendingSchemaSelectionPrompt, isFalse);
       expect(
@@ -922,7 +921,7 @@ void main() {
         containsAllInOrder(['packageDownload:xmjd', 'switch:xmjd']),
       );
 
-      // Reset xmjd to active: false and configure 4 schemas (> 3).
+      // Reset xmjd to inactive and add a third schema.
       core.packages = [
         keytaoPackage,
         const InstalledPackageDto(
@@ -936,7 +935,6 @@ void main() {
         PackageSchemaDto(id: 's1', name: 'S1', selected: true),
         PackageSchemaDto(id: 's2', name: 'S2', selected: true),
         PackageSchemaDto(id: 's3', name: 'S3', selected: false),
-        PackageSchemaDto(id: 's4', name: 'S4', selected: false),
       ];
       await controller.refreshSchemeUpdates();
       core.calls.clear();
@@ -945,7 +943,10 @@ void main() {
       expect(core.calls, ['packageDownload:xmjd']);
       expect(core.calls.any((call) => call.startsWith('switch:')), isFalse);
       final prompt = controller.takePendingSchemaSelectionPrompt();
-      expect(prompt, (packageKey: 'xmjd', activateOnConfirm: true));
+      expect(
+        prompt,
+        (packageKey: 'xmjd', activateOnConfirm: true, convert: false),
+      );
 
       // Confirming schema selection deploys and switches to xmjd.
       core.calls.clear();
