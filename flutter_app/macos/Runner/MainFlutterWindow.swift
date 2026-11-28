@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 
 class MainFlutterWindow: NSWindow {
   private var themeSharePicker: NSSharingServicePicker?
+  private var windowChannel: FlutterMethodChannel?
+  private var openUrlObserver: NSObjectProtocol?
   private let fontQueue = DispatchQueue(label: "ink.rea.keytao.system-fonts", qos: .userInitiated)
 
   override func awakeFromNib() {
@@ -20,6 +22,17 @@ class MainFlutterWindow: NSWindow {
       name: "ink.rea.keytao/window",
       binaryMessenger: windowController.engine.binaryMessenger
     )
+    self.windowChannel = channel
+    openUrlObserver = NotificationCenter.default.addObserver(
+      forName: Notification.Name("ink.rea.keytao.openUrl"),
+      object: nil,
+      queue: .main
+    ) { [weak self] notification in
+      guard let url = notification.object as? String else { return }
+      self?.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
+      self?.windowChannel?.invokeMethod("openAppUrl", arguments: url)
+    }
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
       case "setTitle":

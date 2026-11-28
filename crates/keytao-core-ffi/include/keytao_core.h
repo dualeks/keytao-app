@@ -100,6 +100,12 @@ void keytao_run_preview_child_main(void);
 bool keytao_claim_redeploy_request(void);
 
 /**
+ * Atomically consume a Lua `.keytao-action.json` trigger file, stage it for the
+ * GUI app, and write its `keytao://ime/...` URL into `buf` (NUL-terminated).
+ */
+bool keytao_claim_lua_action_url(char *buf, uintptr_t cap);
+
+/**
  * Redeploy through the macOS executable itself, with a 600-second timeout.
  * Returns true only for a successful exit and a valid success protocol result.
  */

@@ -10,6 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
 // These functions are ignored because they are not marked as `pub`: `downloaded_archive_path`, `format_libjd_error`, `install_result_dto`, `package_engine`, `theme_library_host`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
 
 /// Creates the process-wide Core, or returns its existing info when the resolved
 /// directories, platform and user root match. Restart the process to change them.
@@ -206,6 +207,17 @@ Future<UserWordMutationDto> updateUserWord({
   code: code,
   weight: weight,
 );
+
+Future<BatchAddUserWordsDto> addUserWordsBatch({
+  required String schemeKey,
+  required String text,
+}) => RustLib.instance.api.crateApiCoreAddUserWordsBatch(
+  schemeKey: schemeKey,
+  text: text,
+);
+
+Future<LuaActionDto?> claimPendingLuaAction() =>
+    RustLib.instance.api.crateApiCoreClaimPendingLuaAction();
 
 Future<void> deleteUserWord({
   required String schemeKey,
@@ -467,6 +479,14 @@ Future<InstallResultDto> finishAndroidInstall({
 /// Android Rime deployment belongs to the deployImeData platform channel.
 Future<DeployResultDto> deployDefault() =>
     RustLib.instance.api.crateApiCoreDeployDefault();
+
+/// Fast-path deployment for user-word edits: rebuilds ONLY the active package
+/// instead of re-verifying and staging every installed package.
+Future<DeployResultDto> deployActivePackage({
+  required FutureOr<String> Function() androidDeploy,
+}) => RustLib.instance.api.crateApiCoreDeployActivePackage(
+  androidDeploy: androidDeploy,
+);
 
 Future<AndroidImeInputSettingsDto> getAndroidImeInputSettings() =>
     RustLib.instance.api.crateApiCoreGetAndroidImeInputSettings();
@@ -952,6 +972,37 @@ class AddonStatusDto {
           latestVersion == other.latestVersion;
 }
 
+class BatchAddUserWordsDto {
+  final BigInt addedCount;
+  final BigInt duplicateCount;
+  final List<String> invalidLines;
+  final List<UserWordDto> addedEntries;
+
+  const BatchAddUserWordsDto({
+    required this.addedCount,
+    required this.duplicateCount,
+    required this.invalidLines,
+    required this.addedEntries,
+  });
+
+  @override
+  int get hashCode =>
+      addedCount.hashCode ^
+      duplicateCount.hashCode ^
+      invalidLines.hashCode ^
+      addedEntries.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BatchAddUserWordsDto &&
+          runtimeType == other.runtimeType &&
+          addedCount == other.addedCount &&
+          duplicateCount == other.duplicateCount &&
+          invalidLines == other.invalidLines &&
+          addedEntries == other.addedEntries;
+}
+
 class DesktopEnglishSwitchKeyDto {
   final String key;
   final List<String> schemaKeys;
@@ -1043,6 +1094,29 @@ class GrammarModelsOverviewDto {
           available == other.available &&
           models == other.models &&
           packageModels == other.packageModels;
+}
+
+class LuaActionDto {
+  final String action;
+  final String? schema;
+  final String? word;
+  final String? code;
+
+  const LuaActionDto({required this.action, this.schema, this.word, this.code});
+
+  @override
+  int get hashCode =>
+      action.hashCode ^ schema.hashCode ^ word.hashCode ^ code.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LuaActionDto &&
+          runtimeType == other.runtimeType &&
+          action == other.action &&
+          schema == other.schema &&
+          word == other.word &&
+          code == other.code;
 }
 
 class WanxiangGrammarStatusDto {

@@ -78,7 +78,7 @@ async fn throttle(api_base: &str) {
     static REQUESTS: OnceLock<tokio::sync::Mutex<HashMap<String, Instant>>> = OnceLock::new();
     let mut requests = REQUESTS.get_or_init(Default::default).lock().await;
     if let Some(previous) = requests.get(api_base) {
-        tokio::time::sleep(Duration::from_millis(550).saturating_sub(previous.elapsed())).await;
+        tokio::time::sleep(Duration::from_millis(200).saturating_sub(previous.elapsed())).await;
     }
     requests.insert(api_base.into(), Instant::now());
 }
@@ -1145,6 +1145,14 @@ async fn sync_user_dictionary_at(
                     });
                     if key.2 {
                         body["remove"] = Value::Bool(true);
+                    } else if let Some(weight) = local
+                        .iter()
+                        .find(|entry| !entry.remove && entry.word == key.0 && entry.code == key.1)
+                        .and_then(|entry| entry.weight.as_deref())
+                        .and_then(|value| value.trim().parse::<i64>().ok())
+                        .filter(|value| (0..=1_000_000).contains(value))
+                    {
+                        body["weight"] = Value::from(weight);
                     }
                     let uploaded = api
                         .request(reqwest::Method::POST, "/api/user/dictionary", Some(body))
@@ -1204,10 +1212,13 @@ async fn sync_user_dictionary_at(
             }
             let import_table_patched =
                 ensure_user_dictionary_imports(&root).map_err(CoreError::Other)?;
-            let deletes = local.iter().filter(|entry| {
-                !resulting.contains(&(entry.word.clone(), entry.code.clone(), entry.remove))
-            });
-            let adds = remote_by_key
+            let deletes: Vec<&UserWord> = local
+                .iter()
+                .filter(|entry| {
+                    !resulting.contains(&(entry.word.clone(), entry.code.clone(), entry.remove))
+                })
+                .collect();
+            let adds: Vec<UserWord> = remote_by_key
                 .iter()
                 .filter(|(key, _)| !local_set.contains(*key) && resulting.contains(*key))
                 .map(|((word, code, remove), entries)| UserWord {
@@ -1216,14 +1227,25 @@ async fn sync_user_dictionary_at(
                     code: code.clone(),
                     weight: (!remove).then(|| entries[0].weight.to_string()),
                     remove: *remove,
-                });
+                })
+                .collect();
+            let local_changed = !deletes.is_empty() || !adds.is_empty() || import_table_patched;
             crate::user_words::apply_batch_locked(
-                core, &mut state, &root, &current, markers, deletes, adds,
+                core,
+                &mut state,
+                &root,
+                &current,
+                markers,
+                deletes.into_iter(),
+                adds.into_iter(),
             )?;
-            let reload_stamp_path = host
-                .write_reload_stamp(&root)
-                .map_err(CoreError::Other)?
-                .map(path_string);
+            let reload_stamp_path = if local_changed {
+                host.write_reload_stamp(&root)
+                    .map_err(CoreError::Other)?
+                    .map(path_string)
+            } else {
+                None
+            };
             let mut next_base = resulting.clone();
             if confirmed_deletions.is_some() {
                 // Keep deferred deletions in the base so the next sync still detects them.

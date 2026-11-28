@@ -294,7 +294,9 @@ async fn deploy_isolated_android_once<F: std::future::Future<Output = String>>(
         .map_err(|error| DeployAttemptFailure {
             error,
             failed_packages: vec![first],
-        })
+        })?;
+    render_user_schema_logos(root);
+    Ok(())
 }
 
 #[cfg(any(all(target_os = "android", debug_assertions), test))]
@@ -314,40 +316,107 @@ pub(crate) fn verify_android_deployment(root: &std::path::Path) -> Result<(), Co
 }
 
 pub fn render_user_schema_logos(user_dir: &std::path::Path) {
-    let Ok(dirs) = keytao_core::RuntimeDirs::resolve(user_dir, user_dir) else {
-        return;
-    };
-    let mut schemas = std::collections::BTreeMap::new();
-    for dir in [dirs.staging_dir, dirs.user_data_dir] {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+    let mut package_dirs: Vec<Vec<PathBuf>> = Vec::new();
+    // Prioritize the active package so shared schema IDs resolve from the active package first.
+    if let Ok(dirs) = keytao_core::RuntimeDirs::resolve(user_dir, user_dir) {
+        let mut active_dirs = vec![dirs.staging_dir, dirs.user_data_dir, dirs.shared_data_dir];
+        active_dirs.retain(|dir| dir.is_dir());
+        if !active_dirs.is_empty() {
+            package_dirs.push(active_dirs);
+        }
+    }
+    // Also render logos for all other installed isolated packages so in-keyboard switching works.
+    let store_root = user_dir.join("scheme-packages");
+    for namespace in ["cloud", "local", "addons"] {
+        let Ok(entries) = std::fs::read_dir(store_root.join(namespace)) else {
             continue;
         };
         for entry in entries.filter_map(Result::ok) {
-            let path = entry.path();
-            let Some(id) = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .and_then(|name| name.strip_suffix(".schema.yaml"))
-            else {
+            let Some(key) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
-            let schema = std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|text| serde_yaml::from_str::<serde_yaml::Value>(&text).ok());
-            let Some(schema) = schema else {
-                tracing::warn!("Cannot read schema logo metadata: {}", path.display());
-                continue;
-            };
-            let id = schema["schema"]["schema_id"].as_str().unwrap_or(id);
-            let name = schema["schema"]["name"].as_str().unwrap_or("");
-            schemas
-                .entry(id.to_owned())
-                .or_insert_with(|| name.to_owned());
+            let files_dir = entry.path().join("files");
+            let mut dirs = Vec::new();
+            if let Some(runtime) = RuntimeDirs::isolated_user_data_dir(user_dir, &key) {
+                let build = runtime.join("build");
+                if build.is_dir() {
+                    dirs.push(build);
+                }
+                if runtime.is_dir() {
+                    dirs.push(runtime);
+                }
+            }
+            if files_dir.is_dir() {
+                dirs.push(files_dir);
+            }
+            if !dirs.is_empty() {
+                package_dirs.push(dirs);
+            }
         }
     }
-    keytao_schema_logo::render_schema_logos(
+    // Include any runtime/<pkg> directories that don't have a scheme-packages store (e.g. builtin).
+    if let Ok(entries) = std::fs::read_dir(user_dir.join("runtime")) {
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let mut dirs = Vec::new();
+            let build = path.join("build");
+            if build.is_dir() {
+                dirs.push(build);
+            }
+            dirs.push(path);
+            package_dirs.push(dirs);
+        }
+    }
+    // Fallback for legacy flat layouts where schemas sit directly under user_dir.
+    if package_dirs.is_empty() {
+        let mut flat = vec![user_dir.join("build"), user_dir.to_path_buf()];
+        flat.retain(|dir| dir.is_dir());
+        if !flat.is_empty() {
+            package_dirs.push(flat);
+        }
+    }
+
+    let mut sources: std::collections::BTreeMap<String, keytao_schema_logo::SchemaLogoSource> =
+        std::collections::BTreeMap::new();
+    for search_dirs in package_dirs {
+        for dir in &search_dirs {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.filter_map(Result::ok) {
+                let path = entry.path();
+                let Some(id) = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.strip_suffix(".schema.yaml"))
+                else {
+                    continue;
+                };
+                let schema = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|text| serde_yaml::from_str::<serde_yaml::Value>(&text).ok());
+                let Some(schema) = schema else {
+                    tracing::warn!("Cannot read schema logo metadata: {}", path.display());
+                    continue;
+                };
+                let id = schema["schema"]["schema_id"].as_str().unwrap_or(id);
+                let name = schema["schema"]["name"].as_str().unwrap_or("");
+                sources
+                    .entry(id.to_owned())
+                    .or_insert_with(|| keytao_schema_logo::SchemaLogoSource {
+                        schema_id: id.to_owned(),
+                        schema_name: name.to_owned(),
+                        search_dirs: search_dirs.clone(),
+                    });
+            }
+        }
+    }
+    keytao_schema_logo::render_schema_logos_from_sources(
         user_dir,
-        &schemas.into_iter().collect::<Vec<_>>(),
+        &sources.into_values().collect::<Vec<_>>(),
         192,
     );
 }
@@ -658,6 +727,7 @@ async fn switch_prepared_package(
         key,
         schema_id,
     )?;
+    render_user_schema_logos(root);
     #[cfg(target_os = "windows")]
     if let Some(result) = public
         && let Err(error) = result
@@ -1930,6 +2000,43 @@ mod tests {
         assert!(root.join("runtime/keytao/build/keytao.schema.yaml").is_file());
         assert!(!root.join("runtime/keytao/leftover.custom.yaml").exists());
         assert!(root.join("migrations").is_dir());
+    }
+
+    #[test]
+    fn render_user_schema_logos_discovers_all_isolated_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        let pkg_a = root.join("scheme-packages/cloud/keytao/files");
+        let pkg_b = root.join("scheme-packages/addons/rime_ice/files");
+        std::fs::create_dir_all(&pkg_a).unwrap();
+        std::fs::create_dir_all(&pkg_b).unwrap();
+
+        std::fs::write(
+            pkg_a.join("keytao.schema.yaml"),
+            "schema:\n  schema_id: keytao\n  name: 键道6\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pkg_a.join("keytao.svg"),
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#000"/></svg>"##,
+        )
+        .unwrap();
+        std::fs::write(
+            pkg_b.join("rime_ice.schema.yaml"),
+            "schema:\n  schema_id: rime_ice\n  name: 雾凇拼音\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pkg_b.join("rime_ice.svg"),
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#111"/></svg>"##,
+        )
+        .unwrap();
+
+        render_user_schema_logos(root);
+
+        assert!(root.join(".keytao-logo/keytao.png").is_file());
+        assert!(root.join(".keytao-logo/rime_ice.png").is_file());
     }
 }
 

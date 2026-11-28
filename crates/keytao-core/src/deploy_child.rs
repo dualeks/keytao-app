@@ -18,6 +18,9 @@ pub const DEPLOY_SUBCOMMAND: &str = "--deploy";
 pub const RELOAD_SUBCOMMAND: &str = "--reload";
 pub const PREVIEW_SUBCOMMAND: &str = "--preview-candidates";
 pub const REDEPLOY_REQUEST_FILE: &str = ".keytao-redeploy";
+pub const ACTION_REQUEST_FILE: &str = ".keytao-action.json";
+pub const PENDING_APP_ACTION_FILE: &str = ".keytao-pending-action.json";
+const MAX_ACTION_BYTES: u64 = 4096;
 const PACKAGE_DEPLOY_ARG: &str = "--packages";
 const PROGRESS_VERSION_ENV: &str = "KEYTAO_DEPLOY_PROGRESS_VERSION";
 const STRUCTURED_PROGRESS_VERSION: &str = "2";
@@ -143,6 +146,102 @@ pub fn claim_redeploy_request(control_root: &Path) -> bool {
         }
     }
     claimed
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LuaActionRequest {
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+fn read_and_claim_action_file(path: &Path) -> Option<LuaActionRequest> {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > MAX_ACTION_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let _ = std::fs::remove_file(path);
+    let request: LuaActionRequest = serde_json::from_slice(&bytes).ok()?;
+    if request.action != "add_user_word" {
+        return None;
+    }
+    Some(request)
+}
+
+/// Atomically claim a Lua-created `.keytao-action.json` trigger file from either
+/// the active runtime directory (`rime_api.get_user_data_dir()`) or `control_root`.
+pub fn claim_lua_action(control_root: &Path) -> Option<LuaActionRequest> {
+    let mut candidates = Vec::with_capacity(2);
+    if let Some(dir) = RuntimeDirs::active_package_key(control_root)
+        .and_then(|key| RuntimeDirs::isolated_user_data_dir(control_root, &key))
+    {
+        candidates.push(dir.join(ACTION_REQUEST_FILE));
+    }
+    let root_request = control_root.join(ACTION_REQUEST_FILE);
+    if !candidates.contains(&root_request) {
+        candidates.push(root_request);
+    }
+    for path in candidates {
+        if let Some(request) = read_and_claim_action_file(&path) {
+            return Some(request);
+        }
+    }
+    None
+}
+
+/// Persist a claimed Lua action at `control_root/.keytao-pending-action.json` so
+/// the Flutter app can pick it up on launch, focus, or resume even without URL args.
+pub fn stage_pending_app_action(control_root: &Path, request: &LuaActionRequest) {
+    let path = control_root.join(PENDING_APP_ACTION_FILE);
+    if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return;
+    }
+    if let Ok(bytes) = serde_json::to_vec(request) {
+        let _ = std::fs::write(path, bytes);
+    }
+}
+
+/// Claim a pending Lua action for the Flutter app (checking staged handoff first,
+/// then any fresh `.keytao-action.json` directly).
+pub fn claim_pending_app_action(control_root: &Path) -> Option<LuaActionRequest> {
+    let pending = control_root.join(PENDING_APP_ACTION_FILE);
+    read_and_claim_action_file(&pending).or_else(|| claim_lua_action(control_root))
+}
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+pub fn lua_action_uri(request: &LuaActionRequest) -> String {
+    let mut url = String::from("keytao://ime/add-word");
+    let mut params = Vec::new();
+    if let Some(schema) = request.schema.as_deref().filter(|s| !s.is_empty()) {
+        params.push(format!("schema={}", percent_encode(schema)));
+    }
+    if let Some(word) = request.word.as_deref().filter(|s| !s.is_empty()) {
+        params.push(format!("word={}", percent_encode(word)));
+    }
+    if let Some(code) = request.code.as_deref().filter(|s| !s.is_empty()) {
+        params.push(format!("code={}", percent_encode(code)));
+    }
+    if !params.is_empty() {
+        url.push('?');
+        url.push_str(&params.join("&"));
+    }
+    url
 }
 
 /// Handle `--deploy`, `--reload`, or `--deploy --packages`; pass the code to [`exit_deploy_child`].
@@ -1741,5 +1840,49 @@ printf '%s\n' '{"preview":{"candidates":[],"page_size":1}}' '{"ok":true}'
         std::fs::remove_dir_all(exe.parent().unwrap()).unwrap();
         assert!(result.is_err());
         assert!(status.is_some_and(|status| !status.success()));
+    }
+
+    #[test]
+    fn lua_action_claim_stage_and_uri_roundtrip() {
+        let root = std::env::temp_dir().join(format!(
+            "keytao-lua-action-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let runtime = root.join("runtime").join("keytao");
+        std::fs::create_dir_all(&runtime).unwrap();
+
+        assert!(claim_lua_action(&runtime).is_none());
+        let trigger = runtime.join(ACTION_REQUEST_FILE);
+        std::fs::write(
+            &trigger,
+            r#"{"action":"add_user_word","schema":"keytao-yjl","word":"语句流","code":"yjlu"}"#,
+        )
+        .unwrap();
+
+        let claimed = claim_lua_action(&runtime).expect("action claimed");
+        assert!(!trigger.exists());
+        assert_eq!(claimed.action, "add_user_word");
+        assert_eq!(claimed.schema.as_deref(), Some("keytao-yjl"));
+        assert_eq!(claimed.word.as_deref(), Some("语句流"));
+        assert_eq!(claimed.code.as_deref(), Some("yjlu"));
+        assert!(claim_lua_action(&runtime).is_none());
+
+        let uri = lua_action_uri(&claimed);
+        assert!(uri.starts_with("keytao://ime/add-word?"));
+        assert!(uri.contains("schema=keytao-yjl"));
+        assert!(uri.contains("code=yjlu"));
+
+        stage_pending_app_action(&root, &claimed);
+        let pending = claim_pending_app_action(&root).expect("pending claimed");
+        assert_eq!(pending.action, claimed.action);
+        assert_eq!(pending.schema, claimed.schema);
+        assert_eq!(pending.word, claimed.word);
+        assert_eq!(pending.code, claimed.code);
+        assert!(claim_pending_app_action(&root).is_none());
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

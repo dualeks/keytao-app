@@ -249,7 +249,57 @@ class AppController extends ChangeNotifier {
   bool _windowsActionInFlight = false;
   bool _managingWindowsIme = false;
   static const _windowsChannel = MethodChannel('keytao/windows');
+  static const _windowChannel = MethodChannel('ink.rea.keytao/window');
   bool _disposed = false;
+  core.LuaActionDto? _pendingLuaAction;
+  bool _luaActionPollInFlight = false;
+  bool get hasPendingLuaAction => _pendingLuaAction != null;
+  core.LuaActionDto? takePendingLuaAction() {
+    final action = _pendingLuaAction;
+    _pendingLuaAction = null;
+    return action;
+  }
+
+  bool handleLuaActionUrl(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null ||
+        uri.scheme.toLowerCase() != 'keytao' ||
+        uri.host.toLowerCase() != 'ime') {
+      return false;
+    }
+    final normalizedPath = uri.path.replaceAll(RegExp(r'^/+|/+$'), '');
+    if (normalizedPath != 'add-word') return false;
+    String? nonEmpty(String? value) {
+      final trimmed = value?.trim();
+      return trimmed == null || trimmed.isEmpty ? null : trimmed;
+    }
+
+    _pendingLuaAction = core.LuaActionDto(
+      action: 'add_user_word',
+      schema: nonEmpty(uri.queryParameters['schema']),
+      word: nonEmpty(uri.queryParameters['word']),
+      code: nonEmpty(uri.queryParameters['code']),
+    );
+    _changed();
+    return true;
+  }
+
+  Future<void> pollPendingLuaAction() async {
+    if (_disposed || _luaActionPollInFlight) return;
+    _luaActionPollInFlight = true;
+    try {
+      final action = await core.claimPendingLuaAction();
+      if (_disposed || action == null) return;
+      if (action.action == 'add_user_word') {
+        _pendingLuaAction = action;
+        _changed();
+      }
+    } catch (_) {
+      // Best-effort poll; ignore when bridge mock or runtime lacks pending actions.
+    } finally {
+      _luaActionPollInFlight = false;
+    }
+  }
   bool _refreshSchemasWhenIdle = false;
   bool _resumeRefreshInFlight = false;
   bool _refreshOnResumeWhenIdle = false;
@@ -873,12 +923,22 @@ class AppController extends ChangeNotifier {
               };
   }
 
+  static const userWordsDeployDebounceDuration = Duration(milliseconds: 200);
+
+  bool get _canAutoDeployUserWords =>
+      (isKeytaoScheme(activeSchemeKey) &&
+          (local?.installed == true || isUsingLibjd)) ||
+      isUsingLibjd;
+
   void markUserWordsChanged(String key) {
     userWordsRevision++;
+    final affectsActive = userWordsAffectActiveScheme(key);
     if (isKeytaoScheme(key)) {
-      _scheduleUserWordsDeploy();
+      if (affectsActive) _scheduleUserWordsDeploy();
       scheduleUserDictionarySync();
-    } else if (userWordsAffectActiveScheme(key)) {
+    } else if (affectsActive && isUsingLibjd) {
+      _scheduleUserWordsDeploy();
+    } else if (affectsActive) {
       userWordsPendingDeploy.add(activeSchemeKey);
     }
     _changed();
@@ -886,23 +946,21 @@ class AppController extends ChangeNotifier {
 
   void _scheduleUserWordsDeploy() {
     _userWordsDeployDebounce?.cancel();
-    if (_disposed ||
-        !isKeytaoScheme(activeSchemeKey) ||
-        local?.installed != true) {
+    if (_disposed || !_canAutoDeployUserWords) {
       return;
     }
-    _userWordsDeployDebounce = Timer(const Duration(milliseconds: 800), () {
-      if (_disposed || !isKeytaoScheme(activeSchemeKey)) return;
+    _userWordsDeployDebounce = Timer(userWordsDeployDebounceDuration, () {
+      if (_disposed || !_canAutoDeployUserWords) return;
       if (busy) {
         _scheduleUserWordsDeploy();
-      } else if (local?.installed == true) {
-        unawaited(deploy());
+      } else {
+        unawaited(deployActivePackage(schemeKey: activeSchemeKey));
       }
     });
   }
 
   bool isKeytaoScheme(String key) =>
-      const {'keytao', 'keytao-dz', 'keytao-bj'}.contains(key);
+      const {'keytao', 'keytao-dz', 'keytao-bj', 'keytao-yjl'}.contains(key);
 
   bool userWordsAffectActiveScheme(String key) =>
       key == activeSchemeKey ||
@@ -1422,6 +1480,16 @@ class AppController extends ChangeNotifier {
       );
     }
     final ready = Completer<void>();
+    if (info.platform == BridgePlatform.macOs) {
+      _windowChannel.setMethodCallHandler((call) async {
+        if (call.method == 'openAppUrl') {
+          final url = call.arguments;
+          if (url is String) handleLuaActionUrl(url);
+          return null;
+        }
+        throw MissingPluginException();
+      });
+    }
     if (isWindows) {
       _windowsChannel.setMethodCallHandler((call) async {
         if (call.method != 'appArgs') throw MissingPluginException();
@@ -1430,7 +1498,13 @@ class AppController extends ChangeNotifier {
           throw PlatformException(code: 'invalid_args');
         }
         await ready.future;
-        await core.handleAppArgs(args: value.cast<String>());
+        final forwarded = <String>[];
+        for (final arg in value.cast<String>()) {
+          if (!handleLuaActionUrl(arg)) forwarded.add(arg);
+        }
+        if (forwarded.isNotEmpty) {
+          await core.handleAppArgs(args: forwarded);
+        }
       });
     }
     _events = core.coreEvents().listen(
@@ -1476,10 +1550,15 @@ class AppController extends ChangeNotifier {
       },
     );
     await ready.future.timeout(const Duration(seconds: 10));
+    final remainingArgs = <String>[];
+    for (final arg in args) {
+      if (!handleLuaActionUrl(arg)) remainingArgs.add(arg);
+    }
     if (isWindows) {
-      await core.handleAppArgs(args: args);
+      await core.handleAppArgs(args: remainingArgs);
       _windowsActionRequested = true;
     }
+    unawaited(pollPendingLuaAction());
   }
 
   Future<void> _handleWindowsAction() async {
@@ -1850,10 +1929,18 @@ class AppController extends ChangeNotifier {
               bool schemaChanged(String? path) =>
                   path?.endsWith('$separator.keytao-current-schema') == true ||
                   path?.endsWith('${separator}keytao-ime.reload') == true;
+              bool luaActionChanged(String? path) =>
+                  path?.endsWith('$separator.keytao-pending-action.json') ==
+                      true ||
+                  path?.endsWith('$separator.keytao-action.json') == true;
               final destination = event is FileSystemMoveEvent
                   ? event.destination
                   : null;
-              if (schemaChanged(event.path) || schemaChanged(destination)) {
+              if (luaActionChanged(event.path) ||
+                  luaActionChanged(destination)) {
+                unawaited(pollPendingLuaAction());
+              } else if (schemaChanged(event.path) ||
+                  schemaChanged(destination)) {
                 unawaited(refreshSchemas());
               } else if (event.path.endsWith(_liveSwitchesPath) ||
                   destination?.endsWith(_liveSwitchesPath) == true) {
@@ -2429,6 +2516,7 @@ class AppController extends ChangeNotifier {
   void onResume() {
     _foreground = true;
     _startUserDictionaryPull(resumed: true);
+    unawaited(pollPendingLuaAction());
     if (isMobile && busy) {
       _refreshOnResumeWhenIdle = true;
     } else {
@@ -3408,6 +3496,9 @@ class AppController extends ChangeNotifier {
   Future<bool> deploy({int? imeActionId, String? schemeKey}) =>
       run(() => _deploy(imeActionId: imeActionId, schemeKey: schemeKey));
 
+  Future<bool> deployActivePackage({String? schemeKey}) =>
+      run(() => _deploy(schemeKey: schemeKey, activeOnly: true));
+
   Future<void> _readInputEngineEnabled() async {
     try {
       inputEngineEnabled = await core.inputEngineEnabled();
@@ -3432,7 +3523,11 @@ class AppController extends ChangeNotifier {
     }
   });
 
-  Future<void> _deploy({int? imeActionId, String? schemeKey}) async {
+  Future<void> _deploy({
+    int? imeActionId,
+    String? schemeKey,
+    bool activeOnly = false,
+  }) async {
     _pendingCloudPackageUploads.clear();
     _packageDeployProgress.clear();
     deployingSchemeKey =
@@ -3463,22 +3558,36 @@ class AppController extends ChangeNotifier {
       final String message;
       String? warning;
       if (isAndroid) await _requireStorage();
-      if (isAndroid && !prefersLibjd) {
+      Future<String> runAndroidDeployCallback({
+        void Function(Map<String, dynamic> response)? onResponse,
+      }) async {
+        if (!isAndroid || prefersLibjd) return '';
+        try {
+          final response = await android.deployImeData();
+          onResponse?.call(response);
+          if (response['deployed'] == true) return '';
+          final text = response['message'] as String?;
+          return text != null && text.isNotEmpty
+              ? text
+              : AppStrings.deployIncomplete;
+        } catch (failure) {
+          return errorText(failure);
+        }
+      }
+
+      if (activeOnly && imeActionId == null) {
+        final result = await core.deployActivePackage(
+          androidDeploy: () => runAndroidDeployCallback(),
+        );
+        if (!result.success) throw StateError(result.message);
+        message = result.message;
+        warning = result.warning;
+      } else if (isAndroid && !prefersLibjd) {
         Map<String, dynamic>? result;
         await core.deployAndroid(
-          androidDeploy: () async {
-            try {
-              final response = await android.deployImeData();
-              result = response;
-              if (response['deployed'] == true) return '';
-              final text = response['message'] as String?;
-              return text != null && text.isNotEmpty
-                  ? text
-                  : AppStrings.deployIncomplete;
-            } catch (failure) {
-              return errorText(failure);
-            }
-          },
+          androidDeploy: () => runAndroidDeployCallback(
+            onResponse: (response) => result = response,
+          ),
         );
         message = result?['message'] as String? ?? AppStrings.deployDone;
         warning = result?['warning'] as String?;
@@ -5602,6 +5711,9 @@ class AppController extends ChangeNotifier {
     _userWordsDeployDebounce?.cancel();
     _schemaSwitchPoll?.cancel();
     _schemeSyncDebounce?.cancel();
+    if (info.platform == BridgePlatform.macOs && _events != null) {
+      _windowChannel.setMethodCallHandler(null);
+    }
     if (isWindows && _events != null) {
       _windowsChannel.setMethodCallHandler(null);
     }

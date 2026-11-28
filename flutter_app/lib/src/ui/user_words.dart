@@ -19,6 +19,166 @@ String _wordKey(String word, String code, [bool remove = false]) =>
 List<Map<String, dynamic>> _submissionObjects(Object? value) =>
     (value as List<dynamic>).cast<Map<String, dynamic>>();
 
+({int valid, int invalid}) _previewRimeDictText(String text) {
+  final lines = const LineSplitter().convert(text);
+  var index = 0;
+  var firstNonBlank = 0;
+  while (firstNonBlank < lines.length &&
+      lines[firstNonBlank].trim().isEmpty) {
+    firstNonBlank++;
+  }
+  if (firstNonBlank < lines.length && lines[firstNonBlank].trim() == '---') {
+    var cursor = firstNonBlank + 1;
+    while (cursor < lines.length) {
+      if (lines[cursor].trim() == '...') {
+        index = cursor + 1;
+        break;
+      }
+      cursor++;
+    }
+  }
+  var valid = 0;
+  var invalid = 0;
+  for (; index < lines.length; index++) {
+    final trimmed = lines[index].trim();
+    if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+    final raw = lines[index].replaceAll('\r', '');
+    String word;
+    String code;
+    if (raw.contains('\t')) {
+      final parts = raw.split('\t');
+      if (parts.length < 2) {
+        invalid++;
+        continue;
+      }
+      word = parts[0].trim();
+      code = parts[1].trim();
+    } else {
+      final parts = trimmed.split(RegExp(r'\s+'));
+      if (parts.length < 2) {
+        invalid++;
+        continue;
+      }
+      word = parts[0];
+      code = parts[1];
+    }
+    if (word.isEmpty ||
+        code.isEmpty ||
+        RegExp(r'[\t\r\n]').hasMatch(word) ||
+        RegExp(r'\s').hasMatch(code)) {
+      invalid++;
+    } else {
+      valid++;
+    }
+  }
+  return (valid: valid, invalid: invalid);
+}
+
+Future<bool> _confirmSubmissionSheet(
+  BuildContext context,
+  Map<String, dynamic> preview,
+) async {
+  final items = _submissionObjects(preview['items']);
+  final conflicts = _submissionObjects(preview['conflicts']);
+  final warnings = _submissionObjects(preview['warnings']);
+  return await showFSheet<bool>(
+        context: context,
+        side: FLayout.btt,
+        mainAxisMaxRatio: 0.9,
+        useSafeArea: true,
+        builder: (sheetContext) => Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: MediaQuery.sizeOf(sheetContext).width >= 720 ? 32 : 16,
+            vertical: 24,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 16,
+              children: [
+                Text(
+                  '提交到加词平台',
+                  style: sheetContext.theme.typography.display.lg,
+                ),
+                for (final item in items)
+                  Text('${item['word']} · ${item['code']}'),
+                if (conflicts.isNotEmpty) ...[
+                  Text('冲突 ${conflicts.length}'),
+                  for (final conflict in conflicts)
+                    _SubmissionDetail(detail: conflict),
+                ],
+                if (warnings.isNotEmpty) ...[
+                  Text('警告 ${warnings.length}'),
+                  for (final warning in warnings)
+                    _SubmissionDetail(detail: warning),
+                ],
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: ActionRow(
+                    children: [
+                      ActionButton(
+                        AppStrings.cancel,
+                        onPress: () => Navigator.pop(sheetContext, false),
+                      ),
+                      ActionButton(
+                        '确认提交',
+                        primary: true,
+                        onPress: conflicts.isEmpty
+                            ? () => Navigator.pop(sheetContext, true)
+                            : null,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ) ??
+      false;
+}
+
+Future<void> showQuickAddUserWordDialog(
+  BuildContext context,
+  AppController controller, {
+  String? schemaId,
+  String? initialWord,
+  String? initialCode,
+}) async {
+  final resolvedScheme = (schemaId != null && schemaId.isNotEmpty
+          ? schemeKeyFromSchemas([schemaId])
+          : null) ??
+      controller.activeSchemeKey;
+  _UserWordEditor editor([Animation<double>? animation]) => _UserWordEditor(
+    controller: controller,
+    schemeKey: resolvedScheme,
+    schemaId: schemaId,
+    initialWord: initialWord,
+    initialCode: initialCode,
+    quickAdd: true,
+    animation: animation,
+    lookup: (word, code) =>
+        core.lookupUserWord(schemeKey: resolvedScheme, word: word, code: code),
+    onChanged: () => controller.markUserWordsChanged(resolvedScheme),
+  );
+  if (MediaQuery.sizeOf(context).width >= 640) {
+    await showFDialog<bool>(
+      context: context,
+      builder: (_, _, animation) => editor(animation),
+    );
+  } else {
+    await showFSheet<bool>(
+      context: context,
+      side: FLayout.btt,
+      mainAxisMaxRatio: 1,
+      useSafeArea: true,
+      resizeToAvoidBottomInset: false,
+      builder: (_) => editor(),
+    );
+  }
+}
+
 Future<void> openUserWords(
   BuildContext context,
   AppController controller, {
@@ -513,7 +673,9 @@ class _UserWordsPageState extends State<UserWordsPage> {
   Future<void> _deploy() async {
     if (!await _commitPendingDelete() || !mounted) return;
     setState(() => _saving = true);
-    final result = await widget.controller.deploy();
+    final result = await widget.controller.deployActivePackage(
+      schemeKey: _scheme,
+    );
     if (!mounted) return;
     setState(() {
       _saving = false;
@@ -623,69 +785,8 @@ class _UserWordsPageState extends State<UserWordsPage> {
     }
   }
 
-  Future<bool> _confirmSubmission(Map<String, dynamic> preview) async {
-    final items = _submissionObjects(preview['items']);
-    final conflicts = _submissionObjects(preview['conflicts']);
-    final warnings = _submissionObjects(preview['warnings']);
-    return await showFSheet<bool>(
-          context: context,
-          side: FLayout.btt,
-          mainAxisMaxRatio: 0.9,
-          useSafeArea: true,
-          builder: (sheetContext) => Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: MediaQuery.sizeOf(sheetContext).width >= 720
-                  ? 32
-                  : 16,
-              vertical: 24,
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 16,
-                children: [
-                  Text(
-                    '提交到加词平台',
-                    style: sheetContext.theme.typography.display.lg,
-                  ),
-                  for (final item in items)
-                    Text('${item['word']} · ${item['code']}'),
-                  if (conflicts.isNotEmpty) ...[
-                    Text('冲突 ${conflicts.length}'),
-                    for (final conflict in conflicts)
-                      _SubmissionDetail(detail: conflict),
-                  ],
-                  if (warnings.isNotEmpty) ...[
-                    Text('警告 ${warnings.length}'),
-                    for (final warning in warnings)
-                      _SubmissionDetail(detail: warning),
-                  ],
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: ActionRow(
-                      children: [
-                        ActionButton(
-                          AppStrings.cancel,
-                          onPress: () => Navigator.pop(sheetContext, false),
-                        ),
-                        ActionButton(
-                          '确认提交',
-                          primary: true,
-                          onPress: conflicts.isEmpty
-                              ? () => Navigator.pop(sheetContext, true)
-                              : null,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ) ??
-        false;
-  }
+  Future<bool> _confirmSubmission(Map<String, dynamic> preview) =>
+      _confirmSubmissionSheet(context, preview);
 
   Future<void> _submitSelected() async {
     if (!await _commitPendingDelete() || !mounted) return;
@@ -1156,6 +1257,10 @@ class _UserWordEditor extends StatefulWidget {
     required this.onChanged,
     this.entry,
     this.animation,
+    this.quickAdd = false,
+    this.schemaId,
+    this.initialWord,
+    this.initialCode,
   });
   final AppController controller;
   final String schemeKey;
@@ -1163,20 +1268,32 @@ class _UserWordEditor extends StatefulWidget {
   final VoidCallback onChanged;
   final UserWordDto? entry;
   final Animation<double>? animation;
+  final bool quickAdd;
+  final String? schemaId;
+  final String? initialWord;
+  final String? initialCode;
 
   @override
   State<_UserWordEditor> createState() => _UserWordEditorState();
 }
 
 class _UserWordEditorState extends State<_UserWordEditor> {
-  late final _word = TextEditingController(text: widget.entry?.word);
-  late final _code = TextEditingController(text: widget.entry?.code);
+  late final _word = TextEditingController(
+    text: widget.entry?.word ?? widget.initialWord,
+  );
+  late final _code = TextEditingController(
+    text: widget.entry?.code ?? widget.initialCode,
+  );
+  final _batch = TextEditingController();
+  bool _batchMode = false;
   Timer? _debounce;
   int _request = 0;
   bool _submitted = false;
   bool _saving = false;
   String? _error;
   String? _hint;
+
+  bool get _isKeytao => widget.controller.isKeytaoScheme(widget.schemeKey);
 
   String? get _wordError => _word.text.trim().isEmpty
       ? '请输入词语'
@@ -1188,12 +1305,19 @@ class _UserWordEditorState extends State<_UserWordEditor> {
       : RegExp(r'\s').hasMatch(_code.text)
       ? '编码不能包含空白字符'
       : null;
+  String? get _batchError {
+    if (_batch.text.trim().isEmpty) return '请输入 Rime dict 格式词条';
+    final summary = _previewRimeDictText(_batch.text);
+    if (summary.valid == 0) return '未识别到有效词条，请使用“词语<Tab>编码”格式';
+    return null;
+  }
 
   @override
   void initState() {
     super.initState();
     _word.addListener(_lookup);
     _code.addListener(_lookup);
+    _batch.addListener(_batchChanged);
     _lookup();
   }
 
@@ -1202,11 +1326,17 @@ class _UserWordEditorState extends State<_UserWordEditor> {
     _debounce?.cancel();
     _word.dispose();
     _code.dispose();
+    _batch.dispose();
     super.dispose();
+  }
+
+  void _batchChanged() {
+    if (mounted) setState(() => _error = null);
   }
 
   void _lookup() {
     _debounce?.cancel();
+    if (_batchMode) return;
     final request = ++_request;
     setState(() {
       _hint = null;
@@ -1237,45 +1367,167 @@ class _UserWordEditorState extends State<_UserWordEditor> {
     });
   }
 
-  Future<void> _submit() async {
+  Future<int?> _submitToPlatform(List<UserWordDto> entries) async {
+    if (entries.isEmpty || !mounted) return 0;
+    final entriesJson = jsonEncode([
+      for (final entry in entries) {'word': entry.word, 'code': entry.code},
+    ]);
+    final previewJson = await core.accountPrepareSubmission(
+      entriesJson: entriesJson,
+    );
+    var preview = jsonDecode(previewJson) as Map<String, dynamic>;
+    if (!mounted) return null;
+    final items = _submissionObjects(preview['items']);
+    if (items.isEmpty) return 0;
+    while (mounted && await _confirmSubmissionSheet(context, preview)) {
+      final result =
+          jsonDecode(
+                await core.accountSubmitWords(previewJson: jsonEncode(preview)),
+              )
+              as Map<String, dynamic>;
+      if (!mounted) return null;
+      if (result['confirmation']
+          case final Map<String, dynamic> confirmation) {
+        preview = confirmation;
+        continue;
+      }
+      if (result['status'] != 'Submitted') {
+        throw StateError('${result['status']}');
+      }
+      return _submissionObjects(result['items']).length;
+    }
+    return null;
+  }
+
+  Future<void> _submit({bool submitToPlatform = false}) async {
     if (_saving) return;
-    setState(() => _submitted = true);
-    if (_wordError != null || _codeError != null) return;
     setState(() {
-      _saving = true;
+      _submitted = true;
       _error = null;
     });
+    if (_batchMode) {
+      if (_batchError != null) return;
+    } else {
+      if (_wordError != null || _codeError != null) return;
+    }
+    if (submitToPlatform && widget.controller.accountUser == null) {
+      setState(() => _error = '请先在账号页面登录 KeyTao 账号后再提交到加词平台');
+      return;
+    }
+    setState(() => _saving = true);
     try {
-      final entry = widget.entry;
-      if (entry?.word == _word.text && entry?.code == _code.text) {
-        if (mounted) Navigator.pop(context);
-        return;
-      }
-      UserWordMutationDto? result;
-      final saved = await widget.controller.run(() async {
-        result = entry == null
-            ? await core.addUserWord(
-                schemeKey: widget.schemeKey,
-                word: _word.text,
-                code: _code.text,
-              )
-            : await core.updateUserWord(
-                schemeKey: widget.schemeKey,
-                id: entry.id,
-                expectedWord: entry.word,
-                expectedCode: entry.code,
-                word: _word.text,
-                code: _code.text,
-                weight: entry.weight,
+      final addedEntries = <UserWordDto>[];
+      String? summaryToast;
+      if (_batchMode) {
+        core.BatchAddUserWordsDto? batchResult;
+        final saved = await widget.controller.run(() async {
+          batchResult = await core.addUserWordsBatch(
+            schemeKey: widget.schemeKey,
+            text: _batch.text,
+          );
+          if (batchResult!.addedCount > BigInt.zero) {
+            widget.onChanged();
+          }
+        });
+        if (!saved || batchResult == null) {
+          throw StateError(widget.controller.error ?? '批量添加失败');
+        }
+        final result = batchResult!;
+        if (result.addedCount == BigInt.zero) {
+          if (mounted) {
+            if (result.duplicateCount > BigInt.zero) {
+              setState(
+                () => _error = '全部词条已存在（跳过 ${result.duplicateCount} 条）',
               );
-        if (!result!.alreadyExists) widget.onChanged();
-      });
-      if (!saved) {
-        throw StateError(widget.controller.error ?? '保存失败');
+            } else if (result.invalidLines.isNotEmpty) {
+              setState(
+                () => _error = '格式无效：${result.invalidLines.first}',
+              );
+            } else {
+              setState(() => _error = '未识别到有效词条');
+            }
+          }
+          return;
+        }
+        addedEntries.addAll(result.addedEntries);
+        final parts = <String>['已添加 ${result.addedCount} 条自造词'];
+        if (result.duplicateCount > BigInt.zero) {
+          parts.add('跳过重复 ${result.duplicateCount} 条');
+        }
+        if (result.invalidLines.isNotEmpty) {
+          parts.add('忽略无效 ${result.invalidLines.length} 行');
+        }
+        summaryToast = parts.join('，');
+      } else {
+        final entry = widget.entry;
+        if (entry?.word == _word.text && entry?.code == _code.text) {
+          if (mounted) Navigator.pop(context);
+          return;
+        }
+        UserWordMutationDto? result;
+        final saved = await widget.controller.run(() async {
+          result = entry == null
+              ? await core.addUserWord(
+                  schemeKey: widget.schemeKey,
+                  word: _word.text,
+                  code: _code.text,
+                )
+              : await core.updateUserWord(
+                  schemeKey: widget.schemeKey,
+                  id: entry.id,
+                  expectedWord: entry.word,
+                  expectedCode: entry.code,
+                  word: _word.text,
+                  code: _code.text,
+                  weight: entry.weight,
+                );
+          if (!result!.alreadyExists) widget.onChanged();
+        });
+        if (!saved) {
+          throw StateError(widget.controller.error ?? '保存失败');
+        }
+        if (result!.alreadyExists) {
+          if (mounted) setState(() => _error = '已存在');
+          return;
+        }
+        addedEntries.add(
+          UserWordDto(id: 0, word: _word.text, code: _code.text),
+        );
+        summaryToast = '已添加「${_word.text}」';
       }
-      if (result!.alreadyExists) {
-        if (mounted) setState(() => _error = '已存在');
-        return;
+
+      if (widget.quickAdd) {
+        final deployed = await widget.controller.deployActivePackage(
+          schemeKey: widget.schemeKey,
+        );
+        if (!deployed && mounted) {
+          setState(
+            () => _error = widget.controller.error ?? AppStrings.deployFailed,
+          );
+          return;
+        }
+        summaryToast = '$summaryToast并已部署生效';
+      }
+
+      if (submitToPlatform && _isKeytao && addedEntries.isNotEmpty) {
+        try {
+          final submittedCount = await _submitToPlatform(addedEntries);
+          if (submittedCount != null && submittedCount > 0) {
+            summaryToast = '$summaryToast，已提交 $submittedCount 条到加词平台';
+          } else if (submittedCount == 0) {
+            summaryToast = '$summaryToast（加词平台已有或审核中）';
+          }
+        } catch (failure) {
+          await widget.controller.reloadAccountSession();
+          if (mounted) {
+            setState(() => _error = '本地已保存，提交加词平台失败：${errorText(failure)}');
+          }
+          return;
+        }
+      }
+
+      if (widget.quickAdd || _batchMode || submitToPlatform) {
+        widget.controller.showToast(summaryToast);
       }
       if (mounted) Navigator.pop(context, true);
     } catch (failure) {
@@ -1293,40 +1545,111 @@ class _UserWordEditorState extends State<_UserWordEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final title = widget.entry == null ? '添加自造词' : '编辑自造词';
+    final isNew = widget.entry == null;
+    final title = widget.quickAdd
+        ? '快捷添加自造词'
+        : isNew
+        ? '添加自造词'
+        : '编辑自造词';
+    final batchPreview = _batchMode ? _previewRimeDictText(_batch.text) : null;
     final fields = SizedBox(
-      width: 420,
+      width: 460,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 14,
         children: [
-          FTextField(
-            label: const Text('词语'),
-            control: FTextFieldControl.managed(controller: _word),
-            autofocus: true,
-            enabled: !_saving,
-            textInputAction: TextInputAction.done,
-            onSubmit: (_) => _submit(),
-            error: _submitted && _wordError != null ? Text(_wordError!) : null,
-          ),
-          FTextField(
-            label: const Text('编码'),
-            control: FTextFieldControl.managed(controller: _code),
-            autocorrect: false,
-            enableSuggestions: false,
-            enabled: !_saving,
-            textInputAction: TextInputAction.done,
-            onSubmit: (_) => _submit(),
-            error: _submitted && _codeError != null ? Text(_codeError!) : null,
-          ),
-          if (_hint case final hint?)
+          if (widget.quickAdd)
             Text(
-              hint,
+              '目标方案：${widget.controller.packageDisplayName(widget.schemeKey)}'
+              '${widget.schemaId != null && widget.schemaId!.isNotEmpty ? '（${widget.schemaId}）' : ''}',
               style: context.theme.typography.body.sm.copyWith(
                 color: context.theme.colors.mutedForeground,
               ),
             ),
+          if (isNew)
+            Row(
+              spacing: 8,
+              children: [
+                FButton(
+                  variant: !_batchMode
+                      ? FButtonVariant.outline
+                      : FButtonVariant.ghost,
+                  onPress: _saving
+                      ? null
+                      : () => setState(() {
+                          _batchMode = false;
+                          _submitted = false;
+                          _error = null;
+                        }),
+                  child: const Text('单个添加'),
+                ),
+                FButton(
+                  variant: _batchMode
+                      ? FButtonVariant.outline
+                      : FButtonVariant.ghost,
+                  onPress: _saving
+                      ? null
+                      : () => setState(() {
+                          _batchMode = true;
+                          _submitted = false;
+                          _error = null;
+                          _hint = null;
+                        }),
+                  child: const Text('批量添加（Rime 格式）'),
+                ),
+              ],
+            ),
+          if (!_batchMode) ...[
+            FTextField(
+              label: const Text('词语'),
+              control: FTextFieldControl.managed(controller: _word),
+              autofocus: true,
+              enabled: !_saving,
+              textInputAction: TextInputAction.done,
+              onSubmit: (_) => _submit(),
+              error: _submitted && _wordError != null ? Text(_wordError!) : null,
+            ),
+            FTextField(
+              label: const Text('编码'),
+              control: FTextFieldControl.managed(controller: _code),
+              autocorrect: false,
+              enableSuggestions: false,
+              enabled: !_saving,
+              textInputAction: TextInputAction.done,
+              onSubmit: (_) => _submit(),
+              error: _submitted && _codeError != null ? Text(_codeError!) : null,
+            ),
+            if (_hint case final hint?)
+              Text(
+                hint,
+                style: context.theme.typography.body.sm.copyWith(
+                  color: context.theme.colors.mutedForeground,
+                ),
+              ),
+          ] else ...[
+            FTextField.multiline(
+              label: const Text('Rime 词库文本'),
+              hint:
+                  '每行一条，支持 Rime dict 格式（Tab 分隔）：\n词语\t编码\t权重(可选)\n自动跳过 --- ... 头部和 # 注释行',
+              control: FTextFieldControl.managed(controller: _batch),
+              autofocus: true,
+              enabled: !_saving,
+              minLines: 5,
+              maxLines: 8,
+              error: _submitted && _batchError != null
+                  ? Text(_batchError!)
+                  : null,
+            ),
+            if (batchPreview != null && _batch.text.trim().isNotEmpty)
+              Text(
+                '已识别 ${batchPreview.valid} 条词条'
+                '${batchPreview.invalid > 0 ? '，${batchPreview.invalid} 行格式无效将被忽略' : ''}',
+                style: context.theme.typography.body.sm.copyWith(
+                  color: context.theme.colors.mutedForeground,
+                ),
+              ),
+          ],
           if (_error case final error?) ErrorMessage(error),
         ],
       ),
@@ -1336,7 +1659,17 @@ class _UserWordEditorState extends State<_UserWordEditor> {
         AppStrings.cancel,
         onPress: _saving ? null : () => Navigator.pop(context),
       ),
-      ActionButton('保存', primary: true, onPress: _saving ? null : _submit),
+      if (isNew && _isKeytao)
+        ActionButton(
+          '提交到加词平台',
+          icon: FLucideIcons.upload,
+          onPress: _saving ? null : () => _submit(submitToPlatform: true),
+        ),
+      ActionButton(
+        widget.quickAdd ? '添加并部署' : '保存',
+        primary: true,
+        onPress: _saving ? null : () => _submit(),
+      ),
     ];
     if (widget.animation case final animation?) {
       return AppDialog(

@@ -106,29 +106,29 @@ void main() {
   ) async {
     core.deployGate = Completer<void>();
     controller.markUserWordsChanged('keytao');
-    await tester.pump(const Duration(milliseconds: 799));
-    expect(callCount('deployDefault'), 0);
+    await tester.pump(const Duration(milliseconds: 199));
+    expect(callCount('deployActivePackage'), 0);
     controller.markUserWordsChanged('keytao-dz');
-    await tester.pump(const Duration(milliseconds: 799));
-    expect(callCount('deployDefault'), 0);
+    await tester.pump(const Duration(milliseconds: 199));
+    expect(callCount('deployActivePackage'), 0);
     await tester.pump(const Duration(milliseconds: 1));
-    expect(callCount('deployDefault'), 1);
+    expect(callCount('deployActivePackage'), 1);
     expect(controller.busy, isTrue);
     expect(controller.userWordsPendingDeploy, isEmpty);
 
     controller.markUserWordsChanged('keytao-bj');
     controller.markUserWordsChanged('keytao');
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 300));
     controller.markUserWordsChanged('keytao-dz');
-    await tester.pump(const Duration(seconds: 1));
-    expect(callCount('deployDefault'), 1);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(callCount('deployActivePackage'), 1);
 
     core.deployGate!.complete();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 800));
-    expect(callCount('deployDefault'), 2);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(callCount('deployActivePackage'), 2);
     await tester.pump(const Duration(seconds: 2));
-    expect(callCount('deployDefault'), 2);
+    expect(callCount('deployActivePackage'), 2);
   });
 
   testWidgets('failed user-word deploy surfaces the error without retrying', (
@@ -136,12 +136,12 @@ void main() {
   ) async {
     core.deployFailure = 'deploy failed';
     controller.markUserWordsChanged('keytao');
-    await tester.pump(const Duration(milliseconds: 800));
-    expect(callCount('deployDefault'), 1);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(callCount('deployActivePackage'), 1);
     expect(controller.deploySteps.last.message, 'deploy failed');
     expect(controller.deploySteps.last.state, DeployStepState.failed);
     await tester.pump(const Duration(seconds: 10));
-    expect(callCount('deployDefault'), 1);
+    expect(callCount('deployActivePackage'), 1);
   });
 
   testWidgets(
@@ -152,12 +152,12 @@ void main() {
         const UserWordDto(id: 1, word: 'custom word', code: 'abcd'),
       ];
       expect(await controller.syncUserDictionary(), isTrue);
-      await tester.pump(const Duration(milliseconds: 800));
-      expect(callCount('deployDefault'), 1);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(callCount('deployActivePackage'), 1);
 
       expect(await controller.syncUserDictionary(), isTrue);
-      await tester.pump(const Duration(milliseconds: 800));
-      expect(callCount('deployDefault'), 1);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(callCount('deployActivePackage'), 1);
 
       final completed = core.syncResult;
       core.syncResult = UserDictionarySyncDto(
@@ -175,10 +175,10 @@ void main() {
       );
       core.syncedWords = [];
       expect(await controller.syncUserDictionary(), isTrue);
-      await tester.pump(const Duration(milliseconds: 800));
+      await tester.pump(const Duration(milliseconds: 200));
       expect(controller.pendingDictionarySync, same(core.syncResult));
       expect(core.words, hasLength(1));
-      expect(callCount('deployDefault'), 1);
+      expect(callCount('deployActivePackage'), 1);
 
       final shown = controller.pendingDictionarySync!;
       core.syncResult = completed;
@@ -186,9 +186,9 @@ void main() {
         await controller.syncUserDictionary(confirmedDeletions: shown),
         isTrue,
       );
-      await tester.pump(const Duration(milliseconds: 800));
+      await tester.pump(const Duration(milliseconds: 200));
       expect(core.words, isEmpty);
-      expect(callCount('deployDefault'), 2);
+      expect(callCount('deployActivePackage'), 2);
     },
   );
 
@@ -316,11 +316,11 @@ void main() {
       core.syncFailure = 'sync failed after local write';
       expect(await controller.syncUserDictionary(), isFalse);
       expect(controller.accountError, 'sync failed after local write');
-      await tester.pump(const Duration(milliseconds: 800));
-      expect(callCount('deployDefault'), 1);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(callCount('deployActivePackage'), 1);
       expect(controller.accountError, 'sync failed after local write');
       await tester.pump(const Duration(seconds: 10));
-      expect(callCount('deployDefault'), 1);
+      expect(callCount('deployActivePackage'), 1);
     },
   );
 

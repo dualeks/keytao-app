@@ -408,7 +408,7 @@ fn load_package_data(
     access: PackageAccess,
 ) -> Result<(Arc<PackageData>, DictionaryFiles), CoreError> {
     let scheme = match scheme {
-        "keytao-dz" | "keytao-bj" => "keytao",
+        "keytao-dz" | "keytao-bj" | "keytao-yjl" => "keytao",
         _ => scheme,
     };
     crate::scheme::validate_scheme_key(scheme).map_err(CoreError::Other)?;
@@ -606,7 +606,8 @@ pub fn compare_user_words(
         .user_words
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (package, dictionaries) = load_package_data(&mut state, core, scheme, PackageAccess::Scan)?;
+    let (package, dictionaries) =
+        load_package_data(&mut state, core, scheme, PackageAccess::Scan)?;
     if package.user_name.is_none() {
         return Ok(Vec::new());
     }
@@ -709,7 +710,8 @@ pub fn reconcile_user_words(
         .user_words
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let (package, dictionaries) = load_package_data(&mut state, core, scheme, PackageAccess::Scan)?;
+    let (package, dictionaries) =
+        load_package_data(&mut state, core, scheme, PackageAccess::Scan)?;
     if package.user_name.is_none() || package.main.is_none() {
         return Ok(UserWordsReport::default());
     }
@@ -862,7 +864,7 @@ fn validate_input(word: &str, code: &str, weight: Option<&str>) -> Result<(), Co
 }
 
 fn require_keytao_scheme(scheme: &str) -> Result<(), CoreError> {
-    if !matches!(scheme, "keytao" | "keytao-dz" | "keytao-bj") {
+    if !matches!(scheme, "keytao" | "keytao-dz" | "keytao-bj" | "keytao-yjl") {
         return Err(CoreError::Unsupported(
             "Stock word removal is only supported by KeyTao schemes".into(),
         ));
@@ -1185,7 +1187,7 @@ pub(crate) fn read_user_words_locked(
 
 fn user_entries(bytes: &[u8], scheme: &str, root: &Path) -> Result<Vec<UserWord>, CoreError> {
     let mut entries = Dictionary::parse(bytes)?.entries();
-    if matches!(scheme, "keytao" | "keytao-dz" | "keytao-bj") {
+    if matches!(scheme, "keytao" | "keytao-dz" | "keytao-bj" | "keytao-yjl") {
         entries.extend(read_user_word_removals(root)?);
     }
     Ok(entries)
@@ -1308,7 +1310,7 @@ pub(crate) fn add_user_word_locked(
     let package = package_data(state, core, scheme)?;
     let path = user_path(core, &package, root, true)?;
     let mut dictionary = Dictionary::parse(&fs::read(&path)?)?;
-    if matches!(scheme, "keytao" | "keytao-dz" | "keytao-bj") {
+    if matches!(scheme, "keytao" | "keytao-dz" | "keytao-bj" | "keytao-yjl") {
         crate::account::ensure_user_dictionary_imports(root).map_err(CoreError::Other)?;
     }
     if dictionary
@@ -1324,6 +1326,140 @@ pub(crate) fn add_user_word_locked(
     dictionary.write(&path)?;
     Ok(UserWordMutation {
         already_exists: false,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchAddUserWordsResult {
+    pub added_count: usize,
+    pub duplicate_count: usize,
+    pub invalid_lines: Vec<String>,
+    pub added_entries: Vec<UserWord>,
+}
+
+/// Parses Rime dict text (`word\tcode[\tweight]` or whitespace-separated fallback),
+/// skipping an optional YAML header (`---` ... `...`), blank lines, and `#` comments.
+pub fn parse_rime_dict_text(text: &str) -> (Vec<(String, String, Option<String>)>, Vec<String>) {
+    let mut entries = Vec::new();
+    let mut invalid = Vec::new();
+    let mut lines = text.strip_prefix('\u{feff}').unwrap_or(text).lines().enumerate().peekable();
+    let mut in_yaml_header = false;
+    let mut saw_content = false;
+    while let Some((index, raw_line)) = lines.next() {
+        let line = raw_line.trim_end_matches('\r');
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !saw_content && trimmed == "---" {
+            in_yaml_header = true;
+            saw_content = true;
+            continue;
+        }
+        if in_yaml_header {
+            if trimmed == "..." {
+                in_yaml_header = false;
+            }
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        saw_content = true;
+        let parsed = if line.contains('\t') {
+            let parts: Vec<&str> = line.split('\t').collect();
+            if parts.len() >= 2 {
+                let word = parts[0].trim();
+                let code = parts[1].trim();
+                let weight = parts
+                    .get(2)
+                    .map(|value| value.trim())
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned);
+                Some((word.to_owned(), code.to_owned(), weight))
+            } else {
+                None
+            }
+        } else {
+            let parts: Vec<&str> = trimmed.split_whitespace().collect();
+            if parts.len() >= 2 && parts.len() <= 3 {
+                let weight = parts.get(2).map(|value| (*value).to_owned());
+                Some((parts[0].to_owned(), parts[1].to_owned(), weight))
+            } else {
+                None
+            }
+        };
+        match parsed {
+            Some((word, code, weight))
+                if validate_input(&word, &code, weight.as_deref()).is_ok() =>
+            {
+                entries.push((word, code, weight));
+            }
+            _ => {
+                if invalid.len() < 20 {
+                    invalid.push(format!("第 {} 行：{}", index + 1, trimmed));
+                }
+            }
+        }
+    }
+    (entries, invalid)
+}
+
+pub fn add_user_words_batch(
+    core: &Core,
+    scheme: &str,
+    root: &Path,
+    text: &str,
+) -> Result<BatchAddUserWordsResult, CoreError> {
+    let (parsed, invalid_lines) = parse_rime_dict_text(text);
+    if parsed.is_empty() {
+        return Err(CoreError::Other(if invalid_lines.is_empty() {
+            "未识别到可添加的词条，请按「词组<Tab>编码[<Tab>权重]」格式输入".into()
+        } else {
+            format!("未识别到有效词条（{}）", invalid_lines[0])
+        }));
+    }
+    let mut state = core
+        .user_words
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let package = package_data(&mut state, core, scheme)?;
+    let path = user_path(core, &package, root, true)?;
+    let mut dictionary = Dictionary::parse(&fs::read(&path)?)?;
+    if matches!(scheme, "keytao" | "keytao-dz" | "keytao-bj" | "keytao-yjl") {
+        crate::account::ensure_user_dictionary_imports(root).map_err(CoreError::Other)?;
+    }
+    let mut existing: HashSet<(String, String)> = dictionary
+        .entries()
+        .into_iter()
+        .map(|entry| (entry.word, entry.code))
+        .collect();
+    let newline = dictionary.newline().to_owned();
+    let mut duplicate_count = 0usize;
+    let mut added_entries = Vec::new();
+    for (word, code, weight) in parsed {
+        if !existing.insert((word.clone(), code.clone())) {
+            duplicate_count += 1;
+            continue;
+        }
+        dictionary.append(&word, &code, weight.as_deref(), &newline)?;
+        added_entries.push(UserWord {
+            id: 0,
+            word,
+            code,
+            weight,
+            remove: false,
+        });
+    }
+    if !added_entries.is_empty() {
+        dictionary.write(&path)?;
+    }
+    Ok(BatchAddUserWordsResult {
+        added_count: added_entries.len(),
+        duplicate_count,
+        invalid_lines,
+        added_entries,
     })
 }
 
@@ -2478,5 +2614,56 @@ mod tests {
                 .status,
             "identical"
         );
+    }
+
+    #[test]
+    fn parses_rime_dict_text_and_adds_user_words_batch() {
+        let (dir, core) = fixture();
+        package(
+            &core,
+            "keytao",
+            &[
+                (
+                    "keytao.schema.yaml",
+                    "schema:\n  schema_id: keytao\ntranslator:\n  dictionary: keytao.extended\n",
+                ),
+                (
+                    "keytao.extended.dict.yaml",
+                    "---\nname: keytao.extended\nimport_tables:\n  - keytao.user\n...\n",
+                ),
+                ("keytao.user.dict.yaml", "---\nname: keytao.user\n...\n"),
+            ],
+        );
+
+        let text = "\u{feff}---\nname: import_sample\nversion: \"1\"\n...\n\n# comment line\n语句流\tyjlu\t100\n键道输入\tjdsr\n双拼加词 spjc 50\n语句流\tyjlu\nbad_only_one_token\n";
+        let (parsed, invalid) = parse_rime_dict_text(text);
+        assert_eq!(parsed.len(), 4);
+        assert_eq!(
+            parsed[0],
+            ("语句流".into(), "yjlu".into(), Some("100".into()))
+        );
+        assert_eq!(parsed[1], ("键道输入".into(), "jdsr".into(), None));
+        assert_eq!(
+            parsed[2],
+            ("双拼加词".into(), "spjc".into(), Some("50".into()))
+        );
+        assert_eq!(invalid.len(), 1);
+
+        let first = add_user_words_batch(&core, "keytao", dir.path(), text).unwrap();
+        assert_eq!(first.added_count, 3);
+        assert_eq!(first.duplicate_count, 1);
+        assert_eq!(first.invalid_lines.len(), 1);
+        assert_eq!(first.added_entries.len(), 3);
+
+        let second = add_user_words_batch(&core, "keytao", dir.path(), text).unwrap();
+        assert_eq!(second.added_count, 0);
+        assert_eq!(second.duplicate_count, 4);
+
+        let listed = list_user_words(&core, "keytao", dir.path()).unwrap();
+        assert_eq!(listed.len(), 3);
+        assert_eq!(listed[0].word, "语句流");
+        assert_eq!(listed[0].weight.as_deref(), Some("100"));
+        assert_eq!(listed[2].word, "双拼加词");
+        assert_eq!(listed[2].weight.as_deref(), Some("50"));
     }
 }

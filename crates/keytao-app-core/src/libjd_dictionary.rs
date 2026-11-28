@@ -195,7 +195,20 @@ pub(crate) fn convert(
         .or_else(|| translator_dictionary(&config))
         .ok_or_else(|| CoreError::Unsupported(format!("{name} 没有可导入的主词库")))?;
 
-    let dictionaries = collect_tables(dictionary, &files, &runtime)?;
+    let dictionaries = collect_tables(dictionary, &files, &runtime, root)?;
+    let removals: BTreeSet<(String, String)> =
+        if matches!(id.as_str(), "keytao" | "keytao-dz" | "keytao-bj" | "keytao-yjl") {
+            crate::user_words::read_user_word_removals(root)
+                .map(|entries| {
+                    entries
+                        .into_iter()
+                        .map(|entry| (entry.word, entry.code))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            BTreeSet::new()
+        };
     let total = dictionaries.len();
     let mut converted = ConvertedDictionary {
         schema_id: id.clone(),
@@ -205,7 +218,8 @@ pub(crate) fn convert(
     };
     for (index, table) in dictionaries.into_iter().enumerate() {
         progress(index + 1, total);
-        append_rows(&table, &mut converted.text, &mut converted.skipped)?;
+        let filter = if table.is_user { None } else { Some(&removals) };
+        append_rows(&table, filter, &mut converted.text, &mut converted.skipped)?;
     }
     if converted.text.is_empty() {
         return Err(CoreError::Unsupported(format!(
@@ -266,12 +280,14 @@ struct Table<'a> {
     text_column: usize,
     code_column: Option<usize>,
     data_offset: u64,
+    is_user: bool,
 }
 
 fn collect_tables<'a>(
     dictionary: &str,
     files: &BTreeMap<String, Source<'a>>,
     runtime: &Path,
+    control_root: &Path,
 ) -> Result<Vec<Table<'a>>, CoreError> {
     let mut all = Vec::new();
     let mut completed = BTreeSet::new();
@@ -293,7 +309,11 @@ fn collect_tables<'a>(
         let relative = format!("{name}.dict.yaml");
         crate::packages::validate_relative(&relative).map_err(CoreError::Other)?;
         let stored = files.get(&relative);
-        let live = if name.ends_with(".user") || stored.is_none() {
+        let is_user = name.ends_with(".user");
+        let live = if is_user {
+            runtime_source(control_root, &relative)?
+                .or(runtime_source(runtime, &relative)?)
+        } else if stored.is_none() {
             runtime_source(runtime, &relative)?
         } else {
             None
@@ -313,6 +333,7 @@ fn collect_tables<'a>(
             text_column,
             code_column,
             data_offset,
+            is_user,
         });
         pending.push((name, true));
         if let Some(imports) = config.get("import_tables").filter(|value| !value.is_null()) {
@@ -380,6 +401,7 @@ fn dictionary_columns(config: &Value, name: &str) -> Result<(usize, Option<usize
 
 fn append_rows(
     table: &Table<'_>,
+    removals: Option<&BTreeSet<(String, String)>>,
     output: &mut Vec<u8>,
     skipped: &mut usize,
 ) -> Result<(), CoreError> {
@@ -423,6 +445,14 @@ fn append_rows(
         let code = trim_spaces(code);
         if !compatible(word, code) {
             *skipped += 1;
+            continue;
+        }
+        if let Some(removals) = removals
+            && !removals.is_empty()
+            && let (Ok(word_str), Ok(code_str)) =
+                (std::str::from_utf8(word), std::str::from_utf8(code))
+            && removals.contains(&(word_str.to_owned(), code_str.to_owned()))
+        {
             continue;
         }
         if output.len() + word.len() + code.len() + 2 > MAX_DICTIONARY_TEXT_BYTES {
@@ -620,7 +650,61 @@ mod tests {
                 format!("name: main\nimport_tables: ['{import}']\n...\n"),
             )
             .unwrap();
-            assert!(collect_tables("main", &BTreeMap::new(), root).is_err());
+            assert!(collect_tables("main", &BTreeMap::new(), root, root).is_err());
         }
+    }
+
+    #[test]
+    fn convert_includes_control_root_user_dict_and_honors_removals() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let core = core(root);
+        let files: Vec<_> = [
+            (
+                "keytao.schema.yaml",
+                "schema: {schema_id: keytao}\ntranslator: {dictionary: keytao.extended}\n",
+            ),
+            (
+                "keytao.extended.dict.yaml",
+                "---\nname: keytao.extended\nimport_tables:\n  - keytao.base\n  - keytao.user\n...\n",
+            ),
+            (
+                "keytao.base.dict.yaml",
+                "---\nname: keytao.base\n...\n保留词\tblci\n移除词\tycci\n",
+            ),
+            (
+                "keytao.user.dict.yaml",
+                "---\nname: keytao.user\n...\n旧词\tjuci\n",
+            ),
+        ]
+        .into_iter()
+        .map(|(name, content)| (name.into(), content.as_bytes().to_vec()))
+        .collect();
+        let archive = packages::archive_from_files(&files).unwrap();
+        packages::store_cloud_archive(
+            &core,
+            "keytao",
+            Some("test"),
+            "official",
+            None,
+            &archive,
+            root,
+        )
+        .unwrap();
+        // Control-root user dict takes precedence over stored/runtime copies.
+        fs::write(
+            root.join("keytao.user.dict.yaml"),
+            "---\nname: keytao.user\n...\n新自造词\txzzc\n",
+        )
+        .unwrap();
+        // Stock removal list filters out matching entries.
+        fs::write(root.join("keytao.user.remove.txt"), "移除词\tycci\n").unwrap();
+
+        let result = convert(&core, root, "keytao", Some("keytao"), |_, _| {}).unwrap();
+        let text = String::from_utf8(result.text).unwrap();
+        assert!(text.contains("保留词\tblci\n"));
+        assert!(text.contains("新自造词\txzzc\n"));
+        assert!(!text.contains("移除词\tycci\n"));
+        assert!(!text.contains("旧词\tjuci\n"));
     }
 }

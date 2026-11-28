@@ -87,6 +87,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppUpdateDto dco_decode_app_update_dto(dynamic raw);
 
   @protected
+  BatchAddUserWordsDto dco_decode_batch_add_user_words_dto(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
@@ -130,6 +133,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   KeyboardSummaryDto dco_decode_box_autoadd_keyboard_summary_dto(dynamic raw);
+
+  @protected
+  LuaActionDto dco_decode_box_autoadd_lua_action_dto(dynamic raw);
 
   @protected
   PlatformReleaseDto dco_decode_box_autoadd_platform_release_dto(dynamic raw);
@@ -345,6 +351,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LocalSchemaDto dco_decode_local_schema_dto(dynamic raw);
 
   @protected
+  LuaActionDto dco_decode_lua_action_dto(dynamic raw);
+
+  @protected
   MacosImeStatusDto dco_decode_macos_ime_status_dto(dynamic raw);
 
   @protected
@@ -394,6 +403,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   KeyboardSummaryDto? dco_decode_opt_box_autoadd_keyboard_summary_dto(
     dynamic raw,
   );
+
+  @protected
+  LuaActionDto? dco_decode_opt_box_autoadd_lua_action_dto(dynamic raw);
 
   @protected
   PlatformReleaseDto? dco_decode_opt_box_autoadd_platform_release_dto(
@@ -606,6 +618,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppUpdateDto sse_decode_app_update_dto(SseDeserializer deserializer);
 
   @protected
+  BatchAddUserWordsDto sse_decode_batch_add_user_words_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
@@ -663,6 +680,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   KeyboardSummaryDto sse_decode_box_autoadd_keyboard_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LuaActionDto sse_decode_box_autoadd_lua_action_dto(
     SseDeserializer deserializer,
   );
 
@@ -946,6 +968,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LocalSchemaDto sse_decode_local_schema_dto(SseDeserializer deserializer);
 
   @protected
+  LuaActionDto sse_decode_lua_action_dto(SseDeserializer deserializer);
+
+  @protected
   MacosImeStatusDto sse_decode_macos_ime_status_dto(
     SseDeserializer deserializer,
   );
@@ -1001,6 +1026,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   KeyboardSummaryDto? sse_decode_opt_box_autoadd_keyboard_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LuaActionDto? sse_decode_opt_box_autoadd_lua_action_dto(
     SseDeserializer deserializer,
   );
 
@@ -1292,6 +1322,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_update_dto(AppUpdateDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_batch_add_user_words_dto(
+    BatchAddUserWordsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
@@ -1358,6 +1394,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_keyboard_summary_dto(
     KeyboardSummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_lua_action_dto(
+    LuaActionDto self,
     SseSerializer serializer,
   );
 
@@ -1719,6 +1761,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_lua_action_dto(LuaActionDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_macos_ime_status_dto(
     MacosImeStatusDto self,
     SseSerializer serializer,
@@ -1782,6 +1827,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_keyboard_summary_dto(
     KeyboardSummaryDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_lua_action_dto(
+    LuaActionDto? self,
     SseSerializer serializer,
   );
 

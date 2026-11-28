@@ -15,6 +15,7 @@ pub(crate) struct BridgeState {
     pub host: BridgeHost,
     pub events: Arc<BridgeEvents>,
     pub install_lock: tokio::sync::Mutex<()>,
+    pub sync_lock: tokio::sync::Mutex<()>,
 }
 
 pub(crate) fn state() -> Result<&'static BridgeState, String> {
@@ -89,6 +90,7 @@ pub(crate) fn initialize(config: BridgeConfig) -> Result<BridgeInfo, String> {
             host,
             events,
             install_lock: tokio::sync::Mutex::new(()),
+            sync_lock: tokio::sync::Mutex::new(()),
         })
         .map_err(|_| "Core is already initialized")?;
     Ok(info)

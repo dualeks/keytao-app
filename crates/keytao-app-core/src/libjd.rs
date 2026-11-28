@@ -101,7 +101,9 @@ fn activate_imported(core: &Core, root: &Path, key: &str) -> Result<(), CoreErro
         key,
         None,
     )
-    .map_err(CoreError::Other)
+    .map_err(CoreError::Other)?;
+    crate::deploy::render_user_schema_logos(root);
+    Ok(())
 }
 
 pub fn set_input_engine(core: &Core, root: &Path, engine: &str) -> Result<(), CoreError> {
@@ -145,6 +147,7 @@ pub fn set_input_engine(core: &Core, root: &Path, engine: &str) -> Result<(), Co
             if let Some(key) = target {
                 activate_imported(core, root, key)?;
             } else {
+                crate::deploy::render_user_schema_logos(root);
                 keytao_core::ReloadStamp::write(root).map_err(CoreError::Other)?;
             }
             Ok(())

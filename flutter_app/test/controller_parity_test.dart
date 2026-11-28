@@ -11,9 +11,11 @@ import 'package:keytao/src/platform/ios_host.dart';
 import 'package:keytao/src/rust/api/core.dart'
     show
         AddonStatusDto,
+        BatchAddUserWordsDto,
         DesktopEnglishSwitchKeyDto,
         GrammarModelItemDto,
         GrammarModelsOverviewDto,
+        LuaActionDto,
         WanxiangGrammarStatusDto;
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
@@ -560,6 +562,38 @@ class FakeCore implements RustLibApi {
       warning: deployWarning,
     );
   }
+
+  @override
+  Future<DeployResultDto> crateApiCoreDeployActivePackage({
+    required FutureOr<String> Function() androidDeploy,
+  }) async {
+    calls.add('deployActivePackage');
+    if (!deployStarted.isCompleted) deployStarted.complete();
+    await deployGate?.future;
+    if (deployFailure != null) throw StateError(deployFailure!);
+    final failure = await androidDeploy();
+    if (failure.isNotEmpty) throw StateError(failure);
+    local = deployedLocal;
+    return DeployResultDto(
+      success: true,
+      message: 'done',
+      warning: deployWarning,
+    );
+  }
+
+  @override
+  Future<LuaActionDto?> crateApiCoreClaimPendingLuaAction() async => null;
+
+  @override
+  Future<BatchAddUserWordsDto> crateApiCoreAddUserWordsBatch({
+    required String schemeKey,
+    required String text,
+  }) async => BatchAddUserWordsDto(
+    addedCount: BigInt.zero,
+    duplicateCount: BigInt.zero,
+    invalidLines: const [],
+    addedEntries: const [],
+  );
 
   @override
   Future<void> crateApiCoreCompleteOnboarding() async {

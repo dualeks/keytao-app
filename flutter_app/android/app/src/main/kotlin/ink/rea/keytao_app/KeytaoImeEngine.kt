@@ -376,6 +376,9 @@ class KeytaoImeEngine(context: Context) {
     fun selectPackageSchema(packageKey: String, schemaId: String): KeytaoImeState? {
         if (!nativeReady || session == 0L) return null
         invalidateSchemaNameCache()
+        schemaLogoGeneration++
+        schemaLogoKey = null
+        schemaLogoRequest = null
         val state = KeytaoNativeBridge.selectPackageSchema(session, packageKey, schemaId)
             ?.let(::stableSchemaState)
             ?: return null

@@ -124,9 +124,6 @@ pub fn list_installed_packages() -> Result<Vec<InstalledPackageDto>, String> {
             let engine = package_engine(&state.core, &package.scheme_key);
             if engine == keytao_core::engine_choice::PackageEngine::LibjdEngine {
                 package.engine = engine.as_str().into();
-                if keytao_core::engine_choice::preferred(&root) == engine {
-                    package.supports_user_words = false;
-                }
             }
         }
     }
@@ -511,6 +508,69 @@ pub async fn update_user_word(
     )
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchAddUserWordsDto {
+    pub added_count: u64,
+    pub duplicate_count: u64,
+    pub invalid_lines: Vec<String>,
+    pub added_entries: Vec<UserWordDto>,
+}
+
+pub async fn add_user_words_batch(
+    scheme_key: String,
+    text: String,
+) -> Result<BatchAddUserWordsDto, String> {
+    let state = runtime::state()?;
+    let _guard = state.install_lock.lock().await;
+    runtime::dto(
+        keytao_app_core::user_words::add_user_words_batch(
+            &state.core,
+            &scheme_key,
+            &state.host.user_root()?,
+            &text,
+        )
+        .map_err(|error| error.to_string())?,
+    )
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LuaActionDto {
+    pub action: String,
+    pub schema: Option<String>,
+    pub word: Option<String>,
+    pub code: Option<String>,
+}
+
+pub fn claim_pending_lua_action() -> Result<Option<LuaActionDto>, String> {
+    let state = runtime::state()?;
+    let root = state.host.user_root()?;
+    let request = keytao_core::deploy_child::claim_pending_app_action(&root)
+        .or_else(|| keytao_core::deploy_child::claim_lua_action(&root))
+        .or_else(|| {
+            let entries = std::fs::read_dir(root.join("runtime")).ok()?;
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if let Some(action) = keytao_core::deploy_child::claim_lua_action(&path) {
+                        return Some(action);
+                    }
+                }
+            }
+            None
+        });
+    let Some(request) = request else {
+        return Ok(None);
+    };
+    Ok(Some(LuaActionDto {
+        action: request.action,
+        schema: request.schema,
+        word: request.word,
+        code: request.code,
+    }))
+}
+
 pub async fn delete_user_word(
     scheme_key: String,
     id: u32,
@@ -882,7 +942,7 @@ pub async fn account_sync_user_dictionary(
     confirmed_deletions: Option<UserDictionaryDeletionConfirmationDto>,
 ) -> Result<UserDictionarySyncDto, String> {
     let state = runtime::state()?;
-    let _guard = state.install_lock.lock().await;
+    let _guard = state.sync_lock.lock().await;
     let token = state.core.state().auth_token.ok_or("未登录")?;
     let result = keytao_app_core::account::sync_user_dictionary(
         &state.core,
@@ -1251,6 +1311,80 @@ pub async fn deploy_default() -> Result<DeployResultDto, String> {
         target_os = "ios"
     )))]
     Err("Use deployImeData on Android; deployment is unavailable on this platform".into())
+}
+
+/// Fast-path deployment for user-word edits: rebuilds ONLY the active package
+/// instead of re-verifying and staging every installed package.
+pub async fn deploy_active_package(
+    android_deploy: impl Fn() -> DartFnFuture<String>,
+) -> Result<DeployResultDto, String> {
+    let state = runtime::state()?;
+    let _guard = state.install_lock.lock().await;
+    let root = state.host.user_root()?;
+    use keytao_core::engine_choice::{self, PackageEngine};
+    if keytao_app_core::libjd::input_engine(&root) == PackageEngine::LibjdEngine {
+        let key = engine_choice::active_package(&root).ok_or("当前没有可重新部署的 ime-jd 方案")?;
+        let (_, schema) = keytao_core::libjd::imported_dictionary(&state.core.env().data_dir, &key)
+            .ok_or("请先转换此方案的词库")?;
+        let skipped = keytao_app_core::libjd::import_package(
+            &state.core,
+            &root,
+            &key,
+            Some(&schema.id),
+        )
+        .await
+        .map_err(format_libjd_error)?;
+        return Ok(DeployResultDto {
+            success: true,
+            message: "已更新 ime-jd 词库".into(),
+            warning: (skipped > 0).then(|| format!("跳过 {skipped} 条不兼容词条")),
+        });
+    }
+    if let Some(key) = keytao_core::RuntimeDirs::active_package_key(&root) {
+        keytao_app_core::deploy::deploy_package(
+            &state.core,
+            &root,
+            &key,
+            #[cfg(target_os = "android")]
+            android_deploy,
+        )
+        .await?;
+        #[cfg(not(target_os = "android"))]
+        let _ = android_deploy;
+        return Ok(DeployResultDto {
+            success: true,
+            message: "已快速部署当前方案".into(),
+            warning: None,
+        });
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = android_deploy;
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "ios"
+    ))]
+    {
+        runtime::dto(state.host.deploy_default().await?)
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "ios"
+    )))]
+    {
+        let error = android_deploy().await;
+        if !error.is_empty() {
+            return Err(error);
+        }
+        Ok(DeployResultDto {
+            success: true,
+            message: "已重新部署".into(),
+            warning: None,
+        })
+    }
 }
 
 pub async fn get_android_ime_input_settings() -> Result<AndroidImeInputSettingsDto, String> {

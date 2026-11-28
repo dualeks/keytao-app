@@ -460,6 +460,33 @@ pub extern "C" fn keytao_claim_redeploy_request() -> bool {
     })
 }
 
+/// Atomically consume a Lua `.keytao-action.json` trigger file, stage it for the
+/// GUI app, and write its `keytao://ime/...` URL into `buf` (NUL-terminated).
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn keytao_claim_lua_action_url(buf: *mut c_char, cap: usize) -> bool {
+    guard("keytao_claim_lua_action_url", false, || {
+        if buf.is_null() || cap < 2 {
+            return false;
+        }
+        let Some(root) = deployment_root() else {
+            return false;
+        };
+        let Some(request) = keytao_core::deploy_child::claim_lua_action(&root) else {
+            return false;
+        };
+        keytao_core::deploy_child::stage_pending_app_action(&root, &request);
+        let uri = keytao_core::deploy_child::lua_action_uri(&request);
+        let bytes = uri.as_bytes();
+        let len = bytes.len().min(cap - 1);
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf as *mut u8, len);
+            *buf.add(len) = 0;
+        }
+        true
+    })
+}
+
 /// Redeploy through the macOS executable itself, with a 600-second timeout.
 /// Returns true only for a successful exit and a valid success protocol result.
 #[cfg(target_os = "macos")]

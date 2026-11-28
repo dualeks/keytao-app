@@ -335,7 +335,7 @@ impl PackageWordSupport {
 
 pub(crate) fn supports_user_words(core: &Core, key: &str) -> Result<bool, CoreError> {
     let key = match key {
-        "keytao-dz" | "keytao-bj" => "keytao",
+        "keytao-dz" | "keytao-bj" | "keytao-yjl" => "keytao",
         _ => key,
     };
     let store = PackageStore::new(core);

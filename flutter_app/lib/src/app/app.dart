@@ -9,6 +9,7 @@ import '../ui/onboarding.dart';
 import '../ui/package_schema_selection.dart';
 import '../ui/shell.dart';
 import '../ui/theme.dart';
+import '../ui/user_words.dart';
 import '../ui/widgets.dart';
 import 'controller.dart';
 import 'options.dart';
@@ -137,6 +138,7 @@ class _MigrationNoticePresenter extends StatefulWidget {
 
 class _MigrationNoticePresenterState extends State<_MigrationNoticePresenter> {
   bool _dialogOpen = false;
+  bool _luaActionDialogOpen = false;
 
   @override
   void initState() {
@@ -166,6 +168,7 @@ class _MigrationNoticePresenterState extends State<_MigrationNoticePresenter> {
     if (!c.hasPendingMigrationFailureToast &&
         !c.hasPendingToast &&
         !c.hasPendingSchemaSelectionPrompt &&
+        !c.hasPendingLuaAction &&
         c.migrationBackupDir == null) {
       return;
     }
@@ -198,6 +201,25 @@ class _MigrationNoticePresenterState extends State<_MigrationNoticePresenter> {
           convert: prompt.convert,
         );
         if (!mounted) return;
+      }
+      if (!_luaActionDialogOpen) {
+        if (c.takePendingLuaAction() case final action?) {
+          if (action.action == 'add_user_word') {
+            _luaActionDialogOpen = true;
+            try {
+              await showQuickAddUserWordDialog(
+                context,
+                c,
+                schemaId: action.schema,
+                initialWord: action.word,
+                initialCode: action.code,
+              );
+            } finally {
+              _luaActionDialogOpen = false;
+            }
+            if (!mounted) return;
+          }
+        }
       }
       final backupDir = c.migrationBackupDir;
       if (backupDir == null || _dialogOpen) return;

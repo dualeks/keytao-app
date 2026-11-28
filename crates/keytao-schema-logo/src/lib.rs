@@ -37,8 +37,32 @@ impl Default for Limits {
     }
 }
 
+pub struct SchemaLogoSource {
+    pub schema_id: String,
+    pub schema_name: String,
+    pub search_dirs: Vec<PathBuf>,
+}
+
 pub fn render_schema_logos(user_dir: &Path, schemas: &[(String, String)], size_px: u32) {
-    if let Err(error) = render_schema_logos_inner(user_dir, schemas, size_px, Limits::default()) {
+    let sources: Vec<SchemaLogoSource> = schemas
+        .iter()
+        .map(|(schema_id, schema_name)| SchemaLogoSource {
+            schema_id: schema_id.clone(),
+            schema_name: schema_name.clone(),
+            search_dirs: vec![user_dir.join("build"), user_dir.to_path_buf()],
+        })
+        .collect();
+    render_schema_logos_from_sources(user_dir, &sources, size_px);
+}
+
+pub fn render_schema_logos_from_sources(
+    output_root: &Path,
+    sources: &[SchemaLogoSource],
+    size_px: u32,
+) {
+    if let Err(error) =
+        render_schema_logos_sources_inner(output_root, sources, size_px, Limits::default())
+    {
         eprintln!("Schema logo rendering failed: {error}");
     }
 }
@@ -91,24 +115,40 @@ pub fn schema_logo_candidates(
     names
 }
 
-fn schema_icon(user_dir: &Path, schema_id: &str) -> Option<String> {
-    [user_dir.join("build"), user_dir.to_path_buf()]
-        .into_iter()
-        .find_map(|dir| {
-            let candidate = read_candidate(&dir, &format!("{schema_id}.schema.yaml"))?;
-            let schema: serde_yaml::Value = serde_yaml::from_slice(&candidate.bytes).ok()?;
-            schema["schema"]["icon"].as_str().map(str::to_owned)
-        })
+fn schema_icon_in_dirs(search_dirs: &[PathBuf], schema_id: &str) -> Option<String> {
+    search_dirs.iter().find_map(|dir| {
+        let candidate = read_candidate(dir, &format!("{schema_id}.schema.yaml"))?;
+        let schema: serde_yaml::Value = serde_yaml::from_slice(&candidate.bytes).ok()?;
+        schema["schema"]["icon"].as_str().map(str::to_owned)
+    })
 }
 
+#[cfg(test)]
 fn render_schema_logos_inner(
     user_dir: &Path,
     schemas: &[(String, String)],
     size_px: u32,
     limits: Limits,
 ) -> io::Result<()> {
+    let sources: Vec<SchemaLogoSource> = schemas
+        .iter()
+        .map(|(schema_id, schema_name)| SchemaLogoSource {
+            schema_id: schema_id.clone(),
+            schema_name: schema_name.clone(),
+            search_dirs: vec![user_dir.join("build"), user_dir.to_path_buf()],
+        })
+        .collect();
+    render_schema_logos_sources_inner(user_dir, &sources, size_px, limits)
+}
+
+fn render_schema_logos_sources_inner(
+    output_root: &Path,
+    sources: &[SchemaLogoSource],
+    size_px: u32,
+    limits: Limits,
+) -> io::Result<()> {
     let started = Instant::now();
-    let root = user_dir.canonicalize()?;
+    let root = output_root.canonicalize()?;
     let output = root.join(".keytao-logo");
     fs::create_dir_all(&output)?;
     let output = output.canonicalize()?;
@@ -155,7 +195,7 @@ fn render_schema_logos_inner(
                 .path()
                 .file_stem()
                 .and_then(|name| name.to_str())
-                .is_some_and(|id| schemas.iter().any(|(schema_id, _)| schema_id == id));
+                .is_some_and(|id| sources.iter().any(|source| source.schema_id == id));
             if !retained {
                 if let Err(error) = fs::remove_file(entry.path()) {
                     eprintln!(
@@ -166,7 +206,9 @@ fn render_schema_logos_inner(
             }
         }
     }
-    for (schema_id, schema_name) in schemas {
+    for source in sources {
+        let schema_id = source.schema_id.as_str();
+        let schema_name = source.schema_name.as_str();
         if !valid_name(schema_id) {
             continue;
         }
@@ -175,7 +217,7 @@ fn render_schema_logos_inner(
             continue;
         }
         match render_schema_logo_inner(
-            &root,
+            &source.search_dirs,
             schema_id,
             schema_name,
             size_px,
@@ -230,7 +272,7 @@ enum LogoRender {
 }
 
 fn render_schema_logo_inner(
-    user_dir: &Path,
+    search_dirs: &[PathBuf],
     schema_id: &str,
     schema_name: &str,
     size_px: u32,
@@ -241,13 +283,21 @@ fn render_schema_logo_inner(
 ) -> io::Result<Option<LogoRender>> {
     let size = size_px.clamp(16, 256);
     let marker = output.join(".rendering");
+    let canonical_dirs: Vec<PathBuf> = search_dirs
+        .iter()
+        .filter_map(|dir| dir.canonicalize().ok())
+        .collect();
     let candidates: Vec<_> = schema_logo_candidates(
         schema_id,
         schema_name,
-        schema_icon(user_dir, schema_id).as_deref(),
+        schema_icon_in_dirs(&canonical_dirs, schema_id).as_deref(),
     )
     .into_iter()
-    .filter_map(|filename| read_candidate(user_dir, &filename))
+    .filter_map(|filename| {
+        canonical_dirs
+            .iter()
+            .find_map(|dir| read_candidate(dir, &filename))
+    })
     .collect();
     let fingerprint = format!(
         "v2:{size}:{:x}",
