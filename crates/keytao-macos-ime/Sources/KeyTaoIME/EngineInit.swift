@@ -366,7 +366,7 @@ final class KeyTaoRuntime {
 
     private func pollLuaAction() {
         var buffer = [CChar](repeating: 0, count: 1024)
-        guard keytao_claim_lua_action_url(&buffer, buffer.count) else { return }
+        guard keytao_claim_lua_action_url(&buffer, UInt(buffer.count)) else { return }
         let rawUrl = String(cString: buffer)
         guard let url = URL(string: rawUrl) else { return }
         DispatchQueue.main.async {
