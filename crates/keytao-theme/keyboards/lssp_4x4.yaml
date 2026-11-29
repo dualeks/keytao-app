@@ -5,6 +5,8 @@ meta:
   name: "李氏三拼 4×4"
   author: "KeyTao"
   description: "李氏三拼 4×4 十六宫格布局，宽大按键配左侧快捷符号列"
+  recommendedSchemas:
+    - "triple_pinyin_lssp"
 
 inheritsDefaultLayers: true
 numberRow: auto

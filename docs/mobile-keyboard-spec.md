@@ -153,7 +153,7 @@ mnemonic:
 | 3 | `keytao.keytao30` | 键道6 分号键盘 | 10 / 10 / 9 / 6（含 `; , . /`，底行无「键」键、「数/符」居左）+ 键道6 30 键助记 | 是 | 同上 |
 | 4 | `keytao.keydo30` | 键道·我流 | Colemak-DH 30 键（10 / 10 / 9 / 6：`QWFPBJLUY;` / `ARSTGMNEIO` / `⇧ZXCDVKH⌫` / `数 / 空格 , . ↵`）+ 我流音形助记 | 是 | `keydo` |
 | 5 | `keytao.lssp_3x5` | 李氏三拼 3×5 | `numberRow: embedded`（顶部 1–0 行）+ 左侧 `rowSpan: 3` 常用符号栈列（`，。？！`）+ 3×5 声韵调主键区（黄/蓝/粉三行色组，发往 Rime `qwert/asdfg/zxcvb`）+ 右侧 `⌫/←/→` + 底行 | 否 | `triple_pinyin_lssp` |
-| 6 | `keytao.lssp_4x4` | 李氏三拼 4×4 | 左侧 `rowSpan: 3` 常用符号栈列 + 3×4 主键区 + 第 4 行 `!?#` / `zh z` / `ch c`(w2) / `sh s` / `,` + 底行 `中/En` / `李氏三拼`(w4) / `Enter` | 否 | — |
+| 6 | `keytao.lssp_4x4` | 李氏三拼 4×4 | 左侧 `rowSpan: 3` 常用符号栈列 + 3×4 主键区 + 第 4 行 `!?#` / `zh z` / `ch c`(w2) / `sh s` / `,` + 底行 `中/En` / `李氏三拼`(w4) / `Enter` | 否 | `triple_pinyin_lssp` |
 
 ---
 

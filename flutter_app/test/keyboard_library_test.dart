@@ -287,7 +287,7 @@ List<KeyboardSummaryDto> _sixKeyboards({String currentId = 'keytao.qwerty26'}) =
         builtIn: true,
         current: currentId == 'keytao.lssp_4x4',
         hasMnemonics: false,
-        recommendedSchemas: const [],
+        recommendedSchemas: const ['triple_pinyin_lssp'],
         previewLayoutJson: _sampleLayoutJson(
           id: 'keytao.lssp_4x4',
           name: '李氏三拼 4×4',
