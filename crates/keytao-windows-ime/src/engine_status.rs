@@ -110,8 +110,19 @@ mod tests {
             fs::read_to_string(runtime.join(".keytao-current-schema")).unwrap(),
             "pinyin_simp"
         );
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
-        assert_eq!(fs::read_dir(runtime).unwrap().count(), 1);
+        let usage: json::Value =
+            json::from_slice(&fs::read(dir.join(".keytao-library-usage.json")).unwrap()).unwrap();
+        assert_eq!(usage["schemes"]["keytao"], 2);
+        for directory in [&dir, &runtime] {
+            for entry in fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                assert!(
+                    path.extension().is_none_or(|ext| ext != "tmp"),
+                    "leftover temporary file: {}",
+                    path.display()
+                );
+            }
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 
