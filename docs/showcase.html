@@ -16,7 +16,7 @@
   <label><input type="radio" name="mode" value="dark"> 深色</label>
   <button id="download" disabled>下载展示图</button>
 </nav>
-<canvas width="2280" height="1440" role="img" aria-label="KeyTao 2.0 工作台与键盘。候选词「这」旁展开了右键菜单，包含修改词条、插入词条、置顶和隐藏。"></canvas>
+<canvas width="2280" height="1440" role="img" aria-label="KeyTao 2.0 工作台与键盘。第三个候选词「支」旁展开了右键菜单，包含修改词条、插入词条、置顶和隐藏。"></canvas>
 <p id="status" role="status"></p>
 <script type="module">
   const canvas = document.querySelector('canvas');
@@ -139,7 +139,7 @@
       photo(phone, 1162, 151, 273, 5.5, 23, dark);
       photo(keyboard, 973, 556, 492, 2.2, 11, dark);
       photo(candidate, 57, 703, 905, -2.7, 50, dark);
-      openMenu(menu, 135, 748, 148);
+      openMenu(menu, 342, 747, 148);
       download.disabled = false;
     } catch (error) {
       if (mode === selected()) status.textContent = '图片加载失败，请检查展示图素材是否齐全。';

@@ -1,11 +1,11 @@
 <h1><img src="packaging/icons/icon.png" width="40" height="40" align="left" alt="">&nbsp;KeyTao 输入法</h1>
 
-KeyTao 是 macOS、Windows、Linux、Android 和 iOS 的系统输入法。用 Rime 运行音形码、拼音或自定义方案，也可以将兼容码表转换后切换到 [ime-jd 引擎](https://github.com/hronro/ime-jd)。
+KeyTao 是 macOS、Windows、Linux、Android 和 iOS 的系统输入法。用 [Rime](https://github.com/rime/librime) 运行音形码、拼音或自定义方案，也可以将兼容码表转换后切换到 [ime-jd 引擎](https://github.com/hronro/ime-jd)。
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/showcase-dark.jpg">
-    <img src="docs/images/showcase.jpg" alt="KeyTao 2.0 工作台与键盘。候选词「这」旁展开了右键菜单，包含修改词条、插入词条、置顶和隐藏。">
+    <img src="docs/images/showcase.jpg" alt="KeyTao 2.0 工作台与键盘。第三个候选词「支」旁展开了右键菜单，包含修改词条、插入词条、置顶和隐藏。">
   </picture>
 </p>
 
