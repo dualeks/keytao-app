@@ -271,10 +271,7 @@ jobs:
       - name: Build macOS installers
         if: matrix.os_name == 'macos'
         shell: bash
-        run: |
-          scripts/build-macos.sh --all-archs
-          plugin="$(find target/keytao-macos-pkg -path '*/Contents/Frameworks/rime-plugins/librime-octagram.dylib' -print -quit)"
-          [[ -n "$plugin" && -f "$plugin" ]] || { echo 'Missing bundled Octagram plugin' >&2; exit 1; }
+        run: scripts/build-macos.sh --all-archs
 
       - name: Verify macOS installers
         if: matrix.os_name == 'macos'

@@ -183,6 +183,7 @@ require_architectures "$MAIN_APP/Contents/Frameworks/keytao_app_bridge.framework
 require_architectures "$IME_APP/Contents/MacOS/KeyTaoIME"
 require_architectures "$IME_APP/Contents/Frameworks/libkeytao_core_ffi.dylib"
 for bundle in "$MAIN_APP" "$IME_APP"; do
+    require_file "$bundle/Contents/Frameworks/rime-plugins/librime-octagram.dylib"
     ime_lm_rime="$(otool -L "$bundle/Contents/Frameworks/rime-plugins/librime-ime-lm.dylib" |
         awk '/^[[:space:]]+@rpath\/librime\./ {print $1; exit}')"
     require_file "$bundle/Contents/Frameworks/${ime_lm_rime#@rpath/}"
