@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1539810320;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1420022103;
 
 // Section: executor
 
@@ -3904,11 +3904,15 @@ fn wire__crate__api__core__migrate_to_isolated_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_android_deploy = decode_DartFn_Inputs__Output_String_AnyhowException(
+                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
+            );
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, String>(
                     (move || async move {
-                        let output_ok = crate::api::core::migrate_to_isolated().await?;
+                        let output_ok =
+                            crate::api::core::migrate_to_isolated(api_android_deploy).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -5570,11 +5574,16 @@ fn wire__crate__api__core__set_input_engine_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_engine = <String>::sse_decode(&mut deserializer);
+            let api_android_deploy = decode_DartFn_Inputs__Output_String_AnyhowException(
+                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
+            );
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, String>(
                     (move || async move {
-                        let output_ok = crate::api::core::set_input_engine(api_engine).await?;
+                        let output_ok =
+                            crate::api::core::set_input_engine(api_engine, api_android_deploy)
+                                .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -5612,51 +5621,6 @@ fn wire__crate__api__core__set_input_engine_enabled_impl(
                     (move || async move {
                         let output_ok =
                             crate::api::core::set_input_engine_enabled(api_enabled).await?;
-                        std::result::Result::Ok(output_ok)
-                    })()
-                    .await,
-                )
-            }
-        },
-    )
-}
-fn wire__crate__api__core__set_package_easy_english_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "set_package_easy_english",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_package_key = <String>::sse_decode(&mut deserializer);
-            let api_enabled = <bool>::sse_decode(&mut deserializer);
-            let api_android_deploy = decode_DartFn_Inputs__Output_String_AnyhowException(
-                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
-            );
-            deserializer.end();
-            move |context| async move {
-                transform_result_sse::<_, String>(
-                    (move || async move {
-                        let output_ok = crate::api::core::set_package_easy_english(
-                            api_package_key,
-                            api_enabled,
-                            api_android_deploy,
-                        )
-                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -8138,7 +8102,6 @@ impl SseDecode for crate::api::types::LocalSchemaDto {
         let mut var_schemas = <Vec<String>>::sse_decode(deserializer);
         let mut var_installedScheme = <Option<String>>::sse_decode(deserializer);
         let mut var_installedSchemeVersion = <Option<String>>::sse_decode(deserializer);
-        let mut var_easyEnglishEnabled = <Option<bool>>::sse_decode(deserializer);
         let mut var_deployWarning = <Option<String>>::sse_decode(deserializer);
         return crate::api::types::LocalSchemaDto {
             installed: var_installed,
@@ -8148,7 +8111,6 @@ impl SseDecode for crate::api::types::LocalSchemaDto {
             schemas: var_schemas,
             installed_scheme: var_installedScheme,
             installed_scheme_version: var_installedSchemeVersion,
-            easy_english_enabled: var_easyEnglishEnabled,
             deploy_warning: var_deployWarning,
         };
     }
@@ -9442,89 +9404,86 @@ fn pde_ffi_dispatcher_primary_impl(
         154 => {
             wire__crate__api__core__set_input_engine_enabled_impl(port, ptr, rust_vec_len, data_len)
         }
-        155 => {
-            wire__crate__api__core__set_package_easy_english_impl(port, ptr, rust_vec_len, data_len)
-        }
-        156 => wire__crate__api__core__set_package_grammar_model_impl(
+        155 => wire__crate__api__core__set_package_grammar_model_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        157 => wire__crate__api__core__set_package_reranker_impl(port, ptr, rust_vec_len, data_len),
-        158 => wire__crate__api__core__set_package_schemas_impl(port, ptr, rust_vec_len, data_len),
-        159 => wire__crate__api__core__set_package_wanxiang_grammar_impl(
+        156 => wire__crate__api__core__set_package_reranker_impl(port, ptr, rust_vec_len, data_len),
+        157 => wire__crate__api__core__set_package_schemas_impl(port, ptr, rust_vec_len, data_len),
+        158 => wire__crate__api__core__set_package_wanxiang_grammar_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        160 => wire__crate__api__core__set_reduce_motion_impl(port, ptr, rust_vec_len, data_len),
-        161 => {
+        159 => wire__crate__api__core__set_reduce_motion_impl(port, ptr, rust_vec_len, data_len),
+        160 => {
             wire__crate__api__core__set_runtime_log_settings_impl(port, ptr, rust_vec_len, data_len)
         }
-        162 => wire__crate__api__core__set_schema_switch_impl(port, ptr, rust_vec_len, data_len),
-        163 => wire__crate__api__core__set_scheme_sync_preferences_impl(
+        161 => wire__crate__api__core__set_schema_switch_impl(port, ptr, rust_vec_len, data_len),
+        162 => wire__crate__api__core__set_scheme_sync_preferences_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        164 => wire__crate__api__core__set_theme_editor_color_scheme_impl(
+        163 => wire__crate__api__core__set_theme_editor_color_scheme_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        165 => {
+        164 => {
             wire__crate__api__core__set_user_word_removed_impl(port, ptr, rust_vec_len, data_len)
         }
-        166 => wire__crate__api__core__set_website_settings_impl(port, ptr, rust_vec_len, data_len),
-        168 => wire__crate__api__core__switch_package_impl(port, ptr, rust_vec_len, data_len),
-        169 => wire__crate__api__core__sync_rime_user_data_impl(port, ptr, rust_vec_len, data_len),
-        170 => wire__crate__api__core__system_font_path_impl(port, ptr, rust_vec_len, data_len),
-        171 => {
+        165 => wire__crate__api__core__set_website_settings_impl(port, ptr, rust_vec_len, data_len),
+        167 => wire__crate__api__core__switch_package_impl(port, ptr, rust_vec_len, data_len),
+        168 => wire__crate__api__core__sync_rime_user_data_impl(port, ptr, rust_vec_len, data_len),
+        169 => wire__crate__api__core__system_font_path_impl(port, ptr, rust_vec_len, data_len),
+        170 => {
             wire__crate__api__core__take_user_words_report_impl(port, ptr, rust_vec_len, data_len)
         }
-        172 => {
+        171 => {
             wire__crate__api__core__trash_package_orphans_impl(port, ptr, rust_vec_len, data_len)
         }
-        173 => wire__crate__api__core__update_theme_editor_impl(port, ptr, rust_vec_len, data_len),
-        174 => wire__crate__api__core__update_user_word_impl(port, ptr, rust_vec_len, data_len),
-        175 => wire__crate__api__core__upload_cloud_package_impl(port, ptr, rust_vec_len, data_len),
-        176 => {
+        172 => wire__crate__api__core__update_theme_editor_impl(port, ptr, rust_vec_len, data_len),
+        173 => wire__crate__api__core__update_user_word_impl(port, ptr, rust_vec_len, data_len),
+        174 => wire__crate__api__core__upload_cloud_package_impl(port, ptr, rust_vec_len, data_len),
+        175 => {
             wire__crate__api__core__upload_scheme_profile_impl(port, ptr, rust_vec_len, data_len)
         }
-        177 => {
+        176 => {
             wire__crate__api__core__wanxiang_grammar_status_impl(port, ptr, rust_vec_len, data_len)
         }
-        178 => wire__crate__api__core__wanxiang_status_impl(port, ptr, rust_vec_len, data_len),
-        179 => wire__crate__api__core__windows_dismiss_ime_action_impl(
+        177 => wire__crate__api__core__wanxiang_status_impl(port, ptr, rust_vec_len, data_len),
+        178 => wire__crate__api__core__windows_dismiss_ime_action_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        180 => wire__crate__api__core__windows_ime_ensure_registered_impl(
+        179 => wire__crate__api__core__windows_ime_ensure_registered_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        181 => wire__crate__api__core__windows_ime_status_impl(port, ptr, rust_vec_len, data_len),
-        182 => wire__crate__api__core__windows_pending_ime_action_impl(
+        180 => wire__crate__api__core__windows_ime_status_impl(port, ptr, rust_vec_len, data_len),
+        181 => wire__crate__api__core__windows_pending_ime_action_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        183 => wire__crate__api__core__windows_prepare_search_schemas_impl(
+        182 => wire__crate__api__core__windows_prepare_search_schemas_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        184 => wire__crate__api__core__windows_redeploy_ime_action_impl(
+        183 => wire__crate__api__core__windows_redeploy_ime_action_impl(
             port,
             ptr,
             rust_vec_len,
@@ -9551,7 +9510,7 @@ fn pde_ffi_dispatcher_sync_impl(
         133 => {
             wire__crate__api__core__resolve_theme_editor_preview_impl(ptr, rust_vec_len, data_len)
         }
-        167 => wire__crate__api__timing__start_app_operation_impl(ptr, rust_vec_len, data_len),
+        166 => wire__crate__api__timing__start_app_operation_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -10650,7 +10609,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::LocalSchemaDto {
             self.schemas.into_into_dart().into_dart(),
             self.installed_scheme.into_into_dart().into_dart(),
             self.installed_scheme_version.into_into_dart().into_dart(),
-            self.easy_english_enabled.into_into_dart().into_dart(),
             self.deploy_warning.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -12425,7 +12383,6 @@ impl SseEncode for crate::api::types::LocalSchemaDto {
         <Vec<String>>::sse_encode(self.schemas, serializer);
         <Option<String>>::sse_encode(self.installed_scheme, serializer);
         <Option<String>>::sse_encode(self.installed_scheme_version, serializer);
-        <Option<bool>>::sse_encode(self.easy_english_enabled, serializer);
         <Option<String>>::sse_encode(self.deploy_warning, serializer);
     }
 }

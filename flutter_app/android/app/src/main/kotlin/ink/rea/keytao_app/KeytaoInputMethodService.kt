@@ -3365,7 +3365,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     )
 
     private fun configuredEnglishMode(): String {
-        return baseKeyboardConfig?.englishMode ?: keyboardView?.currentConfig()?.englishMode ?: "ascii"
+        return baseKeyboardConfig?.englishMode ?: keyboardView?.currentConfig()?.englishMode ?: "schema"
     }
 
     private fun usesEnglishSchema(): Boolean {

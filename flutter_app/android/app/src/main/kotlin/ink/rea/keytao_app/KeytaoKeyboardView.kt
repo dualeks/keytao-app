@@ -2633,13 +2633,17 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 items.add(CandidateDrawItem(index = -2001, label = message, text = "", style = PanelItemStyle.EMPTY))
             }
             if (rimeOptionsLoading) return items
+            val standaloneEnglish = rimeOptionsState.packages.any { pkg ->
+                !pkg.active && pkg.ready && pkg.key == "easy_en" && pkg.schemas.any { it.id == "easy_en" }
+            }
             fun addSchema(schema: KeytaoRimeSchema, packageKey: String? = null) {
+                if (packageKey == null && schema.id == "easy_en" && standaloneEnglish) return
                 items.add(
                     CandidateDrawItem(
                         index = Int.MIN_VALUE + items.size,
                         label = schema.name,
                         text = "",
-                        selected = packageKey == null && schema.id == current?.id,
+                        selected = schema.id == current?.id && (packageKey == null || packageKey == "easy_en"),
                         command = KeyCommand(KeyCommandTypes.RIME_SCHEMA, schema.id, packageKey),
                         style = PanelItemStyle.SCHEMA,
                     )

@@ -37,8 +37,8 @@ class _ActionsController extends ViewController {
   }
 
   @override
-  Future<bool> refreshState() async {
-    calls.add('check-local');
+  Future<bool> refreshSchemeLibrary() async {
+    calls.add('refresh-library');
     return true;
   }
 
@@ -98,16 +98,25 @@ void main() {
       );
       await tester.pumpAndSettle();
       final add = find.byKey(const ValueKey('add-scheme-button'));
+      final source = find.byKey(const ValueKey('scheme-source'));
+      final refresh = find.byKey(const ValueKey('scheme-update-button'));
+      expect(
+        tester.getCenter(source).dx,
+        lessThan(tester.getCenter(refresh).dx),
+      );
+      expect(tester.getCenter(refresh).dx, lessThan(tester.getCenter(add).dx));
+      await tester.ensureVisible(refresh);
+      await tester.tap(refresh);
+      await tester.pumpAndSettle();
+      expect(c.calls, ['deploy', 'sync', 'open-directory', 'refresh-library']);
       await tester.ensureVisible(add);
       await tester.tap(add);
       await tester.pumpAndSettle();
-      final checkLocal = find.byKey(const ValueKey('input-check-local-button'));
-      await tester.ensureVisible(checkLocal);
-      await tester.pumpAndSettle();
       expect(find.widgetWithText(ActionButton, '清理残留文件'), findsOneWidget);
-      await tester.tap(checkLocal);
-      await tester.pumpAndSettle();
-      expect(c.calls, ['deploy', 'sync', 'open-directory', 'check-local']);
+      expect(
+        find.descendant(of: find.byType(AppDialog), matching: refresh),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     },
   );

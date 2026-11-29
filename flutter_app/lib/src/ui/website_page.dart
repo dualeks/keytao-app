@@ -28,7 +28,8 @@ class WebsitePage extends StatefulWidget {
     super.key,
     required this.controller,
     required this.active,
-    this.mobileAccount,
+    required this.title,
+    this.account,
     this.mobileToolbarVisible = true,
     this.mobileToolbarFraction,
     this.onScrollOffset,
@@ -36,7 +37,8 @@ class WebsitePage extends StatefulWidget {
 
   final AppController controller;
   final bool active;
-  final Widget? mobileAccount;
+  final Widget title;
+  final Widget? account;
   final bool mobileToolbarVisible;
   final ValueListenable<double>? mobileToolbarFraction;
   final ValueChanged<double>? onScrollOffset;
@@ -82,7 +84,8 @@ class _WebsitePageState extends State<WebsitePage> {
       origin: origin,
       active: widget.active,
       navigationRevision: controller.websiteNavigationRevision,
-      mobileAccount: widget.mobileAccount,
+      title: widget.title,
+      account: widget.account,
       mobileToolbarVisible: widget.mobileToolbarVisible,
       mobileToolbarFraction: widget.mobileToolbarFraction,
       onScrollOffset: widget.onScrollOffset,
@@ -97,7 +100,8 @@ class _WebsiteBrowser extends StatefulWidget {
     required this.origin,
     required this.active,
     required this.navigationRevision,
-    required this.mobileAccount,
+    required this.title,
+    required this.account,
     required this.mobileToolbarVisible,
     required this.mobileToolbarFraction,
     required this.onScrollOffset,
@@ -107,7 +111,8 @@ class _WebsiteBrowser extends StatefulWidget {
   final String origin;
   final bool active;
   final int navigationRevision;
-  final Widget? mobileAccount;
+  final Widget title;
+  final Widget? account;
   final bool mobileToolbarVisible;
   final ValueListenable<double>? mobileToolbarFraction;
   final ValueChanged<double>? onScrollOffset;
@@ -370,10 +375,9 @@ class _WebsiteBrowserState extends State<_WebsiteBrowser> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final mobileAccount = widget.mobileAccount;
     final webView = WebViewWidget(
       controller: _browser,
-      gestureRecognizers: mobileAccount == null
+      gestureRecognizers: !controller.isMobile
           ? const {}
           : const {
               Factory<VerticalDragGestureRecognizer>(
@@ -389,28 +393,17 @@ class _WebsiteBrowserState extends State<_WebsiteBrowser> {
       key: const PageStorageKey('website'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (controller.isMobile)
+          ScrollChrome(
+            fraction: widget.mobileToolbarFraction,
+            visible: widget.mobileToolbarVisible,
+            alignment: Alignment.bottomCenter,
+            child: _toolbar(controller),
+          )
+        else
+          _toolbar(controller),
         if (controller.appUpdate?.hasUpdate == true)
           AppUpdateBanner(controller: controller),
-        if (mobileAccount != null)
-          _mobileToolbar(controller, mobileAccount)
-        else
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final wide = constraints.maxWidth >= 720;
-              return Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: wide ? 18 : 16,
-                  vertical: 8,
-                ),
-                child: Align(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: wide ? 1392 : 760),
-                    child: _toolbar(controller),
-                  ),
-                ),
-              );
-            },
-          ),
         if (_loading) const FProgress(),
         Expanded(
           child: _failed
@@ -456,39 +449,72 @@ class _WebsiteBrowserState extends State<_WebsiteBrowser> {
         ),
       ],
     );
-    return mobileAccount == null ? page : SafeArea(bottom: false, child: page);
+    return SafeArea(bottom: false, child: page);
   }
 
-  Widget _mobileToolbar(AppController controller, Widget account) =>
-      ScrollChrome(
-        fraction: widget.mobileToolbarFraction,
-        visible: widget.mobileToolbarVisible,
-        alignment: Alignment.bottomCenter,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Row(
-            children: [
-              Expanded(child: _domainSelect(controller)),
-              const SizedBox(width: 4),
-              for (final action in _actions(controller))
-                SizedBox.square(dimension: 44, child: action),
+  Widget _toolbar(AppController controller) => LayoutBuilder(
+    builder: (context, constraints) {
+      final actions = [
+        ('返回上一页', FLucideIcons.arrowLeft, _goBack),
+        ('刷新网站', FLucideIcons.refreshCw, _reload),
+        (
+          '在浏览器中打开',
+          FLucideIcons.externalLink,
+          () => controller.open(_currentUrl),
+        ),
+      ];
+      final compact = constraints.maxWidth < 440;
+      return Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: controller.isMobile ? 12 : 24,
+          vertical: controller.isMobile ? 4 : 8,
+        ),
+        child: Row(
+          spacing: compact ? 4 : 8,
+          children: [
+            widget.title,
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: SizedBox(width: 230, child: _domainSelect(controller)),
+              ),
+            ),
+            if (compact)
+              FPopoverMenu(
+                menuAnchor: Alignment.topRight,
+                childAnchor: Alignment.bottomRight,
+                menuBuilder: (_, popover, _) => [
+                  FItemGroup(
+                    children: [
+                      for (final (label, icon, action) in actions)
+                        FItem(
+                          title: Text(label),
+                          prefix: Icon(icon),
+                          onPress: () {
+                            popover.hide();
+                            action();
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+                builder: (_, popover, _) => SizedBox.square(
+                  dimension: 44,
+                  child: _action('网站操作', FLucideIcons.ellipsis, popover.toggle),
+                ),
+              )
+            else
+              for (final (label, icon, action) in actions)
+                SizedBox.square(
+                  dimension: 44,
+                  child: _action(label, icon, action),
+                ),
+            if (widget.account case final account?)
               SizedBox.square(dimension: 44, child: account),
-            ],
-          ),
+          ],
         ),
       );
-
-  Widget _toolbar(AppController controller) => Row(
-    spacing: 8,
-    children: [
-      Expanded(
-        child: Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: SizedBox(width: 230, child: _domainSelect(controller)),
-        ),
-      ),
-      ..._actions(controller),
-    ],
+    },
   );
 
   Widget _domainSelect(AppController controller) => Semantics(
@@ -510,12 +536,4 @@ class _WebsiteBrowserState extends State<_WebsiteBrowser> {
       },
     ),
   );
-
-  List<Widget> _actions(AppController controller) => [
-    _action('返回上一页', FLucideIcons.arrowLeft, _goBack),
-    _action('刷新网站', FLucideIcons.refreshCw, _reload),
-    _action('在浏览器中打开', FLucideIcons.externalLink, () {
-      controller.open(_currentUrl);
-    }),
-  ];
 }

@@ -238,7 +238,7 @@ Rust 返回 JSON，Kotlin 只反序列化：
 7. `accepted=false` 时先应用该结果已有的 commit / composition，再放行原按键给系统；不能因为 preedit 仍存在就吞掉 Rime 拒绝的 Ctrl 等快捷键。
 8. `accepted=true` 时按 `ImeState` 应用到 `InputConnection` 并消费按键。
 
-移动端 `englishMode` 默认 `ascii`，中/En、独按硬件 Shift 与 Rime 选项页因此默认沿用 `ascii_mode`。仅当 `englishMode == "schema"` 且已安装 English 方案时，这些入口才会先清掉未上屏 composition，再选择 English schema；返回中文会恢复进入 English 前快照的中文 schema 选项（包括临时 `ascii_punct`）。敏感/直通输入框的性能旁路始终只使用 `ascii_mode`，不切换 schema；桌面契约不受此移动端设置影响。
+移动端 `englishMode` 默认 `schema`。安装 Easy English 后，中/En 和配置的中英切换键会在当前 Rime 方案内清掉未上屏的 composition，再切换到英文候选。返回中文时恢复之前的方案及选项，包括临时 `ascii_punct`。未安装英文方案或用户选择 ASCII 时，中/En 使用 `ascii_mode`。敏感输入框及直通宿主也使用 `ascii_mode`。在方案列表中点 Easy English 可直接启用其独立方案。
 
 Android keysym 基线：
 

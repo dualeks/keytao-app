@@ -721,6 +721,7 @@ class AppController extends ChangeNotifier {
       local?.deployed == false;
   bool get _activeLibjdNeedsAutoConvert =>
       prefersLibjd &&
+      activeSchemeKey != 'easy_en' &&
       !isUsingLibjd &&
       !packageMigrationFailed &&
       _localSchemaError == null &&
@@ -911,7 +912,10 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  EnglishModeDto desktopEnglishMode = EnglishModeDto.ascii;
+  EnglishModeDto? _desktopEnglishMode;
+  EnglishModeDto get desktopEnglishMode =>
+      _desktopEnglishMode ?? EnglishModeDto.schema;
+  set desktopEnglishMode(EnglishModeDto value) => _desktopEnglishMode = value;
   String desktopEnglishSwitchKey = 'schema';
   List<String> desktopSchemaEnglishSwitchKeys = const [];
   ComponentVersionsDto? versions;
@@ -953,6 +957,52 @@ class AppController extends ChangeNotifier {
   bool _applyingCloudProfile = false;
   bool _schemeProfileDirty = false;
   Future<void>? _schemeSettingsWrite;
+  Map<String, int> _schemeUsage = {};
+  Map<String, int> _modelUsage = {};
+  int _libraryUsageRequest = 0;
+  bool _refreshingSchemeLibrary = false;
+  static const _libraryUsageFile = '.keytao-library-usage.json';
+
+  int schemeUsageCount(String key) => _schemeUsage[key] ?? 0;
+  int modelUsageCount(String id) => _modelUsage[id] ?? 0;
+
+  Future<void> _readLibraryUsage() async {
+    final request = ++_libraryUsageRequest;
+    Map<String, int> counts(Object? value) => {
+      if (value is Map<String, dynamic>)
+        for (final entry in value.entries)
+          if (entry.value case final int count when count > 0) entry.key: count,
+    };
+    try {
+      final data = jsonDecode(
+        await File('${info.userRoot}/$_libraryUsageFile').readAsString(),
+      );
+      if (_disposed || request != _libraryUsageRequest || data is! Map<String, dynamic>) {
+        return;
+      }
+      final schemes = counts(data['schemes']);
+      final models = counts(data['models']);
+      if (mapEquals(schemes, _schemeUsage) && mapEquals(models, _modelUsage)) {
+        return;
+      }
+      _schemeUsage = schemes;
+      _modelUsage = models;
+      _changed();
+    } on PathNotFoundException {
+      if (!_disposed &&
+          request == _libraryUsageRequest &&
+          (_schemeUsage.isNotEmpty || _modelUsage.isNotEmpty)) {
+        _schemeUsage = {};
+        _modelUsage = {};
+        _changed();
+      }
+    } on FileSystemException catch (failure) {
+      debugPrint('Library usage unavailable: $failure');
+    } on FormatException catch (failure) {
+      debugPrint('Invalid library usage: $failure');
+    }
+  }
+
   StreamSubscription<BridgeEvent>? _events;
   StreamSubscription<InstallProgressDto>? _androidProgress;
   StreamSubscription<FileSystemEvent>? _currentSchemaEvents;
@@ -1701,11 +1751,7 @@ class AppController extends ChangeNotifier {
   ).toString();
   bool get canOpenDictionaryManager =>
       !isMobile && !busy && defaultDir.isNotEmpty;
-  String? get englishModeHint => englishReady
-      ? null
-      : info.platform == BridgePlatform.macOs
-      ? '请在上方方案列表安装附加方案 English'
-      : AppStrings.englishHint;
+  String? get englishModeHint => englishReady ? null : AppStrings.englishHint;
   bool get canOpenStorageSettings =>
       !busy && storage?['canOpenSettings'] != false;
   String get permissionDescription =>
@@ -1749,11 +1795,15 @@ class AppController extends ChangeNotifier {
 
   bool get storageReady =>
       storage?['granted'] == true && storage?['writable'] == true;
-  bool get englishReady => schemas.any(
-    (schema) =>
-        const {'easy_en', 'english'}.contains(schema.id) ||
-        const {'easy english', 'english'}.contains(schema.name.toLowerCase()),
-  );
+  bool get englishReady =>
+      addon?.englishAvailable == true ||
+      schemas.any(
+        (schema) =>
+            const {'easy_en', 'english'}.contains(schema.id) ||
+            const {'easy english', 'english'}.contains(
+              schema.name.toLowerCase(),
+            ),
+      );
   bool get setupReady {
     if (isAndroid) {
       return storageReady &&
@@ -2262,6 +2312,9 @@ class AppController extends ChangeNotifier {
               if (luaActionChanged(event.path) ||
                   luaActionChanged(destination)) {
                 unawaited(pollPendingLuaAction());
+              } else if (event.path.endsWith('$separator$_libraryUsageFile') ||
+                  destination?.endsWith('$separator$_libraryUsageFile') == true) {
+                unawaited(_readLibraryUsage());
               } else if (schemaChanged(event.path) ||
                   schemaChanged(destination)) {
                 unawaited(refreshSchemas());
@@ -2326,6 +2379,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _readSchemas({bool refreshKeyboardOnChange = false}) async {
+    unawaited(_readLibraryUsage());
     final previous = _recommendationSchemaKey;
     if (!hasUsableBuild && !isUsingLibjd) {
       schemas = [];
@@ -2599,10 +2653,14 @@ class AppController extends ChangeNotifier {
       _startupStarted = true;
       unawaited(_loadAccount());
       unawaited(_checkAppUpdate(silent: true));
-      unawaited(refreshSchemeUpdates(retryMissingAddonVersions: false));
+      if (!_refreshingSchemeLibrary) {
+        unawaited(refreshSchemeUpdates(retryMissingAddonVersions: false));
+      }
       unawaited(refreshRelease());
     }
-    if (result && !_disposed) unawaited(_checkAddonUpdates());
+    if (result && !_disposed && !_refreshingSchemeLibrary) {
+      unawaited(_checkAddonUpdates());
+    }
     return result;
   }
 
@@ -2631,23 +2689,29 @@ class AppController extends ChangeNotifier {
     await _deploy();
   }
 
-  Future<void> _checkAddonUpdates({bool retryMissing = false}) async {
+  Future<void> _checkAddonUpdates({
+    bool retryMissing = false,
+    bool force = false,
+  }) async {
     await Future.wait([
       if (addon != null)
         _checkAddonUpdate(
           'easy_en',
           addon!.version,
           retry: retryMissing && !addon!.installed,
+          force: force,
         ),
-      if (wanxiang?.installed == true)
-        _checkAddonUpdate('wanxiang', wanxiang!.version),
+      if (wanxiang?.installed == true || (force && wanxiang != null))
+        _checkAddonUpdate('wanxiang', wanxiang!.version, force: force),
       for (final entry in rimeAddons.entries)
         if (entry.value.installed ||
+            (force && entry.value.status != null) ||
             (entry.key == 'rime_ice' && entry.value.status != null))
           _checkAddonUpdate(
             entry.key,
             entry.value.status!.version,
             retry: retryMissing && !entry.value.installed,
+            force: force,
           ),
     ]);
   }
@@ -2674,7 +2738,7 @@ class AppController extends ChangeNotifier {
       };
       if (_disposed || !identical(_addonUpdateChecks[id], check)) return null;
       final latest = _publishedVersion(status.latestVersion);
-      final showUninstalled = id == 'easy_en' || id == 'rime_ice';
+      final showUninstalled = force || id == 'easy_en' || id == 'rime_ice';
       if (current?.version != version ||
           (!showUninstalled && current?.installed != true) ||
           latest == null) {
@@ -2879,14 +2943,29 @@ class AppController extends ChangeNotifier {
     showToast(hasUpdate ? '$name 发现新版本 $latest' : '$name 已是最新版本 $latest');
   }
 
+  Future<bool> refreshSchemeLibrary() async {
+    if (_disposed || busy || schemeUpdatesLoading || _refreshingSchemeLibrary) {
+      return false;
+    }
+    _refreshingSchemeLibrary = true;
+    try {
+      await refreshSchemeUpdates(forceAddonVersions: true);
+      return !_disposed && await refreshState();
+    } finally {
+      _refreshingSchemeLibrary = false;
+    }
+  }
+
   Future<bool> refreshSchemeUpdates({
     bool retryMissingAddonVersions = true,
+    bool forceAddonVersions = false,
   }) async {
     if (_disposed || schemeUpdatesLoading) return false;
     final request = ++_schemeUpdatesRequest;
     schemeUpdatesLoading = true;
     _changed();
-    if (retryMissingAddonVersions) {
+    final forced = forceAddonVersions ? _checkAddonUpdates(force: true) : null;
+    if (retryMissingAddonVersions && !forceAddonVersions) {
       unawaited(_checkAddonUpdates(retryMissing: true));
     }
     try {
@@ -2905,6 +2984,7 @@ class AppController extends ChangeNotifier {
       // Update checks are optional and must not interrupt local package actions.
       return false;
     } finally {
+      await forced;
       if (request == _schemeUpdatesRequest) {
         schemeUpdatesLoading = false;
         _changed();
@@ -3125,8 +3205,13 @@ class AppController extends ChangeNotifier {
   Future<bool> setInputEngine(String engine) => run(() async {
     packageError = null;
     try {
+      if (engine == 'libjd_engine' &&
+          activeSchemeKey == 'easy_en' &&
+          !hasConvertedSchemes) {
+        throw StateError('请先切换到要转换的中文方案，再选择 ime-jd。');
+      }
       if (isAndroid) await _requireStorage(redirect: true);
-      await core.setInputEngine(engine: engine);
+      await core.setInputEngine(engine: engine, androidDeploy: _androidDeploy);
       if (engine == 'libjd_engine') _pendingSchemaSelectionPrompt = null;
       await _readInstalledPackages();
       await _readLocal();
@@ -3683,7 +3768,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> _switchSchemePackage(String key, {String? schemaId}) async {
     packageError = null;
-    if (prefersLibjd && !usesImportedLibjd(key)) {
+    if (prefersLibjd && key != 'easy_en' && !usesImportedLibjd(key)) {
       await _convertSchemePackage(key, schemaId: schemaId);
       return;
     }
@@ -3694,6 +3779,13 @@ class AppController extends ChangeNotifier {
     );
     try {
       if (isAndroid) await _requireStorage(redirect: true);
+      if (key == 'easy_en' && prefersLibjd) {
+        await core.setInputEngine(
+          engine: 'rime',
+          androidDeploy: _androidDeploy,
+        );
+        inputEngine = 'rime';
+      }
       await core.switchPackage(
         packageKey: key,
         schemaId: prefersLibjd ? null : schemaId,
@@ -3766,7 +3858,11 @@ class AppController extends ChangeNotifier {
         onPending?.call();
         if (isAndroid) await android.prepareRimeData();
       }
-      await core.migrateToIsolated();
+      final warning = await core.migrateToIsolated(androidDeploy: _androidDeploy);
+      if (warning != null) {
+        addonError = warning;
+        addOperationLogs(['[WARN] $warning']);
+      }
       try {
         migrationBackupDir = await core.pendingMigrationBackupDir();
       } on UnimplementedError catch (_) {}
@@ -4285,7 +4381,8 @@ class AppController extends ChangeNotifier {
           },
           if (isWindows) 'show_tray_mode_indicator': ui.showTrayModeIndicator,
         },
-      'desktop_english_mode': desktopEnglishMode.name,
+      if (!isMobile && _desktopEnglishMode != null)
+        'desktop_english_mode': desktopEnglishMode.name,
       if (!isMobile) 'desktop_english_switch_key': desktopEnglishSwitchKey,
     };
   }
@@ -4930,40 +5027,9 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<bool> installAddon() {
-    if (!requireRimeEngine()) return Future.value(false);
-    return _manageAddon(true);
-  }
+  Future<bool> installAddon() => _manageAddon(true);
 
   Future<bool> uninstallAddon() => _manageAddon(false);
-
-  Future<bool> setPackageEasyEnglish(String key, bool enabled) {
-    if (!requireRimeEngine()) return Future.value(false);
-    return run(() async {
-      deployingSchemeKey = key;
-      addonError = null;
-      addonProgress = null;
-      _startOperation(OperationKind.addon, AppStrings.deployingLibrime);
-      try {
-        if (isAndroid) await _requireStorage();
-        await core.setPackageEasyEnglish(
-          packageKey: key,
-          enabled: enabled,
-          androidDeploy: _androidDeploy,
-        );
-        await _readLocal();
-      } catch (failure) {
-        try {
-          await _readLocal();
-        } catch (_) {}
-        addonError = errorText(failure);
-        rethrow;
-      } finally {
-        deployingSchemeKey = null;
-        operation = null;
-      }
-    });
-  }
 
   Future<bool> _manageAddon(bool installed) => run(() async {
     _addonUpdateChecks['easy_en'] = Object();
@@ -4998,12 +5064,10 @@ class AppController extends ChangeNotifier {
             : AppStrings.easyEnglishRemoved,
       ]);
       await _readLocal();
-      if (!installed) {
-        if (isMobile) {
-          androidSettings = await core.getAndroidImeInputSettings();
-        } else {
-          desktopEnglishMode = await core.getDesktopEnglishMode();
-        }
+      if (isMobile) {
+        androidSettings = await core.getAndroidImeInputSettings();
+      } else {
+        desktopEnglishMode = await core.getDesktopEnglishMode();
       }
     } catch (failure) {
       addonError = errorText(failure);
@@ -5334,7 +5398,7 @@ class AppController extends ChangeNotifier {
       ime = {...?ime, 'keyboardFlushBottom': false};
     }
     final current = await core.getAndroidImeInputSettings();
-    if (patch['englishMode'] == 'schema') {
+    if (!resetKeyboardLayout && patch['englishMode'] == 'schema') {
       await _readLocal();
       if (!englishReady) throw StateError(AppStrings.englishNotReady);
     }

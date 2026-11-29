@@ -522,8 +522,17 @@ void main() {
       const accent = Color(0xFF0F9F8F);
       tester.platformDispatcher.platformBrightnessTestValue = brightness;
       final probe = GlobalKey();
-      final home = SizedBox(key: probe);
+      final home = Center(
+        key: probe,
+        child: const ActionButton(
+          '使用中',
+          success: true,
+          icon: FLucideIcons.check,
+        ),
+      );
       final grounds = <Color>{};
+      final fills = <Color>{};
+      final strokes = <Color>{};
       for (final color in [ChromeAccent.defaultColor, accent]) {
         await tester.pumpWidget(
           KeyTaoTheme(
@@ -542,8 +551,28 @@ void main() {
         expect(context.theme.colors.brightness, brightness);
         expect(context.theme.colors.background, palette.ground);
         expect(context.theme.colors.card, palette.surface);
+        final shape = tester
+            .widgetList<DecoratedBox>(
+              find.descendant(
+                of: find.byType(FButton),
+                matching: find.byType(DecoratedBox),
+              ),
+            )
+            .map((box) => box.decoration)
+            .whereType<ShapeDecoration>()
+            .singleWhere((decoration) => decoration.color != null);
+        final fill = shape.color!;
+        fills.add(fill);
+        strokes.add((shape.shape as RoundedRectangleBorder).side.color);
+        final textContext = tester.element(find.text('使用中'));
+        expect(
+          DefaultTextStyle.of(textContext).style.color,
+          ChromeAccent.readableOn(color, fill),
+        );
       }
       expect(grounds, hasLength(2));
+      expect(fills, hasLength(2));
+      expect(strokes, hasLength(2));
       await _finish(tester);
     });
   }

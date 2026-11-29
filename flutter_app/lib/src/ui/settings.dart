@@ -439,12 +439,15 @@ class _SettingsCardState extends State<SettingsCard> {
       final scheme = DecoratedBox(
         key: const ValueKey('workbench-current-card'),
         decoration: panel.copyWith(
+          border: Border.all(
+            color: Color.lerp(palette.hairline, accent, .35)!,
+          ),
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              Color.alphaBlend(accent.withValues(alpha: .07), palette.surface),
-              Color.alphaBlend(accent.withValues(alpha: .17), palette.surface),
+              palette.surface,
+              Color.lerp(palette.controlSurface, accent, .12)!,
             ],
           ),
         ),
@@ -942,7 +945,7 @@ class _SettingsCardState extends State<SettingsCard> {
               Text(AppStrings.englishMode),
               BigTextRadioGroup<String>(
                 label: AppStrings.englishMode,
-                value: s?.englishMode ?? 'ascii',
+                value: c.englishReady ? (s?.englishMode ?? 'schema') : 'ascii',
                 options: const {
                   'ascii': 'ASCII',
                   'schema': AppStrings.englishSchema,

@@ -430,8 +430,8 @@ pub fn read_schema_english_switch_keys_with_caps(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EnglishMode {
-    #[default]
     Ascii,
+    #[default]
     Schema,
 }
 
@@ -551,7 +551,11 @@ impl EnglishModeController {
         switch_key: EnglishSwitchKey,
         schemas: Vec<SchemaInfo>,
     ) {
-        self.mode = mode;
+        self.mode = if english_schema_id(&schemas).is_some() {
+            mode
+        } else {
+            EnglishMode::Ascii
+        };
         self.switch_key = switch_key;
         self.schemas = schemas;
     }
@@ -1009,10 +1013,11 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir(&root).unwrap();
-        assert_eq!(read_english_mode(&root), EnglishMode::Ascii);
-        std::fs::write(root.join(SETTINGS_FILE), br#"{"other":7}"#).unwrap();
-        write_english_mode(&root, EnglishMode::Schema).unwrap();
         assert_eq!(read_english_mode(&root), EnglishMode::Schema);
+        std::fs::write(root.join(SETTINGS_FILE), br#"{"other":7}"#).unwrap();
+        assert_eq!(read_english_mode(&root), EnglishMode::Schema);
+        write_english_mode(&root, EnglishMode::Ascii).unwrap();
+        assert_eq!(read_english_mode(&root), EnglishMode::Ascii);
         let value: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join(SETTINGS_FILE)).unwrap()).unwrap();
         assert_eq!(value["other"], 7);

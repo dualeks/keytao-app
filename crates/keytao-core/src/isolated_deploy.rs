@@ -204,7 +204,7 @@ impl Drop for ProgressHint<'_> {
     }
 }
 
-fn lock(path: &Path, wait: bool) -> Result<fs::File, String> {
+pub(crate) fn lock(path: &Path, wait: bool) -> Result<fs::File, String> {
     if fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
         return Err(format!("invalid deployment lock: {}", path.display()));
     }
@@ -481,6 +481,14 @@ fn switch_package(
             Ok(()) => error,
             Err(rollback) => format!("{error}; restore active package manifest: {rollback}"),
         });
+    }
+    let selected = if libjd_ready {
+        crate::runtime_libjd::package_libjd_schema_in_store(control_root, data_root, Some(key)).map(|schema| schema.id)
+    } else {
+        schema_id.map(str::to_owned).or_else(|| crate::resolved_deployed_schema_id(&dirs))
+    };
+    if let Some(id) = selected {
+        crate::library_usage::activated(control_root, key, &id, !libjd_ready);
     }
     Ok(())
 }

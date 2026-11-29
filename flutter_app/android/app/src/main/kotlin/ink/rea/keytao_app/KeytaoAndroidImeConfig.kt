@@ -527,7 +527,7 @@ data class KeytaoAndroidImeConfig(
                 ),
                 keyboardHeightScale = mergedKeyboardHeightScale(root, fallbackRoot),
                 deleteSpeed = normalizeDeleteSpeed(mergedString(root, fallbackRoot, "deleteSpeed", "standard")),
-                englishMode = normalizeEnglishMode(mergedString(root, fallbackRoot, "englishMode", "ascii")),
+                englishMode = normalizeEnglishMode(mergedString(root, fallbackRoot, "englishMode", "schema")),
                 backspaceGestureMode = normalizeBackspaceGestureMode(
                     mergedString(root, fallbackRoot, "backspaceGestureMode", "immediate"),
                 ),

@@ -1100,6 +1100,12 @@ impl InstallReceipt {
         Ok(())
     }
 
+    pub(crate) fn withdraw_isolated(&mut self) -> Result<(), String> {
+        let store = self.store.as_ref().ok_or("Missing add-on store")?;
+        self.store_rollback = Some(store.withdraw_isolated()?);
+        Ok(())
+    }
+
     pub(crate) async fn uninstall_isolated(
         &mut self,
         core: &Core,
@@ -1113,14 +1119,19 @@ impl InstallReceipt {
                 == keytao_core::engine_choice::PackageEngine::LibjdEngine;
             let packages = crate::runtime_materialize::isolated_packages(core, &root)
                 .map_err(|error| error.to_string())?;
+            let shared = crate::deploy::deploy_shared_data_dir(core, &root);
             let fallback = packages.iter().find(|package| {
                 package.package_key != id
+                    && (id != crate::addon::EASY_EN_ADDON_ID || package.ready)
                     && (!ime_jd || crate::libjd::imported_package_ready(core, &package.package_key))
             });
             if let Some(package) = fallback {
                 host.switch_package(&package.package_key).await?;
             } else if !ime_jd
-                && crate::deploy::deploy_shared_data_dir(core, &root).join("default.yaml").is_file()
+                && shared.join("default.yaml").is_file()
+                && (id != crate::addon::EASY_EN_ADDON_ID
+                    || RuntimeDirs::for_package(&root, &shared, "builtin/keytao")
+                        .is_some_and(|dirs| keytao_core::package_build_ready(&root, &dirs)))
             {
                 host.switch_package("builtin/keytao").await?;
             } else {

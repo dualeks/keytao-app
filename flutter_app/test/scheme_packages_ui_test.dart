@@ -84,6 +84,13 @@ class _PackageController extends ViewController {
 
   final actions = <String>[];
   final availableVersions = <String, String>{};
+  final usage = <String, int>{};
+
+  @override
+  int schemeUsageCount(String packageKey) => usage[packageKey] ?? 0;
+
+  @override
+  int modelUsageCount(String modelId) => usage[modelId] ?? 0;
 
   @override
   String? latestSchemeVersionFor(String key) =>
@@ -143,12 +150,6 @@ class _PackageController extends ViewController {
   @override
   Future<bool> switchPackage(String key, {String? schemaId}) =>
       activateSchemePackage(schemaId == null ? key : '$key:$schemaId');
-
-  @override
-  Future<bool> setPackageEasyEnglish(String key, bool enabled) async {
-    actions.add('overlay:$key:$enabled');
-    return true;
-  }
 
   @override
   Future<bool> updateSchemePackage(String key) async {
@@ -455,7 +456,7 @@ void main() {
 
     c.installedPackages = [package()];
     await _pumpRow(tester, c, key);
-    expect(find.text('可释放 3.0 MB'), findsOneWidget);
+    expect(find.textContaining('可释放'), findsNothing);
     await tester.tap(more);
     await tester.pumpAndSettle();
     expect(
@@ -655,9 +656,9 @@ void main() {
           slot.latestVersion = latest;
         }
         await _pumpLibraryPage(tester, c);
-        if (!installed) await _openAddSchemes(tester);
         final addonCards = find.byWidgetPredicate(
           (widget) => const [
+            ValueKey('addon-easy-en'),
             ValueKey('addon-wanxiang'),
             ValueKey('addon-rime-mint'),
             ValueKey('addon-rime-frost'),
@@ -674,7 +675,7 @@ void main() {
           !installed
               ? isEmpty
               : [
-                  for (var i = 0; i < 4; i++) ...[?label, '使用'],
+                  for (var i = 0; i < 5; i++) ...[?label, '使用'],
                 ],
         );
         expect(
@@ -682,6 +683,7 @@ void main() {
           isEmpty,
         );
         for (final (key, name) in [
+          ('addon-easy-en', 'easy'),
           ('addon-wanxiang', 'wanxiang'),
           ('addon-rime-mint', 'rime_mint'),
           ('addon-rime-frost', 'rime_frost'),
@@ -699,6 +701,16 @@ void main() {
             expect(c.actions.last, '$name:true');
           }
           if (installed) {
+            if (key == 'addon-easy-en') {
+              final use = find.descendant(
+                of: card,
+                matching: find.widgetWithText(ActionButton, '使用'),
+              );
+              await tester.ensureVisible(use);
+              await tester.tap(use);
+              await tester.pumpAndSettle();
+              expect(c.actions.last, 'activate:easy_en');
+            }
             final more = find.descendant(
               of: card,
               matching: find.byIcon(FLucideIcons.ellipsis),
@@ -1950,6 +1962,18 @@ void main() {
           left('shelf-model-${models.first.id}'),
           lessThan(left('shelf-model-${installed.id}')),
         );
+        c.usage['local-git'] = 5;
+        c.usage[installed.id] = 4;
+        c.rebuild();
+        await tester.pumpAndSettle();
+        expect(
+          left('shelf-scheme-local-git'),
+          lessThan(left('shelf-scheme-keytao')),
+        );
+        expect(
+          left('shelf-model-${installed.id}'),
+          lessThan(left('shelf-model-${models.first.id}')),
+        );
         for (final key in [
           ...schemes.keys,
           'local-custom',
@@ -1971,7 +1995,7 @@ void main() {
             of: schemeShelf,
             matching: find.byKey(const ValueKey('addon-wanxiang')),
           ),
-          findsNothing,
+          findsOneWidget,
         );
         expect(
           tester.getTopLeft(modelShelf).dy,
@@ -2006,8 +2030,17 @@ void main() {
         await _openAddSchemes(tester);
         expect(find.byKey(const ValueKey('add-local-scheme')), findsOneWidget);
         expect(find.byKey(const ValueKey('add-custom-scheme')), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(AppDialog),
+            matching: find.text('万象拼音'),
+          ),
+          findsNothing,
+        );
+        await tester.tap(find.widgetWithText(ActionButton, AppStrings.close));
+        await tester.pumpAndSettle();
         final optional = find.descendant(
-          of: find.byKey(const ValueKey('addon-schemes')),
+          of: schemeShelf,
           matching: find.byKey(const ValueKey('addon-wanxiang')),
         );
         final install = find.descendant(
@@ -2015,10 +2048,9 @@ void main() {
           matching: find.widgetWithText(ActionButton, '下载'),
         );
         await tester.ensureVisible(install);
+        await tester.pumpAndSettle();
         await tester.tap(install);
         expect(c.actions.last, 'wanxiang:true');
-        await tester.tap(find.widgetWithText(ActionButton, AppStrings.close));
-        await tester.pumpAndSettle();
         final gitMenu = find.descendant(
           of: find.byKey(const ValueKey('scheme-package-local-git')),
           matching: find.byIcon(FLucideIcons.ellipsis),
@@ -2031,6 +2063,10 @@ void main() {
           find.widgetWithText(FItem, AppStrings.checkUpdate),
           findsOneWidget,
         );
+        await tester.tapAt(const Offset(2, 2));
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 300));
         expect(tester.takeException(), isNull);
       },
     );

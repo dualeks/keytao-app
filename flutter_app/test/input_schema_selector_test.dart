@@ -157,6 +157,13 @@ void main() {
               SchemaDto(id: 'easy_en', name: 'English'),
             ],
           ),
+          IsolatedPackageDto(
+            packageKey: 'easy_en',
+            displayName: 'Easy English',
+            active: false,
+            ready: true,
+            schemas: [SchemaDto(id: 'easy_en', name: 'Easy English')],
+          ),
         ];
       addTearDown(c.dispose);
       tester.view.devicePixelRatio = 1;
@@ -191,7 +198,7 @@ void main() {
               ),
             )
             .map((text) => text.data),
-        ['🌟🐈', 'English', '键道6', '键道6单字'],
+        ['🌟🐈', '键道6', '键道6单字', 'Easy English'],
       );
 
       await tester.tap(
@@ -199,6 +206,16 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(c.packageSelections, ['keytao:keytao_dz']);
+      await tester.tap(selector);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(FItem),
+          matching: find.text('Easy English'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(c.packageSelections.last, 'easy_en:easy_en');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

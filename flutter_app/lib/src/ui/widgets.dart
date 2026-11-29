@@ -509,9 +509,8 @@ class _RenderHairlineMasonry extends RenderBox
   @override
   double computeMaxIntrinsicHeight(double width) {
     final columnWidth = _widthFor(BoxConstraints.tightForFinite(width: width));
-    return _stack(
-      (child, _, _) => child.getMaxIntrinsicHeight(columnWidth),
-    ).reduce(math.max);
+    return _stack((child, _, _) => child.getMaxIntrinsicHeight(columnWidth))
+        .reduce(math.max);
   }
 
   @override
@@ -1165,15 +1164,19 @@ class ActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final colors = context.theme.colors;
+    final accent = ChromeAccent.of(context);
     final background = success
-        ? palette.successBackground
+        ? Color.alphaBlend(accent.withValues(alpha: .14), palette.surface)
         : primary
-        ? ChromeAccent.of(context)
+        ? accent
         : Colors.transparent;
     final foreground = success
-        ? palette.successForeground
+        ? ChromeAccent.readableOn(accent, background)
         : primary
         ? ChromeAccent.foreground(background)
+        : palette.ink;
+    final border = success
+        ? Color.lerp(background, foreground, .65)!
         : palette.ink;
     ShapeDecoration decoration(Color fill, Color stroke) => ShapeDecoration(
       color: fill,
@@ -1188,15 +1191,17 @@ class ActionButton extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       style: FButtonStyleDelta.delta(
         decoration: FVariants.from(
-          decoration(background, palette.ink),
+          decoration(background, border),
           variants: {
             [
               FTappableVariant.hovered,
               FTappableVariant.pressed,
             ]: DecorationDelta.value(
               decoration(
-                primary ? colors.hover(background) : palette.controlSurface,
-                palette.ink,
+                primary || success
+                    ? colors.hover(background)
+                    : palette.controlSurface,
+                border,
               ),
             ),
             [FTappableVariant.disabled]: DecorationDelta.value(
@@ -1206,13 +1211,13 @@ class ActionButton extends StatelessWidget {
                     : primary
                     ? colors.disable(background)
                     : Colors.transparent,
-                success ? palette.success : colors.disable(palette.ink),
+                success ? border : colors.disable(border),
               ),
             ),
           },
         ),
         focusedOutlineStyle: FFocusedOutlineStyleDelta.delta(
-          color: ChromeAccent.of(context),
+          color: accent,
           borderRadius: BorderRadius.circular(999),
         ),
         contentStyle: FButtonContentStyleDelta.delta(

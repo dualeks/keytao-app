@@ -152,7 +152,9 @@ class InputSettingsPage extends StatelessWidget {
                 const EyebrowLabel(AppStrings.englishMode),
                 BigTextRadioGroup<EnglishModeDto>(
                   label: AppStrings.englishMode,
-                  value: controller.desktopEnglishMode,
+                  value: controller.englishReady
+                      ? controller.desktopEnglishMode
+                      : EnglishModeDto.ascii,
                   options: const {
                     EnglishModeDto.ascii: 'ASCII',
                     EnglishModeDto.schema: AppStrings.englishSchema,
@@ -393,9 +395,16 @@ class _CurrentSchemeHero extends StatelessWidget {
     final activeSchemas = c.schemas.isNotEmpty
         ? c.schemas
         : (activePackage?.schemas ?? const <SchemaDto>[]);
+    final hasEnglishPackage = c.isolatedPackages.any(
+      (pkg) => pkg.packageKey == 'easy_en',
+    );
     if (activePackage != null) {
       for (final schema in activeSchemas) {
-        if (c.prefersLibjd && schema.id == 'easy_en') continue;
+        if (schema.id == 'easy_en' &&
+            activePackage.packageKey != 'easy_en' &&
+            (hasEnglishPackage || c.prefersLibjd)) {
+          continue;
+        }
         raw.add((
           activePkg: true,
           packageKey: activePackage.packageKey,
@@ -409,7 +418,9 @@ class _CurrentSchemeHero extends StatelessWidget {
       }
     } else {
       for (final schema in c.schemas) {
-        if (c.prefersLibjd && schema.id == 'easy_en') continue;
+        if ((hasEnglishPackage || c.prefersLibjd) && schema.id == 'easy_en') {
+          continue;
+        }
         raw.add((
           activePkg: true,
           packageKey: '',
@@ -435,7 +446,8 @@ class _CurrentSchemeHero extends StatelessWidget {
         ));
       } else {
         for (final schema in pkg.schemas) {
-          if (schema.id == 'easy_en') continue;
+          // Older package inventories may still list the shared English schema.
+          if (schema.id == 'easy_en' && pkg.packageKey != 'easy_en') continue;
           raw.add((
             activePkg: false,
             packageKey: pkg.packageKey,
@@ -462,18 +474,23 @@ class _CurrentSchemeHero extends StatelessWidget {
           packageKey: item.packageKey.isEmpty ? null : item.packageKey,
           schemaId: item.schemaId,
           title: item.name,
-          subtitle: switch ((
-            (counts[item.name] ?? 0) > 1 &&
-                item.packageName.isNotEmpty &&
-                item.packageName != item.name,
-            !item.ready,
-          )) {
-            (true, true) => '${item.packageName} · $pendingLabel',
-            (true, false) => item.packageName,
-            (false, true) => pendingLabel,
-            (false, false) => null,
-          },
-          checked: item.activePkg && item.schemaId == c.currentSchemaId,
+          subtitle: c.prefersLibjd && item.packageKey == 'easy_en'
+              ? '使用 Rime'
+              : switch ((
+                  (counts[item.name] ?? 0) > 1 &&
+                      item.packageName.isNotEmpty &&
+                      item.packageName != item.name,
+                  !item.ready,
+                )) {
+                  (true, true) => '${item.packageName} · $pendingLabel',
+                  (true, false) => item.packageName,
+                  (false, true) => pendingLabel,
+                  (false, false) => null,
+                },
+          checked:
+              item.activePkg &&
+              item.schemaId == c.currentSchemaId &&
+              !(item.packageKey == 'easy_en' && c.prefersLibjd),
         ),
     ];
   }
@@ -902,7 +919,7 @@ class _SchemeKeycaps extends CustomPainter {
     canvas.rotate(-.26);
 
     final orbit = Paint()
-      ..color = palette.muted.withValues(alpha: .18)
+      ..color = accent.withValues(alpha: .32)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1;
     for (final width in [156.0, 194.0]) {
@@ -915,8 +932,8 @@ class _SchemeKeycaps extends CustomPainter {
         orbit,
       );
     }
-    final face = Color.lerp(palette.surface, accent, .07)!;
-    final edge = Color.lerp(face, palette.ink, .28)!;
+    final face = palette.controlSurface;
+    final edge = Color.lerp(palette.hairline, accent, .55)!;
     void keycap(Offset center, String glyph, double width, double height) {
       final bounds = Rect.fromCenter(
         center: center,

@@ -3,7 +3,7 @@ use crate::addon::{android_ime_config_path, read_android_ime_config};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::scheme_files::yaml_child_mapping;
 use crate::{
-    CoreError, addon::deployed_english_schema_available, ime_host::ImeHost, ime_paths::*,
+    CoreError, ime_host::ImeHost, ime_paths::*,
     scheme_files::write_file_atomic,
 };
 use serde::{Deserialize, Serialize};
@@ -431,7 +431,7 @@ fn normalize_mobile_ime_delete_speed(value: Option<&str>) -> String {
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 fn normalize_mobile_ime_english_mode(value: Option<&str>) -> String {
-    if value.is_some_and(|value| value.trim().eq_ignore_ascii_case("schema")) {
+    if value.is_none_or(|value| value.trim().eq_ignore_ascii_case("schema")) {
         "schema".into()
     } else {
         "ascii".into()
@@ -1064,13 +1064,10 @@ pub async fn set_desktop_english_mode(
 ) -> Result<keytao_core::english_mode::EnglishMode, CoreError> {
     let result: Result<_, String> = async {
         tokio::task::spawn_blocking(move || {
-            use keytao_core::english_mode::{EnglishMode, write_english_mode};
+            use keytao_core::english_mode::write_english_mode;
             let root = host.user_root()?;
-            if mode == EnglishMode::Schema && !deployed_english_schema_available(&root) {
-                return Err("请先安装并部署附加方案 English".into());
-            }
             #[cfg(target_os = "windows")]
-            host.publish_english_settings(mode == EnglishMode::Schema)?;
+            host.publish_english_settings(mode == keytao_core::english_mode::EnglishMode::Schema)?;
             write_english_mode(&root, mode)?;
             host.write_reload_stamp(&root)?;
             Ok(mode)

@@ -27,6 +27,7 @@ class _FollowupsCore extends FakeCore {
 
   bool migrationPending = false;
   String? migrationFailure;
+  String? englishRepairWarning;
   String? backupNoticeDir;
   bool dismissedBackupNotice = false;
   LibjdStatusDto libjd = const LibjdStatusDto(
@@ -46,10 +47,13 @@ class _FollowupsCore extends FakeCore {
   Future<bool> crateApiCorePackageMigrationPending() async => migrationPending;
 
   @override
-  Future<void> crateApiCoreMigrateToIsolated() async {
+  Future<String?> crateApiCoreMigrateToIsolated({
+    required FutureOr<String> Function() androidDeploy,
+  }) async {
     if (migrationFailure case final error?) {
       throw StateError(error);
     }
+    return englishRepairWarning;
   }
 
   @override
@@ -206,7 +210,10 @@ class _FollowupsCore extends FakeCore {
   Future<String> crateApiCoreInputEngine() async => inputEngine;
 
   @override
-  Future<void> crateApiCoreSetInputEngine({required String engine}) async {
+  Future<void> crateApiCoreSetInputEngine({
+    required String engine,
+    required FutureOr<String> Function() androidDeploy,
+  }) async {
     calls.add('setInputEngine:$engine');
     await engineSwitchGate?.future;
     inputEngine = engine;
@@ -538,6 +545,12 @@ void main() {
       // Second failure does not emit another toast.
       await real.startPackageMigration();
       expect(real.takeMigrationFailureToast(), isNull);
+
+      api.migrationFailure = null;
+      api.englishRepairWarning = 'Easy English 自动部署失败';
+      await real.startPackageMigration();
+      expect(real.packageMigrationFailed, isFalse);
+      expect(real.addonError, api.englishRepairWarning);
 
       c.migrationBackupDir = '/rime/migrations/1.2.15-alpha.7';
       c.notifyListeners();
@@ -990,6 +1003,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(api.calls, isNot(contains('deployDefault')));
       expect(c.hasUsableBuild, isTrue);
+
+      // Selecting the standalone English schema returns to Rime without
+      // converting its dictionary or changing the user's English preference.
+      expect(await c.setInputEngine('libjd_engine'), isTrue);
+      api.calls.clear();
+      c.desktopEnglishMode = EnglishModeDto.ascii;
+      expect(await c.selectPackageSchema('easy_en', 'easy_en'), isTrue);
+      await tester.pumpAndSettle();
+      expect(
+        api.calls,
+        containsAllInOrder([
+          'setInputEngine:rime',
+          'switchPackage:easy_en:easy_en',
+        ]),
+      );
+      expect(api.calls, isNot(contains('importLibjd:easy_en')));
+      expect(c.desktopEnglishMode, EnglishModeDto.ascii);
     },
   );
 

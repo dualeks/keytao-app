@@ -147,9 +147,9 @@ abstract final class AppStrings {
   static const off = '关闭';
   static const englishMode = '英文模式';
   static const englishSwitchKey = '切换中英键';
-  static const englishSchema = 'English 方案';
+  static const englishSchema = '英文方案';
   static const englishAscii = 'ASCII 模式';
-  static const englishHint = '请先在方案页安装附加方案 English';
+  static const englishHint = '请在方案库下载 Easy English，即可在 Rime 各方案中切换英文。';
   static const auto = '自动';
   static const light = '白天';
   static const dark = '夜间';

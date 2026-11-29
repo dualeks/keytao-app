@@ -8,7 +8,7 @@ const androidDefaults = <String, Object>{
   'longPressDelayMs': 300,
   'keyboardHeightScale': 100,
   'deleteSpeed': 'standard',
-  'englishMode': 'ascii',
+  'englishMode': 'schema',
   'backspaceGestureMode': 'immediate',
   'keyboardHeightDp': 266,
   'candidateBarHeightDp': 52,
@@ -101,7 +101,7 @@ AndroidImeInputSettingsDto patchAndroidSettings(
     englishMode: choice('englishMode', original.englishMode, [
       'schema',
       'ascii',
-    ], 'ascii'),
+    ], 'schema'),
     backspaceGestureMode: choice(
       'backspaceGestureMode',
       original.backspaceGestureMode,

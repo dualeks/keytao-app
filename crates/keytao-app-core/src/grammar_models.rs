@@ -24,7 +24,7 @@ pub const WANXIANG_HANT_ID: &str = "wanxiang-lts-zh-hant";
 pub const OCTAGRAM_HANS_ID: &str = "zh-hans-t-essay-bgw";
 pub const OCTAGRAM_HANT_ID: &str = "zh-hant-t-essay-bgw";
 pub const MODELS_DIR: &str = "models";
-pub const RERANKER_ID: &str = "metasequoia-4m";
+pub use keytao_core::library_usage::RERANKER_ID;
 // Native ime_lm filters default to sentence-model.safetensors. Only schemas
 // selected in KeyTao should resolve the downloaded weights.
 pub(crate) const RERANKER_RUNTIME_FILE: &str = keytao_core::MANAGED_SENTENCE_MODEL_FILE;
@@ -642,6 +642,9 @@ async fn set_reranker(
     let mut next = previous.clone();
     if enabled { next.rerankers.insert(id); } else { next.rerankers.remove(&id); }
     deploy_choices(&root, key, &previous, &next, host).await?;
+    if enabled && previous != next {
+        keytao_core::library_usage::model_enabled(&root, RERANKER_ID);
+    }
     status(core, &root)
 }
 
@@ -683,6 +686,9 @@ async fn set_model(
         host.deploy_package(key).await.map_err(CoreError::Other)?;
     }
     deploy_choices(&root, key, &previous, &next, host).await?;
+    if let Some(model) = model_id && previous != next {
+        keytao_core::library_usage::model_enabled(&root, model);
+    }
     status(core, &root)
 }
 
@@ -761,6 +767,11 @@ mod tests {
         assert!(set_schema_model(&host.core, key, "foreign", Some(grammar), &host).await.is_err());
 
         set_schema_model(&host.core, key, a, Some(grammar), &host).await.unwrap();
+        set_schema_model(&host.core, key, a, Some(grammar), &host).await.unwrap();
+        let usage = serde_json::from_slice::<serde_json::Value>(&fs::read(root.join(".keytao-library-usage.json")).unwrap()).unwrap();
+        assert_eq!(usage["models"][grammar], 1);
+        assert!(crate::package_orphans::report(&host.core, root).unwrap().files.iter()
+            .all(|file| !file.path.starts_with(".keytao-library-usage.")));
         // Simulate a process exit after persisting a user edit but before deploy.
         let before = crate::runtime_materialize::choices_for(root, key, &[]).unwrap();
         let mut after = before.clone();

@@ -97,19 +97,13 @@ class AppPalette {
     );
     final ground = Color.lerp(background, accent, .04)!;
     final inkFallback = ChromeAccent.foreground(ground);
-    double contrast(Color a, Color b) {
-      final x = a.computeLuminance() + .05;
-      final y = b.computeLuminance() + .05;
-      return x >= y ? x / y : y / x;
-    }
-
     Color layer(Color overlay, double strength) {
       final mixed = Color.lerp(
         ground,
         Color.alphaBlend(overlay, ground),
         strength,
       )!;
-      return contrast(inkFallback, mixed) >= 4.5 ? mixed : ground;
+      return ChromeAccent._contrast(inkFallback, mixed) >= 4.5 ? mixed : ground;
     }
 
     final surface = layer(
@@ -126,7 +120,7 @@ class AppPalette {
             ground,
             surface,
             control,
-          ].every((bg) => contrast(opaque, bg) >= 4.5)
+          ].every((bg) => ChromeAccent._contrast(opaque, bg) >= 4.5)
           ? opaque
           : inkFallback;
     }
@@ -193,6 +187,19 @@ class ChromeAccent extends InheritedTheme {
   final AppPalette? palette;
 
   static const defaultColor = Color(0xFF3B73D9);
+
+  static double _contrast(Color a, Color b) {
+    final x = a.computeLuminance() + .05;
+    final y = b.computeLuminance() + .05;
+    return x >= y ? x / y : y / x;
+  }
+
+  static Color readableOn(Color accent, Color background) {
+    if (_contrast(accent, background) >= 4.5) return accent;
+    final ink = foreground(background);
+    final tinted = Color.lerp(accent, ink, .65)!;
+    return _contrast(tinted, background) >= 4.5 ? tinted : ink;
+  }
 
   static Color foreground(Color accent) =>
       1.05 / (accent.computeLuminance() + .05) >= 4.5

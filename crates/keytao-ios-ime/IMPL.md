@@ -185,7 +185,7 @@ Enter 走通用层唯一实现 `keytao_session_process_enter_json`（把 `XK_Ret
 
 按 D6，**任何模式下按键都先进 Rime**：英文模式是 librime 的 `ascii_mode` 选项而不是键盘侧的捷径，iOS 不再按 `currentState.asciiMode` 直接提交字符，schema 的标点、`ascii_composer`、`key_binder` 规则在英文模式下同样生效；librime 拒绝该键时才走上面的宿主直插路径。唯一的旁路仍是 D9 的敏感/直通宿主（`hostTraits.bypassesRime`），那里 session policy 本来就不组字。这条契约的前提是 schema 的 processors 里有 `ascii_composer`（Rime 默认预设都有）：没有它时 `ascii_mode` 不会让 librime 拒绝字母键，英文模式会继续组字——这一点五个前端一致，不是 iOS 独有。
 
-移动端 `englishMode` 默认 `ascii`，因此上述 `ascii_mode` 契约仍是默认及无 English 方案时的降级路径。仅当 `englishMode == "schema"` 且已安装 English 方案时，中/En 才会先清掉未上屏 composition，再选择 English schema；返回中文会恢复进入 English 前快照的中文 schema 选项（包括临时 `ascii_punct`）。敏感/直通宿主的性能旁路始终只使用 `ascii_mode`，不切换 schema；桌面契约不受此移动端设置影响。
+移动端 `englishMode` 默认 `schema`。安装 Easy English 后，中/En 会在当前 Rime 方案内清掉未上屏的 composition，再切换到英文候选。返回中文时恢复之前的方案及选项，包括临时 `ascii_punct`。未安装英文方案或用户选择 ASCII 时，中/En 使用 `ascii_mode`。敏感输入框及直通宿主也使用 `ascii_mode`。在方案列表中点 Easy English 可直接启用其独立方案。
 
 多字符 `rimeInput`（键位的 `rimeValue`）按序**逐次**送 Rime 并逐次应用结果：中途触发的自动上屏必须先落到宿主，否则会被后一次 state 覆盖而丢字。回退分两种，避免把已经进过 Rime 的前缀重复打进宿主：
 

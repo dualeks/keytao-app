@@ -68,7 +68,8 @@ fn run() -> Result<(), String> {
         return Err(format!("deployed schema list mismatch: {schema_ids:?}"));
     }
 
-    let selected_english = session.select_schema("easy_en")?;
+    session.select_schema("keytao")?;
+    let selected_english = session.set_english_mode(true)?;
     if selected_english.schema_name != "Easy English" {
         return Err(format!(
             "easy_en schema name mismatch: {:?}",
@@ -87,7 +88,7 @@ fn run() -> Result<(), String> {
     }
 
     session.clear_composition();
-    let selected_chinese = session.select_schema("keytao")?;
+    let selected_chinese = session.set_english_mode(false)?;
     if selected_chinese.schema_name != "键道6" {
         return Err(format!(
             "keytao schema name mismatch: {:?}",

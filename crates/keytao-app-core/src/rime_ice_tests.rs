@@ -487,6 +487,17 @@ async fn standalone_rime_ice_installs_deploys_and_uninstalls_without_a_main_sche
     .unwrap();
     let status = rime_ice_status(&host.core, root.path()).unwrap();
     assert!(status.installed && status.deployed);
+    let uses = || {
+        let bytes = fs::read(root.path().join(".keytao-library-usage.json")).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["schemes"][SCHEMA_ID].as_u64().unwrap()
+    };
+    assert_eq!(uses(), 1);
+    keytao_core::write_current_schema(&runtime, SCHEMA_ID).unwrap();
+    assert_eq!(uses(), 1);
+    keytao_core::write_current_schema(&runtime, "double_pinyin_flypy").unwrap();
+    assert_eq!(uses(), 2);
+    keytao_core::write_current_schema(root.path(), SCHEMA_ID).unwrap();
+    assert_eq!(uses(), 3);
     assert_eq!(host.deploys.load(Ordering::SeqCst), 1);
     assert_eq!(
         crate::scheme_files::parse_schema_list(

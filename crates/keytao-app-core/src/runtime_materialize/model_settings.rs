@@ -3,7 +3,8 @@ use super::*;
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct Settings {
-    pub(super) easy_english_packages: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pending_english_refresh: bool,
     wanxiang_grammar_packages: BTreeSet<String>,
     package_grammar_models: BTreeMap<String, String>,
     reranker_packages: BTreeSet<String>,
@@ -60,6 +61,18 @@ impl Settings {
         }
         changed
     }
+}
+
+pub(crate) fn pending_english_refresh(root: &Path) -> Result<bool, CoreError> {
+    Ok(read_settings(root)?.pending_english_refresh)
+}
+
+pub(crate) fn set_pending_english_refresh(root: &Path, pending: bool) -> Result<(), CoreError> {
+    edit_settings(root, |settings| {
+        let previous = std::mem::replace(&mut settings.pending_english_refresh, pending);
+        previous != pending
+    })?;
+    Ok(())
 }
 
 pub(super) fn read_settings(root: &Path) -> Result<Settings, CoreError> {

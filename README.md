@@ -43,7 +43,7 @@ KeyTao 是 macOS、Windows、Linux、Android 和 iOS 的系统输入法。用 [R
 | [薄荷拼音](https://github.com/Mintimate/oh-my-rime) | 默认全拼，可选小鹤双拼或全拼与小鹤混输。方案包也收录地球拼音、86 五笔和 98 五笔。 |
 | [白霜拼音](https://github.com/gaboolic/rime-frost) | 根据语料重新分词并统计字频、词频，用这些频率排列拼音候选。 |
 | [李氏三拼](https://github.com/arsenali/rime-triple-pinyin-lssp) | 用 15 个键按声母、韵母、声调输入一个音节，也可以用笔画筛字，适合手机单手输入。 |
-| [Easy English](https://github.com/BlindingDark/rime-easy-en) | 随 App 离线提供，可按方案选择「加入当前方案」。在首页选择英文模式时，可用 English 方案查找单词候选，或用 ASCII 直接输入字母。 |
+| [Easy English](https://github.com/BlindingDark/rime-easy-en) | 在方案库安装一次，即可单独切换使用，也可在任一 Rime 中文方案中切到英文查找单词候选。切回中文会恢复刚才的方案。 |
 
 已有自己的 Rime 配置，可以在「方案库 → 添加方案」导入目录或 ZIP，也可选择「从 Git 添加」。一个包里有多套方案时，可选择要启用的子方案。
 
@@ -72,7 +72,7 @@ KeyTao 是 macOS、Windows、Linux、Android 和 iOS 的系统输入法。用 [R
 - 使用 **Rime** 时，在 App 中安装方案，再点击“部署”，由 librime 编译并加载配置。
 - 使用 **ime-jd** 时，在首页切换引擎，在方案页将兼容方案的词库转换后即可使用。
 
-附加方案 Easy English 随 App 离线提供，安装后与键道方案一起部署。
+Easy English 安装后默认用于 Rime 的中英切换。习惯直接输入英文字母时，可在「英文模式」选择 ASCII，安装或更新词库都会保留这个选择。使用 ime-jd 时也可先下载，点方案卡上的「切换至 Rime 使用」即可启用英文候选。
 
 在「输入法」页可以重新部署当前方案，或关闭、开启 Rime 和 ime-jd 共用的「算法引擎」开关。桌面版也支持在终端调用安装后的 App 可执行文件。
 
@@ -239,4 +239,4 @@ Android 构建需要 Zig 0.17 和 Android NDK。三种 ABI 的 libjd-engine 均�
 本项目以 [MIT](LICENSE) 许可证发布。第三方组件：
 
 - librime：BSD-3-Clause，见 [crates/librime-sys/LICENSE-librime](crates/librime-sys/LICENSE-librime)。
-- Easy English 附加方案：从 [BlindingDark/rime-easy-en](https://github.com/BlindingDark/rime-easy-en) 下载，作者 Patrick 与 BlindingDark，采用 [LGPL-3.0](https://github.com/BlindingDark/rime-easy-en/blob/master/LICENSE)。App 显示已安装版本，并支持检查和手动更新；KeyTao 生成的 `easy_en.custom.yaml` 禁用外部分词器。
+- Easy English 由 Patrick 与 BlindingDark 开发。KeyTao 从上游获取方案和词典，支持检查和手动更新，并通过 `easy_en.custom.yaml` 关闭外部分词器。[上游仓库](https://github.com/BlindingDark/rime-easy-en) · [LGPL-3.0 许可证](https://github.com/BlindingDark/rime-easy-en/blob/master/LICENSE)

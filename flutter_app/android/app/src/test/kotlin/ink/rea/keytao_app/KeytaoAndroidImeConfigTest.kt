@@ -565,7 +565,8 @@ class KeytaoAndroidImeConfigTest {
             """.trimIndent()
         )
 
-        assertEquals("ascii", parseMode("").englishMode)
+        assertEquals("schema", parseMode("").englishMode)
+        assertEquals("ascii", parseMode("\"englishMode\": \"ascii\",").englishMode)
         assertEquals("ascii", parseMode("\"englishMode\": \"auto\",").englishMode)
         assertEquals("schema", parseMode("\"englishMode\": \"SCHEMA\",").englishMode)
     }

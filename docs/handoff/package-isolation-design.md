@@ -84,7 +84,7 @@
   - X：各前端在菜单里加"方案包"子菜单。macOS 是 InputController.menu（InputController.swift:843-852），Windows 是语言栏（language_bar.rs:43-46），Linux 是 IBusPropList 和 tray（gnome_ibus_engine.rs:305-308，tray.rs:15-28），Android 是 RIME_SCHEMA 命令（KeytaoInputMethodService.kt:2165-2184），iOS 在 selectRimeSchema 上面加一层（KeyTaoKeyboardViewController.swift:622）。
   - Y：switcher 打开时再按一次 F4，由 core 合成包列表作为候选。只需改 core 一处，前提是确认所有前端都只渲染 core 给的候选（未核实，global_input.rs:25-26 只能说明它们靠 `.default` 判断）。
   - 建议先做 Y，Y 验证不通过再做 X。
-- **D3 add-on**（如 Easy English）：在每个主包的 runtime 里各叠加一份 owned 文件，并用 merge_default_custom_content（keytao-core lib.rs:8278-8300）并进该包的 schema_list。用户按主包选择是否启用。
+- **Easy English** 作为独立方案安装。各 Rime 包在部署时自动获得中英切换所需的英文方案。英文模式与直接启用方案的区别见[输入法公共层说明](../ime-common-layer.md)。
 - **D4 公共文件**：shared 目录换成包目录之后，key_bindings、punctuation、symbols、opencc、essay 会找不到。包里缺什么，就从捆绑的 rime-data 复制什么进 runtime，记为 generated，只补缺失的。
 - **D5 rime.lua**：每个包一份，放在它自己的 runtime 里。rime_lua::select（rime_lua.rs:259-340）只在包内切换。regenerate_rime_lua_for_ime 和 rime_lua::signature 改成接收 runtime 目录（lib.rs:1310,1627）。
 - **风险**：
@@ -143,7 +143,7 @@
 # Owner decisions (2026-11-20)
 - D1 userdb: per package (each package its own userdb in runtime/<key>).
 - D2 F4 first level: inside the F4 switcher a first level lists packages (display name + folder name); choosing one switches package, then shows that package's schema_list. librime Switcher cannot inject candidates: KeyTao-core keeps the menu state, every frontend renders it (spike first).
-- D3 add-ons: installed and switched independently like main packages. Exception: Easy English can be added independently to each package (per-package overlay).
+- D3 add-ons are installed and switched independently. Installing Easy English also makes it available to the English-mode shortcut across Rime packages.
 - D4 user custom files: copied into every package runtime at migration, marked user-owned.
 - D5 migration never touches the sync dir.
 

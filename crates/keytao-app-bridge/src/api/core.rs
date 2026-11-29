@@ -34,11 +34,6 @@ pub fn check_local_schema() -> Result<LocalSchemaDto, String> {
     } else {
         keytao_core::RuntimeDirs::active_package_key(&root)
     };
-    let easy_english_enabled = active_package.as_deref()
-        .filter(|key| *key != keytao_app_core::addon::EASY_EN_ADDON_ID)
-        .map(|key| keytao_app_core::runtime_materialize::easy_english_enabled(&root, key))
-        .transpose()
-        .map_err(|error| error.to_string())?;
     let installed_scheme = if pending { app_state.active_scheme } else { active_package };
     let installed_scheme_version = installed_scheme
         .as_ref()
@@ -52,7 +47,6 @@ pub fn check_local_schema() -> Result<LocalSchemaDto, String> {
         schemas: local.schemas,
         installed_scheme,
         installed_scheme_version,
-        easy_english_enabled,
         deploy_warning: local.deploy_warning,
     })
 }
@@ -204,7 +198,9 @@ pub fn dismiss_migration_backup_notice() -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-pub async fn migrate_to_isolated() -> Result<(), String> {
+pub async fn migrate_to_isolated(
+    android_deploy: impl Fn() -> DartFnFuture<String> + Send + Sync,
+) -> Result<Option<String>, String> {
     let state = runtime::state()?;
     let _guard = state.install_lock.lock().await;
     let root = state.host.user_root()?;
@@ -212,7 +208,13 @@ pub async fn migrate_to_isolated() -> Result<(), String> {
     tokio::task::spawn_blocking(move || keytao_app_core::package_migration::start_app(&core, &root))
         .await
         .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    let host = InstallHost::new(state.host.clone(), android_deploy);
+    // A failed optional dictionary repair must not disable the user's other packages.
+    Ok(keytao_app_core::addon::ensure_easy_english_deployed(&state.core, &host)
+        .await
+        .err()
+        .map(|error| format!("Easy English 自动部署失败：{error}")))
 }
 
 pub async fn trash_package_orphans(
@@ -726,18 +728,6 @@ pub async fn switch_package(
     .await
 }
 
-pub async fn set_package_easy_english(
-    package_key: String,
-    enabled: bool,
-    android_deploy: impl Fn() -> DartFnFuture<String> + Send + Sync,
-) -> Result<(), String> {
-    let state = runtime::state()?;
-    let _guard = state.install_lock.lock().await;
-    let host = InstallHost::new(state.host.clone(), android_deploy);
-    keytao_app_core::addon::set_package_easy_english(&state.core, &package_key, enabled, &host)
-        .await
-}
-
 pub fn libjd_status() -> Result<LibjdStatusDto, String> {
     let status = keytao_app_core::libjd::libjd_status();
     Ok(LibjdStatusDto {
@@ -778,7 +768,10 @@ pub async fn set_input_engine_enabled(enabled: bool) -> Result<(), String> {
     }
 }
 
-pub async fn set_input_engine(engine: String) -> Result<(), String> {
+pub async fn set_input_engine(
+    engine: String,
+    android_deploy: impl Fn() -> DartFnFuture<String> + Send + Sync,
+) -> Result<(), String> {
     let state = runtime::state()?;
     let _guard = state.install_lock.lock().await;
     #[cfg(target_os = "windows")]
@@ -789,8 +782,20 @@ pub async fn set_input_engine(engine: String) -> Result<(), String> {
     keytao_app_core::package_migration::ensure_before_write(&state.core, &root)
         .await
         .map_err(format_libjd_error)?;
+    let previous = keytao_app_core::libjd::input_engine(&root);
     keytao_app_core::libjd::set_input_engine(&state.core, &root, &engine)
-        .map_err(format_libjd_error)
+        .map_err(format_libjd_error)?;
+    if engine == "rime" {
+        let host = InstallHost::new(state.host.clone(), android_deploy);
+        if let Err(error) = keytao_app_core::addon::ensure_easy_english_deployed(&state.core, &host).await {
+            if previous.as_str() != engine {
+                keytao_app_core::libjd::set_input_engine(&state.core, &root, previous.as_str())
+                    .map_err(|restore| format!("{error}；恢复输入引擎失败：{restore}"))?;
+            }
+            return Err(error.to_string());
+        }
+    }
+    Ok(())
 }
 
 pub async fn import_libjd_package(key: String, schema_id: Option<String>) -> Result<u32, String> {

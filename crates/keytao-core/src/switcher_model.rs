@@ -61,7 +61,7 @@ pub(crate) fn mobile_packages(root: &Path, shared: &Path, libjd_active: bool) ->
         root,
         shared,
         None,
-        installed_packages(root),
+        ime_packages(root, shared),
         crate::isolated_deploy::has_published_package_build,
     );
     if libjd_active {
@@ -84,7 +84,6 @@ fn collect_packages(
     let catalog_schemas = catalog_schema_fallbacks(root);
     installed
         .into_iter()
-        .filter(|(key, _)| key != "easy_en")
         .map(|(package_key, display_name)| {
             let active = active_key.as_ref() == Some(&package_key);
             let dirs = data_root
@@ -99,7 +98,7 @@ fn collect_packages(
                     schemas = fallback.clone();
                 }
             }
-            if !active {
+            if !active && package_key != "easy_en" {
                 schemas.retain(|schema| schema.id != "easy_en");
             }
             Package {
@@ -150,6 +149,22 @@ pub fn package_display_name(root: &Path, key: &str) -> String {
     installed_packages(root)
         .remove(normalized)
         .unwrap_or_else(|| default_package_name(normalized).into())
+}
+
+pub fn has_deployed_builtin(root: &Path, shared: &Path) -> bool {
+    RuntimeDirs::for_package(root, shared, "builtin/keytao").is_some_and(|dirs| {
+        dirs.shared_data_dir.join("default.yaml").is_file()
+            && crate::isolated_deploy::has_published_package_build(&dirs)
+    })
+}
+
+fn ime_packages(root: &Path, shared: &Path) -> BTreeMap<String, String> {
+    let mut installed = installed_packages(root);
+    if has_deployed_builtin(root, shared) {
+        installed.entry("builtin/keytao".into())
+            .or_insert_with(|| default_package_name("builtin/keytao").into());
+    }
+    installed
 }
 
 fn installed_packages(root: &Path) -> BTreeMap<String, String> {
@@ -304,7 +319,7 @@ impl Menu {
             active_switches,
             page_size,
             || {
-                let mut packages = packages(root, shared, installed_packages(root));
+                let mut packages = packages(root, shared, ime_packages(root, shared));
                 if libjd_active {
                     packages.retain(|package| crate::runtime_libjd::package_libjd_ready(root, Some(&package.package_key)));
                 }
@@ -370,7 +385,15 @@ impl Menu {
         }
 
         let mut raw_schemas = Vec::new();
+        // The runtime also exposes Easy English inside each Chinese package for
+        // temporary language switching. An explicit menu pick activates its own package.
+        let standalone_english = packages.iter().any(|pkg| {
+            !pkg.active && pkg.ready && pkg.package_key == "easy_en"
+        });
         for schema in effective_active_schemas {
+            if standalone_english && schema.id == "easy_en" {
+                continue;
+            }
             raw_schemas.push(RawSchema {
                 active_pkg: true,
                 package_key: String::new(),
@@ -404,6 +427,11 @@ impl Menu {
             }
         }
 
+        if standalone_english && state.schema_id == "easy_en" {
+            if let Some(index) = raw_schemas.iter().position(|item| item.package_key == "easy_en") {
+                raw_schemas[..=index].rotate_right(1);
+            }
+        }
         let mut name_counts = BTreeMap::<String, usize>::new();
         for item in &raw_schemas {
             *name_counts.entry(item.name.clone()).or_default() += 1;
@@ -691,6 +719,16 @@ mod tests {
                         schemas: Vec::new(),
                     },
                     Package {
+                        package_key: "easy_en".into(),
+                        display_name: "Easy English".into(),
+                        active: false,
+                        ready: true,
+                        schemas: vec![SchemaInfo {
+                            id: "easy_en".into(),
+                            name: "English".into(),
+                        }],
+                    },
+                    Package {
                         package_key: "rime_ice".into(),
                         display_name: "雾凇拼音".into(),
                         active: false,
@@ -740,7 +778,10 @@ mod tests {
         assert_eq!(menu.state().highlighted_candidate_index, 2);
         assert_eq!(
             menu.key(b'3'.into(), 0),
-            Decision::SelectActiveSchema("easy_en".into())
+            Decision::SwitchPackage {
+                package_key: "easy_en".into(),
+                schema_id: Some("easy_en".into()),
+            }
         );
         assert_eq!(menu.key(b'4'.into(), 0), Decision::Stay);
         assert_eq!(menu.key(XK_PAGE_DOWN, 0), Decision::Stay);

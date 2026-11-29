@@ -20,6 +20,8 @@ import 'package:keytao/src/rust/api/core.dart'
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
 
+import 'view_fixture.dart' show ViewController;
+
 DeployProgressDto _legacyDeployProgress(String message) => DeployProgressDto(
   packageKey: 'keytao',
   packageName: '键道',
@@ -130,6 +132,7 @@ class FakeCore implements RustLibApi {
   String? deployFailure;
   String? deployWarning;
   EnglishModeDto english = EnglishModeDto.schema;
+  AndroidImeInputSettingsDto? mobileInputSettings;
   bool inputEngineEnabled = true;
   SchemaListDto previewSchemaList = const SchemaListDto(current: null, schemas: []);
   int? configuredCandidatePageSize;
@@ -354,6 +357,13 @@ class FakeCore implements RustLibApi {
   Future<EnglishModeDto> crateApiCoreGetDesktopEnglishMode() async {
     calls.add('englishMode');
     return english;
+  }
+
+  @override
+  Future<AndroidImeInputSettingsDto>
+  crateApiCoreGetAndroidImeInputSettings() async {
+    calls.add('mobileEnglishMode');
+    return mobileInputSettings!;
   }
 
   String desktopSwitchKey = 'schema';
@@ -1617,6 +1627,9 @@ void main() {
     expect(await controller.manageRimeAddon('triple_pinyin_lssp', true), isTrue);
     expect(await controller.manageWanxiang(true), isTrue);
     core.calls.clear();
+    final fixture = ViewController(BridgePlatform.android);
+    core.mobileInputSettings = fixture.androidSettings;
+    fixture.dispose();
     expect(await controller.installAddon(), isTrue);
     expect(
       core.calls,
@@ -1625,6 +1638,7 @@ void main() {
         'addonInstall:easy_en',
         'deployImeData',
         'callback:',
+        'mobileEnglishMode',
       ]),
     );
     android.failDeploy = true;

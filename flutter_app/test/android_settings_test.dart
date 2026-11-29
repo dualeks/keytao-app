@@ -145,6 +145,7 @@ void main() {
     expect(defaults.clipboardReturnAfterPaste, isTrue);
     expect(defaults.clipboardHideSensitive, isTrue);
     final reset = patchAndroidSettings(original, androidDefaults);
+    expect(reset.englishMode, 'schema');
     expect(reset.clipboardHistoryEnabled, isTrue);
     expect(reset.clipboardHistoryLimit, 50);
     expect(reset.clipboardSuggestionEnabled, isTrue);

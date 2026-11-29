@@ -307,8 +307,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           final availableHeight = constraints.maxHeight - keyboardInset;
           final hideHeaderForKeyboard =
               keyboardInset > 0 && availableHeight < 160;
-          final mobileWebsite = c.isMobile && c.activePage == AppPage.website;
+          final website = c.activePage == AppPage.website;
           final reduceMotion = MediaQuery.disableAnimationsOf(context);
+          Widget heading(AppPage page) => Text(
+            page.heading,
+            style: context.theme.typography.display.xl2.copyWith(
+              fontSize: wide ? 26 : 20,
+              fontWeight: FontWeight.w700,
+              color: palette.ink,
+            ),
+          );
           final deck = _PageDeck(
             activePage: c.activePage,
             animate: !reduceMotion,
@@ -325,9 +333,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 AppPage.website: WebsitePage(
                   controller: c,
                   active: c.activePage == AppPage.website,
-                  mobileAccount: c.isMobile
-                      ? _AccountButton(controller: c)
-                      : null,
+                  title: heading(AppPage.website),
+                  account: wide ? null : _AccountButton(controller: c),
                   mobileToolbarVisible: !hideHeaderForKeyboard,
                   mobileToolbarFraction: _mobileChrome,
                   onScrollOffset: c.isMobile
@@ -344,16 +351,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ),
             child: Row(
               children: [
-                Expanded(
-                  child: Text(
-                    c.activePage.heading,
-                    style: context.theme.typography.display.xl2.copyWith(
-                      fontSize: wide ? 26 : 20,
-                      fontWeight: FontWeight.w700,
-                      color: palette.ink,
-                    ),
-                  ),
-                ),
+                Expanded(child: heading(c.activePage)),
                 if (c.activePage == AppPage.input) _ShellStatus(controller: c),
                 if (!wide) _AccountButton(controller: c),
               ],
@@ -369,7 +367,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   : null,
             ),
             childPad: false,
-            header: wide || hideHeaderForKeyboard || mobileWebsite
+            header: wide || hideHeaderForKeyboard || website
                 ? null
                 : SafeArea(
                     bottom: false,
@@ -478,7 +476,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       Expanded(
                         child: Column(
                           children: [
-                            header,
+                            if (!website) header,
                             Expanded(child: deck),
                           ],
                         ),
@@ -995,21 +993,16 @@ class _ShellStatus extends StatelessWidget {
       BridgePlatform.ios => controller.iosKeyboardEnabled,
       _ => controller.hasUsableBuild,
     };
+    if (ready) return const SizedBox.shrink();
     return StatusPill(
       macos
           ? controller.macosImeBadgeText
           : mobile
-          ? ready
-                ? '已启用'
-                : '未启用'
+          ? '未启用'
           : controller.local == null
           ? AppStrings.checking
-          : ready
-          ? AppStrings.deployed
           : AppStrings.pendingDeploy,
-      color: ready
-          ? AppPalette.of(context).success
-          : AppPalette.of(context).muted,
+      color: AppPalette.of(context).muted,
     );
   }
 }

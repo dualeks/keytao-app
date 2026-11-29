@@ -491,7 +491,6 @@ pub async fn remove_scheme_package(
         installed.extend(
             crate::runtime_materialize::installed_addons(&store)?
                 .into_iter()
-                .filter(|key| *key != crate::addon::EASY_EN_ADDON_ID)
                 .map(str::to_owned),
         );
         installed.remove(scheme_key);

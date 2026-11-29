@@ -232,7 +232,7 @@ void main() {
         of: grid,
         matching: find.byKey(const ValueKey('addon-rime-mint')),
       ),
-      findsNothing,
+      findsOneWidget,
     );
     expect(find.bySemanticsLabel('展开全部方案'), findsNothing);
     expect(find.byKey(const ValueKey('addon-schemes-button')), findsNothing);
@@ -308,7 +308,13 @@ void main() {
       await tester.tap(add);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('add-local-scheme')), findsOneWidget);
-      expect(find.byKey(const ValueKey('addon-rime-mint')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AppDialog),
+          matching: find.byKey(const ValueKey('addon-rime-mint')),
+        ),
+        findsNothing,
+      );
       await tester.tap(find.byKey(const ValueKey('add-custom-scheme')));
       await tester.pumpAndSettle();
       expect(find.text('从 Git 添加方案'), findsOneWidget);

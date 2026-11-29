@@ -109,7 +109,8 @@ void main() {
               builder: (_, _) => WebsitePage(
                 controller: controller,
                 active: true,
-                mobileAccount: const Icon(
+                title: const Text('网站'),
+                account: const Icon(
                   FLucideIcons.user,
                   key: ValueKey('website-account'),
                 ),
@@ -134,11 +135,16 @@ void main() {
     final actions = find.byType(FButton);
     expect(tester.takeException(), isNull);
     expect(tester.getCenter(domain).dy, tester.getCenter(account).dy);
-    expect(actions, findsNWidgets(3));
-    for (var i = 0; i < 3; i++) {
-      expect(tester.getSize(actions.at(i)), const Size.square(44));
-      expect(tester.getCenter(actions.at(i)).dy, tester.getCenter(account).dy);
+    expect(tester.getCenter(find.text('网站')).dy, tester.getCenter(account).dy);
+    expect(actions, findsOneWidget);
+    expect(tester.getSize(actions), const Size.square(44));
+    await tester.tap(actions);
+    await tester.pumpAndSettle();
+    for (final label in ['返回上一页', '刷新网站', '在浏览器中打开']) {
+      expect(find.widgetWithText(FItem, label), findsOneWidget);
     }
+    await tester.tap(find.widgetWithText(FItem, '返回上一页'));
+    await tester.pumpAndSettle();
 
     final page = find.byKey(const PageStorageKey('website'));
     expect(tester.getRect(page).top, 32);
@@ -285,7 +291,17 @@ void main() {
       );
       final page = find.byKey(const PageStorageKey('website'));
       final pageRect = tester.getRect(page);
-      expect(tester.getRect(external).right, pageRect.right - (pageRect.width >= 720 ? 18 : 16));
+      final title = find.descendant(of: page, matching: find.text('网站'));
+      final selector = find.byWidgetPredicate(
+        (widget) => widget is FSelect<String>,
+      );
+      expect(tester.getCenter(title).dy, tester.getCenter(selector).dy);
+      expect(tester.getCenter(title).dy, tester.getCenter(external).dy);
+      expect(
+        tester.getRect(selector).left,
+        greaterThan(tester.getRect(title).right),
+      );
+      expect(tester.getRect(external).right, pageRect.right - 24);
 
       await tester.tap(find.text('keytao.rea.ink'));
       await tester.pumpAndSettle();

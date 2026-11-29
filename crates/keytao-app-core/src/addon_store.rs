@@ -451,6 +451,15 @@ impl AddonStore {
         PackageStore::publish_addon_at(&self.destination, &self.id, stage.path())
     }
 
+    pub(crate) fn withdraw_isolated(&self) -> Result<tempfile::TempDir, String> {
+        let _guard = operation();
+        fs::create_dir_all(&self.staging).map_err(|error| error.to_string())?;
+        let backup = tempfile::tempdir_in(&self.staging).map_err(|error| error.to_string())?;
+        fs::rename(&self.destination, backup.path().join("previous"))
+            .map_err(|error| error.to_string())?;
+        Ok(backup)
+    }
+
     pub(crate) fn remove(&self) -> Result<(), String> {
         let _guard = operation();
         PackageStore::recover_addon_at(&self.destination, &self.id).map_err(|e| e.to_string())?;

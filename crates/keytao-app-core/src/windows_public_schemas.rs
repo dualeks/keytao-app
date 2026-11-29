@@ -337,11 +337,9 @@ fn deploy_isolated_public_package(
         )
         .into_bytes();
     }
-    if crate::runtime_materialize::easy_english_enabled(&control_root, key)
-        .map_err(|error| error.to_string())?
+    if key != EASY_EN_ADDON_ID
+        && let Some(english) = RuntimeDirs::for_package(&control_root, shared, EASY_EN_ADDON_ID)
     {
-        let english = RuntimeDirs::for_package(&control_root, shared, EASY_EN_ADDON_ID)
-            .ok_or("Missing Easy English package sources")?;
         crate::addon_store::validate_directory(
             english
                 .shared_data_dir
@@ -352,6 +350,10 @@ fn deploy_isolated_public_package(
         .map_err(|error| error.to_string())?;
         let overlay = package_directory_files(&english.shared_data_dir)?
             .into_iter()
+            .map(|(path, bytes)| {
+                let bytes = sources.get(&path).cloned().unwrap_or(bytes);
+                (path, bytes)
+            })
             .collect::<Vec<_>>();
         merge_public_files(&mut sources, &overlay)?;
     }

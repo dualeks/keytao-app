@@ -429,7 +429,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         longPressDelayMs: Int = KeyTaoIMEInteractionTuning.longPressDelayDefaultMs,
         keyboardHeightScale: Int = 100,
         deleteSpeed: String = KeyTaoDeleteSpeed.standard.rawValue,
-        englishMode: String = "ascii",
+        englishMode: String = "schema",
         backspaceGestureMode: String = "immediate",
         toolbarActionOrder: [String] = [],
         toolbarPinnedCount: Int = 5,
@@ -595,7 +595,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
             setting: try? container.decode(String.self, forKey: .deleteSpeed)
         ).rawValue
         self.englishMode = Self.normalizeEnglishMode(
-            try? container.decode(String.self, forKey: .englishMode)
+            (try? container.decode(String.self, forKey: .englishMode)) ?? Self.fallback.englishMode
         )
         self.backspaceGestureMode = KeyTaoBackspaceGestureMode(
             setting: try? container.decode(String.self, forKey: .backspaceGestureMode)

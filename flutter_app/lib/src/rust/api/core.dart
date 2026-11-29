@@ -73,8 +73,11 @@ Future<String?> pendingMigrationBackupDir() =>
 Future<void> dismissMigrationBackupNotice() =>
     RustLib.instance.api.crateApiCoreDismissMigrationBackupNotice();
 
-Future<void> migrateToIsolated() =>
-    RustLib.instance.api.crateApiCoreMigrateToIsolated();
+Future<String?> migrateToIsolated({
+  required FutureOr<String> Function() androidDeploy,
+}) => RustLib.instance.api.crateApiCoreMigrateToIsolated(
+  androidDeploy: androidDeploy,
+);
 
 Future<List<String>> trashPackageOrphans({
   required List<PackageOrphanFileDto> files,
@@ -306,16 +309,6 @@ Future<void> switchPackage({
   androidDeploy: androidDeploy,
 );
 
-Future<void> setPackageEasyEnglish({
-  required String packageKey,
-  required bool enabled,
-  required FutureOr<String> Function() androidDeploy,
-}) => RustLib.instance.api.crateApiCoreSetPackageEasyEnglish(
-  packageKey: packageKey,
-  enabled: enabled,
-  androidDeploy: androidDeploy,
-);
-
 Future<LibjdStatusDto> libjdStatus() =>
     RustLib.instance.api.crateApiCoreLibjdStatus();
 
@@ -327,8 +320,13 @@ Future<bool> inputEngineEnabled() =>
 Future<void> setInputEngineEnabled({required bool enabled}) =>
     RustLib.instance.api.crateApiCoreSetInputEngineEnabled(enabled: enabled);
 
-Future<void> setInputEngine({required String engine}) =>
-    RustLib.instance.api.crateApiCoreSetInputEngine(engine: engine);
+Future<void> setInputEngine({
+  required String engine,
+  required FutureOr<String> Function() androidDeploy,
+}) => RustLib.instance.api.crateApiCoreSetInputEngine(
+  engine: engine,
+  androidDeploy: androidDeploy,
+);
 
 Future<int> importLibjdPackage({required String key, String? schemaId}) =>
     RustLib.instance.api.crateApiCoreImportLibjdPackage(

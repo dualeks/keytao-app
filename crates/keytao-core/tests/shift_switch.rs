@@ -2,7 +2,11 @@
 #[path = "support/smoke_fixture.rs"]
 mod smoke_fixture;
 
-use keytao_core::{ImeRuntime, RIME_RELEASE_MASK, key_policy};
+use keytao_core::{
+    ImeRuntime, RIME_RELEASE_MASK,
+    english_mode::{EnglishMode, write_english_mode},
+    key_policy,
+};
 
 #[test]
 fn modifier_switch_key_styles_commit_once_and_unset_shift_is_noop() {
@@ -16,6 +20,8 @@ fn modifier_switch_key_styles_commit_once_and_unset_shift_is_noop() {
     ] {
         let dir = smoke_fixture::scratch_dir("shift-switch");
         std::fs::create_dir_all(dir.join("lua")).unwrap();
+        // Exercise the underlying ASCII action even with an English dictionary installed.
+        write_english_mode(&dir, EnglishMode::Ascii).unwrap();
         for (name, contents) in [
             (
                 "keytao.schema.yaml",

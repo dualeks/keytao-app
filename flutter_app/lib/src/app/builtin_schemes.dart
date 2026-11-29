@@ -19,6 +19,9 @@ const _bundledSchemes = [
   BundledSchemeChoice('stroke', '五笔画'),
 ];
 
+bool isBundledSchemePackage(String key) =>
+    _bundledSchemes.any((choice) => choice.packageKey == key);
+
 extension BuiltinSchemeLibrary on AppController {
   Future<List<BundledSchemeChoice>> listBundledSchemes() async {
     final directory = info.bundledSchemeDirectory;

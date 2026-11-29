@@ -27,6 +27,7 @@ pub use file_lock::lock_file;
     target_os = "ios"
 ))]
 pub mod isolated_deploy;
+pub mod library_usage;
 #[cfg(any(
     target_os = "linux",
     target_os = "windows",
@@ -9065,7 +9066,9 @@ pub fn write_current_schema(root: &Path, id: &str) -> Result<(), String> {
         return Err(format!("invalid current schema id: {id}"));
     }
     let dirs = RuntimeDirs::resolve(root, root)?;
-    write_current_schema_in_dirs(&dirs, id)
+    write_current_schema_in_dirs(&dirs, id)?;
+    library_usage::schema_selected(root, &dirs, id);
+    Ok(())
 }
 
 fn write_current_schema_in_dirs(dirs: &RuntimeDirs, id: &str) -> Result<(), String> {

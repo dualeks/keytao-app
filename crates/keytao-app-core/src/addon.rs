@@ -234,10 +234,10 @@ pub fn deployed_english_schema_available(root: &Path) -> bool {
         return false;
     };
     let schemas = [
+        dirs.staging_dir.join("default.yaml"),
         dirs.user_data_dir.join("default.custom.yaml"),
         dirs.user_data_dir.join("default-custom.yaml"),
         dirs.user_data_dir.join("default.yaml"),
-        dirs.staging_dir.join("default.yaml"),
     ]
     .into_iter()
     .filter_map(|path| std::fs::read_to_string(path).ok())
@@ -384,17 +384,10 @@ pub fn addon_schema_status(
             .transpose()?;
         if !keytao_core::RuntimeDirs::needs_migration(&root) {
             status.installed = manifest.is_some() && crate::addon_store::isolated_files(core, id)?.is_dir();
-            status.deployed = keytao_core::RuntimeDirs::resolve(
-                &root,
-                &shared_data_dir(core, &root),
-            )
-            .is_ok_and(|dirs| {
-                status.installed
-                    && dirs.active_package_key.as_deref().is_some_and(|key| {
-                        crate::runtime_materialize::easy_english_enabled(&root, key).unwrap_or(false)
-                    })
-                    && dirs.staging_dir.join("easy_en.schema.yaml").is_file()
-            });
+            status.deployed = status.installed
+                && !crate::runtime_materialize::pending_english_refresh(&root).map_err(|error| error.to_string())?
+                && crate::addon_store::isolated_ready(core, &root, id);
+            status.english_available &= crate::libjd::input_engine(&root).is_rime();
         }
         status.version = manifest.map_or_else(String::new, |manifest| manifest.version);
         Ok(status)
@@ -781,8 +774,6 @@ where
     let result: Result<_, String> = async {
         let id = validate_addon_schema_id(&id)?;
         let root = host.user_root()?;
-        crate::deploy::ensure_not_using_libjd(core, &root)
-            .map_err(|error| error.to_string())?;
         crate::package_migration::ensure_before_write(core, &root).await.map_err(|error| error.to_string())?;
         core.emit(CoreEvent::InstallProgress(InstallProgress {
             stage: "addon-download".into(),
@@ -791,30 +782,40 @@ where
         }));
         let mut receipt = InstallReceipt::new(&root)?;
         receipt.attach_store(core, id)?;
-        let packages = if receipt.manifest_bytes(MANIFEST)?.is_some() {
-            crate::runtime_materialize::installed_easy_english_packages(core, &root)
-                .map_err(|error| error.to_string())?
-        } else {
-            Vec::new()
-        };
+        let existed = receipt.manifest_bytes(MANIFEST)?.is_some();
         let mut receipt = install(receipt).await?;
+        // A terminated upgrade can leave a mix of old and new compiled dictionaries.
+        crate::runtime_materialize::set_pending_english_refresh(&root, true)
+            .map_err(|error| error.to_string())?;
+        if !crate::libjd::input_engine(&root).is_rime() {
+            receipt.commit_store(true)?;
+            receipt.finish()?;
+            return addon_schema_status(core, || Ok(root), id.into()).map_err(|error| error.to_string());
+        }
+        let mut packages = english_host_packages(core, &root)?;
+        packages.insert(0, id.into());
         receipt.commit_store(true)?;
-        for (index, key) in packages.iter().enumerate() {
-            if let Err(error) = host.deploy_package(key).await {
-                receipt.rollback().map_err(|restore| {
-                    format!("{error}；恢复 English 失败：{restore}")
-                })?;
-                let mut message = error;
-                for key in &packages[..=index] {
-                    if let Err(restore) = host.deploy_package(key).await {
-                        let name = crate::runtime_materialize::package_name(core, key);
-                        message.push_str(&format!("；恢复 {name} 部署失败：{restore}"));
-                    }
+        for key in &packages {
+            if let Err(error) = host.deploy_package(key).await.and_then(|()| {
+                if key == id && !crate::addon_store::isolated_ready(core, &root, id) {
+                    Err(format!("方案包部署产物缺失：{id}"))
+                } else {
+                    Ok(())
                 }
-                return Err(message);
+            }) {
+                receipt.rollback().map_err(|restore| format!("{error}；恢复 English 失败：{restore}"))?;
+                if !existed {
+                    let mut cleanup = InstallReceipt::new(&root)?;
+                    cleanup.attach_store(core, id)?;
+                    cleanup.uninstall_isolated(core, id, host).await?;
+                    cleanup.finish()?;
+                }
+                return Err(restore_english_hosts(core, host, error).await);
             }
         }
         receipt.finish()?;
+        crate::runtime_materialize::set_pending_english_refresh(&root, false)
+            .map_err(|error| error.to_string())?;
         addon_schema_status(core, || Ok(root), id.into()).map_err(|error| error.to_string())
     }
     .await;
@@ -829,52 +830,102 @@ pub async fn addon_schema_uninstall(
     let result: Result<_, String> = async {
         let id = validate_addon_schema_id(&id)?;
         let root = host.user_root()?;
-        crate::deploy::ensure_not_using_libjd(core, &root)
-            .map_err(|error| error.to_string())?;
         crate::package_migration::ensure_before_write(core, &root).await.map_err(|error| error.to_string())?;
-        let key = keytao_core::RuntimeDirs::active_package_key(&root)
-            .ok_or("没有使用中的方案包")?;
-        set_package_easy_english(core, &key, false, host).await?;
+        let mut receipt = InstallReceipt::new(&root)?;
+        receipt.attach_store(core, id)?;
+        if receipt.manifest_bytes(MANIFEST)?.is_some() {
+            crate::runtime_materialize::set_pending_english_refresh(&root, true)
+                .map_err(|error| error.to_string())?;
+            let packages = if crate::libjd::input_engine(&root).is_rime() {
+                english_host_packages(core, &root)?
+            } else {
+                Vec::new()
+            };
+            receipt.withdraw_isolated()?;
+            for key in &packages {
+                if let Err(error) = host.deploy_package(key).await {
+                    receipt.rollback().map_err(|restore| format!("{error}；恢复 English 失败：{restore}"))?;
+                    return Err(restore_english_hosts(core, host, error).await);
+                }
+            }
+            if let Err(error) = receipt.uninstall_isolated(core, id, host).await {
+                receipt.rollback().map_err(|restore| format!("{error}；恢复 English 失败：{restore}"))?;
+                return Err(restore_english_hosts(core, host, error).await);
+            }
+            receipt.finish()?;
+            if crate::libjd::input_engine(&root).is_rime() {
+                crate::runtime_materialize::set_pending_english_refresh(&root, false)
+                    .map_err(|error| error.to_string())?;
+            }
+        } else {
+            receipt.finish()?;
+            ensure_easy_english_deployed(core, host).await.map_err(|error| error.to_string())?;
+        }
         addon_schema_status(core, || Ok(root), id.into()).map_err(|error| error.to_string())
     }
     .await;
     result.map_err(CoreError::Other)
 }
 
-pub async fn set_package_easy_english(
-    core: &Core,
-    key: &str,
-    enabled: bool,
-    host: &impl SchemeHost,
-) -> Result<(), String> {
-    use crate::runtime_materialize::{easy_english_enabled, update_easy_english};
+fn english_host_packages(core: &Core, root: &Path) -> Result<Vec<String>, String> {
     use keytao_core::RuntimeDirs;
-    let root = host.user_root()?;
-    crate::deploy::ensure_not_using_libjd(core, &root)
+    let shared = shared_data_dir(core, root);
+    let active = RuntimeDirs::active_package_key(root);
+    let keys = crate::runtime_materialize::isolated_package_keys(core, root, &shared)
         .map_err(|error| error.to_string())?;
-    crate::package_migration::ensure_before_write(core, &root).await.map_err(|error| error.to_string())?;
-    if key == EASY_EN_ADDON_ID
-        || RuntimeDirs::active_package_key(&root).as_deref() != Some(key)
-    {
-        return Err("使用中的方案包已变更".into());
+    Ok(keys
+        .into_iter()
+        .filter(|key| key != EASY_EN_ADDON_ID && keytao_core::engine_choice::read(root, Some(key)).is_rime())
+        .filter(|key| {
+            active.as_ref() == Some(key)
+                || RuntimeDirs::for_package(root, &shared, key)
+                    .or_else(|| RuntimeDirs::for_package_in_store(root, &shared, &core.env().data_dir, key))
+                    .is_some_and(|dirs| dirs.staging_dir.join("default.yaml").is_file())
+        })
+        .collect())
+}
+
+async fn restore_english_hosts(core: &Core, host: &impl SchemeHost, error: String) -> String {
+    match ensure_easy_english_deployed(core, host).await {
+        Ok(()) => error,
+        Err(restore) => format!("{error}；恢复 English 部署失败：{restore}"),
     }
-    if easy_english_enabled(&root, key).map_err(|error| error.to_string())? == enabled {
+}
+
+/// Upgrade stored English sources locally and repair missing compiled English schemas on startup.
+pub async fn ensure_easy_english_deployed(core: &Core, host: &impl SchemeHost) -> Result<(), CoreError> {
+    use keytao_core::RuntimeDirs;
+    let root = host.user_root().map_err(CoreError::Other)?;
+    let id = EASY_EN_ADDON_ID;
+    if !crate::libjd::input_engine(&root).is_rime() {
         return Ok(());
     }
-    if enabled && !crate::addon_store::isolated_files(core, EASY_EN_ADDON_ID)?.is_dir() {
-        addon_schema_install(core, EASY_EN_ADDON_ID.into(), host)
-            .await
-            .map_err(|error| error.to_string())?;
+    let pending = crate::runtime_materialize::pending_english_refresh(&root)?;
+    let installed = crate::addon_store::isolated_files(core, id).map_err(CoreError::Other)?.is_dir();
+    if !pending && !installed {
+        return Ok(());
     }
-    if update_easy_english(&root, key, enabled).map_err(|error| error.to_string())?
-        && let Err(error) = host.deploy_package(key).await
-    {
-        update_easy_english(&root, key, !enabled)
-            .map_err(|restore| format!("{error}；恢复 English 设置失败：{restore}"))?;
-        host.deploy_package(key)
-            .await
-            .map_err(|restore| format!("{error}；恢复方案包部署失败：{restore}"))?;
-        return Err(error);
+    let shared = shared_data_dir(core, &root);
+    let mut keys = english_host_packages(core, &root).map_err(CoreError::Other)?;
+    if !pending {
+        keys.retain(|key| {
+            RuntimeDirs::for_package(&root, &shared, key)
+                .or_else(|| RuntimeDirs::for_package_in_store(&root, &shared, &core.env().data_dir, key))
+                .is_none_or(|dirs| {
+                    !dirs.staging_dir.join("easy_en.schema.yaml").is_file()
+                        || !std::fs::read_to_string(dirs.staging_dir.join("default.yaml"))
+                            .is_ok_and(|yaml| parse_schema_list(&yaml).iter().any(|schema| schema == id))
+                })
+        });
+    }
+    if installed && (pending || !crate::addon_store::isolated_ready(core, &root, id)) {
+        keys.insert(0, id.into());
+    }
+    for key in keys {
+        host.deploy_package(&key).await.map_err(CoreError::Other)?;
+    }
+    if pending {
+        crate::runtime_materialize::set_pending_english_refresh(&root, false)?;
     }
     Ok(())
 }
@@ -958,145 +1009,156 @@ mod tests {
         receipt
     }
 
-    #[cfg(target_os = "macos")]
+    fn usable_english_fixture(mut receipt: InstallReceipt, version: char) -> InstallReceipt {
+        let archive = receipt.work.join("fixture.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        let schema = format!(
+            "schema: {{schema_id: easy_en, name: Easy English {version}, version: '1'}}\n\
+             engine: {{translators: [table_translator]}}\n\
+             translator: {{dictionary: easy_en, enable_user_dict: false}}\n"
+        );
+        for (path, content) in [
+            ("easy_en.schema.yaml", schema.as_str()),
+            ("easy_en.dict.yaml", "---\nname: easy_en\nversion: '1'\n...\nhello\the\n"),
+            ("lua/easy_en.lua", "return {}"),
+            ("LICENSE", "fixture"),
+        ] {
+            zip.start_file(format!("rime-easy-en-commit/{path}"), zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(content.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let package = package_from_commit(&version.to_string().repeat(40)).unwrap();
+        commit_package(&mut receipt, &archive, &package).unwrap();
+        receipt
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "ios"))]
     #[tokio::test]
-    async fn isolated_easy_english_toggle_and_update_refresh_only_enabled_packages() {
+    async fn isolated_easy_english_coexists_updates_and_uninstalls() {
         use crate::scheme_host::tests::AddonHost;
         use keytao_core::RuntimeDirs;
-        use std::fs;
+        use std::{fs, sync::atomic::Ordering};
 
         let directory = TestRoot::new();
         let root = directory.path();
-        let _ = fs::remove_file(root.join("default.custom.yaml"));
+        fs::remove_file(root.join("default.custom.yaml")).unwrap();
         let host = AddonHost::new(root);
-        let bundled = host.core.env().resource_dir.join("rime-data");
-        smoke_fixture::write(&bundled).unwrap();
-        let active = keytao_core::package_store::active_manifest(root);
-        fs::create_dir_all(active.parent().unwrap()).unwrap();
-        let first = "builtin/keytao";
-        let second = "builtin/second";
-        let disabled = "builtin/disabled";
-        {
-            let mut installed = host.core.lock_state();
-            for key in [second, disabled] {
-                installed.installed_packages.insert(
-                    key.into(),
-                    crate::state::InstalledPackage { version: None },
-                );
-            }
-        }
-        for key in [second, first] {
-            fs::write(&active, serde_json::json!({"active_package": key, "runtime_migration_version": 1}).to_string()).unwrap();
-            host.deploy_package(key).await.unwrap();
-        }
-        let install = |version: char| {
-            let bundled = &bundled;
-            move |mut receipt: InstallReceipt| async move {
-                let fixture = |suffix| {
-                    fs::read_to_string(bundled.join(format!("{}.{suffix}", smoke_fixture::SCHEMA_ID)))
-                        .unwrap()
-                        .replace(smoke_fixture::SCHEMA_ID, EASY_EN_ADDON_ID)
-                };
-                let schema = fixture("schema.yaml")
-                    .replace("KeyTao Smoke", &format!("Easy English {version}"));
-                let dictionary = fixture("dict.yaml");
-                let archive = receipt.work.join("fixture.zip");
-                let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
-                for (path, content) in [
-                    ("easy_en.schema.yaml", schema.as_str()),
-                    ("easy_en.dict.yaml", dictionary.as_str()),
-                    ("lua/easy_en.lua", "return {}"),
-                    ("LICENSE", "fixture"),
-                ] {
-                    zip.start_file(
-                        format!("rime-easy-en-commit/{path}"),
-                        zip::write::SimpleFileOptions::default(),
-                    )
-                    .unwrap();
-                    zip.write_all(content.as_bytes()).unwrap();
-                }
-                zip.finish().unwrap();
-                let package = package_from_commit(&version.to_string().repeat(40)).unwrap();
-                commit_package(&mut receipt, &archive, &package).unwrap();
-                Ok(receipt)
-            }
-        };
-        let update = |version| {
-            addon_schema_install_with(&host.core, EASY_EN_ADDON_ID.into(), &host, install(version))
-        };
-        update('a').await.unwrap();
-
-        let first_dirs = RuntimeDirs::for_package(root, &bundled, first).unwrap();
-        let second_dirs = RuntimeDirs::for_package(root, &bundled, second).unwrap();
-        fs::remove_file(second_dirs.staging_dir.join("default.yaml")).unwrap();
-        let second_before = crate::runtime_materialize::test_hashes(&second_dirs.user_data_dir);
-        for enabled in [true, false] {
-            set_package_easy_english(&host.core, first, enabled, &host).await.unwrap();
-            assert_eq!(crate::runtime_materialize::easy_english_enabled(root, first).unwrap(), enabled);
-            let built = fs::read_to_string(first_dirs.staging_dir.join("default.yaml")).unwrap();
-            assert_eq!(keytao_core::parse_schema_list(&built).iter().any(|id| id == EASY_EN_ADDON_ID), enabled);
-            assert_eq!(first_dirs.user_data_dir.join("lua/easy_en.lua").is_file(), enabled);
-            assert_eq!(first_dirs.staging_dir.join("easy_en.schema.yaml").is_file(), enabled);
-            assert_eq!(crate::runtime_materialize::test_hashes(&second_dirs.user_data_dir), second_before);
-            assert_eq!(RuntimeDirs::active_package_key(root).as_deref(), Some(first));
-        }
+        host.write_bundled_keytao();
+        let primary = "builtin/keytao";
+        host.deploy_package(primary).await.unwrap();
+        let built = || RuntimeDirs::for_package(root, &shared_data_dir(&host.core, root), primary).unwrap().staging_dir;
+        let install = |version| addon_schema_install_with(&host.core, EASY_EN_ADDON_ID.into(), &host,
+            move |receipt| async move { Ok(usable_english_fixture(receipt, version)) });
+        let status = install('a').await.unwrap();
+        assert!(status.installed && status.deployed && status.english_available);
+        assert_eq!(RuntimeDirs::active_package_key(root).as_deref(), Some(primary));
+        assert_eq!(parse_schema_list(&fs::read_to_string(built().join("default.yaml")).unwrap()), ["keytao", "easy_en"]);
+        assert!(crate::runtime_materialize::isolated_packages(&host.core, root).unwrap()
+            .iter().any(|package| package.package_key == EASY_EN_ADDON_ID));
         assert!(!root.join("easy_en.schema.yaml").exists());
-        assert!(set_package_easy_english(&host.core, second, true, &host).await.is_err());
 
-        for key in [first, second, "removed"] {
-            crate::runtime_materialize::update_easy_english(root, key, true).unwrap();
-        }
-        fs::write(&active, serde_json::json!({"active_package": second, "runtime_migration_version": 1}).to_string()).unwrap();
-        let assert_overlays = || {
-            for key in [first, second] {
-                let dirs = RuntimeDirs::for_package(root, &bundled, key).unwrap();
-                let built = fs::read_to_string(dirs.staging_dir.join("easy_en.schema.yaml")).unwrap();
-                assert!(built.contains("Easy English b"));
-            }
-            assert_eq!(RuntimeDirs::active_package_key(root).as_deref(), Some(second));
-        };
-        assert_eq!(update('b').await.unwrap().version, "bbbbbbbbbbbb");
-        assert_overlays();
-        let disabled_dirs = RuntimeDirs::for_package(root, &bundled, disabled).unwrap();
-        assert!(!disabled_dirs.staging_dir.exists());
+        let deployed = host.deploys.load(Ordering::SeqCst);
+        ensure_easy_english_deployed(&host.core, &host).await.unwrap();
+        assert_eq!(host.deploys.load(Ordering::SeqCst), deployed);
+        assert_eq!(install('b').await.unwrap().version, "bbbbbbbbbbbb");
+        assert!(fs::read_to_string(built().join("easy_en.schema.yaml")).unwrap().contains("Easy English b"));
+        host.fail_deploys.store(1, Ordering::SeqCst);
+        assert!(install('c').await.is_err());
+        assert_eq!(addon_schema_status(&host.core, || Ok(root.to_owned()), EASY_EN_ADDON_ID.into()).unwrap().version, "bbbbbbbbbbbb");
 
-        let broken = "z-missing-source";
-        host.core.lock_state().installed_packages.insert(
-            broken.into(),
-            crate::state::InstalledPackage { version: None },
-        );
-        crate::runtime_materialize::update_easy_english(root, broken, true).unwrap();
-        assert!(update('c').await.is_err());
-        let stored = addon_schema_status(
-            &host.core,
-            || Ok(root.to_path_buf()),
-            EASY_EN_ADDON_ID.into(),
-        )
-        .unwrap();
-        assert_eq!(stored.version, "bbbbbbbbbbbb");
-        assert_overlays();
+        host.switch_package(EASY_EN_ADDON_ID).await.unwrap();
+        assert_eq!(RuntimeDirs::active_package_key(root).as_deref(), Some(EASY_EN_ADDON_ID));
+        let packages = crate::runtime_materialize::isolated_packages(&host.core, root).unwrap();
+        assert!(packages.iter().any(|package| package.package_key == primary && package.ready));
+        assert_eq!(install('d').await.unwrap().version, "dddddddddddd");
+        assert!(fs::read_to_string(built().join("easy_en.schema.yaml")).unwrap().contains("Easy English d"));
+        host.switch_package(primary).await.unwrap();
+        assert_eq!(RuntimeDirs::active_package_key(root).as_deref(), Some(primary));
+        host.switch_package(EASY_EN_ADDON_ID).await.unwrap();
+        host.fail_deploys.store(1, Ordering::SeqCst);
+        assert!(addon_schema_uninstall(&host.core, EASY_EN_ADDON_ID.into(), &host).await.is_err());
+        assert!(built().join("easy_en.schema.yaml").is_file());
+        let status = addon_schema_uninstall(&host.core, EASY_EN_ADDON_ID.into(), &host).await.unwrap();
+        assert!(!status.installed && !status.deployed && !status.english_available);
+        assert_eq!(RuntimeDirs::active_package_key(root).as_deref(), Some(primary));
+        let dirs = RuntimeDirs::for_package(root, root, primary).unwrap();
+        assert_eq!(parse_schema_list(&fs::read_to_string(dirs.staging_dir.join("default.yaml")).unwrap()), ["keytao"]);
+        assert!(!dirs.staging_dir.join("easy_en.schema.yaml").exists());
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "ios"))]
     #[tokio::test]
-    async fn easy_english_is_stored_without_flat_activation() {
+    async fn stored_easy_english_upgrades_without_download_or_chinese_package() {
         use crate::scheme_host::tests::AddonHost;
+        let directory = TestRoot::new();
+        let root = directory.path();
+        std::fs::remove_file(root.join("default.custom.yaml")).unwrap();
+        let host = AddonHost::new(root);
+        host.write_bundled_keytao();
+        crate::package_migration::ensure_before_write(&host.core, root).await.unwrap();
+        let mut receipt = InstallReceipt::new(root).unwrap();
+        receipt.attach_store(&host.core, EASY_EN_ADDON_ID).unwrap();
+        let mut receipt = usable_english_fixture(receipt, 'a');
+        receipt.commit_store(true).unwrap();
+        receipt.finish().unwrap();
+        ensure_easy_english_deployed(&host.core, &host).await.unwrap();
+        assert!(deployed_english_schema_available(root));
+        assert_eq!(keytao_core::RuntimeDirs::active_package_key(root).as_deref(), Some(EASY_EN_ADDON_ID));
+        let status = addon_schema_uninstall(&host.core, EASY_EN_ADDON_ID.into(), &host).await.unwrap();
+        assert!(!status.installed && !status.english_available);
+        assert_eq!(keytao_core::RuntimeDirs::active_package_key(root), None);
+
+        let primary = "builtin/keytao";
+        host.deploy_package(primary).await.unwrap();
+        let shared = shared_data_dir(&host.core, root);
+        let dirs = keytao_core::RuntimeDirs::for_package(root, &shared, primary).unwrap();
+        // Some Chinese schemes previously compiled Easy English as an unlisted dependency.
+        std::fs::write(dirs.staging_dir.join("easy_en.schema.yaml"), "schema: {schema_id: easy_en}\n").unwrap();
+        let mut receipt = InstallReceipt::new(root).unwrap();
+        receipt.attach_store(&host.core, EASY_EN_ADDON_ID).unwrap();
+        let mut receipt = usable_english_fixture(receipt, 'b');
+        receipt.commit_store(true).unwrap();
+        receipt.finish().unwrap();
+        ensure_easy_english_deployed(&host.core, &host).await.unwrap();
+        assert!(deployed_english_schema_available(root));
+        assert_eq!(keytao_core::RuntimeDirs::active_package_key(root).as_deref(), Some(primary));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "requires a bundle layout containing the ime-jd engine library"]
+    async fn english_changes_defer_in_ime_jd_until_switching_back_to_rime() {
+        use crate::{libjd::set_input_engine, scheme_host::tests::AddonHost};
         use std::sync::atomic::Ordering;
-        let root = TestRoot::new();
-        std::fs::remove_file(root.path().join("default.custom.yaml")).unwrap();
-        let host = AddonHost::new(root.path());
-        let status = addon_schema_install_with(
-            &host.core,
-            EASY_EN_ADDON_ID.into(),
-            &host,
-            |receipt| async move { Ok(commit_fixture_receipt(receipt, 'a', "upstream")) },
-        )
-        .await
-        .unwrap();
-        assert!(status.installed);
-        assert!(!status.deployed);
-        assert_eq!(host.deploys.load(Ordering::SeqCst), 0);
-        assert!(!root.path().join("easy_en.schema.yaml").exists());
-        assert!(!root.path().join("default.custom.yaml").exists());
+        let directory = TestRoot::new();
+        let root = directory.path();
+        std::fs::remove_file(root.join("default.custom.yaml")).unwrap();
+        let host = AddonHost::new(root);
+        host.write_bundled_keytao();
+        let primary = "builtin/keytao";
+        host.deploy_package(primary).await.unwrap();
+        set_input_engine(&host.core, root, "libjd_engine").unwrap();
+        let count = host.deploys.load(Ordering::SeqCst);
+        let id = EASY_EN_ADDON_ID;
+        let status = addon_schema_install_with(&host.core, id.into(), &host,
+            |receipt| async move { Ok(usable_english_fixture(receipt, 'a')) }).await.unwrap();
+        assert!(status.installed && !status.deployed);
+        ensure_easy_english_deployed(&host.core, &host).await.unwrap();
+        assert_eq!(host.deploys.load(Ordering::SeqCst), count);
+        set_input_engine(&host.core, root, "rime").unwrap();
+        ensure_easy_english_deployed(&host.core, &host).await.unwrap();
+        assert!(deployed_english_schema_available(root));
+
+        set_input_engine(&host.core, root, "libjd_engine").unwrap();
+        let count = host.deploys.load(Ordering::SeqCst);
+        let status = addon_schema_uninstall(&host.core, id.into(), &host).await.unwrap();
+        assert!(!status.installed);
+        assert_eq!(host.deploys.load(Ordering::SeqCst), count);
+        set_input_engine(&host.core, root, "rime").unwrap();
+        ensure_easy_english_deployed(&host.core, &host).await.unwrap();
+        assert!(!deployed_english_schema_available(root));
+        assert_eq!(keytao_core::RuntimeDirs::active_package_key(root).as_deref(), Some(primary));
+        assert!(!crate::runtime_materialize::pending_english_refresh(root).unwrap());
     }
 
     #[test]
@@ -1160,6 +1222,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "ios"))]
     #[tokio::test]
     async fn main_scheme_keeps_priority_when_installing_english() {
         use crate::scheme_host::tests::AddonHost;
@@ -1172,7 +1235,7 @@ mod tests {
             &host.core,
             EASY_EN_ADDON_ID.into(),
             &host,
-            |receipt| async move { Ok(commit_fixture_receipt(receipt, 'a', "upstream")) },
+            |receipt| async move { Ok(usable_english_fixture(receipt, 'a')) },
         )
         .await
         .unwrap();

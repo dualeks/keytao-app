@@ -699,7 +699,6 @@ return {
 
 #[test]
 fn easy_english_keeps_both_shift_keys_disabled_by_the_chinese_schema() {
-    use keytao_core::english_mode::{write_english_mode, EnglishMode};
     use keytao_core::RIME_RELEASE_MASK;
 
     let _serialized = serialized();
@@ -713,18 +712,34 @@ fn easy_english_keeps_both_shift_keys_disabled_by_the_chinese_schema() {
         chinese
             .replace(&format!("schema_id: {}", smoke_fixture::SCHEMA_ID), "schema_id: easy_en")
             .replace("name: KeyTao Smoke", "name: Easy English")
+            .replace(
+                &format!("dictionary: {}", smoke_fixture::SCHEMA_ID),
+                "dictionary: easy_en",
+            )
             .replace("Shift_L: noop", "Shift_L: commit_code")
             .replace("Shift_R: noop", "Shift_R: commit_code"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("easy_en.dict.yaml"),
+        "---\nname: easy_en\nversion: '1'\nsort: original\n...\nhello\thello\n",
     )
     .unwrap();
     let defaults = dir.join("default.custom.yaml");
     let content = std::fs::read_to_string(&defaults).unwrap();
     std::fs::write(defaults, format!("{content}    - schema: easy_en\n")).unwrap();
-    write_english_mode(&dir, EnglishMode::Schema).unwrap();
     let runtime = ImeRuntime::with_dirs(&dir, dir.to_string_lossy().into_owned()).with_ime_host();
     runtime.init().unwrap();
     let session = runtime.create_session().unwrap();
     assert_eq!(session.set_english_mode(true).unwrap().schema_id, "easy_en");
+    for key in b"hello" {
+        session.process_key_result(u32::from(*key), 0).unwrap();
+    }
+    assert_eq!(session.state().candidates[0].text, "hello");
+    assert_eq!(
+        session.select_candidate_on_page(0).unwrap().committed.as_deref(),
+        Some("hello")
+    );
     for shift in [0xffe1, 0xffe2] {
         let released = session
             .process_keys_result(&[(shift, 0), (shift, RIME_RELEASE_MASK)])

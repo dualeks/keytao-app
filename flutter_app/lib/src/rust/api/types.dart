@@ -1212,7 +1212,6 @@ class LocalSchemaDto {
   final List<String> schemas;
   final String? installedScheme;
   final String? installedSchemeVersion;
-  final bool? easyEnglishEnabled;
   final String? deployWarning;
 
   const LocalSchemaDto({
@@ -1223,7 +1222,6 @@ class LocalSchemaDto {
     required this.schemas,
     this.installedScheme,
     this.installedSchemeVersion,
-    this.easyEnglishEnabled,
     this.deployWarning,
   });
 
@@ -1236,7 +1234,6 @@ class LocalSchemaDto {
       schemas.hashCode ^
       installedScheme.hashCode ^
       installedSchemeVersion.hashCode ^
-      easyEnglishEnabled.hashCode ^
       deployWarning.hashCode;
 
   @override
@@ -1251,7 +1248,6 @@ class LocalSchemaDto {
           schemas == other.schemas &&
           installedScheme == other.installedScheme &&
           installedSchemeVersion == other.installedSchemeVersion &&
-          easyEnglishEnabled == other.easyEnglishEnabled &&
           deployWarning == other.deployWarning;
 }
 

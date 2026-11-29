@@ -5473,6 +5473,11 @@ final class KeyTaoIOSKeyboardView: UIView {
                !schemas.contains(where: { $0.id == current.id }) {
                 schemas.append(current)
             }
+            if rimeOptionsState.packages.contains(where: {
+                !$0.active && $0.ready && $0.packageKey == "easy_en" && $0.schemas.contains { $0.id == "easy_en" }
+            }) {
+                schemas.removeAll { $0.id == "easy_en" }
+            }
             var items = [
                 CandidateDrawItem(
                     identifierIndex: -2000,
@@ -5520,7 +5525,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                         label: "",
                         text: schema.name,
                         comment: nil,
-                        selected: false,
+                        selected: package.packageKey == "easy_en" && schema.id == rimeOptionsState.currentSchema?.id,
                         global: false,
                         command: KeyTaoKeyCommand(
                             type: KeyTaoCommandType.rimeSchema,

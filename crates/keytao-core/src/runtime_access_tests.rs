@@ -157,8 +157,6 @@ fn package_stamp_reloads_live_sessions_and_preserves_each_schema() {
         )
         .unwrap();
     }
-    smoke_fixture::write(&crate::package_store::root(&root).join("addons/easy_en/files"))
-        .unwrap();
     let target = |key: &str| isolated_deploy::PackageDeployTarget {
         package_key: key.into(),
         package_name: key.into(),
@@ -402,6 +400,58 @@ fn package_stamp_reloads_live_sessions_and_preserves_each_schema() {
         Some(pending.state.commit_preview.as_str())
     );
     assert!(session.state().committed.is_none());
+
+    drop(session);
+    runtime.shutdown().unwrap();
+    let english = crate::package_store::root(&root).join("addons/easy_en/files");
+    smoke_fixture::write(&english).unwrap();
+    let schema = std::fs::read_to_string(
+        english.join(format!("{}.schema.yaml", smoke_fixture::SCHEMA_ID)),
+    ).unwrap();
+    let schema = schema
+        .replace(
+            &format!("schema_id: {}", smoke_fixture::SCHEMA_ID),
+            "schema_id: easy_en",
+        )
+        .replace("name: KeyTao Smoke", "name: Easy English");
+    std::fs::write(english.join("easy_en.schema.yaml"), schema).unwrap();
+    let english_runtime = root.join("runtime/easy_en");
+    std::fs::create_dir_all(&english_runtime).unwrap();
+    std::fs::write(
+        english_runtime.join("default.custom.yaml"),
+        "patch:\n  schema_list:\n    - schema: easy_en\n",
+    ).unwrap();
+    let bundled = root.join("rime-data");
+    smoke_fixture::write(&bundled).unwrap();
+    let schema_path = bundled.join(format!("{}.schema.yaml", smoke_fixture::SCHEMA_ID));
+    let schema = std::fs::read_to_string(&schema_path).unwrap();
+    std::fs::write(schema_path, schema.replace("KeyTao Smoke", "Bundled Chinese")).unwrap();
+    let builtin_runtime = root.join("runtime/builtin/keytao");
+    std::fs::create_dir_all(&builtin_runtime).unwrap();
+    std::fs::copy(bundled.join("default.custom.yaml"), builtin_runtime.join("default.custom.yaml")).unwrap();
+    assert!(!switcher_model::has_deployed_builtin(&root, &root));
+    isolated_deploy::deploy_packages(
+        &root, &root, None, &[target("easy_en"), target("builtin/keytao")], |_| {},
+    ).unwrap();
+    runtime.init_without_deploy().unwrap();
+    let session = runtime.create_session().unwrap();
+    let packages = session.list_switcher_packages();
+    let english = packages.iter().find(|pkg| pkg.package_key == "easy_en").unwrap();
+    assert!(english.ready && english.schemas.iter().any(|schema| schema.id == "easy_en"));
+    let menu = session.process_key_result(configured_hotkey.0, configured_hotkey.1).unwrap();
+    assert!(menu.state.is_package_switcher());
+    let candidates = session.all_candidates_limited(20).unwrap();
+    let index = candidates.iter().position(|candidate| candidate.text == "Easy English")
+        .unwrap_or_else(|| panic!("missing Easy English in {candidates:?}"));
+    assert_eq!(session.select_candidate_global(index).unwrap().schema_id, "easy_en");
+    assert_eq!(RuntimeDirs::active_package_key(&root).as_deref(), Some("easy_en"));
+    let menu = session.process_key_result(XK_F4, 0).unwrap();
+    assert!(menu.state.is_package_switcher());
+    let candidates = session.all_candidates_limited(20).unwrap();
+    let index = candidates.iter().position(|candidate| candidate.text == "Bundled Chinese")
+        .unwrap_or_else(|| panic!("missing deployed builtin in {candidates:?}"));
+    assert_eq!(session.select_candidate_global(index).unwrap().schema_id, smoke_fixture::SCHEMA_ID);
+    assert_eq!(RuntimeDirs::active_package_key(&root).as_deref(), Some("builtin/keytao"));
 
     drop(session);
     runtime.shutdown().unwrap();

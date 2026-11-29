@@ -304,16 +304,13 @@ mod filter_list;
 pub(crate) use model_settings::{
     ModelChoices, choices_for, preferred_schema, resolve_model_settings, set_choices,
     available_schema_ids, pending_model_deployments, finish_model_migration, forget_uninstalled_model,
+    pending_english_refresh, set_pending_english_refresh,
 };
 pub use model_settings::{all_package_grammar_models, package_grammar_model, wanxiang_grammar_enabled, wanxiang_grammar_packages};
-use model_settings::{read_settings, edit_settings, packages_with_model};
+use model_settings::packages_with_model;
 pub(crate) use model_settings::reranker_packages;
 #[cfg(test)]
 pub(crate) use model_settings::{update_package_grammar_model, update_reranker};
-
-pub fn easy_english_enabled(root: &Path, key: &str) -> Result<bool, CoreError> {
-    Ok(read_settings(root)?.easy_english_packages.contains(key))
-}
 
 pub(crate) fn package_installed(core: &Core, root: &Path, key: &str) -> Result<bool, CoreError> {
     let shared = crate::deploy::deploy_shared_data_dir(core, root);
@@ -352,38 +349,6 @@ pub(crate) fn installed_packages_using_grammar_model(
         })
         .collect())
 }
-pub(crate) fn installed_easy_english_packages(
-    core: &Core,
-    root: &Path,
-) -> Result<Vec<String>, CoreError> {
-    let enabled = read_settings(root)?.easy_english_packages;
-    if enabled.is_empty() {
-        return Ok(Vec::new());
-    }
-    let shared = crate::deploy::deploy_shared_data_dir(core, root);
-    let installed = isolated_package_keys(core, root, &shared)?;
-    Ok(enabled
-        .into_iter()
-        .filter(|key| {
-            installed.contains(key)
-                || (key == "builtin/keytao"
-                    && shared.join("default.yaml").is_file()
-                    && RuntimeDirs::isolated_user_data_dir(root, key)
-                        .is_some_and(|path| path.is_dir()))
-        })
-        .collect())
-}
-
-pub(crate) fn update_easy_english(root: &Path, key: &str, enabled: bool) -> Result<bool, CoreError> {
-    edit_settings(root, |settings| {
-        if enabled {
-            settings.easy_english_packages.insert(key.to_owned())
-        } else {
-            settings.easy_english_packages.remove(key)
-        }
-    })
-}
-
 pub fn isolated_packages(
     core: &Core,
     root: &Path,
@@ -417,14 +382,16 @@ pub(crate) fn isolated_package_keys(
     keys.extend(
         installed_addons(&store)?
             .into_iter()
-            .filter(|id| *id != EASY_EN_ADDON_ID)
             .map(str::to_owned),
     );
     if let Some(active) =
         RuntimeDirs::active_package_key(root).filter(|key| key.starts_with("builtin/"))
     {
         keys.insert(active);
-    } else if keys.is_empty() && shared.join("default.yaml").is_file() {
+    }
+    if (keys.is_empty() && shared.join("default.yaml").is_file())
+        || keytao_core::switcher_model::has_deployed_builtin(root, shared)
+    {
         keys.insert("builtin/keytao".into());
     }
     Ok(keys)
@@ -518,11 +485,9 @@ fn prepare_targets(
     package_key: Option<&str>,
 ) -> Result<(Vec<PackageDeployTarget>, Vec<tempfile::TempDir>), CoreError> {
     let _operation = AppOperation::start("materialize_runtime");
-    let settings = read_settings(control_root)?;
     let store = PackageStore::new(core);
     let addons: BTreeSet<_> = installed_addons(&store)?
         .into_iter()
-        .filter(|id| *id != EASY_EN_ADDON_ID)
         .map(str::to_owned)
         .collect();
     let load_addon = |id: &str| -> Result<_, CoreError> {
@@ -532,7 +497,7 @@ fn prepare_targets(
     };
     let english = std::cell::OnceCell::new();
     let overlay_for = |key: &str| {
-        if !settings.easy_english_packages.contains(key) {
+        if key == EASY_EN_ADDON_ID || !addons.contains(EASY_EN_ADDON_ID) {
             return Ok(None);
         }
         english
@@ -542,13 +507,17 @@ fn prepare_targets(
             .map_err(|error| CoreError::Other(error.to_string()))
     };
     let installed = installed_main_packages(core);
-    let active = RuntimeDirs::active_package_key(control_root)
-        .filter(|key| key != EASY_EN_ADDON_ID);
+    let active = RuntimeDirs::active_package_key(control_root);
     let mut keys = installed
         .union(&addons)
-        .filter(|key| key.as_str() != EASY_EN_ADDON_ID)
         .cloned()
         .collect::<Vec<_>>();
+    let builtin = "builtin/keytao".to_owned();
+    if !keys.contains(&builtin)
+        && keytao_core::switcher_model::has_deployed_builtin(control_root, bundled)
+    {
+        keys.push(builtin);
+    }
     if let Some(active) = &active {
         if !keys.contains(active) {
             keys.push(active.clone());
@@ -1013,15 +982,10 @@ fn prepare_runtime(
             .iter()
             .filter(|(path, _)| materialized_path(path) && crate::addon::is_package_file(path))
         {
-            match sources.get(path) {
-                Some(own) if own.sha256()? == source.sha256()? => continue,
-                Some(_) => {
-                    return Err(CoreError::Other(format!(
-                        "文件 {path} 与 Easy English 冲突"
-                    )));
-                }
-                None => owned.insert(path.clone(), source.clone()),
-            };
+            // A package may already ship its own English translator or dictionary.
+            if !sources.contains_key(path) {
+                owned.insert(path.clone(), source.clone());
+            }
         }
         if let Some(source) = owned.get("easy_en.schema.yaml") {
             schema_sources.insert("easy_en.schema.yaml".into(), source.read()?.into_owned());
@@ -1295,7 +1259,7 @@ fn selected_schemas(
         })
         .map(|(path, source)| Ok((path.clone(), source.read()?.into_owned())))
         .collect::<Result<_, CoreError>>()?;
-    let available = |id: &str| id != EASY_EN_ADDON_ID && sources.contains_key(&format!("{id}.schema.yaml"));
+    let available = |id: &str| sources.contains_key(&format!("{id}.schema.yaml"));
     let mut schemas: Vec<_> = crate::package_schemas::enumerate(key, &configs, selection)?
         .into_iter()
         .filter(|schema| schema.selected && available(&schema.id))
@@ -1306,7 +1270,6 @@ fn selected_schemas(
             (!path.contains('/'))
                 .then(|| path.strip_suffix(".schema.yaml"))
                 .flatten()
-                .filter(|id| *id != EASY_EN_ADDON_ID)
                 .map(str::to_owned)
         }));
     }
@@ -2110,8 +2073,6 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<(), CoreError> {
     Ok(())
 }
 
-#[cfg(test)]
-pub(crate) use tests::hashes as test_hashes;
 #[cfg(test)]
 pub(crate) use tests::materialize as prepare_runtime_for_test;
 

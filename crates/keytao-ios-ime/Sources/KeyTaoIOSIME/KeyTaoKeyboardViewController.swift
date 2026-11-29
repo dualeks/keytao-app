@@ -2398,7 +2398,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     }
 
     private var configuredEnglishMode: String {
-        baseKeyboardConfig?.englishMode ?? keyboardView?.currentConfig().englishMode ?? "ascii"
+        baseKeyboardConfig?.englishMode ?? keyboardView?.currentConfig().englishMode ?? "schema"
     }
 
     private var usesEnglishSchema: Bool {
