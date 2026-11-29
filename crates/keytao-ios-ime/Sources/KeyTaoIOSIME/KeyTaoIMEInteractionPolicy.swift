@@ -1,5 +1,25 @@
 import Foundation
 
+enum KeyTaoPendingWordAction {
+    enum Result { case staged, occupied, tooLarge }
+
+    static func stage(_ data: Data, in directory: URL) throws -> Result {
+        // The app atomically claims this marker and accepts at most 4096 bytes.
+        guard data.count <= 4096 else { return .tooLarge }
+        let marker = directory.appendingPathComponent(".keytao-pending-action.json")
+        let staging = directory.appendingPathComponent(".keytao-staging-\(UUID().uuidString)")
+        try data.write(to: staging, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        do {
+            // Publish a complete file only if the previous request has been claimed.
+            try FileManager.default.linkItem(at: staging, to: marker)
+            return .staged
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            return .occupied
+        }
+    }
+}
+
 struct KeyTaoMemoryReclamationPolicy {
     var hiddenSince: TimeInterval?
     var memoryWarningPending = false

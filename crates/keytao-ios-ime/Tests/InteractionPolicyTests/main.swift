@@ -10,6 +10,28 @@ func expect<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: I
     }
 }
 
+do {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent("keytao-pending-action-\(UUID().uuidString)")
+    try files.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: root) }
+    let marker = root.appendingPathComponent(".keytao-pending-action.json")
+    let first = Data(#"{"action":"edit_code_order","word":"甲"}"#.utf8)
+    let second = Data(#"{"action":"insert_code_word","word":"乙"}"#.utf8)
+    expect(try KeyTaoPendingWordAction.stage(first, in: root), .staged, "first request is published")
+    expect(try KeyTaoPendingWordAction.stage(second, in: root), .occupied, "a pending request cannot be overwritten")
+    let claimed = root.appendingPathComponent("claimed")
+    try files.moveItem(at: marker, to: claimed)
+    expect(try Data(contentsOf: claimed), first, "claim reads the complete first request")
+    expect(try KeyTaoPendingWordAction.stage(second, in: root), .staged, "claim releases the slot for the next request")
+    expect(try Data(contentsOf: marker), second, "second request survives publication")
+    try files.removeItem(at: marker)
+    expect(try KeyTaoPendingWordAction.stage(Data(count: 4097), in: root), .tooLarge, "oversized requests cannot block the slot")
+    expect(try files.contentsOfDirectory(atPath: root.path), ["claimed"], "completed writes clean up staging files")
+} catch {
+    failures.append("pending word action: \(error)")
+}
+
 var memoryReclamation = KeyTaoMemoryReclamationPolicy()
 expect(memoryReclamation.releaseReason(now: 100, composing: false, busy: false), nil, "visible idle keyboards keep their session")
 memoryReclamation.hiddenSince = 100

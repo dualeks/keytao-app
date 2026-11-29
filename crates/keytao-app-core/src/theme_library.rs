@@ -130,7 +130,7 @@ pub fn update_theme_editor(
         && value
             .as_ref()
             .and_then(serde_json::Value::as_str)
-            .is_some_and(|id| !id.is_empty() && !id.starts_with("custom-"))
+            .is_some_and(keytao_theme::is_builtin_theme_background)
     {
         install_theme_backgrounds(&theme_path)?;
     }

@@ -1658,9 +1658,13 @@ impl PanelTheme {
     }
 }
 
+pub fn is_builtin_theme_background(id: &str) -> bool {
+    matches!(id, "ink-mist" | "tidal-blue" | "dune-light")
+}
+
 /// Wallpaper sources reference only images in the local theme-backgrounds directory.
 pub fn is_theme_background_id(id: &str) -> bool {
-    matches!(id, "ink-mist" | "tidal-blue" | "dune-light")
+    is_builtin_theme_background(id)
         || id.strip_prefix("custom-").is_some_and(|hash| {
             hash.len() == 64
                 && hash

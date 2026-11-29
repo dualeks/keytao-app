@@ -763,10 +763,15 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         do {
             var request = request
             request.action = insert ? "insert_code_word" : "edit_code_order"
-            let url = KeyTaoIOSPaths.userRoot().appendingPathComponent(".keytao-pending-action.json")
-            try JSONEncoder().encode(request).write(to: url, options: .atomic)
-            apply(engine.clearComposition())
-            openContainingApp(page: "ime/open")
+            switch try KeyTaoPendingWordAction.stage(JSONEncoder().encode(request), in: KeyTaoIOSPaths.userRoot()) {
+            case .staged:
+                apply(engine.clearComposition())
+                openContainingApp(page: "ime/open")
+            case .occupied:
+                showMessage("已有词条请求，请先在 KeyTao App 中处理")
+            case .tooLarge:
+                showMessage("词条请求过长，请在 KeyTao App 中编辑")
+            }
         } catch {
             showMessage("无法写入词库编辑请求")
         }

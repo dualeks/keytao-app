@@ -86,14 +86,23 @@ fn ime_ui_settings_from_paths(
     message: String,
 ) -> Result<ImeUiSettings, String> {
     if theme_path.is_file() {
-        if let Err(error) = crate::theme_library::install_theme_backgrounds(&theme_path) {
-            tracing::warn!(%error, "Could not install theme backgrounds");
-        }
         if let Err(error) = keytao_theme::theme_store::refresh_current_theme(&theme_path) {
             tracing::warn!(%error, "Failed to refresh theme; reading with resolver defaults");
         }
     }
     let theme = keytao_theme::ThemeResolver::new(None, Some(theme_path.clone())).current();
+    if [
+        theme.panel.background_image.as_deref(),
+        theme.mobile["keyboard"]["backgroundImage"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(keytao_theme::is_builtin_theme_background)
+    {
+        if let Err(error) = crate::theme_library::install_theme_backgrounds(&theme_path) {
+            tracing::warn!(%error, "Could not install theme backgrounds");
+        }
+    }
     let (reload_stamp_path, reload_stamp_signature) = reload_stamp_path
         .map(|path| {
             let signature = file_signature(&path);
