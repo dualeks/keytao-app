@@ -305,7 +305,7 @@ pub(crate) fn schema_dictionary(
     custom: &str,
     mut read: impl FnMut(&str) -> Result<Vec<u8>, CoreError>,
 ) -> Result<(String, String, Option<String>), CoreError> {
-    let mut config: Value = serde_yaml::from_slice(schema_bytes).map_err(error)?;
+    let mut config = crate::upload_bundle::read_rime_yaml(schema_bytes).map_err(error)?;
     let custom: Value = serde_yaml::from_str(&crate::managed_custom::strip(custom).map_err(error)?)
         .map_err(error)?;
     let mut seen = BTreeSet::new();
@@ -345,7 +345,7 @@ pub(crate) fn schema_dictionary(
         if !seen.insert(relative.clone()) || seen.len() > 32 {
             return Err(error("方案引用循环或层级过深"));
         }
-        let included: Value = serde_yaml::from_slice(&read(&relative)?).map_err(error)?;
+        let included = crate::upload_bundle::read_rime_yaml(&read(&relative)?).map_err(error)?;
         if reference.1.is_empty() {
             config = included;
         } else {
@@ -973,7 +973,7 @@ mod tests {
         fs::create_dir_all(&runtime).unwrap();
         fs::write(
             runtime.join("luna.schema.yaml"),
-            "translator: {dictionary: luna}\n",
+            "translator: {dictionary: luna}\nlayout:\n  __patch: a:/one\n  __patch: a:/two\n",
         )
         .unwrap();
         fs::write(

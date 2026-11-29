@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
 import '../rust/api/core.dart' as core;
 import '../rust/api/types.dart';
 import 'login.dart';
+import 'theme.dart';
 import 'user_words.dart';
 import 'widgets.dart';
 
@@ -50,11 +52,13 @@ class DictionaryEditor extends StatefulWidget {
 
 class _DictionaryEditorState extends State<DictionaryEditor> {
   static const pageSize = 40;
-  final _search = TextEditingController();
+  TextEditingValue _search = TextEditingValue.empty;
   Timer? _debounce;
   int _request = 0;
   int _offset = 0;
   String? _table;
+  List<String> _tables = const [];
+  bool _showSync = false;
   bool _modified = false;
   bool _homographs = false;
   late String _package;
@@ -78,7 +82,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
   void initState() {
     super.initState();
     _package = widget.initialPackage ?? c.activeIsolatedPackageKey ?? c.activeSchemeKey;
-    _search.text = widget.initialCode ?? '';
+    _search = TextEditingValue(text: widget.initialCode ?? '');
     _account = c.accountUser;
     c.addListener(_accountChanged);
     _selectPackage(_package, initial: true);
@@ -98,7 +102,6 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
   @override
   void dispose() {
     _debounce?.cancel();
-    _search.dispose();
     unawaited(core.releaseUserWordsStockCache());
     c.removeListener(_accountChanged);
     super.dispose();
@@ -111,6 +114,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
       _package = package;
       _schemas = [];
       _table = null;
+      _tables = const [];
       _schema = null;
       _page = null;
       _error = null;
@@ -118,7 +122,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
       _offset = 0;
       _status = null;
       _needsDeploy = false;
-      if (!initial) _search.clear();
+      if (!initial) _search = TextEditingValue.empty;
     });
     try {
       final schemas = await c.packageSchemas(package);
@@ -181,7 +185,12 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
         modifiedOnly: _modified,
         homographsOnly: _homographs,
       );
-      if (mounted && request == _request) setState(() => _page = page);
+      if (mounted && request == _request) {
+        setState(() {
+          _page = page;
+          _tables = page.tables;
+        });
+      }
     } catch (failure) {
       if (mounted && request == _request) {
         setState(() => _error = errorText(failure));
@@ -367,263 +376,579 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _selector({
+    required Map<String, String> choices,
+    required String label,
+    required String? value,
+    required ValueChanged<String> onChange,
+    bool showLabel = true,
+  }) => Semantics(
+    label: showLabel ? null : label,
+    child: FSelect<String>.rich(
+      label: showLabel ? Text(label) : null,
+      hint: label,
+      enabled: !_saving && choices.isNotEmpty,
+      control: FSelectControl.lifted(
+        value: value,
+        onChange: (id) {
+          if (id != null) onChange(id);
+        },
+      ),
+      format: (id) => choices[id] ?? id,
+      children: [
+        for (final entry in choices.entries)
+          FSelectItem(title: Text(entry.value), value: entry.key),
+      ],
+    ),
+  );
+
+  Widget _scope(bool wide) {
     final packages = {
       _package,
       for (final p in c.isolatedPackages) p.packageKey,
       for (final p in c.installedPackages) p.schemeKey,
     };
+    final selectors = Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      spacing: 12,
+      children: [
+        Expanded(
+          child: _selector(
+            choices: {for (final p in packages) p: c.packageDisplayName(p)},
+            label: '方案包',
+            value: _package,
+            onChange: _selectPackage,
+          ),
+        ),
+        Expanded(
+          child: _selector(
+            choices: {
+              for (final s in _schemas) s.id: s.name.isEmpty ? s.id : s.name,
+            },
+            label: '输入方案',
+            value: _schema,
+            onChange: (id) {
+              _debounce?.cancel();
+              setState(() {
+                _schema = id;
+                _table = null;
+                _tables = const [];
+                _status = null;
+              });
+              _load(0);
+              _refreshDrafts();
+            },
+          ),
+        ),
+      ],
+    );
+    final account = !_keytao
+        ? null
+        : _account == null
+        ? ActionButton(
+            '登录或注册',
+            icon: FLucideIcons.logIn,
+            tooltip: '同步个人词库、创建公共草稿',
+            onPress: _saving ? null : () => showAccountDialog(context, c),
+          )
+        : Semantics(
+            expanded: _showSync,
+            child: ActionButton(
+              _drafts.isEmpty ? '同步与草稿' : '同步与草稿 (${_drafts.length})',
+              icon: _showSync ? FLucideIcons.chevronUp : FLucideIcons.cloud,
+              onPress: () => setState(() => _showSync = !_showSync),
+            ),
+          );
+    if (wide) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 510),
+                child: selectors,
+              ),
+            ),
+          ),
+          if (account != null) ...[const SizedBox(width: 16), account],
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 10,
+      children: [selectors, ?account],
+    );
+  }
+
+  Widget _syncSettings() => ListenableBuilder(
+    listenable: c,
+    builder: (context, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 10,
+      children: [
+        FSwitch(
+          label: const Text('自动创建公共词库草稿'),
+          description: const Text('符合规则的新词和同码调序会传到加词平台，确认后提交审核。'),
+          value: _enabled,
+          enabled: !_saving,
+          onChange: _setEnabled,
+        ),
+        ActionRow(
+          children: [
+            ActionButton(
+              c.syncingDictionary ? '正在同步个人词库…' : '同步个人词库',
+              icon: FLucideIcons.refreshCw,
+              onPress: _saving || c.busy || c.syncingDictionary
+                  ? null
+                  : () async {
+                      await c.syncUserDictionary();
+                      if (mounted) await _load(0);
+                    },
+            ),
+            if (c.pendingDictionarySync != null)
+              ActionButton(
+                '查看待确认的删除',
+                onPress: () => openUserWords(context, c, schemeKey: 'keytao'),
+              ),
+          ],
+        ),
+        if (c.accountError case final error?)
+          ErrorMessage(error)
+        else if (c.accountMessage case final message?)
+          Text(
+            message,
+            style: context.theme.typography.body.sm.copyWith(
+              color: AppPalette.of(context).muted,
+            ),
+          ),
+        for (final draft in _drafts)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('审核草稿 · ${(draft['items'] as List).length} 条'),
+            subtitle: Text(
+              (draft['items'] as List)
+                  .map((item) => item['word'])
+                  .take(6)
+                  .join('、'),
+            ),
+            trailing: const Icon(FLucideIcons.chevronRight, size: 16),
+            onTap: _saving ? null : () => _review(draft),
+          ),
+      ],
+    ),
+  );
+
+  Widget _filter(String label, bool value, ValueChanged<bool> change) =>
+      FilterChip(
+        label: Text(label),
+        selected: value,
+        onSelected: _saving || _schema == null
+            ? null
+            : (v) {
+                setState(() => change(v));
+                _load(0);
+              },
+      );
+
+  Widget _tools(bool wide) {
+    final search = FTextField(
+      hint: '搜索词语或编码',
+      enabled: !_saving && _schema != null,
+      prefixBuilder: (_, _, _) => Padding(
+        padding: const EdgeInsets.only(left: 12),
+        child: Icon(
+          FLucideIcons.search,
+          size: 16,
+          color: AppPalette.of(context).muted,
+        ),
+      ),
+      control: FTextFieldControl.lifted(
+        value: _search,
+        onChange: (value) {
+          final changed = _search.text != value.text;
+          setState(() => _search = value);
+          if (!changed) return;
+          _debounce?.cancel();
+          ++_request;
+          setState(() {
+            _page = null;
+            _loading = true;
+          });
+          _debounce = Timer(const Duration(milliseconds: 250), () => _load(0));
+        },
+      ),
+      onSubmit: (_) {
+        _debounce?.cancel();
+        _load(0);
+      },
+    );
+    final tables = _selector(
+      label: '来源词表',
+      showLabel: false,
+      choices: {'': '全部词表', for (final t in _tables) t: t},
+      value: _tables.contains(_table) ? _table : '',
+      onChange: (t) {
+        setState(() => _table = t.isEmpty ? null : t);
+        _load(0);
+      },
+    );
+    final filters = [
+      _filter('仅重码', _homographs, (v) => _homographs = v),
+      _filter('仅已修改', _modified, (v) => _modified = v),
+    ];
+    if (wide) {
+      return Row(
+        spacing: 8,
+        children: [
+          Expanded(flex: 3, child: search),
+          Expanded(flex: 2, child: tables),
+          ...filters,
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        search,
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            SizedBox(width: 145, child: tables),
+            ...filters,
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _results(bool wide) {
+    final palette = AppPalette.of(context);
     final page = _page;
+    final side = wide ? 20.0 : 12.0;
+    return Material(
+      color: palette.surface,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: palette.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(side, 12, side, 12),
+            child: Column(
+              spacing: 10,
+              children: [
+                Row(
+                  spacing: 10,
+                  children: [
+                    Text(
+                      '词条',
+                      style: context.theme.typography.body.lg.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (page != null)
+                      Text(
+                        '共 ${page.total} 条',
+                        style: context.theme.typography.body.sm.copyWith(
+                          color: palette.muted,
+                        ),
+                      ),
+                    const Spacer(),
+                    if (_search.text.trim().isNotEmpty)
+                      TextButton(
+                        onPressed: _saving || _schema == null
+                            ? null
+                            : () => _edit(_search.text.trim()),
+                        child: const Text('编辑此编码'),
+                      ),
+                  ],
+                ),
+                _tools(wide),
+              ],
+            ),
+          ),
+          if (_loading || _saving) const LinearProgressIndicator(minHeight: 2),
+          LayoutBuilder(
+            builder: (context, area) {
+              final detailed = area.maxWidth >= 560;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _DictionaryLine(detailed: detailed),
+                  if (page != null)
+                    for (final row in page.rows)
+                      _DictionaryLine(
+                        detailed: detailed,
+                        row: row,
+                        onPress: _saving
+                            ? null
+                            : () => _edit(row.code, focusWord: row.word),
+                      ),
+                ],
+              );
+            },
+          ),
+          if (page != null && page.rows.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 32),
+              child: Center(
+                child: Text('没有匹配的词条', style: TextStyle(color: palette.muted)),
+              ),
+            ),
+          if (page != null && page.total > 0)
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: side, vertical: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${_offset + 1}–${_offset + page.rows.length} / ${page.total}',
+                      style: context.theme.typography.body.sm.copyWith(
+                        color: palette.muted,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '上一页',
+                    color: palette.ink,
+                    disabledColor: palette.unselected,
+                    icon: const Icon(FLucideIcons.chevronLeft, size: 18),
+                    onPressed: _saving || _offset == 0
+                        ? null
+                        : () => _load(_offset - pageSize),
+                  ),
+                  IconButton(
+                    tooltip: '下一页',
+                    color: palette.ink,
+                    disabledColor: palette.unselected,
+                    icon: const Icon(FLucideIcons.chevronRight, size: 18),
+                    onPressed: _saving || _offset + pageSize >= page.total
+                        ? null
+                        : () => _load(_offset + pageSize),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final width = MediaQuery.sizeOf(context).width;
+    final wide = width >= 720;
+    final inset = wide ? 28.0 : 14.0;
+    final deploy = _needsDeploy ? '重试部署' : '重新部署词库';
+    Future<void> redeploy() async {
+      await _deploy();
+      if (mounted) await _load(0);
+    }
+
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        appBar: AppBar(title: const Text('Rime 词库')),
+        backgroundColor: palette.ground,
         body: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Wrap(
-                spacing: 16,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1080),
+              child: Column(
                 children: [
-                  DropdownButton<String>(
-                    value: _package,
-                    items: [
-                      for (final p in packages)
-                        DropdownMenuItem(
-                          value: p,
-                          child: Text(c.packageDisplayName(p)),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      inset,
+                      wide ? 16 : 8,
+                      inset,
+                      8,
+                    ),
+                    child: Row(
+                      spacing: 8,
+                      children: [
+                        IconButton(
+                          tooltip: '返回',
+                          color: palette.ink,
+                          icon: const Icon(FLucideIcons.arrowLeft),
+                          onPressed: _saving
+                              ? null
+                              : () => Navigator.maybePop(context),
                         ),
-                    ],
-                    onChanged: _saving
-                        ? null
-                        : (p) {
-                            if (p != null) _selectPackage(p);
-                          },
-                  ),
-                  if (_schemas.isNotEmpty)
-                    DropdownButton<String>(
-                      value: _schema,
-                      items: [
-                        for (final s in _schemas)
-                          DropdownMenuItem(
-                            value: s.id,
-                            child: Text(s.name.isEmpty ? s.id : s.name),
+                        Expanded(
+                          child: Text(
+                            'Rime 词库',
+                            style: context.theme.typography.display.xl2
+                                .copyWith(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        if (!c.isMobile)
+                          IconButton(
+                            tooltip: '打开方案词典目录',
+                            color: palette.ink,
+                            icon: const Icon(FLucideIcons.folderOpen, size: 19),
+                            onPressed: () => c.openSchemeDirectory(_package),
+                          ),
+                        if (width < 420)
+                          IconButton(
+                            tooltip: deploy,
+                            color: palette.ink,
+                            icon: const Icon(FLucideIcons.refreshCw, size: 19),
+                            onPressed: _saving || _schema == null
+                                ? null
+                                : redeploy,
+                          )
+                        else
+                          ActionButton(
+                            deploy,
+                            compact: !wide,
+                            primary: _needsDeploy,
+                            icon: FLucideIcons.refreshCw,
+                            onPress: _saving || _schema == null
+                                ? null
+                                : redeploy,
                           ),
                       ],
-                      onChanged: _saving
-                          ? null
-                          : (s) {
-                              setState(() {
-                                _schema = s;
-                                _table = null;
-                                _status = null;
-                              });
-                              _load(0);
-                              _refreshDrafts();
-                            },
                     ),
-                ],
-              ),
-              if (_keytao && _account == null)
-                ListTile(
-                  title: const Text('登录或注册后可同步个人词库、创建公共草稿'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => showAccountDialog(context, c),
-                ),
-              if (_keytao && _account != null) ...[
-                SwitchSetting(
-                  '自动创建公共词库草稿',
-                  value: _enabled,
-                  onChanged: _saving ? null : _setEnabled,
-                  hint: '符合规则的新词和同码调序会传到加词平台，确认后提交审核。',
-                ),
-                for (final draft in _drafts)
-                  ListTile(
-                    title: Text('审核草稿 · ${(draft['items'] as List).length} 条'),
-                    subtitle: Text(
-                      (draft['items'] as List)
-                          .map((item) => item['word'])
-                          .take(6)
-                          .join('、'),
-                    ),
-                    onTap: _saving ? null : () => _review(draft),
                   ),
-              ],
-              TextField(
-                controller: _search,
-                enabled: !_saving && _schema != null,
-                decoration: const InputDecoration(
-                  labelText: '搜索词语或编码',
-                  prefixIcon: Icon(Icons.search),
-                ),
-                onChanged: (_) {
-                  _debounce?.cancel();
-                  ++_request;
-                  setState(() {
-                    _page = null;
-                    _loading = true;
-                  });
-                  _debounce = Timer(
-                    const Duration(milliseconds: 250),
-                    () => _load(0),
-                  );
-                },
-                onSubmitted: (_) {
-                  _debounce?.cancel();
-                  _load(0);
-                },
-              ),
-              Wrap(
-                spacing: 12,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (page != null)
-                    DropdownButton<String>(
-                      value: page.tables.contains(_table) ? _table : '',
-                      items: [
-                        const DropdownMenuItem(value: '', child: Text('全部词表')),
-                        for (final name in page.tables)
-                          DropdownMenuItem(value: name, child: Text(name)),
+                  Expanded(
+                    child: ListView(
+                      padding: EdgeInsets.fromLTRB(inset, 8, inset, 24),
+                      children: [
+                        _scope(wide),
+                        if (_keytao && _account != null && _showSync)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 16),
+                            child: _syncSettings(),
+                          ),
+                        SizedBox(height: wide ? 20 : 12),
+                        if (_status case final status?)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Text(
+                              status,
+                              style: context.theme.typography.body.sm,
+                            ),
+                          ),
+                        if (_error case final error?) ErrorMessage(error),
+                        _results(wide),
                       ],
-                      onChanged: _saving
-                          ? null
-                          : (v) {
-                              setState(
-                                () => _table = v?.isEmpty == true ? null : v,
-                              );
-                              _load(0);
-                            },
                     ),
-                  FilterChip(
-                    label: const Text('仅重码'),
-                    selected: _homographs,
-                    onSelected: _saving
-                        ? null
-                        : (v) {
-                            setState(() => _homographs = v);
-                            _load(0);
-                          },
-                  ),
-                  FilterChip(
-                    label: const Text('仅已修改'),
-                    selected: _modified,
-                    onSelected: _saving
-                        ? null
-                        : (v) {
-                            setState(() => _modified = v);
-                            _load(0);
-                          },
                   ),
                 ],
               ),
-              Wrap(
-                spacing: 8,
-                children: [
-                  TextButton(
-                    onPressed:
-                        _saving ||
-                            _schema == null ||
-                            _search.text.trim().isEmpty
-                        ? null
-                        : () => _edit(_search.text.trim()),
-                    child: const Text('编辑此编码'),
-                  ),
-                  if (!c.isMobile)
-                    TextButton(
-                      onPressed: () => c.openSchemeDirectory(_package),
-                      child: const Text('打开方案词典目录'),
-                    ),
-                  TextButton(
-                    onPressed: _saving || _schema == null
-                        ? null
-                        : () async {
-                            await _deploy();
-                            if (mounted) await _load(0);
-                          },
-                    child: Text(_needsDeploy ? '重试部署' : '重新部署词库'),
-                  ),
-                ],
-              ),
-              if (_status != null) Text(_status!),
-              if (_keytao && _account != null)
-                ListenableBuilder(
-                  listenable: c,
-                  builder: (_, _) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      TextButton(
-                        onPressed: _saving || c.busy || c.syncingDictionary
-                            ? null
-                            : () async {
-                                await c.syncUserDictionary();
-                                if (mounted) await _load(0);
-                              },
-                        child: Text(
-                          c.syncingDictionary ? '正在同步个人词库…' : '同步个人词库',
-                        ),
-                      ),
-                      if (c.accountError case final error?)
-                        ErrorMessage(error)
-                      else if (c.accountMessage case final message?)
-                        Text(message),
-                      if (c.pendingDictionarySync != null)
-                        TextButton(
-                          onPressed: () =>
-                              openUserWords(context, c, schemeKey: 'keytao'),
-                          child: const Text('查看待确认的删除'),
-                        ),
-                    ],
-                  ),
-                ),
-              if (_error != null) ErrorMessage(_error!),
-              if (_loading || _saving) const LinearProgressIndicator(),
-              if (page != null) ...[
-                for (final row in page.rows)
-                  ListTile(
-                    title: Text(row.word),
-                    subtitle: Text(
-                      [
-                        row.code,
-                        row.table,
-                        if (row.weight.isNotEmpty) '权重 ${row.weight}',
-                        if (row.overridden) '已修改',
-                      ].join(' · '),
-                    ),
-                    onTap: _saving
-                        ? null
-                        : () => _edit(row.code, focusWord: row.word),
-                  ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    IconButton(
-                      tooltip: '上一页',
-                      icon: const Icon(Icons.chevron_left),
-                      onPressed: _saving || _offset == 0
-                          ? null
-                          : () => _load(_offset - pageSize),
-                    ),
-                    Text(
-                      page.total == 0
-                          ? '没有匹配的词条'
-                          : '${_offset + 1}–${_offset + page.rows.length} / ${page.total}',
-                    ),
-                    IconButton(
-                      tooltip: '下一页',
-                      icon: const Icon(Icons.chevron_right),
-                      onPressed: _saving || _offset + pageSize >= page.total
-                          ? null
-                          : () => _load(_offset + pageSize),
-                    ),
-                  ],
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),
     );
+  }
+}
+
+class _DictionaryLine extends StatelessWidget {
+  const _DictionaryLine({required this.detailed, this.row, this.onPress});
+
+  final bool detailed;
+  final core.DictionaryRowDto? row;
+  final VoidCallback? onPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final type = context.theme.typography.body;
+    final entry = row;
+    final heading = entry == null;
+    final muted = type.sm.copyWith(color: palette.muted);
+    final codeStyle = muted.copyWith(
+      fontFamily: 'monospace',
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final cells = Row(
+      spacing: detailed ? 16 : 8,
+      children: [
+        Expanded(
+          flex: 4,
+          child: Wrap(
+            spacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                entry?.word ?? '词语',
+                style: heading
+                    ? muted
+                    : type.md.copyWith(fontWeight: FontWeight.w600),
+              ),
+              if (entry?.overridden == true) const AppBadge('已修改'),
+            ],
+          ),
+        ),
+        Expanded(
+          flex: detailed ? 2 : 3,
+          child: Text(
+            entry?.code ?? '编码',
+            style: heading ? muted : codeStyle.copyWith(color: palette.ink),
+          ),
+        ),
+        if (detailed) ...[
+          Expanded(flex: 3, child: Text(entry?.table ?? '来源词表', style: muted)),
+          SizedBox(
+            width: 62,
+            child: Text(
+              entry == null
+                  ? '权重'
+                  : entry.weight.isEmpty
+                  ? '—'
+                  : entry.weight,
+              textAlign: TextAlign.end,
+              style: heading ? muted : codeStyle,
+            ),
+          ),
+        ],
+        SizedBox(
+          width: 14,
+          child: heading
+              ? null
+              : Icon(FLucideIcons.chevronRight, size: 14, color: palette.muted),
+        ),
+      ],
+    );
+    final line = Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: detailed ? 20 : 12,
+        vertical: heading ? 8 : 10,
+      ),
+      constraints: BoxConstraints(minHeight: heading ? 32 : 44),
+      alignment: Alignment.centerLeft,
+      decoration: BoxDecoration(
+        color: heading ? palette.controlSurface : null,
+        border: Border(bottom: BorderSide(color: palette.hairline)),
+      ),
+      child: detailed || entry == null
+          ? cells
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 4,
+              children: [
+                cells,
+                Text(
+                  [
+                    entry.table,
+                    if (entry.weight.isNotEmpty) '权重 ${entry.weight}',
+                  ].join(' · '),
+                  style: type.xs.copyWith(color: palette.muted),
+                ),
+              ],
+            ),
+    );
+    return heading ? line : InkWell(onTap: onPress, child: line);
   }
 }
 
