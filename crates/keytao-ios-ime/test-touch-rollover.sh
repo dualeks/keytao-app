@@ -19,6 +19,8 @@ fi
 # Exercise the controller's actual context/readiness gate with lightweight stubs.
 {
     printf 'extension ChordGateHarness {\n'
+    sed -n '/^    private var isEnglishMode: Bool {/,/^    }/p' \
+        "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoKeyboardViewController.swift"
     sed -n '/^    func keyboardViewWillBeginChord(/,/^    }/p' \
         "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoKeyboardViewController.swift"
     printf '}\n'
@@ -30,6 +32,8 @@ fi
     sed -n '/^public enum KeyTaoCommandType {/,/^public struct KeyTaoKeyStackItem:/p' \
         "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSConfig.swift" | sed '$d'
     printf 'extension KeyTaoIOSKeyboardView {\n'
+    sed -n '/^    private var isEnglishMode: Bool {/,/^    }/p' \
+        "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift"
     for method in 'func resetNavigation(' 'func clearOneShotShift(' 'private func applyShift(' \
         'private func beginKeyTouch(' 'private func cancelActiveTouch(' 'func releaseChordTouches('; do
         sed -n "/^    $method/,/^    }/p" \
@@ -37,8 +41,9 @@ fi
     done
     printf 'func navigate(to destination: TouchNavigationDestination) {\n'
     printf 'let action: KeyTaoNavigationAction; switch destination { case .reset: action = .reset(.letters) }\n'
-    sed -n '/^        switch action {/,/^        if case .reset = action {/p' \
-        "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift" | sed '$d'
+    sed -n '/^    private func navigate(to destination:/,/^    }/p' \
+        "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift" |
+        sed -n '/^        switch action {/,/^        if case .reset = action {/p' | sed '$d'
     printf '}\n}\n'
     printf 'extension ContextResetHarness {\n'
     sed -n '/^    private func resetInputContextCaches(/,/^    }/p' \

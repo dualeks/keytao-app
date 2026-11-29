@@ -147,6 +147,8 @@ final class KeyTaoIOSKeyboardView {
     var state = KeyTaoImeState.empty
     var shiftState = KeyTaoShiftState.off
     var hostTraits = ChordGateHostTraits()
+    var englishSchemaID: String?
+    var currentRimeSchemaID: String?
     var isEmojiSearching = false
     var activeTouches = KeyTaoTouchRolloverStateMachine<ActiveTouch>()
     var chordTouches = KeyTaoChordTouchStateMachine<ObjectIdentifier>()
@@ -260,6 +262,13 @@ for type in [KeyTaoCommandType.input, KeyTaoCommandType.rimeInput] {
     }
 }
 
+let englishTouchView = KeyTaoIOSKeyboardView()
+englishTouchView.state.chordComposer = true
+englishTouchView.state.asciiMode = true
+englishTouchView.beginKeyTouch(identifier: firstIdentifier, key: KeyRect(spec: TouchKeySpec(command: .input("d"))), keyIndex: 0, point: .zero)
+expect(englishTouchView.delegate?.events.isEmpty == true, "English input must keep chord-schema letters on the normal touch path")
+expect(englishTouchView.lift(firstIdentifier) == "d", "an English chord-schema tap must still type its letter")
+
 let shiftFallbackView = KeyTaoIOSKeyboardView()
 shiftFallbackView.state.chordComposer = true
 shiftFallbackView.shiftState = .once
@@ -280,6 +289,8 @@ final class ChordGateHarness {
     var runtimeStarting = false
     var currentState = KeyTaoImeState.empty
     var hostTraits = ChordGateHostTraits()
+    var englishSchemaID: String?
+    var currentRimeSchemaID: String?
     var onRefresh: () -> Void = {}
     func refreshInputDocumentIfNeeded() -> Bool {
         onRefresh()
@@ -308,6 +319,14 @@ gate.runtimeStarting = false
 gate.currentState.asciiMode = true
 expect(!gate.keyboardViewWillBeginChord(KeyTaoIOSKeyboardView()), "refreshed ASCII mode must retain ordinary taps")
 gate.currentState.asciiMode = false
+gate.englishSchemaID = "english"
+gate.currentState.schemaId = "english"
+expect(!gate.keyboardViewWillBeginChord(KeyTaoIOSKeyboardView()), "an English schema must retain ordinary taps")
+gate.currentState.schemaId = ""
+gate.currentRimeSchemaID = "english"
+expect(!gate.keyboardViewWillBeginChord(KeyTaoIOSKeyboardView()), "the cached English schema must retain ordinary taps during an empty state")
+gate.currentRimeSchemaID = "chinese"
+expect(gate.keyboardViewWillBeginChord(KeyTaoIOSKeyboardView()), "the Chinese chord schema must accept presses after leaving English")
 gate.currentState.chordComposer = false
 expect(!gate.keyboardViewWillBeginChord(KeyTaoIOSKeyboardView()), "a refreshed non-chord schema must retain ordinary taps")
 gate.currentState.chordComposer = true
