@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 var failures: [String] = []
 var checks = 0
@@ -30,6 +33,36 @@ do {
     expect(try files.contentsOfDirectory(atPath: root.path), ["claimed"], "completed writes clean up staging files")
 } catch {
     failures.append("pending word action: \(error)")
+}
+
+do {
+    let bar = CGRect(x: 0, y: 0, width: 320, height: 44)
+    let expand = CGRect(x: 276, y: 5, width: 32, height: 34)
+    func layout(_ previous: Bool, _ next: Bool) -> KeyTaoInlineCandidateBarLayout {
+        KeyTaoInlineCandidateBarLayout(bounds: bar, expand: expand, gap: 4,
+            previousAvailable: previous, nextAvailable: next)
+    }
+    let single = layout(false, false), first = layout(false, true)
+    let middle = layout(true, true), last = layout(true, false)
+    expect(single.previous, nil, "single page has no previous button")
+    expect(single.next, nil, "single page has no next button")
+    expect(first.previous, nil, "first page hides previous")
+    expect(first.next != nil, true, "first page offers next")
+    expect(last.previous != nil, true, "last page offers previous")
+    expect(last.next, nil, "last page hides next")
+    expect(middle.previous!.maxX < middle.viewport.minX, true, "previous button stays outside candidate hit area")
+    expect(middle.viewport.maxX < middle.next!.minX, true, "next button stays outside candidate hit area")
+    expect(middle.next!.maxX < expand.minX, true, "expand button stays independently accessible")
+    for (offset, expected) in [(-200.0, 0.0), (45.0, 45.0), (500.0, 150.0)] {
+        expect(KeyTaoInlineCandidateBarLayout.offset(offset, contentWidth: 350, viewportWidth: 200),
+            expected, "drag distance clamps inside the current page")
+    }
+    expect(KeyTaoInlineCandidateBarLayout.offset(100, contentWidth: 120, viewportWidth: 200), 0,
+        "a page that fits cannot scroll")
+    expect(KeyTaoInlineCandidateBarLayout.isTap(from: .zero, to: CGPoint(x: 2, y: 3)), true,
+        "a tap can activate a page button")
+    expect(KeyTaoInlineCandidateBarLayout.isTap(from: .zero, to: CGPoint(x: 12, y: 0)), false,
+        "a horizontal swipe on a page button cancels activation")
 }
 
 var memoryReclamation = KeyTaoMemoryReclamationPolicy()

@@ -9,6 +9,29 @@ import org.junit.Test
 
 class KeytaoImeInteractionPolicyTest {
     @Test
+    fun `page arrows reserve only available directions and never cover the scrolling viewport`() {
+        for (width in listOf(90f, 160f, 360f, 820f)) {
+            for (previous in listOf(false, true)) {
+                for (next in listOf(false, true)) {
+                    val layout = CandidateStripLayout(width, 6f, 48f, KeytaoPanelNavigation(previous, next))
+                    assertEquals(previous, layout.previousLeft != null)
+                    assertEquals(next, layout.nextLeft != null)
+                    assertTrue(layout.viewportRight - layout.viewportLeft >= layout.buttonWidth - 0.001f)
+                    assertEquals(width - 6f, layout.expandLeft + layout.buttonWidth, 0.001f)
+                    layout.previousLeft?.let {
+                        assertEquals(6f, it, 0.001f)
+                        assertEquals(layout.viewportLeft, it + layout.buttonWidth, 0.001f)
+                    }
+                    layout.nextLeft?.let {
+                        assertEquals(layout.viewportRight, it, 0.001f)
+                        assertEquals(layout.expandLeft, it + layout.buttonWidth, 0.001f)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `mouse secondary events never commit the row or swallow the next primary click`() {
         val pointer = CandidateSecondaryClick()
         var menus = 0

@@ -75,6 +75,8 @@ private enum KeyTaoToolbarIcon {
     case emoji
     case layout
     case back
+    case previousPage
+    case nextPage
     case edit
     case settings
 }
@@ -346,6 +348,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
     private var toolbarRects: [ToolbarRect] = []
     private var candidateExpandRect: CGRect?
+    private var inlineCandidateViewport: CGRect = .zero
     private var candidateScrollX: CGFloat = 0
     private var candidateContentWidth: CGFloat = 0
     private var candidateViewportWidth: CGFloat = 0
@@ -359,7 +362,6 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var toolbarLongPressConsumed = false
     private var inlineCandidateTouchActive = false
     private var candidateDragging = false
-    private var candidatePagingConsumed = false
     private var candidateMenu: CandidateMenuState?
     private var candidateMenuActionRects: [CandidateMenuActionRect] = []
     private var pressedCandidateMenuAction: CandidateMenuActionRect?
@@ -563,6 +565,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         switchHintHideWorkItem = nil
         switchHintMessage = nil
         if candidateSignature(state) != candidateSignature(self.state) {
+            if let button = pressedToolbar, isCandidatePageCommand(button.action.command) {
+                pressedToolbar = nil
+            }
             candidateMenu = nil
             candidateMenuActionRects = []
             candidateLongPressWorkItem?.cancel()
@@ -1092,7 +1097,6 @@ final class KeyTaoIOSKeyboardView: UIView {
         expandedDragging = false
         inlineCandidateTouchActive = false
         candidateDragging = false
-        candidatePagingConsumed = false
         candidateLongPressConsumed = false
         pressedCandidateMenuAction = nil
         backspacePreviewPressed = false
@@ -1186,7 +1190,6 @@ final class KeyTaoIOSKeyboardView: UIView {
         expandedDragging = false
         candidateDragging = false
         toolbarDragging = false
-        candidatePagingConsumed = false
         inlineCandidateTouchActive = false
         let hasInlineCandidates = !inlineCandidateRects.isEmpty
         candidateExpandPressed = !functionPanelActive
@@ -1273,6 +1276,13 @@ final class KeyTaoIOSKeyboardView: UIView {
             }
             return
         }
+        if let button = pressedToolbar, isCandidatePageCommand(button.action.command) {
+            if !KeyTaoInlineCandidateBarLayout.isTap(from: gestureTouchStart, to: point) {
+                pressedToolbar = nil
+                setNeedsDisplay()
+            }
+            return
+        }
         if toolbarTouchActive {
             let deltaX = point.x - gestureTouchStart.x
             let deltaY = point.y - gestureTouchStart.y
@@ -1304,28 +1314,8 @@ final class KeyTaoIOSKeyboardView: UIView {
                 candidateLongPressWorkItem = nil
             }
             if candidateDragging {
-                let maximum = maxCandidateScroll()
-                let requested = candidateTouchStartScrollX - deltaX
-                candidateScrollX = max(0, min(maximum, requested))
-                if !candidatePagingConsumed, !state.candidatePanel.candidates.isEmpty {
-                    let navigation = state.candidatePanel.navigation
-                    let command: KeyTaoKeyCommand?
-                    if requested > maximum + dragSlop, navigation.canGoNext {
-                        command = KeyTaoKeyCommand(type: KeyTaoCommandType.nextCandidatePage, value: nil, fallbackValue: nil)
-                    } else if requested < -dragSlop, navigation.canGoPrevious {
-                        command = KeyTaoKeyCommand(type: KeyTaoCommandType.previousCandidatePage, value: nil, fallbackValue: nil)
-                    } else {
-                        command = nil
-                    }
-                    if let command {
-                        candidatePagingConsumed = true
-                        candidateScrollX = 0
-                        candidateTouchStartScrollX = 0
-                        gestureTouchStart.x = point.x
-                        performSelectionFeedback(playSound: false)
-                        delegate?.keyboardView(self, didTrigger: command)
-                    }
-                }
+                candidateScrollX = KeyTaoInlineCandidateBarLayout.offset(candidateTouchStartScrollX - deltaX,
+                    contentWidth: candidateContentWidth, viewportWidth: candidateViewportWidth)
                 invalidateLayoutAndDisplay()
             }
             return
@@ -2250,6 +2240,12 @@ final class KeyTaoIOSKeyboardView: UIView {
         (keyRects, keyRectsCategorized) = keyboardLayout()
         accessibilityElementsDirty = true
         let barContent = candidateBarContent()
+        candidateExpandRect = barContent == .candidates ? expandButtonRect() : nil
+        if barContent == .candidates {
+            toolbarRects = candidatePageButtons()
+        } else {
+            toolbarRects = barContent == .functionPanel || barContent == .toolbar ? toolbarLayout() : []
+        }
         switch barContent {
         case .candidates:
             inlineCandidateRects = inlineCandidateLayout()
@@ -2274,8 +2270,6 @@ final class KeyTaoIOSKeyboardView: UIView {
             expandedSectionRects = [:]
             clipboardDeleteRects = []
         }
-        toolbarRects = barContent == .functionPanel || barContent == .toolbar ? toolbarLayout() : []
-        candidateExpandRect = barContent == .candidates ? expandButtonRect() : nil
         candidateMenuActionRects = barContent == .candidateMenu ? candidateMenuLayout() : []
         if barContent == .backspaceHint, let layout = backspacePreviewLayout() {
             backspacePreviewRect = layout.preview
@@ -2576,7 +2570,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         case .candidates:
             if let context = UIGraphicsGetCurrentContext() {
                 context.saveGState()
-                UIBezierPath(rect: inlineCandidateViewportRect()).addClip()
+                UIBezierPath(rect: inlineCandidateViewport).addClip()
                 let items = candidateDrawItems(inlineOnly: true)
                 let stacked = items.contains { belowComment($0) != nil }
                 for candidate in items {
@@ -2589,6 +2583,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 }
                 context.restoreGState()
             }
+            for button in toolbarRects { drawToolbarChip(button) }
             if let expand = candidateExpandRect {
                 drawExpandButton(expand)
             }
@@ -3937,6 +3932,13 @@ final class KeyTaoIOSKeyboardView: UIView {
             drawLayoutIcon(in: iconRect)
         case .back:
             drawBackIcon(in: iconRect)
+        case .previousPage, .nextPage:
+            let direction: CGFloat = icon == .previousPage ? -1 : 1
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: iconRect.midX - direction * size * 0.16, y: iconRect.minY + size * 0.18))
+            path.addLine(to: CGPoint(x: iconRect.midX + direction * size * 0.18, y: iconRect.midY))
+            path.addLine(to: CGPoint(x: iconRect.midX - direction * size * 0.16, y: iconRect.maxY - size * 0.18))
+            path.stroke()
         case .edit:
             drawEditIcon(in: iconRect)
         case .settings:
@@ -4807,7 +4809,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         let barHeight = config.candidateBarHeightDp
         let gap = panelGap
-        let viewport = inlineCandidateViewportRect()
+        let viewport = inlineCandidateViewport
         candidateViewportWidth = viewport.width
         let items = candidateDrawItems(inlineOnly: true)
         let stacked = items.contains { belowComment($0) != nil }
@@ -4842,11 +4844,24 @@ final class KeyTaoIOSKeyboardView: UIView {
         return rects
     }
 
-    private func inlineCandidateViewportRect() -> CGRect {
-        let leftPadding = panelGap * 1.5
-        let left = leftPadding
-        let right = (expandButtonRect()?.minX ?? bounds.width - leftPadding) - panelGap
-        return CGRect(x: left, y: 0, width: max(0, right - left), height: config.candidateBarHeightDp)
+    private func candidatePageButtons() -> [ToolbarRect] {
+        guard let expand = candidateExpandRect else { return [] }
+        let navigation = state.candidatePanel.navigation
+        let bar = CGRect(x: 0, y: 0, width: bounds.width, height: config.candidateBarHeightDp)
+        let layout = KeyTaoInlineCandidateBarLayout(bounds: bar, expand: expand, gap: panelGap,
+            previousAvailable: capabilities.nativePaging && navigation.canGoPrevious,
+            nextAvailable: capabilities.nativePaging && navigation.canGoNext)
+        inlineCandidateViewport = layout.viewport
+        var buttons: [ToolbarRect] = []
+        if let rect = layout.previous {
+            let command = KeyTaoKeyCommand(type: KeyTaoCommandType.previousCandidatePage, value: nil, fallbackValue: nil)
+            buttons.append(ToolbarRect(action: ToolbarAction(label: "上一页", command: command, icon: .previousPage), rect: rect))
+        }
+        if let rect = layout.next {
+            let command = KeyTaoKeyCommand(type: KeyTaoCommandType.nextCandidatePage, value: nil, fallbackValue: nil)
+            buttons.append(ToolbarRect(action: ToolbarAction(label: "下一页", command: command, icon: .nextPage), rect: rect))
+        }
+        return buttons
     }
 
     private func expandedCandidateLayout() -> [CandidateRect] {
@@ -6069,7 +6084,14 @@ final class KeyTaoIOSKeyboardView: UIView {
         )
     }
 
+    private func isCandidatePageCommand(_ command: KeyTaoKeyCommand) -> Bool {
+        command.type == KeyTaoCommandType.previousCandidatePage || command.type == KeyTaoCommandType.nextCandidatePage
+    }
+
     private func handleToolbarCommand(_ command: KeyTaoKeyCommand) {
+        if isCandidatePageCommand(command), !toolbarRects.contains(where: { $0.action.command == command }) {
+            return
+        }
         if command.type == KeyTaoCommandType.keyboardMode,
            (command.value == "editor" && layerMode.id == "editor" || command.value == "emoji:last" && isEmojiLayer) {
             navigate(to: .layer("back"))
@@ -6451,10 +6473,6 @@ final class KeyTaoIOSKeyboardView: UIView {
         max(0, expandedCandidateContentHeight - expandedCandidatePanelHeight())
     }
 
-    private func maxCandidateScroll() -> CGFloat {
-        max(0, candidateContentWidth - candidateViewportWidth)
-    }
-
     private func maxToolbarScroll() -> CGFloat {
         max(0, toolbarContentWidth - toolbarViewportRect().width)
     }
@@ -6471,7 +6489,8 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func coerceCandidateScroll() {
-        candidateScrollX = max(0, min(maxCandidateScroll(), candidateScrollX))
+        candidateScrollX = KeyTaoInlineCandidateBarLayout.offset(candidateScrollX,
+            contentWidth: candidateContentWidth, viewportWidth: candidateViewportWidth)
     }
 
     private func maxKeyboardScroll() -> CGFloat {

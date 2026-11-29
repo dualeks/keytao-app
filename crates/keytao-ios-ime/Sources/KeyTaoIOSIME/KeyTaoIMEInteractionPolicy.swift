@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 enum KeyTaoPendingWordAction {
     enum Result { case staged, occupied, tooLarge }
@@ -395,6 +398,33 @@ enum KeyTaoBackspaceGesturePolicy {
             action: selectedUnits > 0 ? "commitSelection" : "cancelSelection",
             count: max(0, selectedUnits)
         )
+    }
+}
+
+struct KeyTaoInlineCandidateBarLayout {
+    let previous: CGRect?
+    let next: CGRect?
+    let viewport: CGRect
+
+    init(bounds: CGRect, expand: CGRect, gap: CGFloat, previousAvailable: Bool, nextAvailable: Bool) {
+        let inset = gap * 1.5
+        let width = min(expand.width, max(0, (bounds.width - expand.width - 2 * inset - 2 * gap) / 3))
+        previous = previousAvailable
+            ? CGRect(x: bounds.minX + inset, y: expand.minY, width: width, height: expand.height) : nil
+        next = nextAvailable
+            ? CGRect(x: expand.minX - gap - width, y: expand.minY, width: width, height: expand.height) : nil
+        let left = previous.map { $0.maxX + gap } ?? bounds.minX + inset
+        let right = (next?.minX ?? expand.minX) - gap
+        viewport = CGRect(x: left, y: bounds.minY, width: max(0, right - left), height: bounds.height)
+    }
+
+    static func offset(_ requested: CGFloat, contentWidth: CGFloat, viewportWidth: CGFloat) -> CGFloat {
+        max(0, min(max(0, contentWidth - viewportWidth), requested))
+    }
+
+    static func isTap(from start: CGPoint, to point: CGPoint) -> Bool {
+        let slop = KeyTaoIMEInteractionTuning.candidateDragSlop
+        return abs(point.x - start.x) <= slop && abs(point.y - start.y) <= slop
     }
 }
 

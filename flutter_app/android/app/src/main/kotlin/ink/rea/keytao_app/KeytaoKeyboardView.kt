@@ -182,14 +182,17 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val icon: ToolbarIcon? = null,
         val longPressCommand: KeyCommand? = null,
         val drawingRect: RectF = rect,
-    )
+    ) {
+        val isPageButton: Boolean
+            get() = command.type == KeyCommandTypes.PREVIOUS_PAGE || command.type == KeyCommandTypes.NEXT_PAGE
+    }
     private data class KeyboardLayoutCache(
         val signature: String,
         val rows: List<List<KeySpec>>,
         val keys: List<KeyRect>,
         val categorizedSymbols: Boolean,
     )
-    private enum class ToolbarIcon { FUNCTION, SELECTION, CLIPBOARD, EMOJI, GLOBE, ONE_HANDED, FLOATING, BACK, EDIT, SETTINGS }
+    private enum class ToolbarIcon { FUNCTION, SELECTION, CLIPBOARD, EMOJI, GLOBE, ONE_HANDED, FLOATING, BACK, FORWARD, EDIT, SETTINGS }
     private enum class PanelItemStyle {
         DEFAULT, SECTION, SCHEMA, OPTION, SLIDER, SWATCHES, EMPTY, MEDIA,
         COLOR_HUE, COLOR_SQUARE, COLOR_PREVIEW,
@@ -351,12 +354,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private var visibleCandidateGlobalIndexes: Set<Int> = emptySet()
     private var toolbarRects: List<ToolbarRect> = emptyList()
     private var candidateExpandRect: RectF? = null
+    private val candidateViewport = RectF()
     private var candidateScrollX = 0f
     private var candidateContentWidth = 0f
     private var candidateViewportWidth = 0f
     private var candidateTouchActive = false
     private var candidateDragging = false
-    private var candidatePagingConsumed = false
     private var pressedInlineCandidate: CandidateRect? = null
     private var candidateMenu: CandidateMenuState? = null
     private var candidateMenuActionRects: List<CandidateMenuActionRect> = emptyList()
@@ -819,6 +822,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val nextSignature = candidateSignature(next)
         if (nextSignature != candidateSignature) {
             candidateSignature = nextSignature
+            if (pressedToolbar?.isPageButton == true) pressedToolbar = null
             candidateMenu = null
             candidateMenuActionRects = emptyList()
             resetCandidateTouch()
@@ -1225,6 +1229,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         clipboardDeleteRects = emptyList()
         toolbarRects = emptyList()
         candidateExpandRect = null
+        candidateViewport.setEmpty()
         visibleCandidateGlobalIndexes = emptySet()
         toolbarLogoSize = 0f
         backspacePreviewRect = null
@@ -1261,9 +1266,25 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 resetCandidateScroll()
             }
             CandidateBarContent.CANDIDATES -> {
-                val expandRect = candidateExpandButtonRect(barHeight, leftPadding)
-                candidateExpandRect = expandRect
-                candidateRects = inlineCandidateLayout(barHeight, leftPadding, expandRect)
+                val layout = CandidateStripLayout(width.toFloat(), leftPadding, dp(48f), state.candidatePanel.navigation)
+                fun slot(left: Float) = RectF(left, 0f, left + layout.buttonWidth, barHeight)
+                fun pageButton(left: Float, previous: Boolean): ToolbarRect {
+                    val hitRect = slot(left)
+                    return ToolbarRect(
+                        label = if (previous) "上一页" else "下一页",
+                        command = KeyCommand(if (previous) KeyCommandTypes.PREVIOUS_PAGE else KeyCommandTypes.NEXT_PAGE),
+                        rect = hitRect,
+                        drawingRect = candidateControlSurface(hitRect),
+                        icon = if (previous) ToolbarIcon.BACK else ToolbarIcon.FORWARD,
+                    )
+                }
+                toolbarRects = listOfNotNull(
+                    layout.previousLeft?.let { pageButton(it, previous = true) },
+                    layout.nextLeft?.let { pageButton(it, previous = false) },
+                )
+                candidateExpandRect = slot(layout.expandLeft)
+                candidateViewport.set(layout.viewportLeft, 0f, layout.viewportRight, barHeight)
+                candidateRects = inlineCandidateLayout(barHeight)
             }
             CandidateBarContent.BACKSPACE_HINT -> {
                 resetCandidateScroll()
@@ -1319,22 +1340,15 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun candidateExpandButtonRect(barHeight: Float, leftPadding: Float): RectF {
-        val size = minOf(dp(38f), barHeight - dp(10f))
-        val left = width - leftPadding - size
-        val top = (barHeight - size) / 2f
-        return RectF(left, top, left + size, top + size)
+    private fun candidateControlSurface(hitRect: RectF): RectF {
+        val size = minOf(dp(38f), hitRect.height() * 0.85f, hitRect.width() * 0.9f)
+        val half = size / 2f
+        return RectF(hitRect.centerX() - half, hitRect.centerY() - half, hitRect.centerX() + half, hitRect.centerY() + half)
     }
 
-    private fun inlineCandidateLayout(
-        barHeight: Float,
-        leftPadding: Float,
-        expandRect: RectF?,
-    ): List<CandidateRect> {
+    private fun inlineCandidateLayout(barHeight: Float): List<CandidateRect> {
         val gap = dp(panelGapDp)
-        val viewportLeft = leftPadding
-        val maxRight = (expandRect?.left?.minus(gap) ?: (width - leftPadding)).coerceAtLeast(viewportLeft)
-        candidateViewportWidth = (maxRight - viewportLeft).coerceAtLeast(0f)
+        candidateViewportWidth = candidateViewport.width()
         val items = inlineCandidateItems()
         val stacked = items.any { belowComment(it) != null }
         val itemWidths = items.map { candidateWidth(it, stacked) }
@@ -1343,14 +1357,14 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val candidateHeight = inlineCandidateHeight(barHeight, stacked)
         val candidateTop = (barHeight - candidateHeight) / 2f
         val nextVisibleGlobalIndexes = mutableSetOf<Int>()
-        var contentX = viewportLeft - candidateScrollX
+        var contentX = candidateViewport.left - candidateScrollX
         val rects = items.zip(itemWidths).mapNotNull { (item, requestedWidth) ->
             val drawingRect = RectF(contentX, candidateTop, contentX + requestedWidth, candidateTop + candidateHeight)
             contentX = drawingRect.right + gap
             val hitRect = RectF(
-                max(drawingRect.left, viewportLeft),
+                max(drawingRect.left, candidateViewport.left),
                 drawingRect.top,
-                min(drawingRect.right, maxRight),
+                min(drawingRect.right, candidateViewport.right),
                 drawingRect.bottom,
             )
             if (hitRect.right <= hitRect.left) return@mapNotNull null
@@ -1448,13 +1462,18 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val targets = mutableListOf<AccessibilityTarget>()
         candidateExpandRect?.let { rect ->
             targets.add(
-                AccessibilityTarget(accessibilityExpandNodeId, "展开候选", rect) { toggleCandidatePanel() }
+                AccessibilityTarget(accessibilityExpandNodeId, if (candidatePanelExpanded) "收起候选" else "展开候选", rect) { toggleCandidatePanel() }
             )
         }
         toolbarRects.forEachIndexed { index, toolbar ->
+            val nodeId = if (candidateBarContent() == CandidateBarContent.CANDIDATES && toolbar.isPageButton) {
+                if (toolbar.command.type == KeyCommandTypes.NEXT_PAGE) accessibilityNextPageNodeId else accessibilityPreviousPageNodeId
+            } else {
+                accessibilityToolbarNodeBase + index
+            }
             targets.add(
                 AccessibilityTarget(
-                    accessibilityToolbarNodeBase + index,
+                    nodeId,
                     toolbar.label.ifBlank { toolbar.secondaryLabel.orEmpty() }.ifBlank { "工具栏按钮" },
                     toolbar.rect,
                     selected = toolbar.selected,
@@ -1697,7 +1716,6 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 candidateDownX = event.x
                 candidateDownY = event.y
                 candidateDownScrollX = candidateScrollX
-                candidatePagingConsumed = false
                 expandedDownY = event.y
                 expandedDownScrollY = expandedCandidateScrollY
                 val hasRimeCandidates = state.candidatePanel.candidates.isNotEmpty()
@@ -1732,8 +1750,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                     )
                 toolbarDragging = false
                 toolbarDownScrollX = toolbarScrollX
-                candidateTouchActive = !keyboardDismissTouchActive && !functionPanelActive && !candidateExpandPressed &&
-                    !toolbarTouchActive && isInCandidateBar(event.y) && hasCandidates
+                candidateTouchActive = !functionPanelActive && !candidateExpandPressed && !toolbarTouchActive &&
+                    hasCandidates && candidateViewport.contains(event.x, event.y)
                 pressedInlineCandidate = inlineCandidate.takeIf { candidateTouchActive }
                 candidateLongPressConsumed = false
                 longPressHandler.removeCallbacks(candidateLongPressRunnable)
@@ -2013,14 +2031,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             CandidateBarContent.CANDIDATES -> Unit
         }
 
-        val expandRect = candidateExpandRect
-        if (expandRect != null) drawCandidateExpandButton(canvas, expandRect)
-        val viewportLeft = leftPadding
-        val maxRight = (expandRect?.left?.minus(gap) ?: (width - leftPadding)).coerceAtLeast(viewportLeft)
+        candidateExpandRect?.let { drawCandidateExpandButton(canvas, candidateControlSurface(it)) }
+        toolbarRects.forEach { drawToolbarChip(canvas, it.copy(rect = it.drawingRect)) }
         val items = inlineCandidateItems()
         val stacked = items.any { belowComment(it) != null }
         canvas.save()
-        canvas.clipRect(viewportLeft, 0f, maxRight, barHeight)
+        canvas.clipRect(candidateViewport)
         for (item in items) {
             val layout = candidateRects.firstOrNull { it.pageIndex == item.index } ?: continue
             val pressed = pressedInlineCandidate?.pageIndex == item.index &&
@@ -2169,20 +2185,14 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun drawCandidateExpandButton(canvas: Canvas, rect: RectF) {
         drawToolbarSurface(canvas, rect, candidateExpandPressed)
-
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = sp(fontSizeSp)
-        textPaint.color = if (candidateExpandPressed) {
-            theme.keySelectedForeground.toArgb()
-        } else {
-            theme.keyForeground.toArgb()
-        }
-        canvas.drawText(
-            if (candidatePanelExpanded) "⌃" else "⌄",
-            rect.centerX(),
-            rect.centerY() + textBaselineOffset(textPaint),
-            textPaint,
-        )
+        val halfWidth = minOf(dp(6f), rect.width() / 4f)
+        val offset = if (candidatePanelExpanded) -halfWidth / 2f else halfWidth / 2f
+        val x = rect.centerX()
+        val y = rect.centerY()
+        paint.color = (if (candidateExpandPressed) theme.keySelectedForeground else theme.keyForeground).toArgb()
+        paint.strokeWidth = dp(2f)
+        canvas.drawLine(x - halfWidth, y - offset, x, y + offset, paint)
+        canvas.drawLine(x, y + offset, x + halfWidth, y - offset, paint)
     }
 
     private fun drawExpandedCandidatePanel(canvas: Canvas) {
@@ -4169,6 +4179,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             ToolbarIcon.ONE_HANDED -> drawOneHandedToolbarIcon(canvas, iconRect)
             ToolbarIcon.FLOATING -> drawFloatingToolbarIcon(canvas, iconRect)
             ToolbarIcon.BACK -> drawBackToolbarIcon(canvas, iconRect)
+            ToolbarIcon.FORWARD -> {
+                canvas.save()
+                canvas.scale(-1f, 1f, iconRect.centerX(), iconRect.centerY())
+                drawBackToolbarIcon(canvas, iconRect)
+                canvas.restore()
+            }
             ToolbarIcon.EDIT -> drawEditToolbarIcon(canvas, iconRect)
             ToolbarIcon.SETTINGS -> drawSettingsToolbarIcon(canvas, iconRect)
         }
@@ -6011,7 +6027,6 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         pendingLongPressTarget = null
         candidateTouchActive = false
         candidateDragging = false
-        candidatePagingConsumed = false
         pressedInlineCandidate = null
         candidateLongPressConsumed = false
     }
@@ -6571,6 +6586,10 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         if (pointerIndex < 0) return
         val x = event.getX(pointerIndex)
         val y = event.getY(pointerIndex)
+        if (keyboardDismissTouchActive && candidateTouchActive &&
+            abs(x - downX) > touchSlop && abs(x - downX) > abs(y - downY)) {
+            keyboardDismissTouchActive = false
+        }
         when {
             backspacePreviewDismissPressed -> {
                 backspacePreviewDismissPressed = backspacePreviewDismissRect?.contains(x, y) == true
@@ -6595,7 +6614,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 val toolbar = pressedToolbar
                 val deltaX = x - downX
                 val deltaY = y - downY
-                if (
+                if (toolbar?.isPageButton == true && (abs(deltaX) > touchSlop || abs(deltaY) > touchSlop)) {
+                    pressedToolbar = null
+                } else if (
                     keyboardDismissTouchActive &&
                     deltaY > touchSlop &&
                     deltaY > abs(deltaX) * 1.2f
@@ -6654,28 +6675,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                     pressedInlineCandidate = null
                 }
                 if (candidateDragging) {
-                    val maxScroll = maxCandidateScroll()
-                    val requestedScroll = candidateDownScrollX - deltaX
-                    candidateScrollX = requestedScroll.coerceIn(0f, maxScroll)
-                    if (!candidatePagingConsumed) {
-                        val navigation = state.candidatePanel.navigation
-                        val pageCommand = when {
-                            requestedScroll > maxScroll + dragSlop && navigation.canGoNext -> {
-                                KeyCommand(KeyCommandTypes.NEXT_PAGE)
-                            }
-                            requestedScroll < -dragSlop && navigation.canGoPrevious -> {
-                                KeyCommand(KeyCommandTypes.PREVIOUS_PAGE)
-                            }
-                            else -> null
-                        }
-                        if (pageCommand != null) {
-                            candidatePagingConsumed = true
-                            candidateScrollX = 0f
-                            candidateDownScrollX = 0f
-                            candidateDownX = x
-                            performConfiguredSelectionFeedback(playSound = false)
-                            listener?.onKeyCommand(pageCommand)
-                        }
+                    val requested = candidateDownScrollX - deltaX
+                    candidateScrollX = requested.coerceIn(0f, maxCandidateScroll())
+                    if (candidateScrollX != requested) {
+                        candidateDownX = x
+                        candidateDownScrollX = candidateScrollX
                     }
                     rebuildInteractiveRects()
                     invalidate()
@@ -6796,7 +6800,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             toolbarDragging = false
             toolbarLongPressConsumed = false
             if (!wasDragging && !longPressConsumed &&
-                toolbar != null && toolbar.rect.contains(x, y)) {
+                toolbar != null && toolbar.rect.contains(x, y) &&
+                (!toolbar.isPageButton || (abs(x - downX) <= touchSlop && abs(y - downY) <= touchSlop))) {
                 handleToolbarCommand(toolbar.command)
             }
             return true
@@ -7735,6 +7740,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         /** Virtual accessibility node id ranges, one block per hit-test list. */
         private const val accessibilityExpandNodeId = 1
         private const val accessibilityVoiceCloseNodeId = 2
+        private const val accessibilityPreviousPageNodeId = 3
+        private const val accessibilityNextPageNodeId = 4
         private const val accessibilityToolbarNodeBase = 1_000
         private const val accessibilityCandidateNodeBase = 2_000
         private const val accessibilityExpandedNodeBase = 3_000

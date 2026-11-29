@@ -6,6 +6,17 @@ import org.json.JSONObject
 import java.text.BreakIterator
 import java.util.Locale
 
+internal class CandidateStripLayout(width: Float, inset: Float, preferredButtonWidth: Float, navigation: KeytaoPanelNavigation) {
+    private val space = (width - 2 * inset).coerceAtLeast(0f)
+    private val cells = 2 + (if (navigation.canGoPrevious) 1 else 0) + (if (navigation.canGoNext) 1 else 0)
+    val buttonWidth = minOf(preferredButtonWidth, space / cells)
+    val expandLeft = inset + space - buttonWidth
+    val previousLeft = inset.takeIf { navigation.canGoPrevious }
+    val nextLeft = (expandLeft - buttonWidth).takeIf { navigation.canGoNext }
+    val viewportLeft = previousLeft?.plus(buttonWidth) ?: inset
+    val viewportRight = nextLeft ?: expandLeft
+}
+
 internal class CandidateSecondaryClick {
     private var handledPress = false
     private var releasedDownTime = -1L
