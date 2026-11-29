@@ -5,11 +5,11 @@ KeyTao 是 macOS、Windows、Linux、Android 和 iOS 的系统输入法。用 Ri
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/showcase-dark.jpg">
-    <img src="docs/images/showcase.jpg" alt="KeyTao 输入界面，左侧为 macOS 输入设置和放大的横排候选条，右侧为 Android 输入设置和键道6键盘">
+    <img src="docs/images/showcase.jpg" alt="KeyTao 2.0 输入工作台。左侧为 macOS 方案库与桌面候选条，右侧为 Android 工作台与键道6键盘。">
   </picture>
 </p>
 
-<p align="center"><a href="docs/images/showcase.jpg">浅色大图</a> · <a href="docs/images/showcase-dark.jpg">深色大图</a> · <a href="docs/themes/README.md">浏览主题的日间与夜间效果</a></p>
+<p align="center"><a href="docs/images/showcase.jpg">浅色大图</a> · <a href="docs/images/showcase-dark.jpg">深色大图</a> · <a href="docs/images/showcase/">查看各端原图</a> · <a href="docs/themes/README.md">浏览主题的日间与夜间效果</a></p>
 
 ## 特性
 

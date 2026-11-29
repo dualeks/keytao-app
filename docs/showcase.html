@@ -16,7 +16,7 @@
   <label><input type="radio" name="mode" value="dark"> 深色</label>
   <button id="download" disabled>下载展示图</button>
 </nav>
-<canvas width="2280" height="1440" role="img" aria-label="KeyTao 输入法在 macOS 和 Android 上的输入设置，以及放大的桌面候选条和手机键盘。"></canvas>
+<canvas width="2280" height="1440" role="img" aria-label="KeyTao 2.0 的 macOS 和 Android 输入工作台、方案库、桌面候选条与手机键盘。"></canvas>
 <p id="status" role="status"></p>
 <script type="module">
   const canvas = document.querySelector('canvas');
@@ -61,8 +61,10 @@
     ctx.globalAlpha = 1;
   }
 
-  function photo(img, x, y, w, radius, dark) {
+  function photo(img, left, y, width, maxHeight, radius, dark) {
+    const w = Math.min(width, maxHeight * img.width / img.height);
     const h = w * img.height / img.width;
+    const x = left + (width - w) / 2;
     const frame = new Path2D();
     frame.roundRect(x, y, w, h, radius);
     ctx.save();
@@ -104,17 +106,17 @@
       const muted = dark ? '#b6cddd' : '#354f6a';
       ctx.drawImage(logo, 53, 56, 93, 93);
       const end = 164 + title('KeyTao', 164, 137, 93, 750, fg);
-      title('输入法', end + 20, 134, 49, 550, fg);
+      title('输入法 2.0', end + 20, 134, 49, 550, fg);
       title('macOS  /  Windows  /  Linux  /  Android  /  iOS', 62, 190, 24, 550, muted);
       title('macOS', 62, 277, 35, 700, fg);
-      title('桌面候选条', 192, 276, 23, 550, muted);
+      title('输入工作台', 192, 276, 23, 550, muted);
       title('Android', 987, 277, 35, 700, fg);
-      title('移动键盘', 1140, 276, 23, 550, muted);
-      photo(desktop, 62, 302, 890, 15, dark);
-      photo(phone, 1142, 301, 264, 23, dark);
-      photo(candidate, 89, 745, 838, 42, dark);
-      photo(keyboard, 964, 533, 489, 12, dark);
-      title('右键候选词，修改或插入词条', 63, 893, 24, 550, muted);
+      title('工作台与键盘', 1140, 276, 23, 550, muted);
+      photo(desktop, 52, 298, 905, 470, 15, dark);
+      photo(phone, 982, 298, 219, 570, 18, dark);
+      photo(candidate, 65, 777, 875, 86, 42, dark);
+      photo(keyboard, 1211, 486, 281, 300, 9, dark);
+      title('右键候选词即可置顶、隐藏或编辑', 63, 909, 23, 550, muted);
       download.disabled = false;
     } catch (error) {
       if (mode === selected()) status.textContent = '图片加载失败，请检查展示图素材是否齐全。';
