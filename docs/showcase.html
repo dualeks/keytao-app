@@ -44,7 +44,7 @@
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, width, height);
     ctx.save();
-    ctx.globalAlpha = dark ? 0.58 : 0.16;
+    ctx.globalAlpha = dark ? 0.58 : 0.09;
     ctx.globalCompositeOperation = dark ? 'screen' : 'luminosity';
     ctx.drawImage(texture, 0, 0, width, height);
     ctx.restore();
@@ -90,9 +90,9 @@
     ctx.restore();
   }
 
-  function openMenu(menu, x, y, w) {
+  function openMenu(menu, x, y, w, dark) {
     ctx.save();
-    ctx.shadowColor = '#07101d66';
+    ctx.shadowColor = dark ? '#07101d66' : '#29456838';
     ctx.shadowBlur = 20;
     ctx.shadowOffsetY = 9;
     ctx.drawImage(menu, x + 6, y + 9, w, w * menu.height / menu.width);
@@ -139,7 +139,7 @@
       photo(phone, 1162, 151, 273, 5.5, 23, dark);
       photo(keyboard, 973, 556, 492, 2.2, 11, dark);
       photo(candidate, 57, 703, 905, -2.7, 50, dark);
-      openMenu(menu, 342, 747, 148);
+      openMenu(menu, 342, 747, 148, dark);
       download.disabled = false;
     } catch (error) {
       if (mode === selected()) status.textContent = '图片加载失败，请检查展示图素材是否齐全。';
