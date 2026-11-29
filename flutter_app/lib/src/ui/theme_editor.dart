@@ -1370,6 +1370,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
               'commentColor': '注释字色',
               'selectedCommentColor': '高亮注释',
               'hoverBackground': '悬停底色',
+              'separatorColor': '分隔线颜色',
             }.entries)
               'pc.candidate.${entry.key}': entry.value,
           }),
@@ -1377,6 +1378,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
             _slider('边框宽度', 'pc.candidate.borderWidth', 0, 3, 6),
             _slider('高亮圆角', 'pc.candidate.cornerRadius', 0, 24, 24),
             _toggle('竖排高亮等宽', 'pc.candidate.verticalFullWidth'),
+            _toggle('显示候选分隔线', 'pc.candidate.separatorVisible'),
           ]),
           _text('序号后缀', 'pc.candidate.labelSuffix'),
         ]),

@@ -52,6 +52,8 @@ const FIELDS: &[(&str, u8)] = &[
     ("pc.candidate.cornerRadius", DESKTOP),
     ("pc.candidate.labelSuffix", DESKTOP),
     ("pc.candidate.verticalFullWidth", DESKTOP),
+    ("pc.candidate.separatorVisible", DESKTOP),
+    ("pc.candidate.separatorColor", DESKTOP),
     ("pc.modeHint.background", DESKTOP),
     ("pc.modeHint.foreground", DESKTOP),
     ("pc.modeHint.borderColor", DESKTOP),
@@ -351,7 +353,7 @@ mod tests {
             "backgroundOpacity" => json!(0.5),
             "commentPosition" => json!("below"),
             "shadow" | "showComment" => json!(false),
-            "verticalFullWidth" => json!(true),
+            "verticalFullWidth" | "separatorVisible" => json!(true),
             "labelSuffix" => json!(":"),
             "fontScale" | "hintFontScale" => json!(1.1),
             "size" | "labelSize" | "commentSize" | "commentFontSize" | "preeditSize" | "fontSize" => {

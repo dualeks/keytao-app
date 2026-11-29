@@ -569,20 +569,48 @@ class CandidatePanelPreview extends StatelessWidget {
         ),
       );
     }
+    final showSeparators = option['separatorVisible'] == true;
+    final navCount = (showPrevious ? 1 : 0) + (showNext ? 1 : 0);
+    final separatorCount = showSeparators ? math.max(0, visibleCount - 1) : 0;
+    final candidateWidth = vertical
+        ? math.max(maxOptionWidth, showNext ? navSize : 0.0)
+        : widths.reduce((a, b) => a + b) +
+              gap * (visibleCount + navCount + separatorCount - 1) +
+              separatorCount +
+              navSize * navCount;
+    final separator = !showSeparators
+        ? null
+        : edit(
+            'pc.candidate.separatorColor',
+            Padding(
+              padding: vertical
+                  ? EdgeInsets.symmetric(vertical: gap)
+                  : EdgeInsets.symmetric(horizontal: gap),
+              child: Center(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: Container(
+                  width: vertical ? candidateWidth : 1,
+                  height: vertical
+                      ? 1
+                      : math.max(
+                          1.0,
+                          _metric(option, 'minHeight') -
+                              2 * _metric(option, 'paddingY'),
+                        ),
+                  color: _color(option, 'separatorColor'),
+                ),
+              ),
+            ),
+          );
     final items = <Widget>[
       for (var index = 0; index < candidates.length; index++) ...[
-        if (index > 0) SizedBox(width: gap, height: gap),
+        if (index > 0) separator ?? SizedBox(width: gap, height: gap),
         candidates[index],
       ],
       if (showPrevious) ...[SizedBox(width: gap), arrow('‹', '上一页')],
       if (showNext) ...[SizedBox(width: gap, height: gap), arrow('›', '下一页')],
     ];
-    final navCount = (showPrevious ? 1 : 0) + (showNext ? 1 : 0);
-    final candidateWidth = vertical
-        ? math.max(widths.reduce(math.max), showNext ? navSize : 0.0)
-        : widths.reduce((a, b) => a + b) +
-              gap * (visibleCount + navCount - 1) +
-              navSize * navCount;
     final naturalWidth = showPreedit
         ? math.max(candidateWidth, measure(preeditText, preeditStyle).width)
         : candidateWidth;
