@@ -2190,7 +2190,6 @@ Map<String, Widget> _addonCells(
                           ),
                         if (!overlay &&
                             installed &&
-                            packageKey != 'wanxiang' &&
                             c.canToggleWanxiangGrammarOnPackages)
                           _wanxiangGrammarMenuItem(
                             context,

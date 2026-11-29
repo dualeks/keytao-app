@@ -72,8 +72,8 @@ fn grammar_fixture(receipt: &InstallReceipt) -> (PathBuf, RemotePackage) {
     fs::write(&path, b"tiny fake grammar fixture").unwrap();
     let package = RemotePackage {
         version: "LTS@fixture".into(),
-        source: GRAMMAR_RELEASE.into(),
-        download_url: GRAMMAR_DOWNLOAD.into(),
+        source: "fixture".into(),
+        download_url: "fixture".into(),
         download_bytes: Some(fs::metadata(&path).unwrap().len()),
     };
     (path, package)
@@ -238,15 +238,16 @@ fn grammar_rejects_edited_schema_before_moving_model() {
 fn grammar_release_metadata_and_disk_space_are_validated_without_network() {
     let json =
         r#"{"assets":[{"name":"wanxiang-lts-zh-hans.gram","size":25,"updated_at":"fixture"}]}"#;
-    let package = grammar_package(json).unwrap();
+    let spec = crate::grammar_models::find_spec(GRAMMAR_LANGUAGE).unwrap();
+    let package = crate::grammar_models::release_asset_package(json, spec).unwrap();
     assert_eq!(package.download_bytes, Some(25));
     assert_eq!(package.version, "LTS@fixture");
-    assert_eq!(package.download_url, GRAMMAR_DOWNLOAD);
+    assert_eq!(package.download_url, spec.download_url);
     for json in [
         "{}",
         r#"{"assets":[{"name":"wanxiang-lts-zh-hans.gram","size":0}]}"#,
     ] {
-        assert!(grammar_package(json).is_err());
+        assert!(crate::grammar_models::release_asset_package(json, spec).is_err());
     }
     assert!(verify_disk_space(25 + 64 * 1024 * 1024, 25).is_ok());
     assert!(
@@ -733,6 +734,133 @@ async fn main_scheme_keeps_priority_when_installing_wanxiang() {
 }
 
 #[tokio::test]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+async fn downloading_shared_grammar_does_not_enable_installed_wanxiang() {
+    use crate::scheme_host::tests::AddonHost;
+    use std::sync::atomic::Ordering;
+
+    let root = TestRoot::new();
+    let host = AddonHost::new(&root.path);
+    host.write_bundled_keytao();
+    manage_wanxiang_with(
+        &host.core,
+        true,
+        "base".into(),
+        &host,
+        |receipt, variant| async move { Ok(install_variant_receipt(receipt, &variant)) },
+    )
+    .await
+    .unwrap();
+    let shared = root.path.join(SHARED_GRAMMAR_FILE);
+    fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    fs::write(&shared, b"downloaded model").unwrap();
+    let deploys = host.deploys.load(Ordering::SeqCst);
+    let status = manage_grammar(&host.core, true, &host).await.unwrap();
+    assert!(status.installed);
+    assert!(status.enabled_packages.is_empty());
+    assert_eq!(host.deploys.load(Ordering::SeqCst), deploys);
+    assert!(!root.path.join(ISOLATED_GRAMMAR_FILE).exists());
+    let octagram = crate::grammar_models::OCTAGRAM_HANS_ID;
+    fs::write(
+        root.path.join(format!("models/{octagram}.gram")),
+        b"second model",
+    )
+    .unwrap();
+    for selected in [Some(GRAMMAR_LANGUAGE), Some(octagram), None] {
+        let overview =
+            crate::grammar_models::set_package_model(&host.core, SCHEMA_ID, selected, &host)
+                .await
+                .unwrap();
+        assert_eq!(
+            overview.package_models.get(SCHEMA_ID).map(String::as_str),
+            selected
+        );
+        if selected == Some(octagram) {
+            manage_wanxiang_with(
+                &host.core,
+                true,
+                "flypy".into(),
+                &host,
+                |receipt, variant| async move { Ok(install_variant_receipt(receipt, &variant)) },
+            )
+            .await
+            .unwrap();
+        }
+        let dirs =
+            RuntimeDirs::for_package(&root.path, &host.core.env().resource_dir, SCHEMA_ID).unwrap();
+        let compiled: serde_yaml::Value = serde_yaml::from_slice(
+            &fs::read(dirs.staging_dir.join("wanxiang.schema.yaml")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            compiled["grammar"]["language"].as_str(),
+            Some(selected.unwrap_or(""))
+        );
+        for id in [GRAMMAR_LANGUAGE, octagram] {
+            assert_eq!(
+                dirs.user_data_dir.join(format!("{id}.gram")).exists(),
+                Some(id) == selected
+            );
+        }
+    }
+    let deploys = host.deploys.load(Ordering::SeqCst);
+    let private = root.path.join(ISOLATED_GRAMMAR_FILE);
+    fs::write(&private, b"private model").unwrap();
+    manage_grammar(&host.core, false, &host).await.unwrap();
+    assert!(!shared.exists());
+    assert_eq!(fs::read(private).unwrap(), b"private model");
+    assert_eq!(host.deploys.load(Ordering::SeqCst), deploys);
+}
+
+#[tokio::test]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+async fn removing_a_legacy_default_retries_its_deployment_after_failure() {
+    use crate::scheme_host::tests::AddonHost;
+    use std::sync::atomic::Ordering;
+
+    let root = TestRoot::new();
+    let host = AddonHost::new(&root.path);
+    host.write_bundled_keytao();
+    manage_wanxiang_with(
+        &host.core,
+        true,
+        "base".into(),
+        &host,
+        |receipt, variant| async move { Ok(install_variant_receipt(receipt, &variant)) },
+    )
+    .await
+    .unwrap();
+    let mut receipt = InstallReceipt::new(&root.path).unwrap();
+    receipt.attach_store(&host.core, SCHEMA_ID).unwrap();
+    receipt.seed_store_sources(&host.core, SCHEMA_ID).unwrap();
+    let (model, package) = grammar_fixture(&receipt);
+    commit_grammar(&mut receipt, Some((&model, &package)), true, true).unwrap();
+    receipt.commit_store(true).unwrap();
+    receipt.finish().unwrap();
+
+    let schema_path = || {
+        RuntimeDirs::for_package(&root.path, &host.core.env().resource_dir, SCHEMA_ID)
+            .unwrap()
+            .staging_dir
+            .join("wanxiang.schema.yaml")
+    };
+    let read_schema = || -> serde_yaml::Value {
+        serde_yaml::from_slice(&fs::read(schema_path()).unwrap()).unwrap()
+    };
+    let mut legacy = read_schema();
+    legacy["grammar"]["language"] = GRAMMAR_LANGUAGE.into();
+    fs::write(schema_path(), serde_yaml::to_string(&legacy).unwrap()).unwrap();
+
+    host.fail_deploys.store(1, Ordering::SeqCst);
+    assert!(manage_grammar(&host.core, false, &host).await.is_err());
+    assert_eq!(read_schema()["grammar"]["language"], GRAMMAR_LANGUAGE);
+    let status = manage_grammar(&host.core, false, &host).await.unwrap();
+    assert!(!status.installed);
+    assert_eq!(read_schema()["grammar"]["language"], "");
+    assert!(!root.path.join(ISOLATED_GRAMMAR_FILE).exists());
+}
+
+#[tokio::test]
 async fn stored_wanxiang_updates_and_rolls_back_grammar_without_copying_the_model() {
     use crate::scheme_host::tests::AddonHost;
     let root = TestRoot::new();
@@ -811,10 +939,12 @@ async fn stored_wanxiang_updates_and_rolls_back_grammar_without_copying_the_mode
         fs::read(store.join("package.json")).unwrap(),
         stored_manifest
     );
-    assert_eq!(
-        fs::read(&model_path).unwrap(),
-        b"tiny fake grammar fixture"
-    );
+    let migrated = root.path.join(SHARED_GRAMMAR_FILE);
+    assert!(!model_path.exists());
+    assert_eq!(fs::read(&migrated).unwrap(), b"tiny fake grammar fixture");
+    fs::hard_link(&migrated, &model_path).unwrap();
+    migrate_isolated_grammar(&host.core, &root.path).unwrap();
+    assert!(!model_path.exists());
     fs::write(
         root.path.join("main.schema.yaml"),
         "schema: {schema_id: main}\n",
@@ -828,7 +958,7 @@ async fn stored_wanxiang_updates_and_rolls_back_grammar_without_copying_the_mode
         .await
         .unwrap();
     assert!(!store.exists());
-    assert_eq!(fs::read(&model_path).unwrap(), b"tiny fake grammar fixture");
+    assert_eq!(fs::read(&migrated).unwrap(), b"tiny fake grammar fixture");
     assert!(root.path.join("main.schema.yaml").exists());
     assert!(root.path.join("main.dict.yaml").exists());
     assert_eq!(
@@ -925,7 +1055,10 @@ fn flypy_installs_own_double_pinyin_patch_transactionally() {
     let schema: serde_yaml::Value =
         serde_yaml::from_str(&fs::read_to_string(root.path.join("wanxiang.schema.yaml")).unwrap())
             .unwrap();
-    assert_eq!(schema["__patch"], "keytao_wanxiang_flypy:/patch?");
+    assert_eq!(
+        schema["__patch"],
+        serde_yaml::to_value(["keytao_wanxiang_flypy:/patch?", "wanxiang.custom:/patch?"]).unwrap()
+    );
     assert_eq!(schema["translator"]["spelling_hints"], 50);
     let algebra = fs::read_to_string(root.path.join("wanxiang_algebra.yaml")).unwrap();
     assert!(!algebra.contains(FLYPY_TWO_LETTER_AUX));
@@ -1050,7 +1183,7 @@ fn user_pro_custom_is_preserved_across_install_update_switch_and_uninstall() {
             assert!(!schema.contains("wanxiang_pro.custom"));
             let schema: serde_yaml::Value = serde_yaml::from_str(&schema).unwrap();
             if variant == "flypy" {
-                assert_eq!(schema["__patch"], "keytao_wanxiang_flypy:/patch?");
+                assert_eq!(schema["__patch"][1], "wanxiang.custom:/patch?");
                 assert_eq!(
                     fs::read_to_string(root.path.join("keytao_wanxiang_flypy.yaml")).unwrap(),
                     FLYPY_CUSTOM

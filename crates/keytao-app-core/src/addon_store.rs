@@ -715,6 +715,7 @@ pub(crate) fn read_report_paths(core: &Core, root: &Path) -> Result<BTreeSet<Str
     Ok(paths)
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn files_path(core: &Core, id: &str) -> Result<PathBuf, String> {
     let store = PackageStore::new(core);
     store.recover_addon(id).map_err(|e| e.to_string())?;
@@ -741,6 +742,7 @@ pub(crate) fn public_files(core: &Core, id: &str) -> Result<Vec<(PathBuf, PathBu
     Ok(source_files(core, id)?.into_iter().filter(|(_, relative)| !matches!(relative.to_str(), Some("default.yaml" | "default.custom.yaml" | "default-custom.yaml"))).collect())
 }
 
+#[cfg(any(target_os = "windows", test))]
 pub(crate) fn source_files(core: &Core, id: &str) -> Result<Vec<(PathBuf, PathBuf)>, String> {
     let _guard = operation();
     let root = files_path(core, id)?;

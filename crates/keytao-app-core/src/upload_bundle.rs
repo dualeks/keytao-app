@@ -180,7 +180,15 @@ pub(crate) fn yaml(bytes: &[u8], name: &str) -> Result<Value, CoreError> {
             format!("{line}\n")
         })
         .collect::<String>();
-    // Allow duplicate keys in symbol presets during dependency inspection.
+    loose_yaml(header.as_bytes()).map_err(|e| failure(format!("{name}: {e}")))
+}
+
+pub(crate) fn read_rime_yaml(bytes: &[u8]) -> Result<Value, serde_yaml::Error> {
+    serde_yaml::from_slice(bytes).or_else(|_| loose_yaml(bytes))
+}
+
+// Rime accepts repeated directives in layouts and repeated keys in symbol presets.
+fn loose_yaml(bytes: &[u8]) -> Result<Value, serde_yaml::Error> {
     struct Loose(Value);
     impl<'de> serde::Deserialize<'de> for Loose {
         fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -235,9 +243,7 @@ pub(crate) fn yaml(bytes: &[u8], name: &str) -> Result<Value, CoreError> {
             d.deserialize_any(Visitor)
         }
     }
-    serde_yaml::from_str::<Loose>(&header)
-        .map(|v| v.0)
-        .map_err(|e| failure(format!("{name}: {e}")))
+    serde_yaml::from_slice::<Loose>(bytes).map(|v| v.0)
 }
 
 fn source_path(root: &Path, package: Option<&Path>, name: &str) -> Result<std::path::PathBuf, CoreError> {

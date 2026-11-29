@@ -376,7 +376,6 @@ pub(crate) fn installed_packages_using_grammar_model(
         .into_iter()
         .filter(|(key, id)| {
             id == model_id
-                && key != crate::wanxiang::SCHEMA_ID
                 && key != EASY_EN_ADDON_ID
                 && (installed.contains(key)
                     || (key == "builtin/keytao"
@@ -386,13 +385,6 @@ pub(crate) fn installed_packages_using_grammar_model(
         })
         .map(|(key, _)| key)
         .collect())
-}
-
-pub(crate) fn installed_wanxiang_grammar_packages(
-    core: &Core,
-    root: &Path,
-) -> Result<Vec<String>, CoreError> {
-    installed_packages_using_grammar_model(core, root, crate::grammar_models::WANXIANG_HANS_ID)
 }
 
 pub(crate) fn update_package_grammar_model(
@@ -448,18 +440,6 @@ pub(crate) fn update_package_grammar_model(
         write_file(&path, &serde_json::to_vec(&settings)?)?;
     }
     Ok(changed)
-}
-
-pub(crate) fn update_wanxiang_grammar(
-    root: &Path,
-    key: &str,
-    enabled: bool,
-) -> Result<bool, CoreError> {
-    update_package_grammar_model(
-        root,
-        key,
-        enabled.then_some(crate::grammar_models::WANXIANG_HANS_ID),
-    )
 }
 
 pub(crate) fn installed_easy_english_packages(
@@ -749,21 +729,22 @@ fn prepare_targets(
                         publish_package_sources(control_root, namespace, &key, &name, &files)?;
                     }
                 }
-                let grammar_model = if key != crate::wanxiang::SCHEMA_ID && key != EASY_EN_ADDON_ID {
-                    settings
-                        .package_grammar_models
-                        .get(&key)
-                        .cloned()
-                        .or_else(|| {
-                            settings
-                                .wanxiang_grammar_packages
-                                .contains(&key)
-                                .then(|| crate::grammar_models::WANXIANG_HANS_ID.into())
-                        })
-                        .filter(|id| crate::grammar_models::model_path(control_root, id).is_some())
-                } else {
-                    None
-                };
+                let grammar_model = settings
+                    .package_grammar_models
+                    .get(&key)
+                    .cloned()
+                    .or_else(|| {
+                        settings.wanxiang_grammar_packages.contains(&key)
+                            .then(|| crate::grammar_models::WANXIANG_HANS_ID.into())
+                    });
+                let hans = crate::grammar_models::WANXIANG_HANS_ID;
+                if key == crate::wanxiang::SCHEMA_ID
+                    || (grammar_model.as_deref() == Some(hans)
+                        && crate::grammar_models::model_path(control_root, hans).is_none())
+                {
+                    crate::wanxiang::migrate_isolated_grammar(core, control_root).map_err(CoreError::Other)?;
+                }
+                let grammar_model = grammar_model.filter(|id| crate::grammar_models::model_path(control_root, id).is_some());
                 let prepared = prepare_runtime(
                     control_root,
                     bundled,
@@ -1159,7 +1140,7 @@ fn prepare_runtime(
             schema_sources.insert("easy_en.schema.yaml".into(), source.read()?.into_owned());
         }
     }
-    for (path, source) in sources {
+    for (path, mut source) in sources {
         if !materialized_path(&path) {
             continue;
         }
@@ -1167,7 +1148,14 @@ fn prepare_runtime(
             continue;
         }
         if path.ends_with(".schema.yaml") && !path.contains('/') {
-            schema_sources.insert(path.clone(), source.read()?.into_owned());
+            let mut bytes = source.read()?.into_owned();
+            if key == crate::wanxiang::SCHEMA_ID && path == "wanxiang.schema.yaml"
+                && let Some(updated) = crate::wanxiang::with_flypy_custom_patch(utf8(&bytes)?)
+            {
+                bytes = updated.into_bytes();
+                source = RuntimeFile::Bytes(bytes.clone());
+            }
+            schema_sources.insert(path.clone(), bytes);
         }
         owned.insert(path, source);
     }
@@ -1251,7 +1239,6 @@ fn prepare_runtime(
     }
     generated.insert(DEFAULT_CUSTOM[0].into(), default);
     for (path, bytes) in &user {
-        owned.remove(path);
         bundled_files.remove(path);
         if path != DEFAULT_CUSTOM[0] {
             generated.remove(path);
@@ -1261,9 +1248,9 @@ fn prepare_runtime(
         }
     }
 
-    let _grammar_languages = regenerate_custom(
+    regenerate_custom(
         &runtime,
-        &schema_sources,
+        key,
         &selected,
         crate::ime_settings::read_candidate_page_size(control_root),
         grammar_model,
@@ -1847,25 +1834,18 @@ fn link_shared_grammar_models(
 
 fn regenerate_custom(
     runtime: &Path,
-    sources: &Files,
+    key: &str,
     schemas: &[String],
     page_size: Option<u8>,
     grammar_model: Option<&str>,
     owned: &mut RuntimeFiles,
     generated: &mut Files,
     user: &Files,
-) -> Result<BTreeSet<String>, CoreError> {
+) -> Result<(), CoreError> {
     let staging = tempfile::Builder::new()
         .prefix(".keytao-materialize-")
         .tempdir_in(runtime)?;
     let stage = staging.path();
-    for (path, bytes) in sources
-        .iter()
-    {
-        let destination = safe(stage, path)?;
-        fs::create_dir_all(destination.parent().unwrap())?;
-        fs::write(destination, bytes)?;
-    }
     for (path, source) in owned
         .iter()
         .filter(|(path, _)| is_stageable_config_yaml(path))
@@ -1873,6 +1853,12 @@ fn regenerate_custom(
         let destination = safe(stage, path)?;
         fs::create_dir_all(destination.parent().unwrap())?;
         source.copy_to(&mut fs::File::create(destination)?)?;
+    }
+    let active: BTreeSet<String> = schemas.iter().cloned().collect();
+    let addon_defaults = crate::addon_store::IDS.contains(&key)
+        .then(|| crate::grammar_hint::shipped_grammar_languages(stage, &active));
+    for path in user.keys() {
+        owned.remove(path);
     }
     for (path, bytes) in user
         .iter()
@@ -1888,14 +1874,8 @@ fn regenerate_custom(
             serde_json::to_vec(&serde_json::json!({ "candidatePageSize": page_size }))?,
         )?;
     }
-    let active: BTreeSet<String> = schemas.iter().cloned().collect();
-    // Use the package's selected schemas for managed filters, grammar, and candidate page size.
-    managed_custom::regenerate_with_options(stage, &active, grammar_model)
+    managed_custom::regenerate_with_options(stage, &active, addon_defaults.as_ref(), grammar_model)
         .map_err(CoreError::Other)?;
-    let grammar_languages: BTreeSet<String> =
-        crate::grammar_hint::configured_grammar_languages(stage, &active)
-            .into_values()
-            .collect();
     for path in managed_custom::generated_paths(stage).map_err(CoreError::Other)? {
         if is_managed_lua_script(&path) && user.contains_key(&path) {
             continue;
@@ -1908,7 +1888,7 @@ fn regenerate_custom(
             generated.insert(path, bytes);
         }
     }
-    Ok(grammar_languages)
+    Ok(())
 }
 
 fn optional_sha256(path: &Path) -> Result<Option<String>, CoreError> {
@@ -2213,12 +2193,8 @@ mod tests {
         overlay: Option<&Files>,
     ) -> Result<(), CoreError> {
         let overlay = overlay.cloned().map(runtime_files);
-        let grammar_model = if key != crate::wanxiang::SCHEMA_ID && key != EASY_EN_ADDON_ID {
-            package_grammar_model(control_root, key)?
-                .filter(|id| crate::grammar_models::model_path(control_root, id).is_some())
-        } else {
-            None
-        };
+        let grammar_model = package_grammar_model(control_root, key)?
+            .filter(|id| crate::grammar_models::model_path(control_root, id).is_some());
         prepare_runtime(
             control_root,
             bundled,
@@ -3148,7 +3124,7 @@ mod tests {
         let linked_gram = runtime.join("wanxiang-lts-zh-hans.gram");
         assert!(!linked_gram.exists());
 
-        assert!(update_wanxiang_grammar(root, "rime_ice", true).unwrap());
+        assert!(update_package_grammar_model(root, "rime_ice", Some(crate::grammar_models::WANXIANG_HANS_ID)).unwrap());
         materialize(root, &bundled, "rime_ice", sources, None, None).unwrap();
 
         assert!(linked_gram.is_file());
@@ -3178,6 +3154,59 @@ mod tests {
 
     #[test]
     #[cfg(not(target_os = "ios"))]
+    fn addon_model_overrides_shipped_config_and_restores_user_grammar() {
+        if crate::run_librime_test_in_child(
+            "runtime_materialize::tests::addon_model_overrides_shipped_config_and_restores_user_grammar",
+        ) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let bundled = root.join("rime-data");
+        smoke_fixture::write(&bundled).unwrap();
+        let key = "rime_frost";
+        let schema = fs::read_to_string(bundled.join(format!("{}.schema.yaml", smoke_fixture::SCHEMA_ID)))
+            .unwrap()
+            .replacen(smoke_fixture::SCHEMA_ID, key, 1);
+        let mut sources = Files::new();
+        sources.insert(format!("{key}.schema.yaml"), schema.into_bytes());
+        sources.insert(format!("{key}.custom.yaml"), b"patch:\n  grammar/language: shipped-model\n".to_vec());
+        sources.insert("shipped-model.gram".into(), b"shipped".to_vec());
+        let model = crate::grammar_models::OCTAGRAM_HANS_ID;
+        put(root, &format!("models/{model}.gram"), "shared fixture");
+        let runtime = RuntimeDirs::isolated_user_data_dir(root, key).unwrap();
+        let apply = |selected, expected| {
+            update_package_grammar_model(root, key, selected).unwrap();
+            materialize(root, &bundled, key, sources.clone(), None, None).unwrap();
+            keytao_core::deploy(runtime.display().to_string(), bundled.display().to_string()).unwrap();
+            let built: Value = serde_yaml::from_slice(
+                &fs::read(runtime.join(format!("build/{key}.schema.yaml"))).unwrap(),
+            ).unwrap();
+            assert_eq!(built["grammar"]["language"].as_str(), Some(expected));
+            let hints = built["engine"]["filters"].as_sequence().is_some_and(|filters| {
+                filters.iter().any(|item| item.as_str() == Some("lua_filter@*keytao_grammar_hint"))
+            });
+            assert_eq!(hints, !expected.is_empty());
+        };
+        apply(None, "");
+        apply(Some(model), model);
+        let custom = runtime.join(format!("{key}.custom.yaml"));
+        let unrelated_edit = "patch:\n  grammar/language: shipped-model\n  menu/page_size: 7\n";
+        fs::write(&custom, unrelated_edit).unwrap();
+        apply(None, "");
+        assert_eq!(
+            crate::managed_custom::strip(&fs::read_to_string(&custom).unwrap()).unwrap(),
+            unrelated_edit,
+        );
+        let personal = "patch:\n  grammar/language: personal-model\n";
+        fs::write(&custom, personal).unwrap();
+        apply(Some(model), model);
+        apply(None, "personal-model");
+        assert_eq!(crate::managed_custom::strip(&fs::read_to_string(custom).unwrap()).unwrap(), personal);
+    }
+
+    #[test]
+    #[cfg(not(target_os = "ios"))]
     fn package_wanxiang_grammar_toggle_injects_and_strips_cleanly() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -3196,7 +3225,7 @@ mod tests {
             b"patch:\n  menu/page_size: 7\n".to_vec(),
         );
 
-        assert!(update_wanxiang_grammar(root, "local-demo", true).unwrap());
+        assert!(update_package_grammar_model(root, "local-demo", Some(crate::grammar_models::WANXIANG_HANS_ID)).unwrap());
         assert!(wanxiang_grammar_enabled(root, "local-demo").unwrap());
         materialize(root, &bundled, "local-demo", sources.clone(), None, None).unwrap();
 
@@ -3212,7 +3241,7 @@ mod tests {
         );
 
         // Disabling removes both managed grammar patch and managed taiji script while preserving user custom yaml.
-        assert!(update_wanxiang_grammar(root, "local-demo", false).unwrap());
+        assert!(update_package_grammar_model(root, "local-demo", None).unwrap());
         materialize(root, &bundled, "local-demo", sources, None, None).unwrap();
         let custom_after = fs::read_to_string(runtime.join("local-demo.custom.yaml")).unwrap();
         assert_eq!(custom_after, "patch:\n  menu/page_size: 7\n");

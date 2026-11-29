@@ -18,8 +18,8 @@ fn valid_language(language: &str) -> bool {
 }
 
 fn read_yaml(path: &Path) -> Result<Option<Value>, String> {
-    match fs::read_to_string(path) {
-        Ok(content) => serde_yaml::from_str(&content)
+    match fs::read(path) {
+        Ok(content) => crate::upload_bundle::read_rime_yaml(&content)
             .map(Some)
             .map_err(|error| format!("Invalid {}: {error}", path.display())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -83,38 +83,24 @@ fn collect_references(value: &Value) -> Vec<&str> {
 /// `Some(None)` when explicitly cleared to `""` or `null`, or `None` when not specified.
 fn extract_grammar_language(root: &Path, value: &Value, depth: usize) -> Option<Option<String>> {
     let mapping = value.as_mapping()?;
-    let mut found: Option<Option<String>> = None;
-
-    if depth < MAX_INCLUDE_DEPTH {
-        for directive in ["__include", "__patch"] {
-            if let Some(target) = mapping.get(Value::String(directive.into())) {
-                for reference in collect_references(target) {
-                    if let Some(referenced) = load_reference(root, reference) {
-                        if let Some(lang) = extract_grammar_language(root, &referenced, depth + 1) {
-                            found = Some(lang);
-                        }
-                    }
-                }
-                match target {
-                    Value::Mapping(_) => {
-                        if let Some(lang) = extract_grammar_language(root, target, depth + 1) {
-                            found = Some(lang);
-                        }
-                    }
-                    Value::Sequence(items) => {
-                        for item in items {
-                            if item.is_mapping() {
-                                if let Some(lang) = extract_grammar_language(root, item, depth + 1) {
-                                    found = Some(lang);
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
+    let directive_language = |key: &str| {
+        if depth >= MAX_INCLUDE_DEPTH {
+            return None;
         }
-    }
+        let target = mapping.get(key)?;
+        let entries = match target {
+            Value::Sequence(items) => items.as_slice(),
+            _ => std::slice::from_ref(target),
+        };
+        entries.iter().rev().find_map(|entry| {
+            if let Some(reference) = entry.as_str() {
+                extract_grammar_language(root, &load_reference(root, reference)?, depth + 1)
+            } else {
+                extract_grammar_language(root, entry, depth + 1)
+            }
+        })
+    };
+    let mut found = directive_language("__include");
 
     if let Some(grammar) = mapping.get(Value::String("grammar".into())) {
         if let Some(grammar_map) = grammar.as_mapping() {
@@ -160,7 +146,7 @@ fn extract_grammar_language(root: &Path, value: &Value, depth: usize) -> Option<
         }
     }
 
-    found
+    directive_language("__patch").or(found)
 }
 
 fn resolve_schema_grammar_language(root: &Path, schema: &Value, custom: &Value) -> Option<String> {
@@ -171,26 +157,19 @@ fn resolve_schema_grammar_language(root: &Path, schema: &Value, custom: &Value) 
     language
 }
 
-pub(crate) fn configured_grammar_languages(
+pub(crate) fn shipped_grammar_languages(
     root: &Path,
     schemas: &BTreeSet<String>,
 ) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
     for id in schemas {
-        let Ok(schema_path) = crate::packages::safe_path(root, &format!("{id}.schema.yaml")) else {
-            continue;
-        };
-        let Ok(Some(schema)) = read_yaml(&schema_path) else {
-            continue;
-        };
-        let custom = crate::packages::safe_path(root, &format!("{id}.custom.yaml"))
-            .ok()
-            .and_then(|path| fs::read_to_string(path).ok())
-            .and_then(|content| crate::managed_custom::set_patch(&content, "grammar-hint", None).ok())
-            .and_then(|original| serde_yaml::from_str::<Value>(&original).ok())
-            .unwrap_or(Value::Null);
-        if let Some(language) = resolve_schema_grammar_language(root, &schema, &custom) {
-            result.insert(id.clone(), language);
+        for relative in [format!("{id}.schema.yaml"), format!("{id}.custom.yaml")] {
+            if let Ok(path) = crate::packages::safe_path(root, &relative)
+                && let Ok(Some(config)) = read_yaml(&path)
+                && let Some(Some(language)) = extract_grammar_language(root, &config, 0)
+            {
+                result.insert(relative, language);
+            }
         }
     }
     result
@@ -199,6 +178,7 @@ pub(crate) fn configured_grammar_languages(
 pub(crate) fn ensure_grammar_model_for_schemas(
     root: &Path,
     schemas: &BTreeSet<String>,
+    addon_defaults: Option<&BTreeMap<String, String>>,
     model_id: Option<&str>,
 ) -> Result<bool, String> {
     let mut changed = false;
@@ -208,11 +188,12 @@ pub(crate) fn ensure_grammar_model_for_schemas(
         model_id.and_then(crate::grammar_models::managed_patch_for)
     };
     for id in schemas {
-        if id == crate::wanxiang::SCHEMA_ID || id == crate::addon::EASY_EN_ADDON_ID {
+        if id == crate::addon::EASY_EN_ADDON_ID {
             continue;
         }
         let result = (|| -> Result<(), String> {
-            let schema_path = crate::packages::safe_path(root, &format!("{id}.schema.yaml"))?;
+            let schema_file = format!("{id}.schema.yaml");
+            let schema_path = crate::packages::safe_path(root, &schema_file)?;
             let Some(schema) = read_yaml(&schema_path)? else {
                 return Err("Active schema is unavailable".into());
             };
@@ -229,11 +210,20 @@ pub(crate) fn ensure_grammar_model_for_schemas(
                 crate::managed_custom::set_patch(&without_wanxiang, "grammar-hint", None)?;
             let custom: Value =
                 serde_yaml::from_str(&without_managed).map_err(|error| error.to_string())?;
-            let user_defined = resolve_schema_grammar_language(root, &schema, &custom).is_some();
-            let patch = if user_defined {
-                None
-            } else {
+            let (source, native_language) = match extract_grammar_language(root, &custom, 0) {
+                Some(language) => (&relative, language),
+                None => (&schema_file, extract_grammar_language(root, &schema, 0).flatten()),
+            };
+            let patch = if let Some(defaults) = addon_defaults {
+                // An unrelated edit to the same file does not opt into its shipped model.
+                let shipped = native_language
+                    .as_ref()
+                    .is_some_and(|lang| defaults.get(source) == Some(lang));
+                managed_patch.as_deref().or(shipped.then_some("{grammar/language: ''}"))
+            } else if native_language.is_none() {
                 managed_patch.as_deref()
+            } else {
+                None
             };
             let updated =
                 crate::managed_custom::set_patch(&without_wanxiang, "wanxiang-grammar", patch)?;
@@ -291,8 +281,9 @@ pub(crate) fn ensure_for_schemas(root: &Path, schemas: &BTreeSet<String>) -> Res
                 }
                 needed = true;
             }
+            // Deduplication must see the marked candidates after the Lua filter yields them.
             let patch = (has_grammar && !original.contains(FILTER))
-                .then_some("{engine/filters/@next: lua_filter@*keytao_grammar_hint}");
+                .then_some("{engine/filters/@before 0: lua_filter@*keytao_grammar_hint}");
             let updated = crate::managed_custom::set_patch(&original, "grammar-hint", patch)?;
             changed |= crate::managed_custom::write_custom(root, &relative, &content, &updated)?;
             Ok(())
@@ -311,6 +302,32 @@ pub(crate) fn ensure_for_schemas(root: &Path, schemas: &BTreeSet<String>) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "ios"))]
+    #[test]
+    fn lssp_repeated_layout_patches_allow_grammar_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "triple_pinyin_lssp";
+        let path = dir.path().join(format!("{id}.schema.yaml"));
+        let schema = "schema: {schema_id: triple_pinyin_lssp}\nengine: {filters: [uniquifier]}\nlayout:\n  algebra:\n    __patch: layout:/one\n    __patch: layout:/two\n";
+        fs::write(&path, schema).unwrap();
+        let schemas = BTreeSet::from([id.to_owned()]);
+        let defaults = shipped_grammar_languages(dir.path(), &schemas);
+        assert!(
+            ensure_grammar_model_for_schemas(
+                dir.path(),
+                &schemas,
+                Some(&defaults),
+                Some(crate::grammar_models::WANXIANG_HANS_ID),
+            )
+            .unwrap()
+        );
+        assert!(ensure_for_schemas(dir.path(), &schemas).unwrap());
+        let custom = fs::read_to_string(dir.path().join(format!("{id}.custom.yaml"))).unwrap();
+        assert!(custom.contains("grammar/language: wanxiang-lts-zh-hans"));
+        assert!(custom.contains("engine/filters/@before 0: lua_filter@*keytao_grammar_hint"));
+        assert_eq!(fs::read_to_string(path).unwrap(), schema);
+    }
 
     #[test]
     fn registers_for_schema_custom_and_included_grammar_configs() {
@@ -358,13 +375,13 @@ mod tests {
             "plain".to_owned(),
         ]);
 
-        let configured = configured_grammar_languages(dir.path(), &schemas);
+        let configured = shipped_grammar_languages(dir.path(), &schemas);
         assert_eq!(
             configured,
             BTreeMap::from([
-                ("frost".to_owned(), "custom-model".to_owned()),
-                ("rime_ice".to_owned(), "wanxiang-lts-zh-hans".to_owned()),
-                ("wanxiang".to_owned(), "wanxiang-lts-zh-hans".to_owned()),
+                ("frost.custom.yaml".to_owned(), "custom-model".to_owned()),
+                ("rime_ice.custom.yaml".to_owned(), "wanxiang-lts-zh-hans".to_owned()),
+                ("wanxiang.schema.yaml".to_owned(), "wanxiang-lts-zh-hans".to_owned()),
             ])
         );
 

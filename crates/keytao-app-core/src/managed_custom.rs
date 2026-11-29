@@ -222,12 +222,13 @@ pub(crate) fn strip_file(root: &Path, relative: &str) -> Result<bool, String> {
 
 #[cfg(any(target_os = "windows", test))]
 pub(crate) fn regenerate(root: &Path, schemas: &BTreeSet<String>) -> Result<bool, String> {
-    regenerate_with_options(root, schemas, None)
+    regenerate_with_options(root, schemas, None, None)
 }
 
 pub(crate) fn regenerate_with_options(
     root: &Path,
     schemas: &BTreeSet<String>,
+    addon_defaults: Option<&BTreeMap<String, String>>,
     grammar_model: Option<&str>,
 ) -> Result<bool, String> {
     let mut changed = false;
@@ -243,6 +244,7 @@ pub(crate) fn regenerate_with_options(
     changed |= crate::grammar_hint::ensure_grammar_model_for_schemas(
         root,
         schemas,
+        addon_defaults,
         grammar_model,
     )?;
     changed |= crate::grammar_hint::ensure_for_schemas(root, schemas)?;

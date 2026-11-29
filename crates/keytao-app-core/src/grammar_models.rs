@@ -41,22 +41,21 @@ pub(crate) fn migrate_legacy_root_model(root: &Path, file_name: &str, manifest_f
     let Ok(stored) = wanxiang::safe_target(root, &store_relative_path(file_name)) else {
         return;
     };
-    if !legacy.is_file() || !manifest.is_file() {
+    if !legacy.is_file() {
         return;
     }
-    if stored.is_file() {
-        // Legacy copy is redundant when models/<file> already has the same content.
-        if wanxiang::same_file_identity(&legacy, &stored)
-            || wanxiang::fingerprint(&legacy).ok() == wanxiang::fingerprint(&stored).ok()
-        {
-            let _ = fs::remove_file(&legacy);
-        }
-        return;
-    }
-    if let Some(parent) = stored.parent()
-        && fs::create_dir_all(parent).is_ok()
+    let Some(owner) = fs::read(manifest).ok()
+        .and_then(|bytes| serde_json::from_slice::<GrammarModel>(&bytes).ok())
+    else { return };
+    let matches_owner = |path: &Path| {
+        fs::metadata(path).is_ok_and(|meta| meta.len() == owner.size)
+            && wanxiang::fingerprint(path).is_ok_and(|(sha, _)| sha == owner.sha256)
+    };
+    if matches_owner(&legacy)
+        && wanxiang::link_or_copy_grammar(&legacy, &stored).is_ok()
+        && (wanxiang::same_file_identity(&legacy, &stored) || matches_owner(&stored))
     {
-        let _ = fs::rename(&legacy, &stored);
+        let _ = fs::remove_file(&legacy);
     }
 }
 
@@ -179,7 +178,6 @@ pub struct GrammarModelsOverview {
 pub(crate) fn model_path(root: &Path, id: &str) -> Option<PathBuf> {
     let spec = find_spec(id)?;
     if spec.id == WANXIANG_HANS_ID {
-        migrate_legacy_root_model(root, spec.file_name, spec.manifest_file);
         return wanxiang::shared_grammar_model_path(root);
     }
     migrate_legacy_root_model(root, spec.file_name, spec.manifest_file);
@@ -302,7 +300,7 @@ pub fn status(core: &Core, root: &Path) -> Result<GrammarModelsOverview, CoreErr
     result().map_err(CoreError::Other)
 }
 
-fn release_asset_package(json: &str, spec: &GrammarModelSpec) -> Result<RemotePackage, String> {
+pub(crate) fn release_asset_package(json: &str, spec: &GrammarModelSpec) -> Result<RemotePackage, String> {
     let release: serde_json::Value =
         serde_json::from_str(json).map_err(|error| error.to_string())?;
     let asset = release["assets"]
@@ -358,10 +356,6 @@ async fn download_spec_model(
             download_bytes: None,
         }
     };
-    wanxiang::verify_disk_space(
-        wanxiang::available_disk_space(root)?,
-        package.download_bytes.unwrap_or(spec.default_size),
-    )?;
     let client = wanxiang::addon_client(Duration::from_secs(24 * 60 * 60), true)?;
     let response = tokio::select! {
         biased;
@@ -381,6 +375,7 @@ async fn download_spec_model(
     {
         return Err("语法模型发布大小与下载大小不符".into());
     }
+    wanxiang::verify_disk_space(wanxiang::available_disk_space(root)?, expected)?;
     package.download_bytes = Some(expected);
     let path = wanxiang::save_grammar_stream(
         root,
@@ -407,12 +402,6 @@ pub async fn manage_model(
 ) -> Result<GrammarModelsOverview, CoreError> {
     let spec = find_spec(model_id)
         .ok_or_else(|| CoreError::Other(format!("不支持的语法模型：{model_id}")))?;
-    if spec.id == WANXIANG_HANS_ID {
-        wanxiang::manage_grammar(core, installed, host).await?;
-        let root = host.user_root().map_err(CoreError::Other)?;
-        return status(core, &root);
-    }
-
     let result: Result<_, String> = async {
         if installed && !wanxiang::grammar_supported() {
             return Err("当前平台未加载语法模型插件".into());
@@ -425,6 +414,9 @@ pub async fn manage_model(
         crate::package_migration::ensure_before_write(core, &root)
             .await
             .map_err(|error| error.to_string())?;
+        if spec.id == WANXIANG_HANS_ID {
+            wanxiang::migrate_isolated_grammar(core, &root)?;
+        }
         let mut cancel = core.download_cancel.subscribe();
         cancel.borrow_and_update();
         core.emit(CoreEvent::InstallProgress(InstallProgress {
@@ -484,43 +476,32 @@ pub async fn manage_model(
             }
         } else {
             let known_model = read_model_manifest(&root, spec)?;
-            let shared_path_before = model_path(&root, spec.id);
             let affected = crate::runtime_materialize::installed_packages_using_grammar_model(
                 core, &root, spec.id,
             )
             .map_err(|error| error.to_string())?;
-            for pkg in &affected {
-                remove_package_linked_model(
-                    &root,
-                    pkg,
-                    spec,
-                    shared_path_before.as_deref(),
-                    known_model.as_ref(),
-                );
-                crate::runtime_materialize::update_package_grammar_model(&root, pkg, None)
-                    .map_err(|error| error.to_string())?;
+            if target_path.is_file() && !known_model.as_ref().is_some_and(|model| {
+                wanxiang::fingerprint(&target_path)
+                    .is_ok_and(|(sha, size)| sha == model.sha256 && size == model.size)
+            }) {
+                return Err("语法模型已修改或没有所有权记录，已保留原文件".into());
             }
-            if target_path.is_file() {
-                let removable = known_model.as_ref().is_some_and(|model| {
-                    wanxiang::fingerprint(&target_path)
-                        .ok()
-                        .is_some_and(|(sha, size)| sha == model.sha256 && size == model.size)
-                });
-                if !removable {
-                    return Err("语法模型已修改或没有所有权记录，已保留原文件".into());
-                }
-                fs::remove_file(&target_path)
-                    .map_err(|error| format!("删除语法模型失败：{error}"))?;
+            if spec.id == WANXIANG_HANS_ID && wanxiang::legacy_grammar_needs_redeploy(core, &root)? {
+                host.deploy_package(wanxiang::SCHEMA_ID).await?;
             }
-            write_model_manifest(&root, spec, None)?;
             for pkg in affected {
                 core.emit(CoreEvent::InstallProgress(InstallProgress {
                     stage: "wanxiang-grammar-deploy".into(),
                     percent: 95,
                     message: format!("正在重新部署 {pkg}…"),
                 }));
-                host.deploy_package(&pkg).await?;
+                deploy_package_model(&root, &pkg, Some(spec.id), None, host).await?;
             }
+            if target_path.is_file() {
+                fs::remove_file(&target_path)
+                    .map_err(|error| format!("删除语法模型失败：{error}"))?;
+            }
+            write_model_manifest(&root, spec, None)?;
         }
 
         core.emit(CoreEvent::InstallProgress(InstallProgress {
@@ -545,20 +526,23 @@ pub async fn set_package_model(
     host: &impl SchemeHost,
 ) -> Result<GrammarModelsOverview, CoreError> {
     let result: Result<_, String> = async {
-        use crate::runtime_materialize::{
-            package_grammar_model, package_installed, update_package_grammar_model,
-        };
+        use crate::runtime_materialize::{package_grammar_model, package_installed};
         let root = host.user_root()?;
         crate::deploy::ensure_not_using_libjd(core, &root)
             .map_err(|error| error.to_string())?;
         crate::package_migration::ensure_before_write(core, &root)
             .await
             .map_err(|error| error.to_string())?;
-        if key == wanxiang::SCHEMA_ID || key == crate::addon::EASY_EN_ADDON_ID {
+        if key == crate::addon::EASY_EN_ADDON_ID {
             return Err("该方案不支持单独切换语法模型".into());
         }
         if !package_installed(core, &root, key).map_err(|error| error.to_string())? {
             return Err("方案未安装".into());
+        }
+        if key == wanxiang::SCHEMA_ID
+            || (model_id == Some(WANXIANG_HANS_ID) && model_path(&root, WANXIANG_HANS_ID).is_none())
+        {
+            wanxiang::migrate_isolated_grammar(core, &root)?;
         }
         if let Some(id) = model_id {
             let spec = find_spec(id).ok_or_else(|| format!("不支持的语法模型：{id}"))?;
@@ -570,35 +554,52 @@ pub async fn set_package_model(
             }
         }
         let previous = package_grammar_model(&root, key).map_err(|error| error.to_string())?;
-        if previous.as_deref() == model_id {
-            return status(core, &root).map_err(|error| error.to_string());
-        }
-        let prev_spec = previous.as_deref().and_then(find_spec);
-        let prev_path = prev_spec.and_then(|s| model_path(&root, s.id));
-        let prev_manifest = prev_spec.and_then(|s| read_model_manifest(&root, s).ok().flatten());
-
-        update_package_grammar_model(&root, key, model_id).map_err(|error| error.to_string())?;
-        if let Some(spec) = prev_spec {
-            remove_package_linked_model(
-                &root,
-                key,
-                spec,
-                prev_path.as_deref(),
-                prev_manifest.as_ref(),
-            );
-        }
-        if let Err(error) = host.deploy_package(key).await {
-            update_package_grammar_model(&root, key, previous.as_deref())
-                .map_err(|restore| format!("{error}；恢复语法模型设置失败：{restore}"))?;
-            host.deploy_package(key)
-                .await
-                .map_err(|restore| format!("{error}；恢复方案包部署失败：{restore}"))?;
-            return Err(error);
+        if previous.as_deref() != model_id {
+            deploy_package_model(&root, key, previous.as_deref(), model_id, host).await?;
+        } else if key == wanxiang::SCHEMA_ID && model_id.is_none()
+            && wanxiang::legacy_grammar_needs_redeploy(core, &root)?
+        {
+            host.deploy_package(key).await?;
         }
         status(core, &root).map_err(|error| error.to_string())
     }
     .await;
     result.map_err(CoreError::Other)
+}
+
+async fn deploy_package_model(
+    root: &Path,
+    key: &str,
+    previous: Option<&str>,
+    next: Option<&str>,
+    host: &impl SchemeHost,
+) -> Result<(), String> {
+    use crate::runtime_materialize::update_package_grammar_model;
+    let new_link = next.and_then(find_spec).filter(|spec| {
+        RuntimeDirs::isolated_user_data_dir(root, key)
+            .is_some_and(|dir| !dir.join(spec.file_name).exists())
+    });
+    let remove_link = |spec: &GrammarModelSpec| {
+        remove_package_linked_model(
+            root, key, spec, model_path(root, spec.id).as_deref(),
+            read_model_manifest(root, spec).ok().flatten().as_ref(),
+        );
+    };
+    update_package_grammar_model(root, key, next).map_err(|error| error.to_string())?;
+    if let Some(spec) = previous.and_then(find_spec) {
+        remove_link(spec);
+    }
+    if let Err(error) = host.deploy_package(key).await {
+        update_package_grammar_model(root, key, previous)
+            .map_err(|restore| format!("{error}；恢复语法模型设置失败：{restore}"))?;
+        if let Some(spec) = new_link {
+            remove_link(spec);
+        }
+        host.deploy_package(key).await
+            .map_err(|restore| format!("{error}；恢复方案包部署失败：{restore}"))?;
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -691,6 +692,50 @@ mod tests {
         // Model remains stored under models/ and is never placed at root/.
         assert!(root.join(store_relative_path("wanxiang-lts-zh-hans.gram")).is_file());
         assert!(!root.join("wanxiang-lts-zh-hans.gram").exists());
+    }
+
+    #[test]
+    #[cfg(not(target_os = "ios"))]
+    fn legacy_root_migration_preserves_a_user_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let spec = find_spec(OCTAGRAM_HANS_ID).unwrap();
+        let legacy = root.join(spec.file_name);
+        fs::write(&legacy, b"old managed model").unwrap();
+        let (sha256, size) = wanxiang::fingerprint(&legacy).unwrap();
+        write_model_manifest(root, spec, Some(&GrammarModel { version: "fixture".into(), sha256, size })).unwrap();
+        fs::write(&legacy, b"personal model").unwrap();
+        migrate_legacy_root_model(root, spec.file_name, spec.manifest_file);
+        assert_eq!(fs::read(legacy).unwrap(), b"personal model");
+        assert!(!root.join(store_relative_path(spec.file_name)).exists());
+    }
+
+    #[tokio::test]
+    #[cfg(not(target_os = "ios"))]
+    async fn failed_uninstall_keeps_selected_package_and_shared_model_for_retry() {
+        use crate::scheme_host::tests::AddonHost;
+        use std::sync::atomic::Ordering;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let host = AddonHost::new(root);
+        host.write_bundled_keytao();
+        let key = "builtin/keytao";
+        let runtime = RuntimeDirs::isolated_user_data_dir(root, key).unwrap();
+        fs::create_dir_all(&runtime).unwrap();
+        let spec = find_spec(OCTAGRAM_HANS_ID).unwrap();
+        let shared = root.join(store_relative_path(spec.file_name));
+        fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        fs::write(&shared, b"installed fixture").unwrap();
+        manage_model(&host.core, spec.id, true, &host).await.unwrap();
+        set_package_model(&host.core, key, Some(spec.id), &host).await.unwrap();
+        host.fail_deploys.store(1, Ordering::SeqCst);
+        assert!(manage_model(&host.core, spec.id, false, &host).await.is_err());
+        assert!(read_model_manifest(root, spec).unwrap().is_some());
+        assert!(shared.is_file() && runtime.join(spec.file_name).is_file());
+        assert_eq!(crate::runtime_materialize::package_grammar_model(root, key).unwrap().as_deref(), Some(spec.id));
+        let overview = manage_model(&host.core, spec.id, false, &host).await.unwrap();
+        assert!(!overview.package_models.contains_key(key));
+        assert!(!shared.exists() && !runtime.join(spec.file_name).exists());
     }
 
     #[test]

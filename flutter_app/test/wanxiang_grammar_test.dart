@@ -347,6 +347,75 @@ void main() {
     },
   );
 
+  testWidgets('installed add-on schemes control their own grammar model', (
+    tester,
+  ) async {
+    const model = 'zh-hans-t-essay-bgw';
+    final c = _GrammarController(BridgePlatform.macOs)
+      ..grammarModels = GrammarModelsOverviewDto(
+        available: true,
+        models: [
+          GrammarModelItemDto(
+            id: model,
+            name: 'BGW',
+            shortName: 'BGW',
+            description: '',
+            repoUrl: '',
+            installed: true,
+            version: '1',
+            size: BigInt.one,
+          ),
+        ],
+        packageModels: const {'rime_mint': model},
+      );
+    for (final slot in c.rimeAddons.values) {
+      slot.status = c.wanxiang;
+    }
+    addTearDown(c.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 1000);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(
+      KeyTaoTheme(
+        platform: c.info.platform,
+        home: FScaffold(
+          child: SingleChildScrollView(child: SchemePage(controller: c)),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('addon-schemes-button')));
+    await tester.pumpAndSettle();
+
+    for (final (card, key) in [
+      ('addon-wanxiang', 'wanxiang'),
+      ('addon-rime-mint', 'rime_mint'),
+      ('addon-rime-frost', 'rime_frost'),
+      ('addon-rime-lssp', 'triple_pinyin_lssp'),
+    ]) {
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey(card)),
+          matching: find.byIcon(FLucideIcons.ellipsis),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final menu = find.byKey(ValueKey('enable-wanxiang-grammar-$key'));
+      expect(menu, findsOneWidget, reason: key);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      final prefix = 'grammar-model-option-$key';
+      final off = find.byKey(ValueKey('$prefix-off'));
+      final option = find.byKey(ValueKey('$prefix-$model'));
+      final enabled = key == 'rime_mint';
+      expect(tester.widget<FItem>(option).semanticsChecked, enabled);
+      expect(tester.widget<FItem>(off).semanticsChecked, !enabled);
+      await tester.tap(enabled ? off : option);
+      await tester.pumpAndSettle();
+      expect(c.actions.last, 'pkg-model:$key:${enabled ? 'off' : model}');
+    }
+  });
+
   testWidgets('collapse/expand toggle cell matches adjacent card height', (
     tester,
   ) async {
