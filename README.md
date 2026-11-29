@@ -55,6 +55,30 @@ KeyTao 是支持 librime 与 libjd 的跨平台输入法。
 | Android | `/storage/emulated/0/keytao` |
 | iOS / iPadOS | App Group `group.ink.rea.keytao-app` 容器下的 `keytao` |
 
+### 在候选条编辑词条
+
+在桌面上输入编码后，右键点击 KeyTao 候选条中要修改的词，选择「修改词条」或「插入词条」。插入时会自动填入当前编码，默认位置是该候选词的下一位。确认编码和顺序后保存并部署。
+
+键道6、键道6单字和键道6语句流使用支持快捷编辑的 Rime 方案版本时，也可选中码表候选词，直接按 **Ctrl+Shift+E** 打开同一编码的编辑窗口。App 的「词库与设置 → Rime 词库」可以直接浏览和编辑词表。
+
+#### 从 Rime Lua 唤起编辑窗口
+
+自定义 Rime 方案可复用键道6的处理器。将 [oboot_processor.lua](https://github.com/xkinput/KeyTao/blob/26bbca45089df840fed3bcf0f4d867e421600218/rime/lua/oboot_processor.lua) 放进方案的 `lua/` 目录。在 `rime.lua` 注册模块：
+
+```lua
+oboot_processor = require("oboot_processor")
+```
+
+在方案现有的 `engine/processors` 列表中，将 `lua_processor@oboot_processor` 加在 `speller` 以及会提前上屏的处理器之前，然后重新部署。输入编码并选中完整匹配的码表词，按 **Ctrl+Shift+E** 即可验证。
+
+自行实现处理器时，从 `env.engine.schema.schema_id`、`env.engine.context.input` 和当前候选词取得方案、编码、词语。将它们编码为 UTF-8 JSON，先写入 `rime_api.get_user_data_dir()` 下的临时文件，关闭后重命名为 `.keytao-action.json`。例如，编辑编码 `fy` 下的「中」可发送：
+
+```json
+{"action":"edit_code_order","schema":"keytao","code":"fy","word":"中"}
+```
+
+将 `action` 改为 `insert_code_word` 可在该词之后插入，改为 `add_user_word` 可打开快捷加词窗口。KeyTao 根据请求所在的方案目录定位词库。
+
 ## 架构与目录
 
 系统输入法由操作系统加载并运行在独立进程中，必须用各平台原生接口实现；Flutter 只承担 App 界面。两者共用 `keytao-core` 和同一用户目录，部署后通过用户目录下的 reload stamp 刷新输入法 session。通用契约见 [docs/ime-common-layer.md](docs/ime-common-layer.md)。
