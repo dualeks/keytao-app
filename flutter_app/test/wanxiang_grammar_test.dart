@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import 'package:keytao/src/app/controller.dart';
 import 'package:keytao/src/rust/api/core.dart';
 import 'package:keytao/src/rust/api/types.dart';
+import 'package:keytao/src/ui/input_page.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
@@ -379,12 +380,9 @@ void main() {
     await tester.pumpWidget(
       KeyTaoTheme(
         platform: c.info.platform,
-        home: FScaffold(
-          child: SingleChildScrollView(child: SchemePage(controller: c)),
-        ),
+        home: FScaffold(child: InputPage(controller: c)),
       ),
     );
-    await tester.tap(find.byKey(const ValueKey('addon-schemes-button')));
     await tester.pumpAndSettle();
 
     for (final (card, key) in [
@@ -393,12 +391,12 @@ void main() {
       ('addon-rime-frost', 'rime_frost'),
       ('addon-rime-lssp', 'triple_pinyin_lssp'),
     ]) {
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(ValueKey(card)),
-          matching: find.byIcon(FLucideIcons.ellipsis),
-        ),
+      final more = find.descendant(
+        of: find.byKey(ValueKey(card)),
+        matching: find.byIcon(FLucideIcons.ellipsis),
       );
+      await tester.ensureVisible(more);
+      await tester.tap(more);
       await tester.pumpAndSettle();
       final menu = find.byKey(ValueKey('enable-wanxiang-grammar-$key'));
       expect(menu, findsOneWidget, reason: key);
@@ -416,47 +414,50 @@ void main() {
     }
   });
 
-  testWidgets('collapse/expand toggle cell matches adjacent card height', (
-    tester,
-  ) async {
-    final c = _GrammarController(BridgePlatform.macOs);
-    addTearDown(c.dispose);
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(900, 1200);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
+  testWidgets(
+    'input catalogue keeps all schemes visible and models in a separate section',
+    (tester) async {
+      final c = _GrammarController(BridgePlatform.macOs);
+      addTearDown(c.dispose);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(900, 1200);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
 
-    await tester.pumpWidget(
-      KeyTaoTheme(
-        platform: c.info.platform,
-        home: FScaffold(
-          child: SingleChildScrollView(child: SchemePage(controller: c)),
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: c.info.platform,
+          home: FScaffold(child: InputPage(controller: c)),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    final toggleCollapsed = find.bySemanticsLabel('展开全部方案');
-    expect(toggleCollapsed, findsOneWidget);
-    final siblingCard = find.ancestor(
-      of: find.byKey(const ValueKey('scheme-package-keydo')),
-      matching: find.byType(HairlineGridCell),
-    );
-    expect(
-      tester.getSize(toggleCollapsed).height,
-      closeTo(tester.getSize(siblingCard).height, 1.0),
-    );
-
-    await tester.tap(toggleCollapsed);
-    await tester.pumpAndSettle();
-    final toggleExpanded = find.bySemanticsLabel('收起');
-    expect(toggleExpanded, findsOneWidget);
-    final easyEnCell = find.byKey(const ValueKey('addon-easy-en'));
-    expect(
-      tester.getSize(toggleExpanded).height,
-      closeTo(tester.getSize(easyEnCell).height, 1.0),
-    );
-  });
+      final catalogue = find.byKey(const ValueKey('cloud-schemes'));
+      expect(
+        find.descendant(
+          of: catalogue,
+          matching: find.byKey(const ValueKey('addon-easy-en')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: catalogue,
+          matching: find.byKey(const ValueKey('scheme-package-keydo')),
+        ),
+        findsOneWidget,
+      );
+      final models = find.byKey(const ValueKey('addon-models'));
+      expect(
+        find.descendant(of: models, matching: find.byKey(rowKey)),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(models).dy,
+        greaterThanOrEqualTo(tester.getBottomRight(catalogue).dy),
+      );
+    },
+  );
 
   testWidgets(
     'downloading a cloud scheme keeps card height unchanged and puts cancel on button',
@@ -477,10 +478,7 @@ void main() {
                 columnCount: 2,
                 children: [
                   HairlineGridCell(
-                    child: SchemePackageRow(
-                      controller: c,
-                      schemeKey: 'keydo',
-                    ),
+                    child: SchemePackageRow(controller: c, schemeKey: 'keydo'),
                   ),
                   HairlineGridCell(
                     child: SchemePackageRow(

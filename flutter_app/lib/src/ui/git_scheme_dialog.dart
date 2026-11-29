@@ -48,6 +48,9 @@ class _GitSchemeDialogState extends State<_GitSchemeDialog> {
   late String _mode;
   bool _submitting = false;
   String? _localError;
+  bool get _isInstalled => widget.controller.installedPackageFor(
+    widget.existing?.schemeKey ?? '',
+  ) != null;
 
   @override
   void initState() {
@@ -119,7 +122,7 @@ class _GitSchemeDialogState extends State<_GitSchemeDialog> {
       branch: _mode == 'branch' ? _branchController.text.trim() : null,
       assetName: _mode == 'release' ? _assetController.text.trim() : null,
       displayName: _nameController.text.trim(),
-      schemeKey: widget.existing?.schemeKey,
+      schemeKey: _isInstalled ? widget.existing?.schemeKey : null,
     );
     if (!mounted) return;
     if (ok) {
@@ -138,7 +141,7 @@ class _GitSchemeDialogState extends State<_GitSchemeDialog> {
     final busy = c.busy || _submitting;
     final canSubmit = !busy && _urlController.text.trim().isNotEmpty;
     return AppDialog(
-      title: widget.existing == null ? '从 Git 添加方案' : '配置 Git 方案',
+      title: _isInstalled ? '配置 Git 方案' : '从 Git 添加方案',
       animation: widget.animation,
       actions: [
         if (_submitting && c.canCancelDownload)
@@ -149,7 +152,7 @@ class _GitSchemeDialogState extends State<_GitSchemeDialog> {
             onPress: busy ? null : () => Navigator.pop(context),
           ),
         ActionButton(
-          widget.existing == null ? '下载并添加' : '保存并同步',
+          _isInstalled ? '保存并同步' : '下载并添加',
           key: const ValueKey('git-scheme-submit'),
           primary: true,
           icon: FLucideIcons.download,
