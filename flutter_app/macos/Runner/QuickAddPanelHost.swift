@@ -33,7 +33,7 @@ final class QuickAddPanelHost: NSObject, NSWindowDelegate {
         pending = nil
       case "setBusy":
         busy = call.arguments as? Bool == true
-        panel?.standardWindowButton(.closeButton)?.isEnabled = !busy
+        self.panel?.standardWindowButton(.closeButton)?.isEnabled = !busy
         result(nil)
       case "close":
         saved = call.arguments as? Bool == true
