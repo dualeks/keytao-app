@@ -371,21 +371,21 @@ final class KeyTaoRuntime {
         guard let url = URL(string: rawUrl) else { return }
         DispatchQueue.main.async {
             let workspace = NSWorkspace.shared
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = url.path != "/quick-add"
             if let appURL = workspace.urlForApplication(withBundleIdentifier: "ink.rea.keytao-app")
                 ?? (FileManager.default.fileExists(atPath: "/Applications/KeyTao.app")
                     ? URL(fileURLWithPath: "/Applications/KeyTao.app")
                     : nil)
             {
-                let config = NSWorkspace.OpenConfiguration()
-                config.activates = true
                 workspace.open([url], withApplicationAt: appURL, configuration: config) { _, error in
                     if let error {
                         NSLog("KeyTao: failed to open lua action url: %@", error.localizedDescription)
-                        workspace.open(url)
+                        workspace.open(url, configuration: config, completionHandler: nil)
                     }
                 }
             } else {
-                workspace.open(url)
+                workspace.open(url, configuration: config, completionHandler: nil)
             }
         }
     }

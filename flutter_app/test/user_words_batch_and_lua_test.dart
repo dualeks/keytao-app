@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:keytao/src/app/controller.dart';
@@ -113,6 +114,9 @@ void main() {
   late AppController controller;
 
   setUp(() {
+    // These tests exercise the embedded form on a host without native windows.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(quickAddChannel, (_) async => throw MissingPluginException());
     core = _BatchLuaCore();
     RustLib.initMock(api: core);
     controller =
@@ -128,6 +132,8 @@ void main() {
   });
 
   tearDown(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(quickAddChannel, null);
     controller.dispose();
     await core.events.close();
     RustLib.dispose();
@@ -166,6 +172,22 @@ void main() {
     controller.onPause();
   }
 
+  testWidgets('quick add opens a separate window without pushing a main route', (tester) async {
+    const channel = MethodChannel('ink.rea.keytao/quick-add');
+    MethodCall? opened;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      opened = call;
+      return false;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await openQuickAdd(tester);
+    expect(opened?.method, 'open');
+    expect((opened!.arguments as Map)['code'], 'hcce');
+    expect(find.text('添加并部署'), findsNothing);
+    expect(core.addedSingles, isEmpty);
+  });
+
   test(
     'handleLuaActionUrl and pollPendingLuaAction queue add_user_word',
     () async {
@@ -192,6 +214,50 @@ void main() {
       expect(controller.takePendingLuaAction()?.schema, 'keytao');
     },
   );
+
+  testWidgets('iOS presents a centered add-word dialog at phone width', (tester) async {
+    controller.dispose();
+    controller = AppController(info: const BridgeInfo(
+      platform: BridgePlatform.ios, appVersion: 'test', userRoot: '/isolated/keytao',
+    ))..local = installedLocal;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await openQuickAdd(tester);
+    expect(find.byType(FDialog), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(core.addedSingles, isEmpty);
+  });
+
+  testWidgets('standalone form stays open after deploy failure and retries without writing twice', (tester) async {
+    final native = <(String, Object?)>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(quickAddChannel, (call) async {
+      native.add((call.method, call.arguments));
+      return null;
+    });
+    core.deployFailure = 'dictionary read error';
+    await tester.pumpWidget(KeyTaoTheme(
+      platform: controller.info.platform,
+      home: Scaffold(body: quickAddForm(controller, package: 'keytao',
+          schema: 'keytao-yjl', initialWord: '合成词', initialCode: 'hcce', standalone: true)),
+    ));
+    await tester.tap(find.text('添加并部署'));
+    await tester.pumpAndSettle();
+    expect(native, [('setBusy', true), ('setBusy', false)]);
+    expect(find.textContaining('dictionary read error'), findsOneWidget);
+    core.deployFailure = null;
+    await tester.tap(find.text('重试部署'));
+    await tester.pumpAndSettle();
+    controller.onPause();
+    expect(native.last, ('close', true));
+    expect(core.addedSingles, hasLength(1));
+    expect(core.deployedPackages, [('keytao', 'keytao-yjl'), ('keytao', 'keytao-yjl')]);
+    expect(core.preparedAddedWords.single.$1, 'keytao');
+    expect(core.preparedAddedWords.single.$2.single.code, 'hcce');
+  });
 
   testWidgets('libjd active scheme auto-deploys user word edits', (
     tester,

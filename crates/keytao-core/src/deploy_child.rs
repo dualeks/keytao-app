@@ -1781,6 +1781,10 @@ printf '%s\n' '{"preview":{"candidates":[],"page_size":1}}' '{"ok":true}'
         assert_eq!(claimed.code.as_deref(), Some("yjlu"));
         assert!(claim_lua_action(&root).is_none());
 
+        crate::lua_action::stage_quick_add_action(&root, &claimed).unwrap();
+        assert!(claim_pending_app_action(&root).is_none());
+        assert_eq!(crate::lua_action::claim_quick_add_action(&root), Some(claimed.clone()));
+        assert!(crate::lua_action::claim_quick_add_action(&root).is_none());
         stage_pending_app_action(&root, &claimed);
         let pending = claim_pending_app_action(&root).expect("pending claimed");
         assert_eq!(pending, claimed);

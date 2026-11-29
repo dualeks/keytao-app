@@ -95,6 +95,7 @@ const addonUpdate = AddonStatusDto(
 class FakeCore implements RustLibApi {
   final calls = <String>[];
   final deployedPackages = <(String?, String?)>[];
+  final preparedAddedWords = <(String, List<UserWordDto>)>[];
   final events = StreamController<BridgeEvent>.broadcast();
   LocalSchemaDto local = installedLocal;
   final latestRequests = <Completer<ReleaseInfoDto>>[];
@@ -562,6 +563,11 @@ class FakeCore implements RustLibApi {
       message: 'done',
       warning: deployWarning,
     );
+  }
+
+  @override
+  Future<void> crateApiCorePrepareQuickAddDeploy({required String packageKey, required List<UserWordDto> words}) async {
+    preparedAddedWords.add((packageKey, words));
   }
 
   @override

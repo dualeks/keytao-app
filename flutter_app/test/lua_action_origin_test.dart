@@ -1,9 +1,11 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keytao/src/app/app.dart';
 import 'package:keytao/src/app/controller.dart';
 import 'package:keytao/src/rust/api/core.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
+import 'package:keytao/src/ui/user_words.dart' show quickAddChannel;
 
 import 'controller_parity_test.dart' show FakeCore;
 
@@ -79,6 +81,8 @@ void main() {
   testWidgets(
     'ozz received after switching packages saves and deploys to its source',
     (tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        quickAddChannel, (_) async => throw MissingPluginException());
       controller.isolatedPackages = await api.crateApiCoreIsolatedPackages();
       expect(controller.activeIsolatedPackageKey, 'local-other');
       await tester.pumpWidget(

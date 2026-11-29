@@ -7,6 +7,7 @@ inline constexpr wchar_t kKeyTaoWindowClass[] = L"ink.rea.keytao-app.FlutterWind
 inline constexpr wchar_t kKeyTaoWindowReady[] = L"ink.rea.keytao-app.ArgsReady";
 inline constexpr ULONG_PTR kKeyTaoArgsMessage = 0x4B544131;
 inline constexpr UINT kKeyTaoFirstFrame = WM_APP + 1;
+inline constexpr UINT kKeyTaoWindowClosed = WM_APP + 2;
 
 // Own the mutex until the runner and Flutter engine have been destroyed.
 class SingleInstance {

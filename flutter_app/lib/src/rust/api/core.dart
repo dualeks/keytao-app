@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `downloaded_archive_path`, `format_libjd_error`, `install_result_dto`, `package_engine`, `theme_library_host`
+// These functions are ignored because they are not marked as `pub`: `downloaded_archive_path`, `format_libjd_error`, `install_result_dto`, `lua_action_dto`, `package_engine`, `theme_library_host`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
 /// Creates the process-wide Core, or returns its existing info when the resolved
@@ -218,6 +218,9 @@ Future<BatchAddUserWordsDto> addUserWordsBatch({
 
 Future<LuaActionDto?> claimPendingLuaAction() =>
     RustLib.instance.api.crateApiCoreClaimPendingLuaAction();
+
+Future<LuaActionDto?> claimQuickAddAction() =>
+    RustLib.instance.api.crateApiCoreClaimQuickAddAction();
 
 Future<void> deleteUserWord({
   required String schemeKey,
@@ -549,6 +552,15 @@ Future<InstallResultDto> finishAndroidInstall({
 /// Android Rime deployment belongs to the deployImeData platform channel.
 Future<DeployResultDto> deployDefault() =>
     RustLib.instance.api.crateApiCoreDeployDefault();
+
+/// Apply only this form's additions to an independently edited runtime word list.
+Future<void> prepareQuickAddDeploy({
+  required String packageKey,
+  required List<UserWordDto> words,
+}) => RustLib.instance.api.crateApiCorePrepareQuickAddDeploy(
+  packageKey: packageKey,
+  words: words,
+);
 
 /// Rebuild the edited package, or the active package when no target was supplied.
 Future<DeployResultDto> deployActivePackage({

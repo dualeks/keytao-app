@@ -191,6 +191,7 @@ typedef PendingSchemaSelectionPrompt = ({
 class AppController extends ChangeNotifier {
   AppController({
     required this.info,
+    this.quickAddWindow = false,
     this.android = const AndroidHost(),
     this.pickDesktopDirectory = getDirectoryPath,
     this.pickDesktopArchive = _pickDesktopZip,
@@ -198,6 +199,23 @@ class AppController extends ChangeNotifier {
     this.runDesktopOpen = Process.run,
   });
   final BridgeInfo info;
+  final bool quickAddWindow;
+
+  Future<void> prepareQuickAddWindow() async {
+    local = await core.checkLocalSchema();
+    installedPackages = await core.listInstalledPackages();
+    isolatedPackages = await core.isolatedPackages();
+    inputEngine = await core.inputEngine();
+    accountUser = await core.accountSession();
+  }
+
+  void didSaveInQuickAddWindow(String package) {
+    userWordsRevision++;
+    if (isKeytaoScheme(package) || package == 'builtin/keytao') {
+      scheduleUserDictionarySync();
+    }
+    _changed();
+  }
   final AndroidHost android;
   final Future<String?> Function() pickDesktopDirectory;
   final Future<String?> Function() pickDesktopArchive;
@@ -298,7 +316,7 @@ class AppController extends ChangeNotifier {
     final key = action.packageKey;
     final schema = action.schema;
     try {
-      final packages = await core.isolatedPackages();
+      final packages = quickAddWindow ? isolatedPackages : await core.isolatedPackages();
       final matches = <String>[];
       for (final package in packages) {
         if (key != null && key != package.packageKey) continue;
@@ -1544,7 +1562,7 @@ class AppController extends ChangeNotifier {
       );
     }
     final ready = Completer<void>();
-    if (info.platform == BridgePlatform.macOs) {
+    if (info.platform == BridgePlatform.macOs || isLinux) {
       _windowChannel.setMethodCallHandler((call) async {
         if (call.method == 'openAppUrl') {
           final url = call.arguments;
@@ -1899,7 +1917,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _resumeDeferredActions() {
-    if (busy || _disposed) return;
+    if (quickAddWindow || busy || _disposed) return;
     if (_refreshOnResumeWhenIdle) {
       _refreshOnResumeWhenIdle = false;
       unawaited(_refreshOnResume());
@@ -2579,6 +2597,9 @@ class AppController extends ChangeNotifier {
 
   void onResume() {
     _foreground = true;
+    // An IME-launched window may have saved a word while the app was inactive.
+    userWordsRevision++;
+    _changed();
     _startUserDictionaryPull(resumed: true);
     unawaited(pollPendingLuaAction());
     if (isMobile && busy) {
@@ -3671,7 +3692,11 @@ class AppController extends ChangeNotifier {
         message = result.message;
         warning = result.warning;
       }
-      await _readState();
+      if (quickAddWindow) {
+        local = await core.checkLocalSchema();
+      } else {
+        await _readState();
+      }
       if ((dictionaryPackage == null || dictionaryPackage == activeSchemeKey) && !prefersLibjd && !hasPackageDeployProgress && local?.deployed != true) {
         throw StateError(AppStrings.deployCheckFailed);
       }
@@ -5794,7 +5819,7 @@ class AppController extends ChangeNotifier {
     _userWordsDeployTimers.clear();
     _schemaSwitchPoll?.cancel();
     _schemeSyncDebounce?.cancel();
-    if (info.platform == BridgePlatform.macOs && _events != null) {
+    if ((info.platform == BridgePlatform.macOs || isLinux) && _events != null) {
       _windowChannel.setMethodCallHandler(null);
     }
     if (isWindows && _events != null) {

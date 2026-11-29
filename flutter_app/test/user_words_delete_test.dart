@@ -181,12 +181,19 @@ void main() {
     tester,
   ) async {
     await openPage(tester);
+    String? openedPackage;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(quickAddChannel, (call) async {
+      expect(call.method, 'open');
+      expect(core.deleted, hasLength(1));
+      openedPackage = (call.arguments as Map)['packageKey'] as String?;
+      return false;
+    });
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
 
     expect(core.deleted, hasLength(1));
     expect(find.text('撤销'), findsNothing);
-    expect(find.text('添加自造词'), findsOneWidget);
+    expect(openedPackage, 'local-a');
   });
 
   testWidgets('sync waits for the pending deletion to be committed', (

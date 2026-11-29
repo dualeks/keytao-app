@@ -3700,9 +3700,22 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                 connection.endBatchEdit()
             }
 
+            val luaClearedInput = currentState.hasComposition && !state.hasComposition && state.committed.isEmpty()
             currentState = state.withoutTransientCommit()
             keyboardView?.updateState(currentState)
             state.switchHint?.let { keyboardView?.showMessage(it, durationMs = 750) }
+            if (luaClearedInput && privacyMode.allowsLearning && KeytaoNativeBridge.loaded) {
+                val action = runCatching {
+                    engine.userDir?.let { KeytaoNativeBridge.nativeClaimLuaAction(it.absolutePath) }?.let(::JSONObject)
+                }.getOrNull()
+                if (action != null) {
+                    if (action.optString("action") == "add_user_word") {
+                        openQuickAdd(action.keys().asSequence().associateWith(action::get))
+                    } else if (action.optString("action") == "edit_code_order") {
+                        runCatching { openAppPage("library") }
+                    }
+                }
+            }
         } finally {
             applyStateDurations.finish(started)
             val keyStarted = pendingKeystrokeStartNs
@@ -3735,6 +3748,10 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     }
 
     private fun openAppPage(page: String?) {
+        if (page == "add-word") {
+            openQuickAdd(mapOf("packageKey" to engine.loadedPackageKey(), "schema" to currentState.schemaId))
+            return
+        }
         currentInputConnection?.finishComposingText()
         composing = false
         requestHideSelf(0)
@@ -3743,6 +3760,12 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             putExtra("keytao_page", page ?: "home")
         }
         startActivity(intent)
+    }
+
+    private fun openQuickAdd(request: Map<String, *>) {
+        runCatching { QuickAddActivity.open(this, request) }.onFailure {
+            keyboardView?.showMessage("无法打开快捷加词窗口")
+        }
     }
 
     private fun showKeyboardPicker() {

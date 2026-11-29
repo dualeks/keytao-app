@@ -734,6 +734,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             showMessage("当前 RIME 运行库不支持点击选词")
             return
         }
+        let firstIndex = global ? (currentState.candidates.first?.index ?? currentState.page * currentState.pageSize) : 0
+        if index == firstIndex && confirmQuickAdd() { return }
         apply(global ? engine.selectCandidateGlobal(index) : engine.selectCandidate(index))
     }
 
@@ -1458,6 +1460,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
 
     private func handleEnter() {
         if currentState.hasComposition {
+            if confirmQuickAdd(enter: true) { return }
             // Single cross-platform Enter semantics: hand XK_Return to Rime and
             // let the common layer decide, never commit the preedit literally.
             apply(engine.processEnter())
@@ -1484,6 +1487,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     /// and `full_shape` turns it into U+3000, so Rime decides even when there is
     /// no composition to select from.
     private func handleSpace() {
+        if confirmQuickAdd() { return }
         let config = keyboardView?.currentConfig() ?? .fallback
         let contextBefore = textDocumentProxy.documentContextBeforeInput ?? ""
         let replace = doubleSpacePeriodTracker.shouldReplaceSpace(
@@ -1507,6 +1511,25 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             return
         }
         applyRejectedKeyFallback(result, text: " ")
+    }
+
+    private func confirmQuickAdd(enter: Bool = false) -> Bool {
+        guard !hostTraits.bypassesRime, !hostTraits.isSensitive, currentState.hasComposition,
+              currentState.highlightedCandidateIndex == 0,
+              currentState.candidates.first?.text == "添加自造词", engine.rawInput() == "ozz" else { return false }
+        guard hasFullAccess, FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: KeyTaoIOSPaths.appGroupIdentifier
+        ) != nil else {
+            showMessage("请开启键盘「允许完全访问」，或在 KeyTao 中添加自造词")
+            return true
+        }
+        // Let the schema publish its own request before handing off to the containing app.
+        let result = enter ? engine.processEnter() : engine.processKey(rimeKeySpace)
+        apply(result)
+        if result.accepted && result.committed.isEmpty && !result.hasComposition {
+            openContainingApp(page: "ime/open")
+        }
+        return true
     }
 
     private func handleMode(_ value: String?) {

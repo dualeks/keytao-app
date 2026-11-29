@@ -31,6 +31,8 @@ object KeytaoNativeBridge {
 
     private external fun nativeConfigureLibjd(dataDir: String, libraryPath: String?)
 
+    external fun nativeClaimLuaAction(userDir: String): String?
+
     inline fun rtLog(
         level: Int,
         cat: String,

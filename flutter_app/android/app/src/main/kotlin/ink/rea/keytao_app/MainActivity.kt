@@ -15,6 +15,14 @@ class MainActivity : FlutterActivity() {
         val channel = KeytaoAndroidChannel(this, methodChannel)
         androidChannel = channel
         methodChannel.setMethodCallHandler(channel)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, QuickAddActivity.channelName)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "open") {
+                    runCatching {
+                        QuickAddActivity.open(this, call.arguments as? Map<*, *> ?: emptyMap<String, String>(), result)
+                    }.onFailure { result.error("quick_add", "无法打开快捷加词窗口", null) }
+                } else result.notImplemented()
+            }
     }
 
     override fun onRequestPermissionsResult(

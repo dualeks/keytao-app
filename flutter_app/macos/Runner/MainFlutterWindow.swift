@@ -4,18 +4,32 @@ import FlutterMacOS
 import UniformTypeIdentifiers
 
 class MainFlutterWindow: NSWindow {
+  private(set) var isOpen = false
   private var themeSharePicker: NSSharingServicePicker?
   private var windowChannel: FlutterMethodChannel?
-  private var openUrlObserver: NSObjectProtocol?
+  private var quickAddChannel: FlutterMethodChannel?
   private let fontQueue = DispatchQueue(label: "ink.rea.keytao.system-fonts", qos: .userInitiated)
 
-  override func awakeFromNib() {
+  func showMain(url: String? = nil) {
+    isOpen = true
+    if windowChannel == nil { startFlutter() }
+    if isMiniaturized { deminiaturize(nil) }
+    makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    if let url { windowChannel?.invokeMethod("openAppUrl", arguments: url) }
+  }
+
+  override func close() {
+    isOpen = false
+    super.close()
+  }
+
+  private func startFlutter() {
     let windowController = FlutterViewController()
     self.contentViewController = windowController
-    self.setContentSize(NSSize(width: 900, height: 680))
     self.contentMinSize = NSSize(width: 720, height: 520)
+    self.setContentSize(NSSize(width: 900, height: 680))
     self.center()
-
     RegisterGeneratedPlugins(registry: windowController)
 
     let channel = FlutterMethodChannel(
@@ -23,15 +37,14 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: windowController.engine.binaryMessenger
     )
     self.windowChannel = channel
-    openUrlObserver = NotificationCenter.default.addObserver(
-      forName: Notification.Name("ink.rea.keytao.openUrl"),
-      object: nil,
-      queue: .main
-    ) { [weak self] notification in
-      guard let url = notification.object as? String else { return }
-      self?.makeKeyAndOrderFront(nil)
-      NSApp.activate(ignoringOtherApps: true)
-      self?.windowChannel?.invokeMethod("openAppUrl", arguments: url)
+    let quickAdd = FlutterMethodChannel(
+      name: QuickAddPanelHost.channelName, binaryMessenger: windowController.engine.binaryMessenger)
+    quickAddChannel = quickAdd
+    quickAdd.setMethodCallHandler { call, result in
+      guard call.method == "open", let request = call.arguments as? [String: Any],
+        let delegate = NSApp.delegate as? AppDelegate
+      else { result(FlutterMethodNotImplemented); return }
+      delegate.quickAdd.open(request, completion: result)
     }
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
@@ -61,8 +74,6 @@ class MainFlutterWindow: NSWindow {
         result(FlutterMethodNotImplemented)
       }
     }
-
-    super.awakeFromNib()
   }
 
   private static func resolveSystemFontFamily(_ family: String, path: String?) -> String? {

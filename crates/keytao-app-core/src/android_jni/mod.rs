@@ -97,6 +97,29 @@ fn jni_string(env: &mut JNIEnv<'_>, value: &str) -> jstring {
 }
 
 #[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeClaimLuaAction(
+    mut env: JNIEnv<'_>,
+    _receiver: JObject<'_>,
+    user_dir: JString<'_>,
+) -> jstring {
+    android_jni_guard("nativeClaimLuaAction", std::ptr::null_mut(), || {
+        let Some(root) = optional_jni_path(&mut env, user_dir) else {
+            return std::ptr::null_mut();
+        };
+        let Some(request) = keytao_core::lua_action::claim_lua_action(&root) else {
+            return std::ptr::null_mut();
+        };
+        if request.action == "edit_code_order" {
+            keytao_core::lua_action::stage_pending_app_action(&root, &request);
+        }
+        serde_json::to_string(&request)
+            .map(|json| jni_string(&mut env, &json))
+            .unwrap_or_default()
+    })
+}
+
+#[cfg(target_os = "android")]
 mod android_log {
     use std::ffi::CString;
     use std::os::raw::c_char;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
@@ -193,6 +194,65 @@ Future<void> draftAddedWords(
   }
 }
 
+const quickAddChannel = MethodChannel('ink.rea.keytao/quick-add');
+
+Future<bool> _openQuickAddWindow(
+  AppController controller, {
+  required String package,
+  String? schema,
+  String? word,
+  String? code,
+}) async {
+  if (controller.isIos) return false;
+  try {
+    final saved = await quickAddChannel.invokeMethod<bool>('open', {
+      'packageKey': package,
+      'schema': ?schema,
+      'word': ?word,
+      'code': ?code,
+    });
+    if (saved == true) controller.didSaveInQuickAddWindow(package);
+    return true;
+  } on MissingPluginException {
+    return false;
+  } on PlatformException catch (error) {
+    controller.showToast(error.message ?? '无法打开快捷加词窗口');
+    return true;
+  }
+}
+
+Widget quickAddForm(
+  AppController controller, {
+  required String package,
+  String? schema,
+  String? initialWord,
+  String? initialCode,
+  Animation<double>? animation,
+  bool standalone = false,
+}) {
+  final resolvedScheme = package.startsWith('builtin/')
+      ? package.substring('builtin/'.length)
+      : package;
+  return _UserWordEditor(
+    controller: controller,
+    schemeKey: resolvedScheme,
+    sourcePackage: package,
+    schemaId: schema,
+    initialWord: initialWord,
+    initialCode: initialCode,
+    quickAdd: true,
+    standalone: standalone,
+    animation: animation,
+    lookup: (word, code) =>
+        core.lookupUserWord(schemeKey: resolvedScheme, word: word, code: code),
+    onChanged: () {
+      if (!standalone) {
+        controller.markUserWordsChanged(resolvedScheme, autoDeploy: false);
+      }
+    },
+  );
+}
+
 Future<void> showQuickAddUserWordDialog(
   BuildContext context,
   AppController controller, {
@@ -201,27 +261,26 @@ Future<void> showQuickAddUserWordDialog(
   String? initialWord,
   String? initialCode,
 }) async {
-  final package = packageKey ?? controller.activeIsolatedPackageKey ?? controller.activeSchemeKey;
-  final resolvedScheme = package.startsWith('builtin/')
-      ? package.substring('builtin/'.length)
-      : package;
-  final schema = schemaId?.isNotEmpty == true ? schemaId :
-      (package == (controller.activeIsolatedPackageKey ?? controller.activeSchemeKey)
-          ? controller.currentSchemaId : null);
-  _UserWordEditor editor([Animation<double>? animation]) => _UserWordEditor(
-    controller: controller,
-    schemeKey: resolvedScheme,
-    sourcePackage: package,
-    schemaId: schema,
+  final active =
+      controller.activeIsolatedPackageKey ?? controller.activeSchemeKey;
+  final package = packageKey ?? active;
+  final schema = schemaId?.isNotEmpty == true
+      ? schemaId
+      : (package == active ? controller.currentSchemaId : null);
+  if (await _openQuickAddWindow(controller, package: package, schema: schema,
+      word: initialWord, code: initialCode)) {
+    return;
+  }
+  if (!context.mounted) return;
+  Widget editor([Animation<double>? animation]) => quickAddForm(
+    controller,
+    package: package,
+    schema: schema,
     initialWord: initialWord,
     initialCode: initialCode,
-    quickAdd: true,
     animation: animation,
-    lookup: (word, code) =>
-        core.lookupUserWord(schemeKey: resolvedScheme, word: word, code: code),
-    onChanged: () => controller.markUserWordsChanged(resolvedScheme, autoDeploy: false),
   );
-  if (MediaQuery.sizeOf(context).width >= 640) {
+  if (controller.isIos || MediaQuery.sizeOf(context).width >= 640) {
     await showFDialog<bool>(
       context: context,
       builder: (_, _, animation) => editor(animation),
@@ -613,6 +672,20 @@ class _UserWordsPageState extends State<UserWordsPage> {
   Future<void> _edit([UserWordDto? entry]) async {
     if (!await _commitPendingDelete() || !mounted) return;
     final scheme = _scheme;
+    if (entry == null) {
+      final controller = widget.controller;
+      final package = _wordPackage;
+      final schema = package == controller.activeIsolatedPackageKey || scheme == controller.activeSchemeKey
+          ? controller.currentSchemaId
+          : null;
+      if (controller.isIos) {
+        await showQuickAddUserWordDialog(context, controller, packageKey: package, schemaId: schema);
+        if (mounted) await _load();
+        return;
+      }
+      if (await _openQuickAddWindow(controller, package: package, schema: schema)) return;
+      if (!mounted) return;
+    }
     _UserWordEditor editor([Animation<double>? animation]) => _UserWordEditor(
       controller: widget.controller,
       schemeKey: scheme,
@@ -1350,6 +1423,7 @@ class _UserWordEditor extends StatefulWidget {
     this.entry,
     this.animation,
     this.quickAdd = false,
+    this.standalone = false,
     this.sourcePackage,
     this.schemaId,
     this.initialWord,
@@ -1362,6 +1436,7 @@ class _UserWordEditor extends StatefulWidget {
   final UserWordDto? entry;
   final Animation<double>? animation;
   final bool quickAdd;
+  final bool standalone;
   final String? sourcePackage;
   String get packageKey => sourcePackage ?? controller.userDictionaryPackage(schemeKey);
   final String? schemaId;
@@ -1396,7 +1471,9 @@ class _UserWordEditorState extends State<_UserWordEditor> {
   bool _submitted = false;
   bool _saving = false;
   _SavedWords? _pendingDeployment;
+  bool _runtimeWordsPrepared = false;
   bool _finished = false;
+  String? _completionMessage;
   String? _error;
   String? _hint;
 
@@ -1526,6 +1603,7 @@ class _UserWordEditorState extends State<_UserWordEditor> {
     final explicitConsent = _draftChoice == true;
     setState(() => _saving = true);
     try {
+      if (widget.standalone) await quickAddChannel.invokeMethod<void>('setBusy', true);
       if (_pendingDeployment case final pending?) {
         await _deploySaved(pending);
         return;
@@ -1575,7 +1653,7 @@ class _UserWordEditorState extends State<_UserWordEditor> {
       } else {
         final entry = widget.entry;
         if (entry?.word == _word.text && entry?.code == _code.text) {
-          if (mounted) Navigator.pop(context);
+          if (mounted) await _close();
           return;
         }
         UserWordMutationDto? result;
@@ -1621,17 +1699,20 @@ class _UserWordEditorState extends State<_UserWordEditor> {
         setState(() => _pendingDeployment = saved);
         await _deploySaved(saved);
       } else {
-        _finishSave(saved);
+        await _finishSave(saved);
       }
     } catch (failure) {
       if (!mounted) return;
       final message = errorText(failure);
       if (message.contains('Stale user word')) {
-        Navigator.pop(context, false);
+        await _close(false);
       } else {
         setState(() => _error = message);
       }
     } finally {
+      if (mounted && widget.standalone && !_finished) {
+        await quickAddChannel.invokeMethod<void>('setBusy', false);
+      }
       if (mounted) setState(() => _saving = false);
     }
   }
@@ -1641,6 +1722,10 @@ class _UserWordEditorState extends State<_UserWordEditor> {
     if (controller.busy) {
       setState(() => _error = '词条已保存到本地，请在当前操作完成后重试部署。');
       return;
+    }
+    if (!_runtimeWordsPrepared) {
+      await core.prepareQuickAddDeploy(packageKey: widget.packageKey, words: saved.entries);
+      _runtimeWordsPrepared = true;
     }
     final deployed = await controller.deployActivePackage(
       schemeKey: widget.schemeKey,
@@ -1657,10 +1742,19 @@ class _UserWordEditorState extends State<_UserWordEditor> {
       setState(() => _error = '词条已保存到本地，部署失败：$reason');
       return;
     }
-    _finishSave(saved);
+    await _finishSave(saved);
   }
 
-  void _finishSave(_SavedWords saved) {
+  Future<void> _close([bool? saved]) async {
+    if (widget.standalone) {
+      await quickAddChannel.invokeMethod<void>('setBusy', false);
+      await quickAddChannel.invokeMethod<void>('close', saved ?? false);
+    } else if (mounted) {
+      Navigator.pop(context, saved);
+    }
+  }
+
+  Future<void> _finishSave(_SavedWords saved) async {
     _finished = true;
     if (widget.quickAdd || _batchMode) {
       widget.controller.showToast(
@@ -1669,22 +1763,42 @@ class _UserWordEditorState extends State<_UserWordEditor> {
     }
     final account = saved.account;
     if (account != null && widget.controller.accountUser?.id == account.id) {
-      unawaited(
-        draftAddedWords(
-          widget.controller,
-          account,
-          widget.packageKey,
-          widget.schemaId ?? widget.schemeKey,
-          saved.entries,
-          explicitConsent: saved.explicitConsent,
-        ),
+      final draft = draftAddedWords(
+        widget.controller,
+        account,
+        widget.packageKey,
+        widget.schemaId ?? widget.schemeKey,
+        saved.entries,
+        explicitConsent: saved.explicitConsent,
       );
+      if (widget.standalone) {
+        await draft;
+        if (!mounted) return;
+        await quickAddChannel.invokeMethod<void>('setBusy', false);
+        if (mounted) {
+          setState(() => _completionMessage =
+              widget.controller.takePendingToast() ?? saved.summary);
+        }
+        return;
+      }
+      unawaited(draft);
     }
-    Navigator.pop(context, true);
+    if (mounted) await _close(true);
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_completionMessage case final message?) {
+      return SafeArea(child: Center(child: Padding(
+        padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(message),
+            const SizedBox(height: 16),
+            ActionButton('完成', primary: true, onPress: () => _close(true)),
+          ],
+        ),
+      )));
+    }
     final isNew = widget.entry == null;
     final canEdit = !_saving && _pendingDeployment == null;
     final title = widget.quickAdd
@@ -1709,8 +1823,9 @@ class _UserWordEditorState extends State<_UserWordEditor> {
               ),
             ),
           if (isNew)
-            Row(
+            Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: [
                 FButton(
                   variant: !_batchMode
@@ -1810,7 +1925,7 @@ class _UserWordEditorState extends State<_UserWordEditor> {
     final actions = [
       ActionButton(
         AppStrings.cancel,
-        onPress: _saving ? null : () => Navigator.pop(context),
+        onPress: _saving ? null : () => _close(),
       ),
       ActionButton(
         _pendingDeployment != null

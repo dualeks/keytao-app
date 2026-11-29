@@ -1,18 +1,17 @@
 #include "flutter_window.h"
 
-#include <shellapi.h>
 #include <flutter/standard_method_codec.h>
 
-#include <cwchar>
 #include <optional>
 #include <variant>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "single_instance.h"
-#include "utils.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project, HWND dispatcher,
+                             OpenQuick open, std::unique_ptr<flutter::EncodableValue> request)
+    : dispatcher_(dispatcher), open_(std::move(open)), quick_(request != nullptr),
+      request_(std::move(request)), project_(project) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -63,7 +62,31 @@ bool FlutterWindow::OnCreate() {
         result->Success();
       });
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
+  quick_channel_ = std::make_unique<flutter::MethodChannel<>>(
+      flutter_controller_->engine()->messenger(), "ink.rea.keytao/quick-add",
+      &flutter::StandardMethodCodec::GetInstance());
+  quick_channel_->SetMethodCallHandler([this](const flutter::MethodCall<>& call, OpenResult result) {
+    const auto* map = std::get_if<flutter::EncodableMap>(call.arguments());
+    const auto* flag = std::get_if<bool>(call.arguments());
+    if (!quick_ && call.method_name() == "open" && map) {
+      open_(*map, std::move(result));
+    } else if (quick_ && call.method_name() == "takeRequest") {
+      if (request_) result->Success(*request_);
+      else result->Success();
+      request_.reset();
+    } else if (quick_ && call.method_name() == "setBusy" && flag) {
+      busy_ = *flag;
+      result->Success();
+    } else if (quick_ && call.method_name() == "close" && flag) {
+      saved_ = *flag;
+      busy_ = false;
+      result->Success();
+      PostMessage(GetHandle(), WM_CLOSE, 0, 0);
+    } else {
+      result->NotImplemented();
+    }
+  });
+  flutter_controller_->engine()->SetNextFrameCallback([this]() {
     this->Show();
     PostMessage(GetHandle(), kKeyTaoFirstFrame, 0, 0);
   });
@@ -72,44 +95,34 @@ bool FlutterWindow::OnCreate() {
   // registered. The following call ensures a frame is pending to ensure the
   // window is shown. It is a no-op if the first frame hasn't completed yet.
   flutter_controller_->ForceRedraw();
-  SetPropW(GetHandle(), kKeyTaoWindowReady, reinterpret_cast<HANDLE>(1));
-
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
-  RemovePropW(GetHandle(), kKeyTaoWindowReady);
-  args_channel_ = nullptr;
   if (flutter_controller_) {
+    args_channel_.reset();
+    quick_channel_.reset();
+    window_channel_.reset();
     flutter_controller_ = nullptr;
+    PostMessage(dispatcher_, kKeyTaoWindowClosed, 0, 0);
   }
 
   Win32Window::OnDestroy();
 }
 
-bool FlutterWindow::ReceiveArgs(const COPYDATASTRUCT* data) {
-  if (!flutter_controller_ || !args_channel_ || !data ||
-      data->dwData != kKeyTaoArgsMessage || !data->lpData ||
-      data->cbData < sizeof(wchar_t) || data->cbData > 32768 * sizeof(wchar_t) ||
-      data->cbData % sizeof(wchar_t) != 0 || pending_args_.size() >= 64) {
-    return false;
-  }
-  // Copy the payload before returning from WM_COPYDATA. Reject embedded NULs.
-  const auto* text = static_cast<const wchar_t*>(data->lpData);
-  const size_t length = data->cbData / sizeof(wchar_t);
-  if (text[length - 1] != L'\0' || wcsnlen(text, length) != length - 1) return false;
-  int count = 0;
-  wchar_t** args = CommandLineToArgvW(text, &count);
-  if (!args) return false;
-  std::vector<std::string> values;
-  for (int i = 1; i < count; ++i) values.push_back(Utf8FromUtf16(args[i]));
-  LocalFree(args);
+bool FlutterWindow::ReceiveArgs(std::vector<std::string> values) {
+  if (!args_channel_ || pending_args_.size() >= 64) return false;
   pending_args_.push_back(std::move(values));
+  Present();
+  DeliverPendingArgs();
+  return true;
+}
+
+void FlutterWindow::Present() {
+  if (!dart_ready_) return;
   ShowWindow(GetHandle(), IsIconic(GetHandle()) ? SW_RESTORE : SW_SHOW);
   SetForegroundWindow(GetHandle());
   SetFocus(flutter_controller_->view()->GetNativeWindow());
-  DeliverPendingArgs();
-  return true;
 }
 
 void FlutterWindow::DeliverPendingArgs() {
@@ -127,9 +140,7 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  if (message == WM_COPYDATA) {
-    return ReceiveArgs(reinterpret_cast<const COPYDATASTRUCT*>(lparam)) ? TRUE : FALSE;
-  }
+  if (message == WM_CLOSE && quick_ && busy_) return 0;
   if (message == kKeyTaoFirstFrame) {
     dart_ready_ = true;
     DeliverPendingArgs();

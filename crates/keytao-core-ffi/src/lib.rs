@@ -466,7 +466,8 @@ pub extern "C" fn keytao_claim_redeploy_request() -> bool {
 #[no_mangle]
 pub extern "C" fn keytao_claim_lua_action_url(buf: *mut c_char, cap: usize) -> bool {
     guard("keytao_claim_lua_action_url", false, || {
-        if buf.is_null() || cap < 2 {
+        const QUICK_ADD_URL: &[u8] = b"keytao://ime/quick-add";
+        if buf.is_null() || cap <= QUICK_ADD_URL.len() {
             return false;
         }
         let Some(root) = deployment_root() else {
@@ -475,9 +476,16 @@ pub extern "C" fn keytao_claim_lua_action_url(buf: *mut c_char, cap: usize) -> b
         let Some(request) = keytao_core::deploy_child::claim_lua_action(&root) else {
             return false;
         };
-        keytao_core::deploy_child::stage_pending_app_action(&root, &request);
-        let bytes = b"keytao://ime/open";
-        let len = bytes.len().min(cap - 1);
+        let bytes: &[u8] = if request.action == "add_user_word" {
+            if keytao_core::lua_action::stage_quick_add_action(&root, &request).is_err() {
+                return false;
+            }
+            QUICK_ADD_URL
+        } else {
+            keytao_core::deploy_child::stage_pending_app_action(&root, &request);
+            b"keytao://ime/open"
+        };
+        let len = bytes.len();
         unsafe {
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf as *mut u8, len);
             *buf.add(len) = 0;

@@ -556,16 +556,22 @@ pub fn claim_pending_lua_action() -> Result<Option<LuaActionDto>, String> {
     let request = keytao_core::lua_action::claim_pending_app_action(&root);
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let request = request.or_else(|| keytao_core::lua_action::claim_lua_action(&root));
-    let Some(request) = request else {
-        return Ok(None);
-    };
-    Ok(Some(LuaActionDto {
+    Ok(request.map(lua_action_dto))
+}
+
+pub fn claim_quick_add_action() -> Result<Option<LuaActionDto>, String> {
+    let root = runtime::state()?.host.user_root()?;
+    Ok(keytao_core::lua_action::claim_quick_add_action(&root).map(lua_action_dto))
+}
+
+fn lua_action_dto(request: keytao_core::lua_action::LuaActionRequest) -> LuaActionDto {
+    LuaActionDto {
         action: request.action,
         package_key: request.package_key,
         schema: request.schema,
         word: request.word,
         code: request.code,
-    }))
+    }
 }
 
 pub async fn delete_user_word(
@@ -1396,6 +1402,25 @@ pub async fn deploy_default() -> Result<DeployResultDto, String> {
         target_os = "ios"
     )))]
     Err("Use deployImeData on Android; deployment is unavailable on this platform".into())
+}
+
+/// Apply only this form's additions to an independently edited runtime word list.
+pub async fn prepare_quick_add_deploy(
+    package_key: String,
+    words: Vec<UserWordDto>,
+) -> Result<(), String> {
+    let state = runtime::state()?;
+    let _guard = state.install_lock.lock().await;
+    let root = state.host.user_root()?;
+    let entries = words.into_iter().map(|word| (word.word, word.code)).collect::<Vec<_>>();
+    keytao_app_core::user_words::apply_quick_add_to_runtime(
+        &state.core,
+        package_key.strip_prefix("builtin/").unwrap_or(&package_key),
+        &root,
+        &package_key,
+        &entries,
+    )
+    .map_err(|err| err.to_string())
 }
 
 /// Rebuild the edited package, or the active package when no target was supplied.

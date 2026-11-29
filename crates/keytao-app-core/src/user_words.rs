@@ -1298,6 +1298,81 @@ pub fn add_user_word(
     add_user_word_locked(core, &mut state, scheme, root, word, code, weight)
 }
 
+/// Apply only this quick-add operation to an existing, independently edited
+/// runtime dictionary. The control-root dictionary remains the cloud sync source.
+pub fn apply_quick_add_to_runtime(
+    core: &Core,
+    scheme: &str,
+    root: &Path,
+    package_key: &str,
+    entries: &[(String, String)],
+) -> Result<(), CoreError> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let owner = package_key.strip_prefix("builtin/").unwrap_or(package_key);
+    if scheme != owner
+        && !(owner == "keytao" && matches!(scheme, "keytao-dz" | "keytao-bj" | "keytao-yjl"))
+    {
+        return Err(CoreError::Other("User dictionary package mismatch".into()));
+    }
+    let runtime = keytao_core::RuntimeDirs::isolated_user_data_dir(root, package_key)
+        .ok_or_else(|| CoreError::Other("Invalid runtime package".into()))?;
+    crate::packages::safe_path(root, &format!("runtime/{package_key}")).map_err(CoreError::Other)?;
+    if !runtime.try_exists()? {
+        return Ok(());
+    }
+    let mut state = core.user_words.lock().unwrap_or_else(|err| err.into_inner());
+    let package = package_data(&mut state, core, scheme)?;
+    let name = format!("{}.dict.yaml", package.user_name()?);
+    let _lease = crate::runtime_materialize::lock_runtime(&runtime, true)?;
+    let path = crate::packages::safe_path(&runtime, &name).map_err(CoreError::Other)?;
+    let source = crate::packages::safe_path(root, &name).map_err(CoreError::Other)?;
+    for file in [&path, &source] {
+        match file.symlink_metadata() {
+            Ok(metadata) if metadata.is_file() && !crate::package_fs::is_link(&metadata) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err.into()),
+            _ => return Err(CoreError::Other("Invalid user dictionary file".into())),
+        }
+    }
+    let previous = fs::read(&path)?;
+    if name == crate::account::USER_DICTIONARY {
+        // Unedited managed copies already follow the complete control dictionary at deploy.
+        let manifest = crate::runtime_materialize::current_manifest(&runtime, package_key)?;
+        if !manifest.user_owned.contains_key(&name)
+            && !manifest.manually_edited(&name)
+            && manifest.fingerprint(&name) == Some(&crate::packages::sha256_reader(&previous[..])?)
+        {
+            return Ok(());
+        }
+    }
+    let mut requested: HashSet<_> = entries.iter().cloned().collect();
+    let mut target = Dictionary::parse(&previous)?;
+    for row in target.entries() {
+        requested.remove(&(row.word, row.code));
+    }
+    if requested.is_empty() {
+        return Ok(());
+    }
+    let mut changed = false;
+    for row in Dictionary::parse(&fs::read(&source)?)?.entries() {
+        let pair = (row.word, row.code);
+        if requested.remove(&pair) {
+            target.append(&pair.0, &pair.1, row.weight.as_deref(), target.newline())?;
+            changed = true;
+        }
+    }
+    if changed {
+        let staged = target.prepare_write(&path)?;
+        if fs::read(&path)? != previous {
+            return Err(CoreError::Other("Runtime dictionary changed; retry deployment".into()));
+        }
+        staged.persist(&path).map_err(|error| CoreError::Io(error.error))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn add_user_word_locked(
     core: &Core,
     state: &mut UserWordsState,
@@ -1601,6 +1676,68 @@ mod tests {
         assert_eq!(list_user_words(&core, "keytao", &root).unwrap(), words);
         delete_user_word(&core, "keytao-bj", &root, words[0].id, "自造词", "zici").unwrap();
         assert!(list_user_words(&core, "keytao-dz", &root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn quick_add_preserves_manual_runtime_rows_and_projects_only_new_confirmed_words() {
+        let (dir, core) = fixture();
+        let root = dir.path();
+        let sources = std::collections::BTreeMap::from([
+            ("keytao.schema.yaml".into(), b"schema: {schema_id: keytao, name: KeyTao}\ntranslator: {dictionary: keytao.extended}\n".to_vec()),
+            ("keytao.extended.dict.yaml".into(), b"---\nname: keytao.extended\nimport_tables: [keytao.user]\n...\n".to_vec()),
+        ]);
+        let materialize = || crate::runtime_materialize::prepare_runtime_for_test(
+            root, Path::new(""), "keytao", sources.clone(), None, None,
+        ).unwrap();
+        add_user_word(&core, "keytao", root, "old", "aa", None).unwrap();
+        materialize();
+        let target = root.join("runtime/keytao/keytao.user.dict.yaml");
+        let initial = fs::read(&target).unwrap();
+        let add = |pairs: &[(&str, &str)]| {
+            let pairs: Vec<_> = pairs.iter().map(|&(w, c)| (w.to_owned(), c.to_owned())).collect();
+            apply_quick_add_to_runtime(&core, "keytao", root, "keytao", &pairs).unwrap();
+        };
+        add_user_word(&core, "keytao", root, "managed", "bb", None).unwrap();
+        add(&[("managed", "bb")]);
+        assert_eq!(fs::read(&target).unwrap(), initial);
+        materialize();
+        assert!(fs::read_to_string(&target).unwrap().contains("managed\tbb"));
+
+        let manual = "# keep\r\n---\r\nname: keytao.user\r\ncolumns: [code, text, weight, note]\r\n...\r\ncc\tmanual\t8\tprivate";
+        fs::write(&target, manual).unwrap();
+        add_user_word(&core, "keytao", root, "fresh", "dd", Some("24".into())).unwrap();
+        let before = fs::read(root.join(crate::account::USER_DICTIONARY)).unwrap();
+        for _ in 0..2 {
+            add(&[("fresh", "dd"), ("missing", "zz"), ("fresh", "dd")]);
+            materialize();
+            assert_eq!(fs::read_to_string(&target).unwrap(), format!("{manual}\r\ndd\tfresh\t24"));
+        }
+        assert_eq!(fs::read(root.join(crate::account::USER_DICTIONARY)).unwrap(), before);
+    }
+
+    #[test]
+    fn quick_add_projects_non_keytao_tables_and_rejects_other_packages() {
+        let (dir, core) = fixture();
+        let root = dir.path();
+        let runtime = root.join("runtime/txjx");
+        fs::create_dir_all(&runtime).unwrap();
+        let path = runtime.join("txjx.user.dict.yaml");
+        let original = "---\nname: txjx.user\n...\nlocal\tab\n";
+        fs::write(&path, original).unwrap();
+        add_user_word(&core, "txjx", root, "fresh", "xy", None).unwrap();
+        let entries = [("fresh".into(), "xy".into())];
+        assert!(apply_quick_add_to_runtime(&core, "keytao", root, "txjx", &entries).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        apply_quick_add_to_runtime(&core, "txjx", root, "txjx", &entries).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), format!("{original}fresh\txy\n"));
+        #[cfg(unix)]
+        {
+            let outside = dir.path().join("outside.dict.yaml");
+            fs::rename(&path, &outside).unwrap();
+            std::os::unix::fs::symlink(&outside, &path).unwrap();
+            assert!(apply_quick_add_to_runtime(&core, "txjx", root, "txjx", &entries).is_err());
+            assert_eq!(fs::read_to_string(outside).unwrap(), format!("{original}fresh\txy\n"));
+        }
     }
 
     fn package(core: &Core, scheme: &str, files: &[(&str, &str)]) {

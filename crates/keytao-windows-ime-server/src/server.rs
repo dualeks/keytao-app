@@ -541,10 +541,28 @@ pub fn run() -> Result<(), String> {
                     if let Some(action) =
                         keytao_core::deploy_child::claim_lua_action(&watched_dir)
                     {
-                        keytao_core::deploy_child::stage_pending_app_action(&watched_dir, &action);
-                        let _ = std::process::Command::new("rundll32.exe")
-                            .args(["url.dll,FileProtocolHandler", "keytao://ime/open"])
-                            .spawn();
+                        let target = if action.action == "add_user_word" {
+                            keytao_core::lua_action::stage_quick_add_action(&watched_dir, &action)
+                                .map(|()| "keytao://ime/quick-add")
+                        } else {
+                            keytao_core::deploy_child::stage_pending_app_action(
+                                &watched_dir,
+                                &action,
+                            );
+                            Ok("keytao://ime/open")
+                        };
+                        if let Err(error) = target.and_then(|uri| {
+                            std::process::Command::new("rundll32.exe")
+                                .args(["url.dll,FileProtocolHandler", uri])
+                                .spawn()
+                        }) {
+                            keytao_core::rt_log!(
+                                Level::Info,
+                                "ipc",
+                                "dictionary_action_launch_failed",
+                                msg = error.to_string()
+                            );
+                        }
                         continue;
                     }
                     if keytao_core::deploy_child::claim_redeploy_request(&watched_dir) {

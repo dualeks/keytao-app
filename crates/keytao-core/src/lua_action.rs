@@ -7,6 +7,7 @@ use std::{
 
 pub const ACTION_REQUEST_FILE: &str = ".keytao-action.json";
 pub const PENDING_APP_ACTION_FILE: &str = ".keytao-pending-action.json";
+const QUICK_ADD_ACTION_FILE: &str = ".keytao-quick-add.json";
 const MAX_ACTION_BYTES: u64 = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,4 +117,20 @@ pub fn stage_pending_app_action(control_root: &Path, request: &LuaActionRequest)
 pub fn claim_pending_app_action(control_root: &Path) -> Option<LuaActionRequest> {
     let pending = control_root.join(PENDING_APP_ACTION_FILE);
     read_and_claim_action_file(&pending)
+}
+
+// A separately launched form and the main app can wake up at the same time.
+pub fn stage_quick_add_action(root: &Path, request: &LuaActionRequest) -> std::io::Result<()> {
+    if request.action != "add_user_word" {
+        return Err(std::io::Error::other("Expected an add-word request"));
+    }
+    crate::schema_switch_request::write_file_atomic(
+        &root.join(QUICK_ADD_ACTION_FILE),
+        &serde_json::to_vec(request)?,
+    )
+}
+
+pub fn claim_quick_add_action(root: &Path) -> Option<LuaActionRequest> {
+    read_and_claim_action_file(&root.join(QUICK_ADD_ACTION_FILE))
+        .filter(|request| request.action == "add_user_word")
 }
