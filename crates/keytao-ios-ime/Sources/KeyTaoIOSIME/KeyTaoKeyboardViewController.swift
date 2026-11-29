@@ -751,7 +751,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         return request
     }
 
-    func openCandidateWordWindow(globalIndex: Int, request: KeyTaoCandidateWordRequest, insert: Bool) {
+    func performCandidateWordAction(globalIndex: Int, request: KeyTaoCandidateWordRequest, action: String) {
         guard candidateWordRequest(globalIndex: globalIndex, word: request.word, schema: request.schema) == request else {
             showMessage("候选词已变化，请重新选择")
             return
@@ -764,7 +764,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         }
         do {
             var request = request
-            request.action = insert ? "insert_code_word" : "edit_code_order"
+            request.action = action
             switch try KeyTaoPendingWordAction.stage(JSONEncoder().encode(request), in: KeyTaoIOSPaths.userRoot()) {
             case .staged:
                 apply(engine.clearComposition())

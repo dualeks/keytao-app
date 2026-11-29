@@ -488,6 +488,23 @@ pub extern "C" fn keytao_claim_lua_action_url(buf: *mut c_char, cap: usize) -> b
     })
 }
 
+/// Queue a captured macOS menu action; only the wake-up URL leaves the input method.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn keytao_stage_candidate_word_action(request_json: *const c_char) -> bool {
+    guard("keytao_stage_candidate_word_action", false, || {
+        let Ok(json) = c_string_arg(request_json, "request_json") else {
+            return false;
+        };
+        let Ok(request) = serde_json::from_str(&json) else {
+            return false;
+        };
+        deployment_root().is_some_and(|root| {
+            keytao_core::lua_action::stage_quick_add_action(&root, &request).is_ok()
+        })
+    })
+}
+
 /// Redeploy through the macOS executable itself, with a 600-second timeout.
 /// Returns true only for a successful exit and a valid success protocol result.
 #[cfg(target_os = "macos")]

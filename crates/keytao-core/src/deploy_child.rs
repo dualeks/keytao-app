@@ -1796,6 +1796,18 @@ printf '%s\n' '{"preview":{"candidates":[],"page_size":1}}' '{"ok":true}'
         assert_eq!(pending, claimed);
         assert!(claim_pending_app_action(&root).is_none());
 
+        for action in ["pin_candidate", "hide_candidate"] {
+            let request = LuaActionRequest { action: action.into(), ..claimed.clone() };
+            std::fs::write(root.join(ACTION_REQUEST_FILE), serde_json::to_vec(&request).unwrap()).unwrap();
+            assert!(claim_lua_action(&root).is_none());
+            crate::lua_action::stage_quick_add_action(&root, &request).unwrap();
+            assert_eq!(crate::lua_action::claim_quick_add_action(&root), Some(request.clone()));
+            stage_pending_app_action(&root, &request);
+            assert_eq!(claim_pending_app_action(&root), Some(request.clone()));
+            let unbound = LuaActionRequest { package_key: None, ..request };
+            assert!(crate::lua_action::stage_quick_add_action(&root, &unbound).is_err());
+        }
+
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

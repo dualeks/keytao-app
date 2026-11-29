@@ -28,8 +28,21 @@ pub struct LuaActionRequest {
 }
 
 impl LuaActionRequest {
+    fn opens_word_form(&self) -> bool {
+        matches!(
+            self.action.as_str(),
+            "add_user_word" | "edit_code_order" | "insert_code_word"
+        )
+    }
+
     fn supported(&self) -> bool {
-        matches!(self.action.as_str(), "add_user_word" | "edit_code_order" | "insert_code_word")
+        self.opens_word_form()
+            || (matches!(self.action.as_str(), "pin_candidate" | "hide_candidate")
+                && [&self.package_key, &self.schema, &self.word, &self.code]
+                    .into_iter()
+                    .all(|field| field.as_deref().is_some_and(|s| {
+                        !s.trim().is_empty() && !s.chars().any(char::is_control)
+                    })))
     }
 }
 
@@ -58,17 +71,20 @@ fn read_and_claim_action_file(path: &Path) -> Option<LuaActionRequest> {
 
 /// Claim a Lua action from its originating runtime or the legacy flat directory.
 pub fn claim_lua_action(control_root: &Path) -> Option<LuaActionRequest> {
+    // Scheme-authored actions can open a form. Immediate edits come from the native candidate menu.
+    let claim_form =
+        |path: &Path| read_and_claim_action_file(path).filter(LuaActionRequest::opens_word_form);
     let active = RuntimeDirs::active_package_key(control_root);
     let claim_package = |key: &str| {
         let dir = RuntimeDirs::isolated_user_data_dir(control_root, key)?;
-        let mut request = read_and_claim_action_file(&dir.join(ACTION_REQUEST_FILE))?;
+        let mut request = claim_form(&dir.join(ACTION_REQUEST_FILE))?;
         request.package_key = Some(key.to_owned());
         Some(request)
     };
     if let Some(request) = active.as_deref().and_then(claim_package) {
         return Some(request);
     }
-    if let Some(mut request) = read_and_claim_action_file(&control_root.join(ACTION_REQUEST_FILE)) {
+    if let Some(mut request) = claim_form(&control_root.join(ACTION_REQUEST_FILE)) {
         request.package_key = None;
         return Some(request);
     }
@@ -141,11 +157,17 @@ pub fn stage_quick_add_action(root: &Path, request: &LuaActionRequest) -> std::i
         "{WORD_WINDOW_PREFIX}{timestamp:039}-{}-{seq:020}.json",
         std::process::id()
     ));
-    crate::schema_switch_request::write_file_atomic(&path, &serde_json::to_vec(request)?)
+    let bytes = serde_json::to_vec(request)?;
+    if bytes.len() as u64 > MAX_ACTION_BYTES {
+        return Err(std::io::Error::other("Word window request is too large"));
+    }
+    crate::schema_switch_request::write_file_atomic(&path, &bytes)
 }
 
 pub fn claim_quick_add_action(root: &Path) -> Option<LuaActionRequest> {
-    if let Some(request) = read_and_claim_action_file(&root.join(".keytao-quick-add.json")) {
+    if let Some(request) = read_and_claim_action_file(&root.join(".keytao-quick-add.json"))
+        .filter(LuaActionRequest::opens_word_form)
+    {
         return Some(request);
     }
     let mut pending = std::fs::read_dir(root)

@@ -13,6 +13,14 @@ import 'controller_parity_test.dart' show FakeCore;
 
 class _Origins extends FakeCore {
   final added = <String>[];
+  LuaActionDto? staged;
+
+  @override
+  Future<LuaActionDto?> crateApiCoreClaimPendingLuaAction() async {
+    final action = staged;
+    staged = null;
+    return action;
+  }
 
   @override
   Future<UserWordComparisonDto> crateApiCoreLookupUserWord({
@@ -155,5 +163,18 @@ void main() {
       schema: 'keytao',
     );
     expect(await controller.resolveLuaActionPackage(uninstalled), isNull);
+  });
+
+  test('direct mutations require a native request with a captured package, schema, word and code', () async {
+    for (final action in CandidateQuickAction.values) {
+      final path = action.wireName.replaceAll('_', '-');
+      expect(controller.handleLuaActionUrl('keytao://ime/$path?packageKey=keytao&schema=keytao&word=w&code=c'), isFalse);
+      expect(controller.hasPendingLuaAction, isFalse);
+      api.staged = LuaActionDto(action: action.wireName, packageKey: 'keytao', schema: 'keytao', word: 'w', code: 'c');
+      await controller.pollPendingLuaAction();
+      expect(await controller.resolveLuaActionPackage(controller.takePendingLuaAction()!), 'keytao');
+      final incomplete = LuaActionDto(action: action.wireName, schema: 'custom', code: 'c', word: 'w');
+      expect(await controller.resolveLuaActionPackage(incomplete), isNull);
+    }
   });
 }

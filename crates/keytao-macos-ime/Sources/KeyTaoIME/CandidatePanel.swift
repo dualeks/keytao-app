@@ -310,8 +310,7 @@ class CandidatePanel: NSPanel {
     // MARK: - Actions
 
     @objc private func openWordAction(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        KeyTaoRuntime.openAppAction(url)
+        (sender.representedObject as? CandidateWordContext)?.open()
     }
 
     @objc private func candidateClicked(_ sender: NSControl) {

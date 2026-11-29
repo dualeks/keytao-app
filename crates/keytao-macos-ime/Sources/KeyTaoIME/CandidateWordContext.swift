@@ -1,7 +1,8 @@
 import Cocoa
 import CKeytaoCore
 
-struct CandidateWordContext: Decodable {
+struct CandidateWordContext: Codable {
+    var action: String
     let packageKey: String?
     let schema: String
     let code: String
@@ -20,27 +21,28 @@ struct CandidateWordContext: Decodable {
     func menu(target: AnyObject, action: Selector) -> NSMenu? {
         guard !schema.isEmpty, !code.isEmpty, !word.isEmpty else { return nil }
         let menu = NSMenu()
-        for (title, path) in [("修改词条", "/edit-code-order"), ("插入词条", "/insert-code-word")] {
-            var parts = URLComponents()
-            parts.scheme = "keytao"
-            parts.host = "ime"
-            parts.path = path
-            var query = [
-                URLQueryItem(name: "schema", value: schema),
-                URLQueryItem(name: "code", value: code),
-                URLQueryItem(name: "word", value: word),
-            ]
-            if let packageKey, !packageKey.isEmpty {
-                query.append(URLQueryItem(name: "packageKey", value: packageKey))
-            }
-            parts.queryItems = query
-            // Dart decodes a literal plus in a query as a space.
-            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-            guard let url = parts.url else { return nil }
+        var actions = [("修改词条", "edit_code_order"), ("插入词条", "insert_code_word")]
+        if let packageKey, !packageKey.isEmpty {
+            actions += [("置顶", "pin_candidate"), ("隐藏", "hide_candidate")]
+        }
+        for (title, name) in actions {
+            var request = self
+            request.action = name
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = target
-            item.representedObject = url
+            item.representedObject = request
         }
         return menu
+    }
+
+    func open() {
+        guard let data = try? JSONEncoder().encode(self),
+              let json = String(data: data, encoding: .utf8),
+              keytao_stage_candidate_word_action(json),
+              let url = URL(string: "keytao://ime/quick-add") else {
+            NSSound.beep()
+            return
+        }
+        KeyTaoRuntime.openAppAction(url)
     }
 }

@@ -8,7 +8,7 @@ protocol KeyTaoIOSKeyboardViewDelegate: AnyObject {
     func keyboardView(_ view: KeyTaoIOSKeyboardView, didSelectCandidate index: Int, global: Bool)
     func keyboardView(_ view: KeyTaoIOSKeyboardView, candidateIsUserPhrase index: Int) -> Bool
     func candidateWordRequest(globalIndex: Int, word: String, schema: String) -> KeyTaoCandidateWordRequest?
-    func openCandidateWordWindow(globalIndex: Int, request: KeyTaoCandidateWordRequest, insert: Bool)
+    func performCandidateWordAction(globalIndex: Int, request: KeyTaoCandidateWordRequest, action: String)
     func keyboardView(_ view: KeyTaoIOSKeyboardView, deleteCandidate index: Int) -> Bool
     func keyboardView(_ view: KeyTaoIOSKeyboardView, requestExpandedCandidates completion: @escaping ([KeyTaoCandidate]) -> Void)
     func keyboardView(_ view: KeyTaoIOSKeyboardView, requestClipboardHistory completion: @escaping ([ClipboardEntry]) -> Void)
@@ -1734,9 +1734,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         guard var menu = candidateMenu else { return }
         candidateMenu = nil
         switch action {
-        case "edit", "insert":
+        case "pin_candidate", "hide_candidate", "edit_code_order", "insert_code_word":
             if let request = menu.request {
-                delegate?.openCandidateWordWindow(globalIndex: menu.globalIndex, request: request, insert: action == "insert")
+                delegate?.performCandidateWordAction(globalIndex: menu.globalIndex, request: request, action: action)
             }
         case "delete":
             if let index = menu.pageIndex,
@@ -2315,7 +2315,12 @@ final class KeyTaoIOSKeyboardView: UIView {
         let top: CGFloat = 7
         let bottom = config.candidateBarHeightDp - 7
         var buttons: [String] = []
-        if menu.request != nil { buttons += ["edit", "insert"] }
+        if let request = menu.request {
+            if request.packageKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+                buttons += ["pin_candidate", "hide_candidate"]
+            }
+            buttons += ["edit_code_order", "insert_code_word"]
+        }
         if !menu.deletionUnavailable { buttons.append("delete") }
         let buttonWidth = min(86, (bounds.width - 2 * leftPadding) / CGFloat(buttons.count + 1))
         let codeRight = bounds.width - leftPadding - CGFloat(buttons.count) * buttonWidth
@@ -2653,8 +2658,10 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func candidateMenuActionLabel(_ action: String) -> String {
         switch action {
-        case "edit": return "修改词条"
-        case "insert": return "插入词条"
+        case "pin_candidate": return "置顶"
+        case "hide_candidate": return "隐藏"
+        case "edit_code_order": return "修改词条"
+        case "insert_code_word": return "插入词条"
         case "delete": return "删除该词"
         default: return "关闭"
         }
@@ -2667,12 +2674,11 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         keyBackgroundColor().setFill()
         UIBezierPath(roundedRect: codeRect, cornerRadius: candidateCornerRadius()).fill()
-        drawText(
+        drawTruncatedText(
             menu.deletionUnavailable && menu.request == nil ? "\(codeText) · 无可用操作" : codeText,
             in: codeRect,
             color: theme.mobile.candidateBar.foreground.uiColor,
             size: candidateLabelSize(),
-            weight: theme.font.weight,
             alignment: .center
         )
         for button in candidateMenuActionRects.dropFirst() {
@@ -2680,12 +2686,13 @@ final class KeyTaoIOSKeyboardView: UIView {
             drawSurfaceShadow(button.rect, pressed: pressed)
             (pressed ? theme.mobile.candidateBar.selectedBackground.uiColor : keyBackgroundColor()).setFill()
             UIBezierPath(roundedRect: button.rect, cornerRadius: candidateCornerRadius()).fill()
-            drawText(
-                candidateMenuActionLabel(button.action),
+            let label = candidateMenuActionLabel(button.action)
+            let narrow = button.rect.width < candidateLabelSize() * CGFloat(label.count) + 4
+            drawTruncatedText(
+                narrow ? String(label.prefix(2)) : label,
                 in: button.rect,
                 color: pressed ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.candidateBar.foreground.uiColor,
                 size: candidateLabelSize(),
-                weight: theme.font.weight,
                 alignment: .center
             )
         }

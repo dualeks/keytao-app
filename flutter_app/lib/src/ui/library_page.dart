@@ -77,7 +77,7 @@ class LibraryPage extends StatelessWidget {
                 children: [
                   if (!c.isMobile)
                     Text(
-                      '右键点击候选词可修改或插入词条。键道6等已接入的 Rime 方案也支持选中候选词后按 Ctrl+Shift+E 编辑。',
+                      '右键点击候选词可置顶、隐藏、修改或插入词条。键道6等已接入的 Rime 方案也支持选中候选词后按 Ctrl+Shift+E 编辑。',
                       style: context.theme.typography.body.sm.copyWith(
                         color: context.theme.colors.mutedForeground,
                       ),

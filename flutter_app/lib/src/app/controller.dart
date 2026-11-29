@@ -190,6 +190,18 @@ typedef PendingSchemaSelectionPrompt = ({
   bool convert,
 });
 
+enum CandidateQuickAction {
+  pin('pin_candidate', '置顶'),
+  hide('hide_candidate', '隐藏');
+
+  const CandidateQuickAction(this.wireName, this.label);
+  final String wireName;
+  final String label;
+
+  static CandidateQuickAction? fromWire(String action) =>
+      values.where((item) => item.wireName == action).firstOrNull;
+}
+
 class AppController extends ChangeNotifier {
   AppController({
     required this.info,
@@ -322,6 +334,14 @@ class AppController extends ChangeNotifier {
   Future<String?> resolveLuaActionPackage(core.LuaActionDto action) async {
     final key = action.packageKey;
     final schema = action.schema;
+    final quick = CandidateQuickAction.fromWire(action.action) != null;
+    if (quick && (key?.trim().isNotEmpty != true ||
+        schema?.trim().isNotEmpty != true ||
+        action.code?.trim().isNotEmpty != true ||
+        action.word?.trim().isNotEmpty != true)) {
+      showToast('候选词来源不完整，请回到候选条重新选择。');
+      return null;
+    }
     try {
       final packages = quickAddWindow ? isolatedPackages : await core.isolatedPackages();
       final matches = <String>[];
@@ -351,7 +371,8 @@ class AppController extends ChangeNotifier {
     try {
       final action = await core.claimPendingLuaAction();
       if (_disposed || action == null) return;
-      if (wordWindowPaths.containsValue(action.action)) {
+      if (wordWindowPaths.containsValue(action.action) ||
+          CandidateQuickAction.fromWire(action.action) != null) {
         _pendingLuaActions.add(action);
         _changed();
       }

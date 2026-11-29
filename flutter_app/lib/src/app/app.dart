@@ -257,8 +257,10 @@ class _MigrationNoticePresenterState extends State<_MigrationNoticePresenter> {
             final package = await c.resolveLuaActionPackage(action);
             if (!mounted) return;
             if (package == null) continue;
+            final quickAction = CandidateQuickAction.fromWire(action.action);
             if (action.action == 'edit_code_order' ||
-                action.action == 'insert_code_word') {
+                action.action == 'insert_code_word' ||
+                quickAction != null) {
               await showShortcutWordEditor(
                 context,
                 c,
@@ -267,6 +269,7 @@ class _MigrationNoticePresenterState extends State<_MigrationNoticePresenter> {
                 code: action.code,
                 word: action.word,
                 insertAtCandidate: action.action == 'insert_code_word',
+                quickAction: quickAction,
               );
             } else if (action.action == 'add_user_word') {
               await showQuickAddUserWordDialog(

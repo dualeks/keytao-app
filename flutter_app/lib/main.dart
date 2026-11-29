@@ -86,8 +86,9 @@ Future<void> quickAddMain() async {
         code: request['code'] as String?,
       );
     }
+    final quickAction = action == null ? null : CandidateQuickAction.fromWire(action.action);
     if (action == null ||
-        !AppController.wordWindowPaths.containsValue(action.action) ||
+        (!AppController.wordWindowPaths.containsValue(action.action) && quickAction == null) ||
         (action.packageKey == null && action.schema == null)) {
       throw StateError('词条请求已失效，请在输入法中重新触发。');
     }
@@ -99,7 +100,8 @@ Future<void> quickAddMain() async {
       }
       show(DictionaryEditor(controller: controller, initialPackage: package,
         initialSchema: action.schema, initialCode: action.code, initialWord: action.word,
-        insertAtCandidate: action.action == 'insert_code_word', shortcut: true));
+        insertAtCandidate: action.action == 'insert_code_word', quickAction: quickAction,
+        shortcut: true));
       return;
     }
     show(

@@ -2453,7 +2453,12 @@ mod tests {
             crate::dictionary_editor::edit(&core, None, root, key, id, "aa", &words, &ordered, None, false)
                 .is_err()
         );
-        let manual = base + "手改\tcd\n";
+        // Hide one word from this code after reordering; its other code must still work.
+        ordered.retain(|word| word != "丙");
+        let visible: Vec<_> = ordered.iter().filter(|word| word.as_str() != "丁").cloned().collect();
+        crate::dictionary_editor::edit(&core, None, root, key, id, "aa", &ordered, &visible, None, false)
+            .unwrap();
+        let manual = base + "手改\tcd\n丁\tdg\n";
         put(&run, "base.dict.yaml", &manual);
         deploy(Some(key));
         put(
@@ -2490,6 +2495,7 @@ mod tests {
         let page_size = session.state().page_size;
         let expanded = session.all_candidates_limited(96).unwrap();
         assert!(expanded.len() > page_size);
+        assert!(!expanded.iter().any(|entry| entry.text == "丁"));
         assert_eq!(session.candidate_word_action_global(page_size).unwrap().word.as_deref(),
             Some(expanded[page_size].text.as_str()));
         assert_eq!(session.state().page, 0);
@@ -2497,6 +2503,7 @@ mod tests {
         assert_eq!(candidates("bc"), ["丙改"]);
         assert_eq!(crate::dictionary_editor::candidate_codes(root, key, id, "丙改").unwrap(), ["bc"]);
         assert_eq!(candidates("cd"), ["手改"]);
+        assert_eq!(candidates("dg"), ["丁"]);
         assert_eq!(candidates("ef"), ["升级"]);
         session.set_input_policy(keytao_core::InputContextPolicy::private());
         assert!(session.candidate_word_action(0).is_none());

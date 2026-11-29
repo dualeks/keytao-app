@@ -411,7 +411,7 @@ unsafe fn candidate_word_menu(hwnd: HWND, point: LPARAM) -> Result<()> {
     }) else {
         return Ok(());
     };
-    let Some(request) = session
+    let Some(mut request) = session
         .candidate_word_action(index)
         .filter(|action| action.word.as_deref() == Some(word.as_str()))
     else {
@@ -423,8 +423,13 @@ unsafe fn candidate_word_menu(hwnd: HWND, point: LPARAM) -> Result<()> {
     };
     ClientToScreen(hwnd, &mut position).ok()?;
     let menu = CreatePopupMenu()?;
-    let items = AppendMenuW(menu, MF_STRING, 1, w!("修改词条"))
+    let mut items = AppendMenuW(menu, MF_STRING, 1, w!("修改词条"))
         .and_then(|_| AppendMenuW(menu, MF_STRING, 2, w!("插入词条")));
+    if request.package_key.as_deref().is_some_and(|key| !key.is_empty()) {
+        items = items
+            .and_then(|_| AppendMenuW(menu, MF_STRING, 3, w!("置顶")))
+            .and_then(|_| AppendMenuW(menu, MF_STRING, 4, w!("隐藏")));
+    }
     let selected = if items.is_ok() {
         TrackPopupMenuEx(
             menu,
@@ -439,8 +444,18 @@ unsafe fn candidate_word_menu(hwnd: HWND, point: LPARAM) -> Result<()> {
         0
     };
     let _ = DestroyMenu(menu);
-    if matches!(selected, 1 | 2) {
-        crate::app_actions::launch_word_action(request, selected == 2)?;
+    match selected {
+        1 | 2 => crate::app_actions::launch_word_action(request, selected == 2)?,
+        3 | 4 => {
+            request.action = if selected == 3 {
+                "pin_candidate"
+            } else {
+                "hide_candidate"
+            }
+            .into();
+            crate::app_actions::launch_staged_word_action(request)?;
+        }
+        _ => {}
     }
     items
 }

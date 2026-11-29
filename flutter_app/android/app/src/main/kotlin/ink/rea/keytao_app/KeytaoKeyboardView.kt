@@ -80,7 +80,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         fun onCandidate(index: Int, global: Boolean)
         fun onCandidateIsUserPhrase(index: Int): Boolean
         fun candidateWordTarget(index: Int): CandidateWordTarget?
-        fun onEditCandidate(index: Int, target: CandidateWordTarget, insert: Boolean)
+        fun onCandidateWordAction(index: Int, target: CandidateWordTarget, action: String)
         fun onDeleteCandidate(index: Int): Boolean
         fun onDismissKeyboard()
         fun onRequestExpandCandidates(callback: (List<KeytaoCandidate>) -> Unit)
@@ -2108,16 +2108,22 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             paint.color = if (pressed) theme.keySelectedBackground.toArgb() else theme.keyBackground.toArgb()
             canvas.drawRoundRect(rect, dp(candidateCornerRadiusDp()), dp(candidateCornerRadiusDp()), paint)
             textPaint.color = if (pressed) theme.keySelectedForeground.toArgb() else theme.keyForeground.toArgb()
+            val label = when (action) {
+                "pin_candidate" -> "置顶"
+                "hide_candidate" -> "隐藏"
+                "edit_code_order" -> "修改词条"
+                "insert_code_word" -> "插入词条"
+                else -> "删除该词"
+            }
+            canvas.save()
+            canvas.clipRect(rect)
             canvas.drawText(
-                when (action) {
-                    "edit" -> "修改词条"
-                    "insert" -> "插入词条"
-                    else -> "删除该词"
-                },
+                if (textPaint.measureText(label) > rect.width() - dp(4f)) label.take(2) else label,
                 rect.centerX(),
                 rect.centerY() + textBaselineOffset(textPaint),
                 textPaint,
             )
+            canvas.restore()
         }
     }
 
@@ -2131,8 +2137,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val bottom = barHeight - dp(7f)
         val buttons = buildList {
             if (menu.target != null) {
-                add("edit")
-                add("insert")
+                if (!menu.target.packageKey.isNullOrBlank()) {
+                    add("pin_candidate")
+                    add("hide_candidate")
+                }
+                add("edit_code_order")
+                add("insert_code_word")
             }
             if (!menu.deletionUnavailable) add("delete")
         }
@@ -6784,11 +6794,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             resetExpandedCandidateTouch()
             if (action != null && action.rect.contains(x, y)) {
                 when (action.action) {
-                    "edit", "insert" -> {
+                    "pin_candidate", "hide_candidate", "edit_code_order", "insert_code_word" -> {
                         candidateMenu = null
                         rebuildInteractiveRects()
                         menu.target?.let {
-                            listener?.onEditCandidate(menu.globalIndex, it, insert = action.action == "insert")
+                            listener?.onCandidateWordAction(menu.globalIndex, it, action.action)
                         }
                     }
                     "delete" -> {

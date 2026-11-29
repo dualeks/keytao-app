@@ -1373,10 +1373,13 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         return engine.candidateWordTarget(index)?.takeIf { it.schema == currentState.schemaId }
     }
 
-    override fun onEditCandidate(index: Int, target: CandidateWordTarget, insert: Boolean) {
-        if (target != candidateWordTarget(index)) return
+    override fun onCandidateWordAction(index: Int, target: CandidateWordTarget, action: String) {
+        if (target != candidateWordTarget(index)) {
+            keyboardView?.showMessage("候选词已变化，请重新选择")
+            return
+        }
         val request = mapOf(
-            "action" to if (insert) "insert_code_word" else "edit_code_order",
+            "action" to action,
             "packageKey" to target.packageKey,
             "schema" to target.schema,
             "word" to target.word,

@@ -21,6 +21,9 @@ class EditorCore extends FakeCore {
   String? replacement;
   Map<String, List<String>>? otherCodes;
   final destinationWords = <String, List<String>>{};
+  final hidden = <String, List<String>>{};
+  int edits = 0;
+  bool overridden = false;
   String? savedCode;
 
   @override
@@ -45,12 +48,20 @@ class EditorCore extends FakeCore {
     required bool modifiedOnly,
     required bool homographsOnly,
   }) async {
+    if (table == 'remove.txt') {
+      final rows = [
+        for (final entry in hidden.entries)
+          for (final word in entry.value)
+            DictionaryRowDto(word: word, code: entry.key, weight: '', table: table!, overridden: true),
+      ];
+      return DictionaryPageDto(rows: rows, total: rows.length, tables: [table!]);
+    }
     final rows = destinationWords[query] ?? (otherCodes != null && query != 'bgx' ? <String>[] : words);
     return DictionaryPageDto(
       rows: [
         for (final word in rows)
           DictionaryRowDto(word: word, code: destinationWords.containsKey(query) ? query : 'bgx',
-              weight: '100', table: 'keytao.phrase', overridden: false),
+              weight: '100', table: 'keytao.phrase', overridden: overridden),
       ],
       total: rows.length,
       tables: const ['keytao.phrase'],
@@ -71,6 +82,7 @@ class EditorCore extends FakeCore {
     required bool restore,
   }) async {
     expect(package, this.package);
+    edits++;
     expect(schema, 'keytao-yjl');
     savedCode = code;
     expect(expected, destinationWords[code] ?? (code == 'bgx' ? words : <String>[]));
@@ -108,6 +120,111 @@ class EditorCore extends FakeCore {
 }
 
 void main() {
+  for (final action in CandidateQuickAction.values) {
+    testWidgets('trusted ${action.name} edits a candidate immediately and retries only deployment', (tester) async {
+      final api = EditorCore()
+        ..otherCodes = {'不敢想': ['bgx']}
+        ..deployFailure = 'offline deploy';
+      RustLib.initMock(api: api);
+      final c = AppController(info: const BridgeInfo(platform: BridgePlatform.macOs,
+          appVersion: 'test', userRoot: '/isolated/dictionary'), quickAddWindow: true)
+        ..local = installedLocal;
+      final messages = <MethodCall>[];
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(quickAddChannel, (call) async { messages.add(call); return null; });
+      addTearDown(() async {
+        messenger.setMockMethodCallHandler(quickAddChannel, null);
+        c.dispose();
+        await api.events.close();
+        RustLib.dispose();
+      });
+      await tester.pumpWidget(KeyTaoTheme(platform: c.info.platform, home: DictionaryEditor(
+        controller: c, initialPackage: 'keytao', initialSchema: 'keytao-yjl',
+        initialWord: '不敢想', initialCode: 'bg', shortcut: true, quickAction: action,
+      )));
+      await tester.pumpAndSettle();
+      expect(api.savedCode, 'bgx');
+      expect(api.saved, action == CandidateQuickAction.pin ? ['不敢想', '不高兴'] : ['不高兴']);
+      expect(find.text('保存并部署'), findsNothing);
+      expect(messages.where((call) => call.method == 'close'), isEmpty);
+      api.deployFailure = null;
+      await tester.tap(find.text('重试部署'));
+      await tester.pumpAndSettle();
+      expect(api.edits, 1);
+      expect(messages.last.method, 'close');
+      expect(messages.last.arguments, true);
+      expect(api.calls, isNot(contains('draftDictionaryContribution')));
+    });
+  }
+
+  for (final action in CandidateQuickAction.values) {
+    testWidgets('repeating ${action.name} redeploys the saved overlay without editing it', (tester) async {
+      final api = EditorCore()..overridden = true;
+      if (action == CandidateQuickAction.hide) {
+        api.words.remove('不高兴');
+        api.hidden['bgx'] = ['不高兴'];
+      }
+      RustLib.initMock(api: api);
+      final c = AppController(info: const BridgeInfo(platform: BridgePlatform.macOs,
+          appVersion: 'test', userRoot: '/isolated/dictionary'), quickAddWindow: true)..local = installedLocal;
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(quickAddChannel, (_) async => null);
+      addTearDown(() async {
+        messenger.setMockMethodCallHandler(quickAddChannel, null);
+        c.dispose();
+        await api.events.close();
+        RustLib.dispose();
+      });
+      await tester.pumpWidget(KeyTaoTheme(platform: c.info.platform, home: DictionaryEditor(
+        controller: c, initialPackage: 'keytao', initialSchema: 'keytao-yjl', initialWord: '不高兴',
+        initialCode: 'bgx', shortcut: true, quickAction: action,
+      )));
+      await tester.pumpAndSettle();
+      expect(api.edits, 0);
+      expect(api.deployedPackages, [('keytao', 'keytao-yjl')]);
+    });
+  }
+  for (final replay in [false, true]) {
+    testWidgets(replay
+        ? 'a replayed hide never hides a second matching completion implicitly'
+        : 'nonliteral spelling can select its actual dictionary code', (tester) async {
+      final code = replay ? 'bgx' : 'bu gan xiang';
+      final api = EditorCore()..otherCodes = {'不敢想': [code]};
+      if (replay) {
+        api.hidden['bg'] = ['不敢想'];
+      } else {
+        api.destinationWords[code] = ['不敢想'];
+      }
+      RustLib.initMock(api: api);
+      final c = AppController(info: const BridgeInfo(platform: BridgePlatform.macOs,
+          appVersion: 'test', userRoot: '/isolated/dictionary'), quickAddWindow: true)..local = installedLocal;
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(quickAddChannel, (_) async => null);
+      addTearDown(() async {
+        messenger.setMockMethodCallHandler(quickAddChannel, null);
+        c.dispose();
+        await api.events.close();
+        RustLib.dispose();
+      });
+      await tester.pumpWidget(KeyTaoTheme(platform: c.info.platform, home: DictionaryEditor(
+        controller: c, initialPackage: 'keytao', initialSchema: 'keytao-yjl', initialWord: '不敢想',
+        initialCode: 'bg', shortcut: true, quickAction: CandidateQuickAction.hide,
+      )));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('选择「不敢想」的词库编码'), findsOneWidget);
+      expect(api.edits, 0);
+      await tester.tap(find.text(replay ? '取消' : code));
+      await tester.pumpAndSettle();
+      if (replay) {
+        expect(api.deployedPackages, isEmpty);
+      } else {
+        expect(api.edits, 1);
+        expect(api.savedCode, code);
+        expect(api.saved, isEmpty);
+      }
+    });
+  }
   for (final action in ['insert before', 'insert after', 'insert at another code', 'insert at an empty code', 'insert from a generated word',
       'rename', 'rename and recode', 'choose a code', 'reject a missing word']) {
     testWidgets('candidate popup resolves the clicked rank and can $action', (tester) async {

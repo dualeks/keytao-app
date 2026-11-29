@@ -64,6 +64,20 @@ pub(crate) fn launch_word_action(
     .map(|_| ())
 }
 
+pub(crate) fn launch_staged_word_action(
+    request: keytao_core::lua_action::LuaActionRequest,
+) -> Result<()> {
+    spawn_action(AppAction::WordWindow, move |action| {
+        let root = keytao_core::default_user_data_dir()
+            .ok_or_else(|| Error::new(E_FAIL, "KeyTao user directory is unavailable"))?;
+        keytao_core::lua_action::stage_quick_add_action(&root, &request).map_err(|error| {
+            Error::new(E_FAIL, format!("Could not queue candidate action: {error}"))
+        })?;
+        open_action_uri(action.uri())
+    })
+    .map(|_| ())
+}
+
 fn spawn_action(
     action: AppAction,
     execute: impl FnOnce(AppAction) -> Result<()> + Send + 'static,

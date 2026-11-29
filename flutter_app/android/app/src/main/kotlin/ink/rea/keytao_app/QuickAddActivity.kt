@@ -48,8 +48,14 @@ class QuickAddActivity : Activity() {
         showRequest()
     }
 
+    private val isDirectAction: Boolean
+        get() = when (intent.getStringExtra("action")) {
+            "pin_candidate", "hide_candidate" -> true
+            else -> false
+        }
+
     private fun showRequest() {
-        if (Settings.canDrawOverlays(this)) showEditor()
+        if (isDirectAction || Settings.canDrawOverlays(this)) showEditor()
         else if (!waitingForPermission) {
             AlertDialog.Builder(this)
                 .setTitle("在当前应用上方编辑词条")
@@ -122,8 +128,10 @@ class QuickAddActivity : Activity() {
             dialog.setOnCancelListener { if (!saving) complete(false) }
             val popup = checkNotNull(dialog.window)
             @Suppress("DEPRECATION")
-            popup.setType(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE)
+            if (!isDirectAction) {
+                popup.setType(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE)
+            }
             popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             popup.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             popup.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

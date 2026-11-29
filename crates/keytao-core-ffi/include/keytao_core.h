@@ -106,6 +106,11 @@ bool keytao_claim_redeploy_request(void);
 bool keytao_claim_lua_action_url(char *buf, uintptr_t cap);
 
 /**
+ * Queue a captured macOS menu action; only the wake-up URL leaves the input method.
+ */
+bool keytao_stage_candidate_word_action(const char *request_json);
+
+/**
  * Redeploy through the macOS executable itself, with a 600-second timeout.
  * Returns true only for a successful exit and a valid success protocol result.
  */

@@ -69,6 +69,13 @@ pub(crate) struct WordMenu(keytao_core::lua_action::LuaActionRequest);
 pub(crate) type WordMenuSlot = Arc<Mutex<Option<WordMenu>>>;
 
 impl WordMenu {
+    const ACTIONS: [(&'static str, &'static str); 4] = [
+        ("修改词条", "edit_code_order"),
+        ("插入词条", "insert_code_word"),
+        ("置顶", "pin_candidate"),
+        ("隐藏", "hide_candidate"),
+    ];
+
     pub fn capture(session: &ImeSession, index: usize, word: &str) -> Option<Self> {
         session
             .candidate_word_action(index)
@@ -76,13 +83,22 @@ impl WordMenu {
             .map(Self)
     }
 
+    fn actions(&self) -> &[(&'static str, &'static str)] {
+        if self.0.package_key.as_deref().is_some_and(|key| !key.is_empty()) {
+            &Self::ACTIONS
+        } else {
+            &Self::ACTIONS[..2]
+        }
+    }
+
     pub fn display(&self) -> ImeState {
         let mut display = ImeState::empty();
         display.preedit = self.0.word.clone().unwrap_or_default();
-        display.page_size = 2;
-        display.candidates = ["修改词条", "插入词条"]
-            .into_iter()
-            .map(|label| keytao_core::Candidate {
+        display.page_size = self.actions().len();
+        display.candidates = self
+            .actions()
+            .iter()
+            .map(|&(label, _)| keytao_core::Candidate {
                 text: label.to_owned(),
                 comment: None,
             })
@@ -91,12 +107,10 @@ impl WordMenu {
     }
 
     pub fn choose(mut self, index: usize) {
-        self.0.action = match index {
-            0 => "edit_code_order",
-            1 => "insert_code_word",
-            _ => return,
-        }
-        .into();
+        let Some(&(_, action)) = self.actions().get(index) else {
+            return;
+        };
+        self.0.action = action.into();
         if let Some(root) = keytao_core::default_user_data_dir() {
             crate::open_word_window(&root, &self.0);
         }
@@ -104,8 +118,10 @@ impl WordMenu {
 
     pub fn press(self, keysym: u32) -> bool {
         match keysym {
-            0x31 | 0xff0d => self.choose(0),
-            0x32 => self.choose(1),
+            0x31..=0x34 if (keysym - 0x31) < self.actions().len() as u32 => {
+                self.choose((keysym - 0x31) as usize)
+            }
+            0xff0d => self.choose(0),
             0xff1b => {}
             _ => return false,
         }

@@ -39,13 +39,15 @@ Future<void> showShortcutWordEditor(
   required String? code,
   required String? word,
   bool insertAtCandidate = false,
+  CandidateQuickAction? quickAction,
 }) async {
   if (schema == null || schema.isEmpty || code == null || code.isEmpty) {
     controller.showToast('缺少输入方案或编码，请选中候选词后重新触发。');
     return;
   }
   if (await openWordActionWindow(controller, package: package, schema: schema,
-      action: insertAtCandidate ? 'insert_code_word' : 'edit_code_order', word: word, code: code)) {
+      action: quickAction?.wireName ?? (insertAtCandidate ? 'insert_code_word' : 'edit_code_order'),
+      word: word, code: code)) {
     return;
   }
   if (!context.mounted) return;
@@ -54,13 +56,13 @@ Future<void> showShortcutWordEditor(
     barrierDismissible: false,
     builder: (_, _, animation) => FDialog(
       animation: animation,
-      semanticsLabel: '同码词条',
+      semanticsLabel: quickAction == null ? '同码词条' : '${quickAction.label}候选词',
       clipBehavior: Clip.antiAlias,
       builder: (_, _) => SizedBox(
         width: 540, height: 480,
         child: DictionaryEditor(controller: controller, initialPackage: package,
           initialSchema: schema, initialCode: code, initialWord: word,
-          insertAtCandidate: insertAtCandidate, shortcut: true),
+          insertAtCandidate: insertAtCandidate, shortcut: true, quickAction: quickAction),
       ),
     ),
   );
@@ -77,7 +79,8 @@ class DictionaryEditor extends StatefulWidget {
     this.initialWord,
     this.shortcut = false,
     this.insertAtCandidate = false,
-  });
+    this.quickAction,
+  }) : assert(quickAction == null || (shortcut && !insertAtCandidate));
   final AppController controller;
   final String? initialPackage;
   final String? initialSchema;
@@ -85,6 +88,7 @@ class DictionaryEditor extends StatefulWidget {
   final String? initialWord;
   final bool shortcut;
   final bool insertAtCandidate;
+  final CandidateQuickAction? quickAction;
 
   @override
   State<DictionaryEditor> createState() => _DictionaryEditorState();
@@ -139,7 +143,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
       _enabled = false;
       _drafts = [];
     });
-    unawaited(_refreshDrafts());
+    if (widget.quickAction == null) unawaited(_refreshDrafts());
   }
 
   @override
@@ -190,7 +194,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
       });
       if (widget.shortcut) {
         setState(() => _loading = false);
-        await _refreshDrafts();
+        if (widget.quickAction == null) await _refreshDrafts();
         if (mounted) await _edit(widget.initialCode!, focusWord: widget.initialWord);
         return;
       }
@@ -331,9 +335,24 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
     }
   }
 
-  Future<String?> _chooseCandidateCode(String word, String input, List<String> codes) {
+  Future<Set<String>> _hiddenCodes(String package, String schema, String word, String input) async {
+    final hidden = <String>{};
+    var offset = 0;
+    while (true) {
+      final page = await core.browseDictionary(
+        package: package, schema: schema, query: word, exactCode: false, table: 'remove.txt',
+        offset: offset, limit: 500, modifiedOnly: false, homographsOnly: false,
+      );
+      hidden.addAll(page.rows.where((r) => r.word == word && r.code.startsWith(input)).map((r) => r.code));
+      offset += page.rows.length;
+      if (offset >= page.total) return hidden;
+      if (page.rows.isEmpty) throw StateError('词库已变化，请重新打开候选菜单。');
+    }
+  }
+
+  Future<String?> _chooseCandidateCode(String word, String input, List<String> codes, {bool ask = false}) {
     final completions = codes.where((code) => code.startsWith(input)).toList();
-    if (completions.length == 1) return Future.value(completions.single);
+    if (completions.length == 1 && !ask) return Future.value(completions.single);
     return showFDialog<String>(
       context: context,
       builder: (ctx, _, animation) => AppDialog(
@@ -356,6 +375,19 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
     final accountRevision = _accountRevision;
     var windowLocked = false;
     var closeAfterSave = false;
+    final quick = widget.quickAction;
+    Future<void> lockWindow() async {
+      if (widget.shortcut && c.quickAddWindow) {
+        await quickAddChannel.invokeMethod<void>('setBusy', true);
+        windowLocked = true;
+      }
+    }
+    Future<void> deployExistingEdit() async {
+      await lockWindow();
+      if (!mounted) return;
+      setState(() { _needsDeploy = true; _shortcutSaved = true; });
+      closeAfterSave = await _deploy();
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -364,15 +396,34 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
       if (widget.insertAtCandidate && (focusWord == null || focusWord.isEmpty)) {
         throw StateError('缺少插入位置，请从候选词重新打开。');
       }
+      if (quick != null && (focusWord == null || focusWord.isEmpty)) {
+        throw StateError('缺少候选词，请重新打开候选菜单。');
+      }
       var words = await _chainWords(package, schema, code);
       if (!mounted) return;
       if (widget.shortcut && focusWord != null && !words.contains(focusWord)) {
         final codes = await core.dictionaryCandidateCodes(package: package, schema: schema, word: focusWord);
+        var ask = false;
+        if (quick != null) {
+          final hidden = await _hiddenCodes(package, schema, focusWord, code);
+          if (!mounted) return;
+          final hasLiveCompletion = codes.any((candidateCode) => candidateCode.startsWith(code));
+          if (!hasLiveCompletion && (hidden.contains(code) || (hidden.length == 1 && codes.isEmpty))) {
+            if (quick == CandidateQuickAction.hide) {
+              await deployExistingEdit();
+            } else {
+              await _finishQuickAction('「$focusWord」已在该编码下隐藏。');
+            }
+            return;
+          }
+          // A replay after hiding one completion must not hide the next match.
+          ask = hidden.isNotEmpty;
+        }
         if (!mounted) return;
         if (codes.isEmpty) {
           if (!widget.insertAtCandidate) throw StateError('当前方案的可编辑词库中没有「$focusWord」。');
         } else {
-          final selected = await _chooseCandidateCode(focusWord, code, codes);
+          final selected = await _chooseCandidateCode(focusWord, code, codes, ask: ask);
           if (!mounted) return;
           if (selected == null) {
             await _closeShortcut();
@@ -384,32 +435,52 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
         }
       }
       if (!mounted) return;
-      final decision = widget.shortcut ? Completer<_ChainEdit?>() : null;
-      final form = _ChainEditor(
-        code: code,
-        words: words,
-        focusWord: focusWord,
-        insertAtCandidate: widget.insertAtCandidate,
-        loadWords: (target) => _chainWords(package, schema, target),
-        offerDraft: account != null && _keytao && _enabled,
-        onDone: decision == null ? null : (result) {
-          if (!decision.isCompleted) decision.complete(result);
-        },
-      );
       final _ChainEdit? edit;
-      if (decision != null) {
-        setState(() {
-          _shortcutDecision = decision;
-          _shortcutEditor = form;
-        });
-        edit = await decision.future;
-        if (!mounted) return;
-        setState(() {
-          _shortcutDecision = null;
-          _shortcutEditor = null;
-        });
+      if (quick != null) {
+        if (quick == CandidateQuickAction.pin && words.first == focusWord) {
+          final page = await core.browseDictionary(
+            package: package, schema: schema, query: code, exactCode: true,
+            offset: 0, limit: 1, modifiedOnly: false, homographsOnly: false,
+          );
+          if (!mounted) return;
+          final first = page.rows.firstOrNull;
+          if (first?.word != focusWord) throw StateError('此编码的词条已变化，请重试。');
+          if (first!.overridden) {
+            await deployExistingEdit();
+          } else {
+            await _finishQuickAction('「$focusWord」已在编码 $code 的词库首位。');
+          }
+          return;
+        }
+        edit = _ChainEdit([
+          if (quick == CandidateQuickAction.pin) focusWord!,
+          ...words.where((word) => word != focusWord),
+        ]);
       } else {
-        edit = await Navigator.push<_ChainEdit>(context, MaterialPageRoute(builder: (_) => form));
+        final decision = widget.shortcut ? Completer<_ChainEdit?>() : null;
+        final form = _ChainEditor(
+          code: code, words: words, focusWord: focusWord,
+          insertAtCandidate: widget.insertAtCandidate,
+          loadWords: (target) => _chainWords(package, schema, target),
+          offerDraft: account != null && _keytao && _enabled,
+          onDone: decision == null ? null : (result) {
+            if (!decision.isCompleted) decision.complete(result);
+          },
+        );
+        if (decision != null) {
+          setState(() {
+            _shortcutDecision = decision;
+            _shortcutEditor = form;
+          });
+          edit = await decision.future;
+          if (!mounted) return;
+          setState(() {
+            _shortcutDecision = null;
+            _shortcutEditor = null;
+          });
+        } else {
+          edit = await Navigator.push<_ChainEdit>(context, MaterialPageRoute(builder: (_) => form));
+        }
       }
       if (!mounted) return;
       if (edit == null) {
@@ -424,10 +495,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
           (accountRevision != _accountRevision || account?.id != c.accountUser?.id)) {
         throw StateError('账号已切换，请重新打开此编码再编辑');
       }
-      if (widget.shortcut && c.quickAddWindow) {
-        await quickAddChannel.invokeMethod<void>('setBusy', true);
-        windowLocked = true;
-      }
+      await lockWindow();
       await core.editDictionary(
         package: package,
         schema: schema,
@@ -492,7 +560,9 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
         if (windowLocked) {
           await quickAddChannel.invokeMethod<void>('setBusy', false);
         }
-        if (mounted && _shortcutSaved && closeAfterSave && _error == null) await _closeShortcut();
+        if (mounted && _shortcutSaved && closeAfterSave && _error == null) {
+          await _finishShortcutSave();
+        }
       }
     }
   }
@@ -504,6 +574,22 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
       Navigator.pop(context, _shortcutSaved);
     }
   }
+
+  Future<void> _finishQuickAction(String message) async {
+    if (c.quickAddWindow) {
+      setState(() { _saving = true; _status = message; });
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      if (!mounted) return;
+    } else {
+      c.showToast(message);
+    }
+    await _closeShortcut();
+    if (mounted && c.quickAddWindow) setState(() => _saving = false);
+  }
+
+  Future<void> _finishShortcutSave() => widget.quickAction == null
+      ? _closeShortcut()
+      : _finishQuickAction('已${widget.quickAction!.label}「${widget.initialWord}」并部署');
 
   Future<void> _retryShortcutDeploy() async {
     if (_saving) return;
@@ -520,7 +606,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
         if (mounted) setState(() => _saving = false);
       }
     }
-    if (mounted && deployed) await _closeShortcut();
+    if (mounted && deployed) await _finishShortcutSave();
   }
 
   Future<void> _review(Map<String, dynamic> draft) async {
@@ -927,7 +1013,8 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 12,
                   children: [
-                    Text('同码词条 · ${widget.initialCode}',
+                    Text(widget.quickAction == null ? '同码词条 · ${widget.initialCode}'
+                        : '${widget.quickAction!.label}「${widget.initialWord}」',
                       style: context.theme.typography.display.lg),
                     if (working) const FProgress(),
                     if (_error case final error?) ErrorMessage(error),
