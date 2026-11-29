@@ -124,7 +124,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         !_cloudDialogOpen &&
         !c.busy &&
         !c.loggingIn &&
-        c.pendingRecommendedKeyboard != null) {
+        c.pendingRecommendedKeyboards.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted ||
             _recommendedKeyboardDialogOpen ||
@@ -133,17 +133,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             c.loggingIn) {
           return;
         }
-        final recommended = c.pendingRecommendedKeyboard;
-        if (recommended == null) return;
+        final recommended = c.pendingRecommendedKeyboards;
+        if (recommended.isEmpty) return;
         _recommendedKeyboardDialogOpen = true;
-        final confirmed = await showRecommendedKeyboardDialog(
+        final selected = await showRecommendedKeyboardDialog(
           context,
           c,
           recommended,
         );
         _recommendedKeyboardDialogOpen = false;
-        if (confirmed == true) {
-          await c.applyKeyboardProfile(recommended.id);
+        if (selected != null) {
+          await c.applyKeyboardProfile(selected);
         } else {
           c.dismissRecommendedKeyboard();
         }

@@ -2499,6 +2499,7 @@ mod tests {
             .collect();
         let mut ordered = words.clone();
         ordered.swap(0, 1);
+        ordered.insert(1, "新词".into());
         crate::dictionary_editor::edit(
             &core,
             None,
@@ -2508,7 +2509,7 @@ mod tests {
             "aa",
             &words,
             &ordered,
-            Some(("丙", "bc")),
+            Some(("丙", "bc", "丙改")),
             false,
         )
         .unwrap();
@@ -2544,11 +2545,25 @@ mod tests {
                 .map(|candidate| candidate.text)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(&candidates("aa")[..2], ["乙", "甲"]);
+        assert_eq!(&candidates("aa")[..3], ["乙", "新词", "甲"]);
+        let target = session.candidate_word_action(1).expect("clicked candidate");
+        assert_eq!(target.package_key.as_deref(), Some(key));
+        assert_eq!(target.schema.as_deref(), Some(id));
+        assert_eq!(target.code.as_deref(), Some("aa"));
+        assert_eq!(target.word.as_deref(), Some("新词"));
+        let page_size = session.state().page_size;
+        let expanded = session.all_candidates_limited(96).unwrap();
+        assert!(expanded.len() > page_size);
+        assert_eq!(session.candidate_word_action_global(page_size).unwrap().word.as_deref(),
+            Some(expanded[page_size].text.as_str()));
+        assert_eq!(session.state().page, 0);
         assert!(!candidates("aa").contains(&"丙".into()));
-        assert_eq!(candidates("bc"), ["丙"]);
+        assert_eq!(candidates("bc"), ["丙改"]);
+        assert_eq!(crate::dictionary_editor::candidate_codes(root, key, id, "丙改").unwrap(), ["bc"]);
         assert_eq!(candidates("cd"), ["手改"]);
         assert_eq!(candidates("ef"), ["升级"]);
+        session.set_input_policy(keytao_core::InputContextPolicy::private());
+        assert!(session.candidate_word_action(0).is_none());
         assert!(run.join(format!("{id}.userdb")).is_dir());
     }
 

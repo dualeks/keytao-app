@@ -76,6 +76,7 @@ struct ImeTheme: Codable {
     struct Panel: Codable {
         var orientation: CandidatePanelOrientation
         var background: ThemeColor
+        var backgroundImage: String?
         var borderColor: ThemeColor
         var borderWidth: CGFloat
         var cornerRadius: CGFloat
@@ -191,6 +192,9 @@ final class ImeThemeManager {
 
     private let defaultThemePath: String?
     private let userThemePath: String
+    var backgroundsDirectory: URL {
+        URL(fileURLWithPath: userThemePath).deletingLastPathComponent().appendingPathComponent("theme-backgrounds")
+    }
     private let colorSchemeOverride: EffectiveThemeColorScheme?
     private let lock = NSLock()
     private var cachedTheme = ImeTheme.default

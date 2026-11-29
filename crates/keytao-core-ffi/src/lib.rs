@@ -476,18 +476,12 @@ pub extern "C" fn keytao_claim_lua_action_url(buf: *mut c_char, cap: usize) -> b
         let Some(request) = keytao_core::deploy_child::claim_lua_action(&root) else {
             return false;
         };
-        let bytes: &[u8] = if request.action == "add_user_word" {
-            if keytao_core::lua_action::stage_quick_add_action(&root, &request).is_err() {
-                return false;
-            }
-            QUICK_ADD_URL
-        } else {
-            keytao_core::deploy_child::stage_pending_app_action(&root, &request);
-            b"keytao://ime/open"
-        };
-        let len = bytes.len();
+        if keytao_core::lua_action::stage_quick_add_action(&root, &request).is_err() {
+            return false;
+        }
+        let len = QUICK_ADD_URL.len();
         unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf as *mut u8, len);
+            std::ptr::copy_nonoverlapping(QUICK_ADD_URL.as_ptr(), buf as *mut u8, len);
             *buf.add(len) = 0;
         }
         true
@@ -1075,6 +1069,22 @@ pub extern "C" fn keytao_session_candidate_is_user_phrase(
             .session
             .candidate_is_user_phrase_on_page(index as usize)
             .unwrap_or(false)
+    })
+}
+
+/// Return the source of a candidate on the current page. Free with keytao_free_string().
+#[no_mangle]
+pub extern "C" fn keytao_session_candidate_word_action_json(session: *mut c_void, index: usize) -> *mut c_char {
+    session_json("keytao_session_candidate_word_action_json", session, |s| {
+        serde_json::to_string(&s.candidate_word_action(index)?).ok()
+    })
+}
+
+/// Return the source of an expanded candidate by absolute index. Free with keytao_free_string().
+#[no_mangle]
+pub extern "C" fn keytao_session_candidate_word_action_global_json(session: *mut c_void, index: usize) -> *mut c_char {
+    session_json("keytao_session_candidate_word_action_global_json", session, |s| {
+        serde_json::to_string(&s.candidate_word_action_global(index)?).ok()
     })
 }
 

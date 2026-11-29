@@ -62,7 +62,7 @@ rows:
       { label: "数", hint: "符", weight: 1.35, action: { type: keyboardMode, value: numbers }, swipeUp: { type: keyboardMode, value: "symbols:last" }, longPress: { type: keyboardMode, value: "symbols:last" }, alternates: [ { label: "符号", action: { type: keyboardMode, value: "symbols:last" } }, { label: "123", action: { type: keyboardMode, value: numbers } }, { label: "切换输入法", action: { type: nextInputMethod } } ] },
       { label: "/", hint: "\\", value: "/", asciiLabel: "/", asciiValue: "/", weight: 1.0, swipeUp: { type: input, value: "\\" }, longPress: { type: input, value: "\\" }, mnemonic: { bottomLines: ["重复"], tone: guide, group: guide } },
       { label: "空格", weight: 3.65, action: { type: space }, swipeDown: { type: reset } },
-      { label: ",", hint: "<", value: ",", asciiLabel: ",", asciiValue: ",", weight: 1.0, swipeUp: { type: input, value: "<" }, longPress: { type: input, value: "<" }, mnemonic: { tone: guide, group: guide } },
-      { label: ".", hint: ">", value: ".", asciiLabel: ".", asciiValue: ".", weight: 1.0, swipeUp: { type: input, value: ">" }, longPress: { type: input, value: ">" }, mnemonic: { tone: guide, group: guide } },
+      { label: "，", hint: "<", value: "，", asciiLabel: ",", asciiValue: ",", weight: 1.0, swipeUp: { type: input, value: "<" }, longPress: { type: input, value: "<" }, mnemonic: { tone: guide, group: guide } },
+      { label: "。", hint: ">", value: "。", asciiLabel: ".", asciiValue: ".", weight: 1.0, swipeUp: { type: input, value: ">" }, longPress: { type: input, value: ">" }, mnemonic: { tone: guide, group: guide } },
       { label: "↵", hint: "☆", weight: 1.6, action: { type: enter }, swipeUp: { type: keyboardMode, value: "emoji:last" }, alternates: [ { label: "↵", action: { type: enter } }, { label: "表情", action: { type: keyboardMode, value: "emoji:last" } }, { label: "悬浮", action: { type: floating } } ] }
     ]

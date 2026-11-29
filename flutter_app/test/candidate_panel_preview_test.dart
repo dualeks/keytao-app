@@ -207,6 +207,126 @@ void main() {
     }
   });
 
+  testWidgets(
+    'editing RGB and opacity independently preserves the other channels',
+    (tester) async {
+      _narrowScreen(tester);
+      final previews = <String>[];
+      String? saved;
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: BridgePlatform.macOs,
+          home: FScaffold(
+            child: Builder(
+              builder: (context) => FButton(
+                onPress: () async => saved = await showThemeColorPicker(
+                  context,
+                  initial: '#10203080',
+                  title: '选色',
+                  onPreview: previews.add,
+                ),
+                child: const Text('选色'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('选色'));
+      await tester.pumpAndSettle();
+      final hex = find.descendant(
+        of: find.byType(AppDialog),
+        matching: find.byType(EditableText),
+      );
+      for (final (input, expected) in [
+        ('#abc', '#AABBCC80'),
+        ('#22446633', '#22446633'),
+        ('#abcdef', '#ABCDEF33'),
+        ('transparent', '#ABCDEF00'),
+      ]) {
+        await tester.enterText(hex, input);
+        await tester.pump();
+        expect(previews.last, expected);
+      }
+      final slider = find
+          .descendant(
+            of: find.byType(AppDialog),
+            matching: find.byType(FSlider),
+          )
+          .last;
+      await tester.ensureVisible(slider);
+      final bounds = tester.getRect(slider);
+      await tester.tapAt(bounds.center);
+      await tester.pumpAndSettle();
+      expect(previews.last, startsWith('#ABCDEF'));
+      expect(parseAccentColor(previews.last).a, closeTo(0.5, 0.03));
+      await tester.tap(find.text(AppStrings.apply));
+      await tester.pumpAndSettle();
+      expect(saved, previews.last);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'desktop and keyboard images use their own resolved background alpha once',
+    (tester) async {
+      final controller = ViewController(BridgePlatform.macOs);
+      addTearDown(controller.dispose);
+      final root = Directory.systemTemp.createTempSync('keytao-theme-preview-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final theme = controller.resolveCandidatePanelPreview(
+        colorScheme: UiColorSchemeDto.light,
+        accentColor: '#3B73D9',
+        fontSize: 20,
+        systemDark: false,
+      );
+      theme['panel']['backgroundImage'] = 'ink-mist';
+      theme['panel']['background']['alpha'] = 153;
+      theme['mobile']['keyboard']['backgroundImage'] = 'tidal-blue';
+      theme['mobile']['keyboard']['background']['alpha'] = 64;
+      theme['mobile']['keyboard']['backgroundOpacity'] = 0.5;
+      for (final (keyboard, id, alpha) in [
+        (false, 'ink-mist', 153),
+        (true, 'tidal-blue', 64),
+      ]) {
+        await tester.pumpWidget(
+          KeyTaoTheme(
+            platform: BridgePlatform.macOs,
+            home: FScaffold(
+              child: CandidatePanelPreview(
+                theme: theme,
+                userRoot: root.path,
+                keyboard: keyboard,
+                showPreedit: false,
+              ),
+            ),
+          ),
+        );
+        final background = tester.widget<Image>(
+          find.byWidgetPredicate((w) => w is Image && w.image is FileImage),
+        );
+        expect(
+          (background.image as FileImage).file.path,
+          '${root.path}/theme-backgrounds/$id.png',
+        );
+        expect(background.fit, BoxFit.cover);
+        expect(background.opacity!.value, closeTo(alpha / 255, 0.001));
+        expect(
+          tester
+              .widgetList<Opacity>(
+                find.descendant(
+                  of: find.byType(CandidatePanelPreview),
+                  matching: find.byType(Opacity),
+                ),
+              )
+              .where((w) => w.opacity == alpha / 255),
+          isEmpty,
+        );
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test(
     'preview cache refreshes after a theme action with the same settings',
     () async {

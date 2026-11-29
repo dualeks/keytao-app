@@ -2,15 +2,14 @@ version: 2
 
 meta:
   id: "keytao.keytao30"
-  name: "键道6 键盘"
+  name: "键道6 分号键盘"
   author: "KeyTao"
   description: "键道 30 键布局（含 ; , . / 编码键与常用编辑滑键），支持键道6 音形助记"
-  recommendedSchemas:
-    - "keytao"
-    - "xmjd"
-    - "xmjd-feiding"
-    - "txjx"
-    - "snow_jiandao"
+  recommendedSchemas: [
+    keytao, keytao-dz, keytao-bj, keytao-yjl, keytao-cx,
+    xmjd, xmjd-feiding, xmjd6, xmjd6.cx, xmjd6.gbk, xmjd6.o,
+    txjx, txjx.cx, txjx.danzi, txjx.gbk, snow_jiandao,
+  ]
 
 inheritsDefaultLayers: true
 numberRow: auto
@@ -63,7 +62,7 @@ rows:
       { label: "数", hint: "符", weight: 1.35, action: { type: keyboardMode, value: numbers }, swipeUp: { type: keyboardMode, value: "symbols:last" }, longPress: { type: keyboardMode, value: "symbols:last" }, alternates: [ { label: "符号", action: { type: keyboardMode, value: "symbols:last" } }, { label: "123", action: { type: keyboardMode, value: numbers } }, { label: "切换输入法", action: { type: nextInputMethod } } ] },
       { label: "/", hint: "\\", value: "/", asciiLabel: "/", asciiValue: "/", weight: 1.0, swipeUp: { type: input, value: "\\" }, longPress: { type: input, value: "\\" }, mnemonic: { bottomLines: ["键道6"], tone: brand, group: guide } },
       { label: "空格", weight: 3.65, action: { type: space }, swipeDown: { type: reset } },
-      { label: ",", hint: "<", value: ",", asciiLabel: ",", asciiValue: ",", weight: 1.0, swipeUp: { type: input, value: "<" }, longPress: { type: input, value: "<" } },
-      { label: ".", hint: ">", value: ".", asciiLabel: ".", asciiValue: ".", weight: 1.0, swipeUp: { type: input, value: ">" }, longPress: { type: input, value: ">" } },
+      { label: "，", hint: "<", value: "，", asciiLabel: ",", asciiValue: ",", weight: 1.0, swipeUp: { type: input, value: "<" }, longPress: { type: input, value: "<" } },
+      { label: "。", hint: ">", value: "。", asciiLabel: ".", asciiValue: ".", weight: 1.0, swipeUp: { type: input, value: ">" }, longPress: { type: input, value: ">" } },
       { label: "↵", hint: "☆", weight: 1.6, action: { type: enter }, swipeUp: { type: keyboardMode, value: "emoji:last" }, alternates: [ { label: "↵", action: { type: enter } }, { label: "表情", action: { type: keyboardMode, value: "emoji:last" } }, { label: "悬浮", action: { type: floating } } ] }
     ]

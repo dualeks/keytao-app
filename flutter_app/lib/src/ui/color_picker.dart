@@ -418,6 +418,10 @@ class _ColorDialogState extends State<_ColorDialog> {
           },
         ),
         const SizedBox(height: 16),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text('色相', style: context.theme.typography.body.sm),
+        ),
         FSlider(
           control: FSliderControl.liftedContinuous(
             value: FSliderValue(max: _color.hue / 360),
@@ -428,6 +432,13 @@ class _ColorDialogState extends State<_ColorDialog> {
               '${(value * 360).round()}°',
         ),
         const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('不透明度', style: context.theme.typography.body.sm),
+            Text('${(_color.alpha * 100).round()}%'),
+          ],
+        ),
         FSlider(
           control: FSliderControl.liftedContinuous(
             value: FSliderValue(max: _color.alpha),
@@ -447,7 +458,14 @@ class _ColorDialogState extends State<_ColorDialog> {
                 r'^(transparent|#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8}))$',
               ).hasMatch(value.text);
               if (_valid) {
-                _color = HSVColor.fromColor(parseAccentColor(value.text));
+                if (value.text == 'transparent') {
+                  _color = _color.withAlpha(0);
+                } else {
+                  final next = HSVColor.fromColor(parseAccentColor(value.text));
+                  _color = value.text.length == 9
+                      ? next
+                      : next.withAlpha(_color.alpha);
+                }
                 widget.onPreview?.call(_hex(_color.toColor()));
               }
             }),

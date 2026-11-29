@@ -665,6 +665,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                 forceNewline = behavior == EnterKeyBehaviors.NEWLINE,
             ),
             requestedLayer = KeytaoEditorPolicy.resolveInitialLayer(inputType),
+            forceEnglish = bypass,
         )
         keyboardView?.updateEmojiHistoryLearningAllowed(privacyMode.allowsLearning)
         keyboardView?.updateTextRecallAllowed(privacyMode.allowsTextRecall)
@@ -1367,38 +1368,22 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         return inputAvailable && engine.candidateIsUserPhrase(index)
     }
 
-    override fun candidateEditCode(index: Int, word: String): String? {
-        if (!inputAvailable || !privacyMode.allowsLearning ||
-            currentState.schemaId !in setOf("keytao", "keytao-bj", "keytao-dz", "keytao-yjl") ||
-            currentState.candidates.getOrNull(index)?.text != word) return null
-        return engine.rawInput()?.takeIf { code ->
-            code.isNotEmpty() && code.all { it in 'a'..'z' || it == ';' }
-        }
+    override fun candidateWordTarget(index: Int): CandidateWordTarget? {
+        if (!inputAvailable || !privacyMode.allowsLearning) return null
+        return engine.candidateWordTarget(index)?.takeIf { it.schema == currentState.schemaId }
     }
 
-    override fun onEditCandidate(index: Int, word: String, schema: String, code: String) {
-        if (schema != currentState.schemaId || candidateEditCode(index, word) != code) return
-        val result = runCatching {
-            val root = KeytaoAndroidPaths.userRoot(this)
-            val file = File(root, ".keytao-pending-action.json")
-            val payload = JSONObject().put("action", "edit_code_order").put("schema", schema)
-                .put("packageKey", engine.loadedPackageKey())
-                .put("word", word).put("code", code).toString()
-            val temporary = File.createTempFile(".keytao-action-", ".tmp", root)
-            try {
-                temporary.writeText(payload)
-                check(temporary.renameTo(file))
-            } finally {
-                temporary.delete()
-            }
-        }
-        if (result.isFailure) {
-            keyboardView?.showMessage("无法写入词库编辑请求")
-            return
-        }
-        applyState(engine.clearComposition().withoutTransientCommit())
-        runCatching { openAppPage("library") }.onFailure {
-            Toast.makeText(this, "请打开 KeyTao App 继续编辑词条", Toast.LENGTH_SHORT).show()
+    override fun onEditCandidate(index: Int, target: CandidateWordTarget, insert: Boolean) {
+        if (target != candidateWordTarget(index)) return
+        val request = mapOf(
+            "action" to if (insert) "insert_code_word" else "edit_code_order",
+            "packageKey" to target.packageKey,
+            "schema" to target.schema,
+            "word" to target.word,
+            "code" to target.code,
+        )
+        if (openWordWindow(request)) {
+            applyState(engine.clearComposition().withoutTransientCommit())
         }
     }
 
@@ -2297,12 +2282,13 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         sendKeyStroke(KeyEvent.KEYCODE_ENTER)
     }
 
-    private fun handleMode(value: String?) {
+    private fun handleMode(value: String?, englishMode: String = configuredEnglishMode()) {
+        val currentSchemaId = currentState.schemaId.takeIf(String::isNotBlank) ?: currentRimeSchemaId
         val decision = decideLanguageMode(
-            englishMode = configuredEnglishMode(),
+            englishMode = englishMode,
             englishSchemaId = englishSchemaId,
             value = value,
-            currentSchemaId = currentRimeSchemaId,
+            currentSchemaId = currentSchemaId,
             asciiMode = currentState.asciiMode,
         )
         if (!decision.usesEnglishSchema) {
@@ -2311,7 +2297,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         }
 
         val englishId = englishSchemaId ?: return
-        if ((currentRimeSchemaId == englishId) == decision.targetEnglish) return
+        if ((currentSchemaId == englishId) == decision.targetEnglish) return
         val schemas = engine.listSchemas()
         val targetSchemaId = if (decision.targetEnglish) {
             englishId
@@ -2357,6 +2343,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                 resultingState = restoredState
             }
         }
+        if (resultingState.asciiMode) resultingState = engine.setAsciiMode(false)
         applyState(resultingState)
         if (failedOptions.isNotEmpty()) {
             keyboardView?.showMessage("无法恢复 Rime 选项：${failedOptions.joinToString("、")}")
@@ -2392,12 +2379,11 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
 
     private fun selectRimeSchema(schemaId: String) {
         if (schemaId.isBlank()) return
-        val schemaSwitchingEnabled = usesEnglishSchema()
-        if (schemaSwitchingEnabled && schemaId == englishSchemaId) {
-            handleMode("ascii")
+        if (schemaId == englishSchemaId) {
+            handleMode("ascii", englishMode = "schema")
             return
         }
-        if (schemaSwitchingEnabled && currentRimeSchemaId == englishSchemaId) {
+        if (englishSchemaId != null && currentRimeSchemaId == englishSchemaId) {
             lastChineseSchemaId = schemaId
             handleMode("chinese")
             return
@@ -2455,7 +2441,6 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         data class RawKb(
             val id: String,
             val name: String,
-            val builtIn: Boolean,
             val current: Boolean,
             val recommendedSchemas: List<String>,
         )
@@ -2479,7 +2464,6 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                         RawKb(
                             id = id,
                             name = name,
-                            builtIn = obj.optBoolean("builtIn", false),
                             current = obj.optBoolean("current", false),
                             recommendedSchemas = recs,
                         )
@@ -2488,30 +2472,17 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             }
         }.getOrDefault(emptyList())
         val normalized = schemaId?.trim()?.lowercase().orEmpty()
-        var recommendedId: String? = null
-        if (normalized.isNotEmpty()) {
-            val ordered = items.filterNot { it.builtIn } + items.filter { it.builtIn }
-            recommendedId = ordered.firstOrNull { item ->
-                item.recommendedSchemas.any { it.equals(normalized, ignoreCase = true) }
-            }?.id
-            if (recommendedId == null && (
-                    normalized.contains("pinyin") ||
-                        normalized.contains("shuangpin") ||
-                        normalized.contains("wanxiang") ||
-                        normalized.contains("rime_ice") ||
-                        normalized.contains("rime_mint") ||
-                        normalized.contains("rime_frost")
-                    )
-            ) {
-                recommendedId = items.firstOrNull { it.id == "keytao.qwerty26" }?.id
-            }
-        }
+        val matching = items.filter { item ->
+            item.recommendedSchemas.any { it.equals(normalized, ignoreCase = true) }
+        }.map { it.id }.toSet()
+        val useQwertyFallback = matching.isEmpty() &&
+            listOf("pinyin", "shuangpin", "wanxiang", "rime_ice", "rime_mint", "rime_frost").any(normalized::contains)
         return items.map {
             KeytaoKeyboardOption(
                 id = it.id,
                 name = it.name,
                 current = it.current,
-                recommended = it.id == recommendedId,
+                recommended = it.id in matching || (useQwertyFallback && it.id == "keytao.qwerty26"),
             )
         }
     }
@@ -2561,9 +2532,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                 if (currentSchema != null && currentSchema.id != englishSchemaId) {
                     lastChineseSchemaId = currentSchema.id
                 }
-                keyboardView?.updateRimeOptions(
-                    options.copy(englishSchemaId = if (usesEnglishSchema()) englishSchemaId else null)
-                )
+                keyboardView?.updateRimeOptions(options)
                 if (refreshPackages) keyboardView?.updateSchemeOperationProgress(schemeProgress)
             }
             if (inBackground) mainHandler.post { publish() } else publish()
@@ -3401,7 +3370,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     }
 
     private fun isEnglishMode(): Boolean {
-        return if (usesEnglishSchema()) currentRimeSchemaId == englishSchemaId else currentState.asciiMode
+        return bypassAsciiActive || currentState.asciiMode || (englishSchemaId != null && currentRimeSchemaId == englishSchemaId)
     }
 
     private fun showUnavailableMessage(refresh: Boolean = true) {
@@ -3538,7 +3507,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         val token = voiceInput.start(connection)
         refreshVoiceInput()
         try {
-            val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            val recognizer = KeytaoVoiceSupport.createRecognizer(this)
             speechRecognizer = recognizer
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = voiceInput.runIfCurrent(token) { }
@@ -3709,11 +3678,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                     engine.userDir?.let { KeytaoNativeBridge.nativeClaimLuaAction(it.absolutePath) }?.let(::JSONObject)
                 }.getOrNull()
                 if (action != null) {
-                    if (action.optString("action") == "add_user_word") {
-                        openQuickAdd(action.keys().asSequence().associateWith(action::get))
-                    } else if (action.optString("action") == "edit_code_order") {
-                        runCatching { openAppPage("library") }
-                    }
+                    openWordWindow(action.keys().asSequence().associateWith(action::get))
                 }
             }
         } finally {
@@ -3749,7 +3714,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
 
     private fun openAppPage(page: String?) {
         if (page == "add-word") {
-            openQuickAdd(mapOf("packageKey" to engine.loadedPackageKey(), "schema" to currentState.schemaId))
+            openWordWindow(mapOf("packageKey" to engine.loadedPackageKey(), "schema" to currentState.schemaId))
             return
         }
         currentInputConnection?.finishComposingText()
@@ -3762,11 +3727,10 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         startActivity(intent)
     }
 
-    private fun openQuickAdd(request: Map<String, *>) {
+    private fun openWordWindow(request: Map<String, *>): Boolean =
         runCatching { QuickAddActivity.open(this, request) }.onFailure {
-            keyboardView?.showMessage("无法打开快捷加词窗口")
-        }
-    }
+            keyboardView?.showMessage("无法打开词条窗口")
+        }.isSuccess
 
     private fun showKeyboardPicker() {
         val manager = getSystemService(InputMethodManager::class.java)

@@ -219,6 +219,21 @@ fn run_redeploy_child(root: &std::path::Path) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
+fn open_word_window(root: &std::path::Path, action: &keytao_core::lua_action::LuaActionRequest) {
+    let staged = keytao_core::lua_action::stage_quick_add_action(root, action);
+    match staged.and_then(|()| {
+        std::process::Command::new("keytao-app")
+            .arg("keytao://ime/quick-add")
+            .spawn()
+    }) {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(error) => tracing::warn!(%error, "could not open the dictionary action"),
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn install_reload_watcher(
     engine: engine::CoreEngine,
     gate: Option<keytao_core::ReloadStampGate>,
@@ -235,25 +250,7 @@ fn install_reload_watcher(
                 std::thread::sleep(std::time::Duration::from_millis(500));
                 if let Some(root) = gate.path().parent() {
                     if let Some(action) = keytao_core::deploy_child::claim_lua_action(root) {
-                        let mut app = std::process::Command::new("keytao-app");
-                        let staged = if action.action == "add_user_word" {
-                            app.arg("keytao://ime/quick-add");
-                            keytao_core::lua_action::stage_quick_add_action(root, &action)
-                        } else {
-                            app.arg("keytao://ime/open");
-                            keytao_core::deploy_child::stage_pending_app_action(root, &action);
-                            Ok(())
-                        };
-                        match staged.and_then(|()| app.spawn()) {
-                            Ok(mut child) => {
-                                // A cold popup stays open until the user finishes editing.
-                                // Reap it without blocking keyboard input or the watcher.
-                                std::thread::spawn(move || child.wait());
-                            }
-                            Err(error) => {
-                                tracing::warn!(%error, "could not open the dictionary action");
-                            }
-                        }
+                        open_word_window(root, &action);
                     }
                     if keytao_core::deploy_child::claim_redeploy_request(root) {
                         tracing::info!("redeploy requested from runtime directory");

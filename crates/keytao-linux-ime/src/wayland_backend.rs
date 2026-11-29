@@ -174,6 +174,7 @@ struct App {
     /// Pointer position over the panel surface, `None` when it is elsewhere.
     pointer_pos: Option<(f64, f64)>,
     pressed_click: Option<PanelClick>,
+    word_menu: Option<crate::engine::WordMenu>,
 
     ime_state: Option<ImeState>,
     ascii_mode: bool,
@@ -226,6 +227,7 @@ impl App {
             pointer: None,
             pointer_pos: None,
             pressed_click: None,
+            word_menu: None,
             ime_state: None,
             ascii_mode: false,
             mode_hint_until: None,
@@ -309,6 +311,7 @@ impl App {
     }
 
     fn hide_panel_popup(&mut self) {
+        self.word_menu = None;
         if let Some(surface) = &self.panel_surface {
             surface.attach(None, 0, 0);
             surface.commit();
@@ -336,10 +339,12 @@ impl App {
 
         self.panel_scale.attach_surface(surface, qh);
         let show_hint = deadline_active(self.mode_hint_until);
-        let state = self
-            .ime_state
-            .as_ref()
-            .filter(|state| panel_has_composition(state, &theme.ui));
+        let menu = self.word_menu.as_ref().map(|menu| menu.display());
+        let state = menu.as_ref().or_else(|| {
+            self.ime_state
+                .as_ref()
+                .filter(|state| panel_has_composition(state, &theme.ui))
+        });
         let deployment_hint =
             keytao_core::DeploymentState::visible_hint(self.deployment_text, state.is_some());
         let text_hint = deployment_hint.or_else(|| {
@@ -403,6 +408,7 @@ impl App {
     }
 
     fn show_panel(&mut self, state: ImeState, theme: &ResolvedImeTheme, qh: &QueueHandle<Self>) {
+        self.word_menu = None;
         // The content changes, so a press on what was drawn before must not
         // select what is drawn now.
         self.pressed_click = None;
@@ -602,6 +608,16 @@ impl App {
 
         // A new press always supersedes whatever was repeating.
         self.key_repeat.cancel();
+        if let Some(menu) = self.word_menu.take() {
+            self.redraw_panel(qh);
+            if self.active
+                && reload_bus::engine_enabled()
+                && self.session.input_policy().composing
+                && menu.press(key_sym(self.xkb_state.as_ref(), evdev_keycode))
+            {
+                return;
+            }
+        }
 
         // When inactive (e.g. during debounce window after deactivate), forward
         // all keys directly to the application instead of processing them.
@@ -844,6 +860,13 @@ impl App {
     /// as a number-key selection or a page key.
     fn handle_panel_click(&mut self, click: PanelClick, qh: &QueueHandle<Self>) {
         if !self.active || !reload_bus::engine_enabled() || !self.session.input_policy().composing {
+            return;
+        }
+        if let Some(menu) = self.word_menu.take() {
+            if let PanelClick::Candidate(index) = click {
+                menu.choose(index);
+            }
+            self.redraw_panel(qh);
             return;
         }
         let state = match click {
@@ -1408,6 +1431,28 @@ impl Dispatch<WlPointer, ()> for App {
                 if state.pointer_pos.is_some() {
                     state.pointer_pos = Some((surface_x, surface_y));
                 }
+            }
+            wl_pointer::Event::Button {
+                button: 0x111, // BTN_RIGHT
+                state: WEnum::Value(wl_pointer::ButtonState::Released),
+                ..
+            } => {
+                state.pressed_click = None;
+                if state.word_menu.take().is_none() {
+                    if let Some(PanelClick::Candidate(index)) = state
+                        .pointer_pos
+                        .and_then(|(x, y)| state.panel_hit_areas.click_at(x, y))
+                    {
+                        state.word_menu = state
+                            .ime_state
+                            .as_ref()
+                            .and_then(|ime| ime.candidates.get(index))
+                            .and_then(|word| {
+                                crate::engine::WordMenu::capture(&state.session, index, &word.text)
+                            });
+                    }
+                }
+                state.redraw_panel(qh);
             }
             wl_pointer::Event::Button {
                 button,

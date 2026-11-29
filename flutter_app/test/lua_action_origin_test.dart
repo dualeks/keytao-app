@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keytao/src/app/app.dart';
@@ -103,8 +105,36 @@ void main() {
     },
   );
 
+  testWidgets('edit and add shortcuts share the independent host and retain queued candidates', (tester) async {
+    final gate = Completer<bool>();
+    final opened = <Map>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(quickAddChannel, (call) async {
+      expect(call.method, 'open');
+      opened.add(call.arguments as Map);
+      return opened.length == 1 ? await gate.future : false;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(quickAddChannel, null));
+    await tester.pumpWidget(KeyTaoApp(
+      controller: controller,
+      initialOnboarding: const OnboardingDto(completed: false),
+    ));
+    for (final (path, code) in [('edit-code-order', 'aa'), ('add-word', 'ab'), ('insert-code-word', 'zz')]) {
+      controller.handleLuaActionUrl('keytao://ime/$path?packageKey=keytao&schema=keytao&word=source&code=$code');
+    }
+    await tester.pumpAndSettle();
+    expect(opened.map((request) => request['code']), ['aa']);
+    gate.complete(false);
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(opened.map((request) => request['action']), ['edit_code_order', 'add_user_word', 'insert_code_word']);
+    expect(opened.map((request) => request['code']), ['aa', 'ab', 'zz']);
+    expect(opened.every((request) => request['packageKey'] == 'keytao' && request['word'] == 'source'), isTrue);
+    expect(find.text('Rime 词库'), findsNothing);
+  });
+
   test('delayed dictionary actions resolve their originating package with duplicate schema IDs', () async {
-    for (final path in ['add-word', 'edit-code-order']) {
+    for (final path in ['add-word', 'edit-code-order', 'insert-code-word']) {
       expect(
         controller.handleLuaActionUrl(
           'keytao://ime/$path?packageKey=keytao&schema=keytao',

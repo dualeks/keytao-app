@@ -99,6 +99,32 @@ const _numberRowModes = <(String, String)>[
   ('disabled', '不显示独立数字行'),
 ];
 
+Widget _keyboardSelect<T extends Object>(
+  String label,
+  T value,
+  List<(T, String)> options,
+  ValueChanged<T> onChange, {
+  Key? key,
+}) {
+  final labels = {for (final (id, name) in options) id: name};
+  return FSelect<T>.rich(
+    key: key,
+    label: Text(label),
+    size: FTextFieldSizeVariant.sm,
+    control: FSelectControl.lifted(
+      value: labels.containsKey(value) ? value : options.first.$1,
+      onChange: (next) {
+        if (next != null) onChange(next);
+      },
+    ),
+    format: (id) => labels[id] ?? id.toString(),
+    children: [
+      for (final entry in labels.entries)
+        FSelectItem(value: entry.key, title: Text(entry.value)),
+    ],
+  );
+}
+
 class KeyboardDetailPage extends StatefulWidget {
   const KeyboardDetailPage({
     super.key,
@@ -128,6 +154,10 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   String? _error;
 
   Map<String, dynamic> _layout = <String, dynamic>{};
+  List<dynamic> _asciiRows = const [];
+  Map<String, dynamic> get _previewLayout => _asciiMode && _asciiRows.isNotEmpty
+      ? {..._layout, 'rows': _asciiRows, 'numberRow': 'auto'}
+      : _layout;
   String _layerName = 'letters';
   final List<String> _layerHistory = <String>[];
   _EditorMode _mode = _EditorMode.editKeys;
@@ -199,6 +229,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
         _selectedId = doc.id;
         _isBuiltIn = doc.builtIn;
         _isCurrent = doc.current;
+        _asciiRows = parsed.remove('asciiRows') as List<dynamic>? ?? const [];
         _layout = parsed;
         _layerName = 'letters';
         _layerHistory.clear();
@@ -409,9 +440,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   });
 
   Future<void> _rename() => _perform(() async {
-    final textController = TextEditingController(
-      text: (_layout['name'] as String?) ?? '',
-    );
+    var draft = (_layout['name'] as String?) ?? '';
     final nextName = await showFDialog<String>(
       context: context,
       builder: (context, _, animation) => AppDialog(
@@ -422,20 +451,19 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           ActionButton(
             '确定',
             primary: true,
-            onPress: () => Navigator.pop(context, textController.text.trim()),
+            onPress: () => Navigator.pop(context, draft.trim()),
           ),
         ],
-        child: TextField(
-          controller: textController,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: '键盘名称',
-            border: OutlineInputBorder(),
+        child: FTextField(
+          label: const Text('键盘名称'),
+          control: FTextFieldControl.managed(
+            initial: TextEditingValue(text: draft),
+            onChange: (value) => draft = value.text,
           ),
+          autofocus: true,
         ),
       ),
     );
-    textController.dispose();
     if (nextName == null || nextName.isEmpty) return;
     final renamed = await _controller.renameKeyboardProfile(
       _selectedId,
@@ -542,7 +570,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   }
 
   Future<void> _addLayerDialog() async {
-    final textController = TextEditingController();
+    var draft = '';
     final name = await showFDialog<String>(
       context: context,
       builder: (context, _, animation) => AppDialog(
@@ -553,20 +581,17 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           ActionButton(
             '创建',
             primary: true,
-            onPress: () => Navigator.pop(context, textController.text.trim()),
+            onPress: () => Navigator.pop(context, draft.trim()),
           ),
         ],
-        child: TextField(
-          controller: textController,
+        child: FTextField(
+          label: const Text('层名称'),
+          hint: '例如 custom_symbols 或 numpad',
+          control: FTextFieldControl.managed(onChange: (value) => draft = value.text),
           autofocus: true,
-          decoration: const InputDecoration(
-            labelText: '层名称（如 custom_symbols / numpad）',
-            border: OutlineInputBorder(),
-          ),
         ),
       ),
     );
-    textController.dispose();
     if (name == null || name.isEmpty) return;
     if (const {'letters', 'numbers', 'symbols'}.contains(name)) {
       setState(() => _error = '不能与内置层名称冲突');
@@ -611,9 +636,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   }
 
   Future<void> _openRawJsonDialog() async {
-    final textController = TextEditingController(
-      text: const JsonEncoder.withIndent('  ').convert(_layout),
-    );
+    var draft = const JsonEncoder.withIndent('  ').convert(_layout);
     String? dialogError;
     final applied = await showFDialog<Map<String, dynamic>>(
       context: context,
@@ -630,7 +653,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
               onPress: () {
                 try {
                   final decoded =
-                      jsonDecode(textController.text) as Map<String, dynamic>;
+                      jsonDecode(draft) as Map<String, dynamic>;
                   if (decoded['rows'] is! List ||
                       (decoded['rows'] as List).isEmpty) {
                     setDialogState(() => dialogError = '必须包含非空 rows 字段');
@@ -651,13 +674,21 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
               if (dialogError != null) ErrorMessage(dialogError!),
               SizedBox(
                 height: 360,
-                child: TextField(
-                  controller: textController,
-                  maxLines: null,
+                child: FTextField.multiline(
+                  control: FTextFieldControl.managed(
+                    initial: TextEditingValue(text: draft),
+                    onChange: (value) => draft = value.text,
+                  ),
+                  minLines: null,
                   expands: true,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
+                  textCapitalization: TextCapitalization.none,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  style: FTextFieldStyleDelta.delta(
+                    contentTextStyle: FVariants(
+                      context.theme.typography.body.sm.copyWith(fontFamily: 'monospace'),
+                      variants: const {},
+                    ),
                   ),
                 ),
               ),
@@ -666,7 +697,6 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
         ),
       ),
     );
-    textController.dispose();
     if (applied != null) {
       _mutateLayout(() {
         _layout = _deepCopyMap(applied);
@@ -794,7 +824,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   }
 
   void _handleTestGesture(int row, int col, KeyboardPreviewGesture gesture) {
-    final rows = _rowsForLayer(_layout, _layerName);
+    final rows = _rowsForLayer(_previewLayout, _layerName);
     if (row < 0 || row >= rows.length || col < 0 || col >= rows[row].length) {
       return;
     }
@@ -981,7 +1011,11 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
         });
       case 'mode':
         setState(() {
-          _asciiMode = !_asciiMode;
+          _setPreviewLanguage(switch (value) {
+            'english' || 'ascii' => true,
+            'chinese' => false,
+            _ => !_asciiMode,
+          });
           _testFeedback = '$gestureLabel · 切换为 ${_asciiMode ? "英文" : "中文"}';
         });
       case 'keyboardMode':
@@ -997,13 +1031,25 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
     }
   }
 
+  String get _languageSymbols =>
+      _asciiMode && _allLayerNames.contains('symbols_en') ? 'symbols_en' : 'symbols';
+
+  void _setPreviewLanguage(bool english) {
+    if (_asciiMode == english) return;
+    _asciiMode = english;
+    if (english && _mode == _EditorMode.editKeys) _mode = _EditorMode.testKeyboard;
+    if (_layerName == 'symbols' || _layerName == 'symbols_en') {
+      _layerName = _languageSymbols;
+    }
+  }
+
   void _switchPreviewLayer(String target) {
     setState(() {
       if (target == 'back') {
         _layerName = _layerHistory.isNotEmpty ? _layerHistory.removeLast() : 'letters';
       } else {
         final resolved = target == 'symbols:last'
-            ? 'symbols'
+            ? _languageSymbols
             : (target.isEmpty ? 'letters' : target);
         if (_allLayerNames.contains(resolved)) {
           if (_layerName != resolved) _layerHistory.add(_layerName);
@@ -1145,7 +1191,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
     final palette = AppPalette.of(context);
     final accent = ChromeAccent.of(context);
     final keyboards = _controller.keyboards;
-    final recommended = _controller.recommendedKeyboard;
+    final recommended = _controller.recommendedKeyboards;
     final previewTheme = _effectivePreviewTheme(context);
     final isDarkPreview =
         (previewTheme['ui'] as Map<String, dynamic>?)?['effectiveColorScheme'] ==
@@ -1232,7 +1278,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                         itemBuilder: (context, index) {
                           final kb = keyboards[index];
                           final selected = kb.id == _selectedId;
-                          final isRec = recommended?.id == kb.id;
+                          final isRec = recommended.any((k) => k.id == kb.id);
                           return FTappable(
                             key: ValueKey('detail-kb-chip-${kb.id}'),
                             onPress: selected ? null : () => _loadDocument(kb.id),
@@ -1349,8 +1395,10 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                           label: '编辑按键',
                           icon: FLucideIcons.slidersHorizontal,
                           selected: _mode == _EditorMode.editKeys,
-                          onTap: () =>
-                              setState(() => _mode = _EditorMode.editKeys),
+                          onTap: () => setState(() {
+                            _setPreviewLanguage(false);
+                            _mode = _EditorMode.editKeys;
+                          }),
                         ),
                         _ModeChip(
                           key: const ValueKey('mode-test-keyboard'),
@@ -1381,7 +1429,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                           label: _asciiMode ? '英文' : '中文',
                           active: _asciiMode,
                           onTap: () =>
-                              setState(() => _asciiMode = !_asciiMode),
+                              setState(() => _setPreviewLanguage(!_asciiMode)),
                         ),
                         _TogglePill(
                           label: 'Shift',
@@ -1476,12 +1524,13 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                           ClipRRect(
                             borderRadius: BorderRadius.circular(8),
                             child: MobileKeyboardPreview(
+                              userRoot: _controller.info.userRoot,
                               key: ValueKey(
                                 'live-preview-$_selectedId-$_layerName-$_editRevision',
                               ),
                               theme: previewTheme,
                               schemeName: widget.schemeName,
-                              layoutOverride: _layout,
+                              layoutOverride: _previewLayout,
                               layerName: _layerName,
                               asciiMode: _asciiMode,
                               shifted: _shifted,
@@ -1539,18 +1588,14 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           spacing: 8,
           children: [
             Expanded(
-              child: TextField(
+              child: FTextField.multiline(
                 key: const ValueKey('keyboard-test-input'),
-                controller: _testController,
+                control: FTextFieldControl.managed(controller: _testController),
                 readOnly: true,
                 showCursor: true,
                 minLines: 1,
                 maxLines: 3,
-                decoration: const InputDecoration(
-                  hintText: '在下方预览键盘上输入或滑动进行效果测试…',
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
+                hint: '在下方预览键盘上输入或滑动进行效果测试…',
               ),
             ),
             ActionButton(
@@ -1858,74 +1903,44 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 6,
-              children: [
-                const Text('跨行数'),
-                DropdownButton<int>(
-                  value: rowSpan,
-                  items: const [
-                    DropdownMenuItem(value: 1, child: Text('1 行')),
-                    DropdownMenuItem(value: 2, child: Text('2 行')),
-                    DropdownMenuItem(value: 3, child: Text('3 行')),
-                    DropdownMenuItem(value: 4, child: Text('4 行')),
-                  ],
-                  onChanged: (v) {
-                    if (v == null) return;
-                    _mutateSelectedKey((k) {
-                      if (v == 1) {
-                        k.remove('rowSpan');
-                      } else {
-                        k['rowSpan'] = v;
-                      }
-                    });
-                  },
-                ),
-              ],
+            SizedBox(
+              width: 96,
+              child: _keyboardSelect('跨行数', rowSpan,
+                const [(1, '1 行'), (2, '2 行'), (3, '3 行'), (4, '4 行')],
+                (v) => _mutateSelectedKey((k) {
+                  if (v == 1) {
+                    k.remove('rowSpan');
+                  } else {
+                    k['rowSpan'] = v;
+                  }
+                }),
+              ),
             ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 6,
-              children: [
-                const Text('外观风格'),
-                DropdownButton<String>(
-                  value: style == 'accent' ? 'accent' : '',
-                  items: const [
-                    DropdownMenuItem(value: '', child: Text('默认')),
-                    DropdownMenuItem(value: 'accent', child: Text('强调色 (accent)')),
-                  ],
-                  onChanged: (v) => _mutateSelectedKey((k) {
-                    if (v == null || v.isEmpty) {
-                      k.remove('style');
-                    } else {
-                      k['style'] = v;
-                    }
-                  }),
-                ),
-              ],
+            SizedBox(
+              width: 156,
+              child: _keyboardSelect('外观风格', style,
+                const [('', '默认'), ('accent', '强调色 (accent)')],
+                (v) => _mutateSelectedKey((k) {
+                  if (v.isEmpty) {
+                    k.remove('style');
+                  } else {
+                    k['style'] = v;
+                  }
+                }),
+              ),
             ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 6,
-              children: [
-                const Text('配色分组'),
-                DropdownButton<String>(
-                  value: groupNames.contains(group) ? group : '',
-                  items: [
-                    const DropdownMenuItem(value: '', child: Text('默认')),
-                    for (final g in groupNames)
-                      DropdownMenuItem(value: g, child: Text(g)),
-                  ],
-                  onChanged: (v) => _mutateSelectedKey((k) {
-                    if (v == null || v.isEmpty) {
-                      k.remove('group');
-                    } else {
-                      k['group'] = v;
-                    }
-                  }),
-                ),
-              ],
+            SizedBox(
+              width: 156,
+              child: _keyboardSelect('配色分组', group,
+                [('', '默认'), for (final name in groupNames) (name, name)],
+                (v) => _mutateSelectedKey((k) {
+                  if (v.isEmpty) {
+                    k.remove('group');
+                  } else {
+                    k['group'] = v;
+                  }
+                }),
+              ),
             ),
           ],
         ),
@@ -2392,23 +2407,8 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                   .toList();
             }),
           ),
-          Row(
-            spacing: 10,
-            children: [
-              const Text('独立数字行模式'),
-              DropdownButton<String>(
-                value: _numberRowModes.any((m) => m.$1 == numberRow)
-                    ? numberRow
-                    : 'auto',
-                items: [
-                  for (final m in _numberRowModes)
-                    DropdownMenuItem(value: m.$1, child: Text(m.$2)),
-                ],
-                onChanged: (v) {
-                  if (v != null) _mutateLayout(() => _layout['numberRow'] = v);
-                },
-              ),
-            ],
+          _keyboardSelect('独立数字行模式', numberRow, _numberRowModes,
+            (v) => _mutateLayout(() => _layout['numberRow'] = v),
           ),
           const Divider(),
           Text(
@@ -2532,7 +2532,6 @@ class _CommandEditor extends StatelessWidget {
     final type = (command?['type'] as String?) ?? '';
     final value = (command?['value'] as String?) ?? '';
     final fallback = (command?['fallbackValue'] as String?) ?? '';
-    final knownType = _commandTypes.any((e) => e.$1 == type);
 
     void update({String? nextType, String? nextValue, String? nextFallback}) {
       final t = nextType ?? type;
@@ -2567,21 +2566,8 @@ class _CommandEditor extends StatelessWidget {
         spacing: 8,
         children: [
           Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-          DropdownButtonFormField<String>(
-            key: ValueKey('$keyPrefix-type-$type'),
-            initialValue: knownType ? type : '',
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: '指令类型',
-              isDense: true,
-              border: OutlineInputBorder(),
-            ),
-            items: [
-              for (final item in _commandTypes)
-                DropdownMenuItem(value: item.$1, child: Text(item.$2)),
-            ],
-            onChanged: (next) {
-              if (next == null) return;
+          _keyboardSelect('指令类型', type, _commandTypes,
+            (next) {
               final defaultVal = switch (next) {
                 'edit' => 'cursorLeft',
                 'panel' => 'clipboard',
@@ -2590,60 +2576,22 @@ class _CommandEditor extends StatelessWidget {
               };
               update(nextType: next, nextValue: defaultVal);
             },
+            key: ValueKey('$keyPrefix-type-$type'),
           ),
           if (type == 'edit')
-            DropdownButtonFormField<String>(
+            _keyboardSelect('编辑动作', value, _editVerbs,
+              (v) => update(nextValue: v),
               key: ValueKey('$keyPrefix-edit-$value'),
-              initialValue: _editVerbs.any((e) => e.$1 == value)
-                  ? value
-                  : _editVerbs.first.$1,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: '编辑动作',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                for (final v in _editVerbs)
-                  DropdownMenuItem(value: v.$1, child: Text(v.$2)),
-              ],
-              onChanged: (v) => update(nextValue: v ?? ''),
             )
           else if (type == 'panel')
-            DropdownButtonFormField<String>(
+            _keyboardSelect('功能面板', value, _panelTargets,
+              (v) => update(nextValue: v),
               key: ValueKey('$keyPrefix-panel-$value'),
-              initialValue: _panelTargets.any((e) => e.$1 == value)
-                  ? value
-                  : _panelTargets.first.$1,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: '功能面板',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                for (final p in _panelTargets)
-                  DropdownMenuItem(value: p.$1, child: Text(p.$2)),
-              ],
-              onChanged: (v) => update(nextValue: v ?? ''),
             )
           else if (type == 'keyboardMode')
-            DropdownButtonFormField<String>(
+            _keyboardSelect('目标键盘层', value, layerChoices,
+              (v) => update(nextValue: v),
               key: ValueKey('$keyPrefix-layer-$value'),
-              initialValue: layerChoices.any((e) => e.$1 == value)
-                  ? value
-                  : layerChoices.first.$1,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: '目标键盘层',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                for (final l in layerChoices)
-                  DropdownMenuItem(value: l.$1, child: Text(l.$2)),
-              ],
-              onChanged: (v) => update(nextValue: v ?? ''),
             )
           else if (type.isNotEmpty)
             _InlineTextField(
@@ -2712,15 +2660,16 @@ class _InlineTextFieldState extends State<_InlineTextField> {
   }
 
   @override
-  Widget build(BuildContext context) => TextField(
+  Widget build(BuildContext context) => FTextField(
     key: widget.inputKey,
-    controller: _controller,
-    decoration: InputDecoration(
-      labelText: widget.label,
-      isDense: true,
-      border: const OutlineInputBorder(),
+    size: FTextFieldSizeVariant.sm,
+    label: Text(widget.label),
+    control: FTextFieldControl.managed(
+      controller: _controller,
+      onChange: (value) {
+        if (value.text != widget.value) widget.onChanged(value.text);
+      },
     ),
-    onChanged: widget.onChanged,
   );
 }
 

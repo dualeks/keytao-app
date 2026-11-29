@@ -110,9 +110,6 @@ pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeClaimLu
         let Some(request) = keytao_core::lua_action::claim_lua_action(&root) else {
             return std::ptr::null_mut();
         };
-        if request.action == "edit_code_order" {
-            keytao_core::lua_action::stage_pending_app_action(&root, &request);
-        }
         serde_json::to_string(&request)
             .map(|json| jni_string(&mut env, &json))
             .unwrap_or_default()
@@ -1423,6 +1420,22 @@ pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeRawInpu
         android_session(session)
             .and_then(|session| session.raw_input())
             .map_or(std::ptr::null_mut(), |code| jni_string(&mut env, &code))
+    })
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeCandidateWordTarget(
+    mut env: JNIEnv<'_>,
+    _receiver: JObject<'_>,
+    session: jlong,
+    index: jint,
+) -> jstring {
+    android_jni_guard("nativeCandidateWordTarget", std::ptr::null_mut(), || {
+        let target = usize::try_from(index).ok()
+            .and_then(|index| android_session(session)?.candidate_word_action_global(index))
+            .and_then(|action| serde_json::to_string(&action).ok());
+        target.map_or(std::ptr::null_mut(), |json| jni_string(&mut env, &json))
     })
 }
 

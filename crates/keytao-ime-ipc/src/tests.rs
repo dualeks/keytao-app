@@ -74,6 +74,13 @@ fn responses() -> Vec<Response> {
         Response::Ok,
         Response::Key(Some(key_result())),
         Response::State(Some(state())),
+        Response::CandidateWordAction(Some(keytao_core::lua_action::LuaActionRequest {
+            action: "edit_code_order".into(),
+            package_key: Some("local-test".into()),
+            schema: Some("custom".into()),
+            word: Some("键🐱".into()),
+            code: Some("fy".into()),
+        })),
         Response::English(Ok(state())),
         Response::Generation(u64::MAX),
         Response::DeployProgress(DeployProgress::flat(
@@ -119,6 +126,7 @@ fn every_request_variant_round_trips() {
         Request::ChangePage { backward: true },
         Request::Reset,
         Request::GetState,
+        Request::CandidateWordAction { index: 2 },
         Request::SetInputPolicy {
             policy: InputContextPolicy::sensitive(),
         },
@@ -132,7 +140,7 @@ fn every_request_variant_round_trips() {
         },
         Request::SetContextAsciiMode { enabled: None },
     ];
-    assert_eq!(requests.len(), 17);
+    assert_eq!(requests.len(), 18);
     for (seq, message) in requests.into_iter().enumerate() {
         assert_round_trip(&Envelope {
             seq: seq as u64,
@@ -144,7 +152,7 @@ fn every_request_variant_round_trips() {
 #[test]
 fn every_response_variant_round_trips() {
     let responses = responses();
-    assert_eq!(responses.len(), 11);
+    assert_eq!(responses.len(), 12);
     for (seq, message) in responses.into_iter().enumerate() {
         assert_round_trip(&Envelope {
             seq: seq as u64,
@@ -361,6 +369,7 @@ fn optional_key_and_state_payloads_round_trip() {
         Response::State(Some(state())),
         Response::State(Some(ImeState::empty())),
         Response::State(None),
+        Response::CandidateWordAction(None),
     ] {
         assert_round_trip(&response);
     }

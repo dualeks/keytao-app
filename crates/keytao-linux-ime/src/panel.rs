@@ -22,6 +22,10 @@ use keytao_theme::{
 };
 use tiny_skia::*;
 
+#[path = "../../keytao-theme/src/panel_background.rs"]
+mod panel_background;
+use panel_background::{draw_rounded_rect, PanelBackground};
+
 use crate::panel_hit::{fit_candidate_widths, layout, PanelGeometry, PanelHitAreas, PanelRect};
 use x11rb::{
     connection::Connection as _,
@@ -345,6 +349,7 @@ fn detect_x11_panel_scale() -> f32 {
 
 pub struct PanelRenderer {
     faces: Vec<Face>,
+    background: PanelBackground,
     theme_face: Option<Face>,
     glyph_cache: RefCell<HashMap<(char, u32), Option<GlyphLayout>>>,
     font_family: String,
@@ -386,16 +391,41 @@ struct StackedCandidate {
     height: f32,
 }
 
+pub type OverlaySender = std::sync::Arc<std::sync::mpsc::Sender<OverlayPanelMessage>>;
+
 pub enum OverlayPanelMessage {
-    Show { state: ImeState, x: i32, y: i32 },
-    ModeHint { ascii_mode: bool, x: i32, y: i32 },
-    SwitchHint { text: String, x: i32, y: i32 },
-    DeploymentHint { text: &'static str, x: i32, y: i32 },
+    Show {
+        state: ImeState,
+        session: crate::engine::ImeSession,
+        menu: crate::engine::WordMenuSlot,
+        x: i32,
+        y: i32,
+    },
+    Button {
+        button: u8,
+        x: i16,
+        y: i16,
+    },
+    ModeHint {
+        ascii_mode: bool,
+        x: i32,
+        y: i32,
+    },
+    SwitchHint {
+        text: String,
+        x: i32,
+        y: i32,
+    },
+    DeploymentHint {
+        text: &'static str,
+        x: i32,
+        y: i32,
+    },
     Hide,
 }
 
 pub struct X11OverlayPanel {
-    conn: RustConnection,
+    conn: std::sync::Arc<RustConnection>,
     panel_win: u32,
     gc: u32,
     depth: u8,
@@ -403,6 +433,7 @@ pub struct X11OverlayPanel {
     screen_height: i32,
     visible: bool,
     renderer: PanelRenderer,
+    hit_areas: PanelHitAreas,
 }
 
 pub(crate) fn x11_shadow_supported(depth: u8, compositor_owner: u32) -> bool {
@@ -503,7 +534,7 @@ impl X11OverlayPanel {
                 .background_pixel(0)
                 .border_pixel(0)
                 .colormap(colormap)
-                .event_mask(EventMask::EXPOSURE),
+                .event_mask(EventMask::BUTTON_RELEASE | EventMask::STRUCTURE_NOTIFY),
         )
         .ok()?;
 
@@ -514,13 +545,14 @@ impl X11OverlayPanel {
             load_font().and_then(|source| PanelRenderer::new_x11(source, supports_alpha))?;
 
         Some(Self {
-            conn,
+            conn: std::sync::Arc::new(conn),
             panel_win,
             gc,
             depth,
             screen_width,
             screen_height,
             visible: false,
+            hit_areas: PanelHitAreas::default(),
             renderer,
         })
     }
@@ -531,12 +563,13 @@ impl X11OverlayPanel {
             self.hide();
             return;
         }
-        let (pixels, w, h, _) = self.renderer.render_themed(
+        let (pixels, w, h, hit_areas) = self.renderer.render_themed(
             state,
             self.screen_width as f32,
             &theme,
             !theme.ui.effective_embedded_composition(),
         );
+        self.hit_areas = hit_areas;
         let (x, y) = x11_panel_position(
             (x, y),
             (w, h),
@@ -586,6 +619,7 @@ impl X11OverlayPanel {
     }
 
     fn show_hint_pixels(&mut self, pixels: &[u8], w: u32, h: u32, x: i32, y: i32) {
+        self.hit_areas = PanelHitAreas::default();
         let inset = self.renderer.hint_shadow_inset();
         let (x, y) = x11_panel_position(
             (x - (w as i32 - inset * 2) / 2, y),
@@ -625,6 +659,7 @@ impl X11OverlayPanel {
     }
 
     pub fn hide(&mut self) {
+        self.hit_areas = PanelHitAreas::default();
         if self.visible {
             self.conn.unmap_window(self.panel_win).ok();
             self.conn.flush().ok();
@@ -641,13 +676,33 @@ impl Drop for X11OverlayPanel {
     }
 }
 
-pub fn spawn_x11_overlay_panel(rx: Receiver<OverlayPanelMessage>) -> bool {
+pub fn spawn_x11_overlay_panel(rx: Receiver<OverlayPanelMessage>, tx: &OverlaySender) -> bool {
+    let tx = std::sync::Arc::downgrade(tx);
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
     thread::spawn(move || {
         let mut panel = X11OverlayPanel::new();
         let _ = ready_tx.send(panel.is_some());
         if panel.is_none() {
             tracing::warn!("X11 overlay panel unavailable; falling back to system lookup UI");
+        }
+        if let Some(panel) = panel.as_ref() {
+            let conn = panel.conn.clone();
+            thread::spawn(move || {
+                while let Ok(event) = conn.wait_for_event() {
+                    match event {
+                        x11rb::protocol::Event::DestroyNotify(_) => break,
+                        x11rb::protocol::Event::ButtonRelease(event) => {
+                            let Some(tx) = tx.upgrade() else { break };
+                            let _ = tx.send(OverlayPanelMessage::Button {
+                                button: event.detail,
+                                x: event.event_x,
+                                y: event.event_y,
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            });
         }
         let mut mode_hint_until: Option<Instant> = None;
         let mut composition = None;
@@ -657,8 +712,8 @@ pub fn spawn_x11_overlay_panel(rx: Receiver<OverlayPanelMessage>) -> bool {
                     let now = Instant::now();
                     if now >= deadline {
                         if let Some(panel) = panel.as_mut() {
-                            if let Some((state, x, y)) = composition.take() {
-                                panel.show(&state, x, y);
+                            if let Some((state, _, _, x, y)) = composition.as_ref() {
+                                panel.show(state, *x, *y);
                             } else {
                                 panel.hide();
                             }
@@ -678,11 +733,53 @@ pub fn spawn_x11_overlay_panel(rx: Receiver<OverlayPanelMessage>) -> bool {
                 break;
             };
             if let Some(panel) = panel.as_mut() {
+                if !matches!(msg, OverlayPanelMessage::Button { .. }) {
+                    if let Some((_, _, slot, _, _)) = composition.as_ref() {
+                        let slot: &crate::engine::WordMenuSlot = slot;
+                        slot.lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take();
+                    }
+                }
                 match msg {
-                    OverlayPanelMessage::Show { state, x, y } => {
+                    OverlayPanelMessage::Button { button, x, y } => {
+                        let Some((state, session, slot, anchor_x, anchor_y)) = composition.as_ref()
+                        else {
+                            continue;
+                        };
+                        let slot: &crate::engine::WordMenuSlot = slot;
+                        let mut menu = slot
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let hit = panel.hit_areas.click_at(x.into(), y.into());
+                        if let Some(active) = menu.take() {
+                            if let (1, Some(crate::panel_hit::PanelClick::Candidate(index))) =
+                                (button, hit)
+                            {
+                                active.choose(index);
+                            }
+                            panel.show(state, *anchor_x, *anchor_y);
+                        } else if let (3, Some(crate::panel_hit::PanelClick::Candidate(index))) =
+                            (button, hit)
+                        {
+                            if let Some(active) = state.candidates.get(index).and_then(|word| {
+                                crate::engine::WordMenu::capture(session, index, &word.text)
+                            }) {
+                                panel.show(&active.display(), *anchor_x, *anchor_y);
+                                *menu = Some(active);
+                            }
+                        }
+                    }
+                    OverlayPanelMessage::Show {
+                        state,
+                        session,
+                        menu,
+                        x,
+                        y,
+                    } => {
                         mode_hint_until = None;
                         panel.show(&state, x, y);
-                        composition = Some((state, x, y));
+                        composition = Some((state, session, menu, x, y));
                     }
                     OverlayPanelMessage::ModeHint { ascii_mode, x, y } => {
                         composition = None;
@@ -731,6 +828,7 @@ impl PanelRenderer {
         }
         Some(Self {
             faces,
+            background: PanelBackground::default(),
             theme_face: None,
             glyph_cache: RefCell::default(),
             font_family: String::new(),
@@ -1072,13 +1170,14 @@ impl PanelRenderer {
             .max(1.0) as u32;
 
         let mut pm = Pixmap::new(width, height).expect("pixmap alloc");
-        pm.fill(Color::from_rgba8(0, 0, 0, 0));
-        draw_rounded_rect(
+        if !self.supports_alpha {
+            // A root-depth X11 visual treats premultiplied RGB as opaque.
+            let color = theme.panel.background;
+            pm.fill(Color::from_rgba8(color.red, color.green, color.blue, 255));
+        }
+        self.background.draw(
             &mut pm,
-            0.5,
-            0.5,
-            width as f32 - 1.0,
-            height as f32 - 1.0,
+            theme.panel.background_image.as_deref(),
             self.s(theme.panel.corner_radius),
             theme.panel.background,
             theme.panel.border_color,
@@ -1733,10 +1832,6 @@ fn bgra(color: RgbaColor) -> [u8; 4] {
     [color.blue, color.green, color.red, color.alpha]
 }
 
-fn tiny_color(color: RgbaColor) -> Color {
-    Color::from_rgba8(color.red, color.green, color.blue, color.alpha)
-}
-
 fn with_panel_shadow(body: Pixmap, radius: f32, enabled: bool, scale: f32) -> (Pixmap, f32) {
     let Some(shadow) = resolved_panel_shadow(enabled) else {
         return (body, 0.0);
@@ -1753,11 +1848,13 @@ fn with_panel_shadow(body: Pixmap, radius: f32, enabled: bool, scale: f32) -> (P
     for (index, pixel) in result.data_mut().chunks_exact_mut(4).enumerate() {
         let dx =
             ((index % width) as f32 + 0.5 - inset as f32 - half_width).abs() - half_width + radius;
-        let dy =
-            ((index / width) as f32 + 0.5 - inset as f32 - half_height - shadow.offset_y * scale)
-                .abs()
-                - half_height
-                + radius;
+        let y = (index / width) as f32 + 0.5 - inset as f32 - half_height;
+        let body_y = y.abs() - half_height + radius;
+        // The shadow is exterior chrome and must not tint a translucent panel.
+        if dx.max(0.0).hypot(body_y.max(0.0)) + dx.max(body_y).min(0.0) <= radius {
+            continue;
+        }
+        let dy = (y - shadow.offset_y * scale).abs() - half_height + radius;
         let distance = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
         let coverage = if distance <= 0.0 {
             1.0
@@ -1783,51 +1880,6 @@ fn with_panel_shadow(body: Pixmap, radius: f32, enabled: bool, scale: f32) -> (P
     (result, inset as f32)
 }
 
-fn draw_rounded_rect(
-    pm: &mut Pixmap,
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    radius: f32,
-    fill: RgbaColor,
-    border: RgbaColor,
-    border_width: f32,
-) {
-    let stroke_width = if border_width > 0.0 && border.alpha > 0 {
-        border_width
-    } else {
-        0.0
-    };
-    let stroke_inset = ((stroke_width - 1.0) * 0.5).max(0.0);
-    let path_x = x + stroke_inset;
-    let path_y = y + stroke_inset;
-    let path_width = (width - stroke_inset * 2.0).max(1.0);
-    let path_height = (height - stroke_inset * 2.0).max(1.0);
-    let path_radius = (radius - stroke_inset).max(0.0);
-    let Some(path) = rounded_rect_path(path_x, path_y, path_width, path_height, path_radius) else {
-        return;
-    };
-    let mut paint = Paint::default();
-    paint.anti_alias = true;
-    if fill.alpha > 0 {
-        paint.set_color(tiny_color(fill));
-        pm.fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
-    }
-    if stroke_width > 0.0 {
-        paint.set_color(tiny_color(border));
-        let mut stroke = Stroke::default();
-        stroke.width = stroke_width;
-        pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-    }
-}
-
 fn blend_pixel(pm: &mut Pixmap, px: i32, py: i32, r: u8, g: u8, b: u8, alpha: f32) {
     if alpha <= 0.0 || px < 0 || py < 0 || px >= pm.width() as i32 || py >= pm.height() as i32 {
         return;
@@ -1841,22 +1893,6 @@ fn blend_pixel(pm: &mut Pixmap, px: i32, py: i32, r: u8, g: u8, b: u8, alpha: f3
     d[off + 3] = (255.0 * a + d[off + 3] as f32 * (1.0 - a)).round() as u8;
 }
 
-fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
-    let r = r.min(w * 0.5).min(h * 0.5);
-    let k = r * 0.5523;
-    let mut pb = PathBuilder::new();
-    pb.move_to(x + r, y);
-    pb.line_to(x + w - r, y);
-    pb.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
-    pb.line_to(x + w, y + h - r);
-    pb.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
-    pb.line_to(x + r, y + h);
-    pb.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
-    pb.line_to(x, y + r);
-    pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
-    pb.close();
-    pb.finish()
-}
 
 #[inline]
 fn lerp(bg: u8, fg: u8, a: f32) -> u8 {

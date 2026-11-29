@@ -746,7 +746,6 @@ final class KeyTaoIOSEngine {
         struct RawItem {
             let id: String
             let name: String
-            let builtIn: Bool
             let current: Bool
             let recommendedSchemas: [String]
         }
@@ -756,25 +755,23 @@ final class KeyTaoIOSEngine {
             return RawItem(
                 id: id,
                 name: name,
-                builtIn: entry["builtIn"] as? Bool ?? false,
                 current: entry["current"] as? Bool ?? false,
                 recommendedSchemas: entry["recommendedSchemas"] as? [String] ?? []
             )
         }
-        var recommendedID: String?
+        var recommendedIDs = Set<String>()
         if !normalized.isEmpty {
-            let ordered = items.filter { !$0.builtIn } + items.filter { $0.builtIn }
-            recommendedID = ordered.first { item in
+            recommendedIDs = Set(items.filter { item in
                 item.recommendedSchemas.contains { $0.lowercased() == normalized }
-            }?.id
-            if recommendedID == nil,
+            }.map(\.id))
+            if recommendedIDs.isEmpty,
                normalized.contains("pinyin")
                 || normalized.contains("shuangpin")
                 || normalized.contains("wanxiang")
                 || normalized.contains("rime_ice")
                 || normalized.contains("rime_mint")
                 || normalized.contains("rime_frost") {
-                recommendedID = items.first { $0.id == "keytao.qwerty26" }?.id
+                recommendedIDs.insert("keytao.qwerty26")
             }
         }
         return items.map {
@@ -782,7 +779,7 @@ final class KeyTaoIOSEngine {
                 id: $0.id,
                 name: $0.name,
                 current: $0.current,
-                recommended: $0.id == recommendedID
+                recommended: recommendedIDs.contains($0.id)
             )
         }
     }
@@ -911,9 +908,11 @@ final class KeyTaoIOSEngine {
         return ownedCString(keytao_session_raw_input(session))
     }
 
-    func loadedPackageKey() -> String? {
+    func candidateWordRequest(globalIndex: Int) -> KeyTaoCandidateWordRequest? {
         guard let session else { return nil }
-        return ownedCString(keytao_session_loaded_package_key(session))
+        let pointer = keytao_session_candidate_word_action_global_json(session, UInt(globalIndex))
+        guard let json = ownedCString(pointer) else { return nil }
+        return try? JSONDecoder().decode(KeyTaoCandidateWordRequest.self, from: Data(json.utf8))
     }
 
     func allCandidates(limit: Int) -> [KeyTaoCandidate] {

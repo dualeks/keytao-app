@@ -199,6 +199,7 @@ data class KeytaoAndroidImeConfig(
     val doubleSpacePeriodEnabled: Boolean,
     val swipeThresholdDp: Float,
     val rows: List<List<KeySpec>>,
+    val asciiRows: List<List<KeySpec>>,
     val numberRows: List<List<KeySpec>>,
     val symbolRows: List<List<KeySpec>>,
     val customRows: Map<String, List<List<KeySpec>>> = emptyMap(),
@@ -240,11 +241,11 @@ data class KeytaoAndroidImeConfig(
         return maxOf(effectiveKeyboardHeightDp, rowCount * 36f + (rowCount + 1) * verticalGapDp)
     }
 
-    fun rowsForLayer(layer: String): List<List<KeySpec>> {
+    fun rowsForLayer(layer: String, english: Boolean = false): List<List<KeySpec>> {
         return when (layer) {
             "numbers" -> numberRows
             "symbols" -> symbolRows
-            "letters" -> rows
+            "letters" -> if (english) asciiRows else rows
             else -> customRows[layer] ?: rows
         }
     }
@@ -328,6 +329,7 @@ data class KeytaoAndroidImeConfig(
             "3ebe95295376bfeffb79c0106f86bc7e3d8631311dae0c595d330ed4c1b2805c",
             "25ae1b176617c64fec16a55b73c9faae8abd17c3eba12d1fc67ec9f66364b854",
             "34475509153894fcd8e53f5d21b1f6d0852b800731d670e9cfe7694cdf64df2c",
+            "eb7d1c456fcd78bc8505aed56ad4dad2d491327f1fbe7fce90fe1a1d438b0a09",
         )
 
         private var cachedSignature: String? = null
@@ -457,6 +459,7 @@ data class KeytaoAndroidImeConfig(
             val rows = rowArray(root, fallbackRoot, "rows")
                 ?.let { normalizeRows(parseRows(it)) }
                 .orEmpty()
+            val asciiRows = root.optJSONArray("asciiRows")?.let { normalizeRows(parseRows(it)) }.orEmpty()
             val numberRows = rowArray(root, fallbackRoot, "numberRows")
                 ?.let { normalizeNumberRows(parseRows(it)) }
                 .orEmpty()
@@ -554,6 +557,10 @@ data class KeytaoAndroidImeConfig(
                 clipboardHideSensitive = clipboardBoolean(root, fallbackRoot, "clipboardHideSensitive"),
                 swipeThresholdDp = mergedDouble(root, fallbackRoot, "swipeThresholdDp", 34.0).toFloat().coerceIn(12f, 96f),
                 rows = rows.ifEmpty { defaultRows() },
+                asciiRows = asciiRows.ifEmpty {
+                    fallbackRoot?.optJSONArray("rows")?.let { normalizeRows(parseRows(it)) }
+                        ?.takeIf { it.isNotEmpty() } ?: rows.ifEmpty { defaultRows() }
+                },
                 numberRows = numberRows.ifEmpty { defaultNumberRows() },
                 symbolRows = symbolRows.ifEmpty { defaultSymbolRows() },
                 customRows = customRows,

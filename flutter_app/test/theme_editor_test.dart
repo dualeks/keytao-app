@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/ui/candidate_panel_preview.dart';
+import 'package:keytao/src/ui/color_picker.dart';
 import 'package:keytao/src/ui/mobile_keyboard_preview.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/theme_editor.dart';
@@ -28,6 +29,42 @@ class _ThemeEditorController extends ViewController {
       snapshot[variant]['ui']['accentColor'] = accent;
     }
     return snapshot;
+  }
+}
+
+class _MobileOpacityController extends ViewController {
+  _MobileOpacityController() : super(BridgePlatform.android);
+
+  @override
+  Future<Map<String, dynamic>> getThemeEditor() async {
+    final snapshot = await super.getThemeEditor();
+    for (final variant in ['resolvedLight', 'resolvedDark']) {
+      final keyboard = snapshot[variant]['mobile']['keyboard'];
+      keyboard['backgroundOpacity'] = 0.5;
+      keyboard['keyTypes']['backspace'] = <String, dynamic>{};
+      keyboard['keyTypes']['function']['background'] = {
+        'red': 1,
+        'green': 2,
+        'blue': 3,
+        'alpha': 160,
+      };
+    }
+    return snapshot;
+  }
+
+  @override
+  Map<String, dynamic> resolveThemeEditorPreview({
+    required Map<String, dynamic> source,
+    required bool dark,
+  }) {
+    final theme = super.resolveThemeEditorPreview(source: source, dark: dark);
+    theme['mobile']['keyboard']['keyTypes']['function']['background'] = {
+      'red': 1,
+      'green': 2,
+      'blue': 3,
+      'alpha': 80,
+    };
+    return theme;
   }
 }
 
@@ -132,6 +169,49 @@ class _PaddingThemeEditorController extends ViewController {
 }
 
 void main() {
+  testWidgets(
+    'an inherited function key exposes local alpha while preview uses the scaled alpha',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 1600);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final controller = _MobileOpacityController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: BridgePlatform.android,
+          home: FScaffold(child: ThemeEditorSection(controller: controller)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final group = find.byKey(
+        const ValueKey(('theme-group', 'mobile.keyTypes')),
+      );
+      final button = find
+          .descendant(of: group, matching: find.text('功能键'))
+          .first;
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      final control = find.byKey(
+        const ValueKey((
+          'theme-control',
+          'mobile.keyboard.keyTypes.backspace.background',
+        )),
+      );
+      final swatch = tester.widget<ThemeColorSwatch>(
+        find.descendant(of: control, matching: find.byType(ThemeColorSwatch)),
+      );
+      expect(swatch.value, '#010203A0');
+      final key = tester.widget<Container>(
+        find.byKey(const ValueKey('keyboard-preview-key-⌫')),
+      );
+      expect((key.decoration as BoxDecoration).color, const Color(0x50010203));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('padding locks keep existing values and save linked moves once', (
     tester,
   ) async {

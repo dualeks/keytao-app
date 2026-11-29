@@ -11,6 +11,25 @@ import java.nio.file.Files
 
 class KeytaoAndroidImeConfigTest {
     @Test
+    fun `English uses standard letter rows with ASCII punctuation and preserves scheme rows`() {
+        val bundled = JSONObject(java.io.File("src/main/res/raw/keytao_android_ime.json").readText())
+        val scheme = JSONObject("""{"rows":[[{"label":"zh","value":"t"}]],"numberRow":"embedded"}""")
+        for (withAsciiRows in listOf(false, true)) {
+            if (withAsciiRows) scheme.put("asciiRows", bundled.getJSONArray("rows"))
+            val config = KeytaoAndroidImeConfig.parseSources(scheme, null, bundled)
+            val english = config.rowsForLayer("letters", english = true).flatten()
+            assertEquals(
+                "qwertyuiopasdfghjklzxcvbnm",
+                english.filter { it.value.matches(Regex("[a-z]")) }.joinToString("") { it.value },
+            )
+            assertEquals(listOf(",", "."), english.mapNotNull { it.asciiValue }.filter { it in listOf(",", ".") })
+            assertTrue(english.any { it.action.type == KeyCommandTypes.MODE })
+            assertEquals("zh", config.rowsForLayer("letters").single().single().label)
+            assertEquals(config.numberRows, config.rowsForLayer("numbers", english = true))
+        }
+    }
+
+    @Test
     fun `clipboard settings default safely and reject unknown value types`() {
         for (json in listOf("{}", """{
           "clipboardHistoryEnabled":"false", "clipboardHistoryLimit":"25",

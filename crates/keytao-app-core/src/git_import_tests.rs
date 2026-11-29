@@ -197,7 +197,10 @@ async fn git_release_auto_picks_targz_unwraps_folder_and_detects_updates() {
             .unwrap(),
         },
     );
-    let updates = crate::packages::check_scheme_updates(&core).await;
+    let updates = crate::packages::check_scheme_updates_with(&core, |_| {
+        std::future::ready(Err(CoreError::Other("Offline catalogue".into())))
+    })
+    .await;
     let update = updates.iter().find(|u| u.scheme_key == key).unwrap();
     assert!(update.has_update);
     assert_eq!(update.installed_version, "v1.2.0");

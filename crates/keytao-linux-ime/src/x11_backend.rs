@@ -201,6 +201,8 @@ struct KeyTaoHandler {
     reload_epoch: u64,
     /// Where the candidates on screen were drawn; empty unless candidates are.
     panel_hit_areas: PanelHitAreas,
+    panel_words: Vec<String>,
+    word_menu: Option<crate::engine::WordMenu>,
     panel_owner: Option<PanelOwner>,
     pressed_click: Option<PanelClick>,
     /// State a panel click produced, owed to that IC's `last_state` so a spot
@@ -309,6 +311,8 @@ impl KeyTaoHandler {
             last_anchor: (0, 0),
             reload_epoch: 0,
             panel_hit_areas: PanelHitAreas::default(),
+            panel_words: Vec::new(),
+            word_menu: None,
             panel_owner: None,
             pressed_click: None,
             clicked_state: None,
@@ -461,6 +465,16 @@ impl KeyTaoHandler {
 
     /// Draw a composition at the last anchor.
     fn draw_composition(&mut self, state: &ImeState) {
+        self.word_menu = None;
+        self.panel_words = state
+            .candidates
+            .iter()
+            .map(|item| item.text.clone())
+            .collect();
+        self.draw_candidates(state);
+    }
+
+    fn draw_candidates(&mut self, state: &ImeState) {
         let Some(renderer) = &mut self.renderer else {
             return;
         };
@@ -503,6 +517,13 @@ impl KeyTaoHandler {
         let Some(owner) = &self.panel_owner else {
             return;
         };
+        if let Some(menu) = self.word_menu.take() {
+            if let PanelClick::Candidate(index) = click {
+                menu.choose(index);
+            }
+            self.draw_composition(&owner.session.peek_state());
+            return;
+        }
         let state = match click {
             PanelClick::Candidate(index) => owner.session.select_candidate_on_page(index),
             PanelClick::PreviousPage => owner.session.change_page(true),
@@ -524,7 +545,32 @@ impl KeyTaoHandler {
         self.clicked_state = Some(state);
     }
 
+    fn show_word_menu(&mut self, x: i16, y: i16) {
+        self.pressed_click = None;
+        let Some(owner) = &self.panel_owner else {
+            return;
+        };
+        if self.word_menu.take().is_some() {
+            self.draw_composition(&owner.session.peek_state());
+            return;
+        }
+        let Some(PanelClick::Candidate(index)) = self.panel_hit_areas.click_at(x.into(), y.into())
+        else {
+            return;
+        };
+        let Some(menu) = self
+            .panel_words
+            .get(index)
+            .and_then(|word| crate::engine::WordMenu::capture(&owner.session, index, word))
+        else {
+            return;
+        };
+        self.draw_candidates(&menu.display());
+        self.word_menu = Some(menu);
+    }
+
     fn show_mode_hint(&mut self, ascii_mode: bool, switch_hint: Option<&str>) {
+        self.word_menu = None;
         let Some(renderer) = &mut self.renderer else {
             return;
         };
@@ -542,6 +588,7 @@ impl KeyTaoHandler {
     }
 
     fn show_deployment_hint(&mut self, text: &str) {
+        self.word_menu = None;
         let Some(renderer) = &mut self.renderer else {
             return;
         };
@@ -657,6 +704,7 @@ impl KeyTaoHandler {
     }
 
     fn hide_panel(&mut self) {
+        self.word_menu = None;
         self.mode_hint_until = None;
         self.panel_hit_areas = PanelHitAreas::default();
         self.pressed_click = None;
@@ -870,6 +918,17 @@ impl ServerHandler<MyServer> for KeyTaoHandler {
         // ascii_composer needs modifier releases; chord_composer needs printable ones.
         match xev.response_type & 0x7f {
             X_KEY_PRESS => {
+                if let Some(menu) = self.word_menu.take() {
+                    self.draw_composition(&user_ic.user_data.session.peek_state());
+                    if self
+                        .panel_owner
+                        .as_ref()
+                        .is_some_and(|owner| owner.is(&user_ic.ic))
+                        && menu.press(keysym)
+                    {
+                        return Ok(true);
+                    }
+                }
                 if user_ic.user_data.control_alt_tap.press(keysym, mods) {
                     return Ok(false);
                 }
@@ -1055,6 +1114,11 @@ pub fn run(engine: CoreEngine, frontend: crate::frontend::Frontend) {
                             if ev.event == handler.panel_win && ev.detail == X_BUTTON_PRIMARY =>
                         {
                             handler.handle_panel_button(&mut server, false, ev.event_x, ev.event_y);
+                        }
+                        Event::ButtonRelease(ev)
+                            if ev.event == handler.panel_win && ev.detail == 3 =>
+                        {
+                            handler.show_word_menu(ev.event_x, ev.event_y);
                         }
                         // Expose: the next key event re-renders; nothing to do.
                         _ => {}

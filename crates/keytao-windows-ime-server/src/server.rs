@@ -541,19 +541,11 @@ pub fn run() -> Result<(), String> {
                     if let Some(action) =
                         keytao_core::deploy_child::claim_lua_action(&watched_dir)
                     {
-                        let target = if action.action == "add_user_word" {
-                            keytao_core::lua_action::stage_quick_add_action(&watched_dir, &action)
-                                .map(|()| "keytao://ime/quick-add")
-                        } else {
-                            keytao_core::deploy_child::stage_pending_app_action(
-                                &watched_dir,
-                                &action,
-                            );
-                            Ok("keytao://ime/open")
-                        };
-                        if let Err(error) = target.and_then(|uri| {
+                        let staged =
+                            keytao_core::lua_action::stage_quick_add_action(&watched_dir, &action);
+                        if let Err(error) = staged.and_then(|()| {
                             std::process::Command::new("rundll32.exe")
-                                .args(["url.dll,FileProtocolHandler", uri])
+                                .args(["url.dll,FileProtocolHandler", "keytao://ime/quick-add"])
                                 .spawn()
                         }) {
                             keytao_core::rt_log!(
@@ -930,6 +922,9 @@ fn dispatch(request: &Request, session: &mut ClientSession, runtime: &Mutex<Runt
                 Request::ChangePage { backward } => Response::State(engine.change_page(*backward)),
                 Request::Reset => Response::State(engine.reset()),
                 Request::GetState => Response::State(Some(engine.state())),
+                Request::CandidateWordAction { index } => {
+                    Response::CandidateWordAction(engine.candidate_word_action(*index))
+                }
                 Request::SetInputPolicy { policy } => {
                     Response::State(engine.set_input_policy(*policy))
                 }

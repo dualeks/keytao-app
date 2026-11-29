@@ -28,12 +28,14 @@ use std::sync::{
 use zbus::zvariant;
 
 pub struct IbusDeploymentHint {
+    session: ImeSession,
+    pub word_menu: crate::engine::WordMenuSlot,
     deployment: crate::engine::DeploymentHint,
     generation: AtomicU64,
     context: Option<zbus::object_server::SignalContext<'static>>,
     aux_context: Option<zbus::object_server::SignalContext<'static>>,
     interface: &'static str,
-    overlay: Option<std::sync::mpsc::Sender<crate::panel::OverlayPanelMessage>>,
+    overlay: Option<crate::panel::OverlaySender>,
     cursor_x: Arc<AtomicI32>,
     cursor_y: Arc<AtomicI32>,
     normal_state: Mutex<Option<PanelComposition>>,
@@ -50,14 +52,17 @@ struct PanelComposition {
 
 impl IbusDeploymentHint {
     pub fn new(
+        session: ImeSession,
         context: Option<zbus::object_server::SignalContext<'static>>,
         aux_context: Option<zbus::object_server::SignalContext<'static>>,
         interface: &'static str,
-        overlay: Option<std::sync::mpsc::Sender<crate::panel::OverlayPanelMessage>>,
+        overlay: Option<crate::panel::OverlaySender>,
         cursor_x: Arc<AtomicI32>,
         cursor_y: Arc<AtomicI32>,
     ) -> Arc<Self> {
         Arc::new(Self {
+            session,
+            word_menu: Default::default(),
             deployment: crate::engine::DeploymentHint::default(),
             generation: AtomicU64::new(0),
             context,
@@ -104,6 +109,10 @@ impl IbusDeploymentHint {
     }
 
     fn clear_state(&self) -> u64 {
+        self.word_menu
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         self.deployment.reset();
         *self
@@ -144,6 +153,10 @@ impl IbusDeploymentHint {
     }
 
     pub async fn apply_state(&self, state: &ImeState, visible: bool, auxiliary_preedit: bool) {
+        self.word_menu
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         let generation = self.generation.load(Ordering::Acquire);
         let previous = self
             .normal_state
@@ -172,6 +185,47 @@ impl IbusDeploymentHint {
                 });
             }
         }
+    }
+
+    pub fn word_key(&self, keysym: u32) -> Option<bool> {
+        self.word_menu
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .map(|menu| menu.press(keysym))
+    }
+
+    pub fn word_click(&self, session: &ImeSession, button: u32, index: usize) -> LookupClick {
+        let mut shown = self
+            .word_menu
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(menu) = shown.take() {
+            if button == 1 {
+                menu.choose(index);
+            }
+            return LookupClick::Display(session.peek_state());
+        }
+        if button != 3 {
+            return LookupClick::Select;
+        }
+        let state = self
+            .normal_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(menu) = state
+            .as_ref()
+            .filter(|state| state.visible)
+            .and_then(|state| state.state.candidates.get(index))
+            .and_then(|candidate| {
+                crate::engine::WordMenu::capture(session, index, &candidate.text)
+            })
+        else {
+            return LookupClick::Ignore;
+        };
+        let display = menu.display();
+        *shown = Some(menu);
+        LookupClick::Display(display)
     }
 
     async fn publish(&self, hint: Option<&'static str>, generation: u64) {
@@ -220,6 +274,8 @@ impl IbusDeploymentHint {
             let message = match hint {
                 Some(text) => crate::panel::OverlayPanelMessage::DeploymentHint { text, x, y },
                 None if has_content => crate::panel::OverlayPanelMessage::Show {
+                    menu: self.word_menu.clone(),
+                    session: self.session.clone(),
                     state: state.unwrap().state,
                     x,
                     y,
@@ -237,6 +293,12 @@ impl Drop for IbusDeploymentHint {
             task.abort();
         }
     }
+}
+
+pub enum LookupClick {
+    Ignore,
+    Select,
+    Display(ImeState),
 }
 
 // ── Key state machine ─────────────────────────────────────────────────────────

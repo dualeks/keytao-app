@@ -1,15 +1,18 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:forui/forui.dart';
 
 import 'src/app/app.dart';
 import 'src/app/bootstrap.dart';
 import 'src/app/controller.dart';
 import 'src/rust/api/core.dart' as core;
 import 'src/rust/frb_generated.dart';
+import 'src/ui/dictionary_editor.dart';
 import 'src/ui/startup.dart';
 import 'src/ui/theme.dart';
 import 'src/ui/user_words.dart';
+import 'src/ui/widgets.dart';
 
 export 'src/app/bootstrap.dart' show hostPlatform;
 
@@ -46,12 +49,12 @@ Future<void> quickAddMain() async {
       home: Scaffold(resizeToAvoidBottomInset: false, body: body),
     ),
   );
-  show(const Center(child: CircularProgressIndicator()));
+  show(const Center(child: SizedBox(width: 180, child: FProgress())));
   try {
     final request = await quickAddChannel.invokeMapMethod<String, dynamic>(
       'takeRequest',
     );
-    if (request == null) throw StateError('加词请求已失效，请在输入法中重新触发。');
+    if (request == null) throw StateError('词条请求已失效，请在输入法中重新触发。');
     await RustLib.init();
     final controller = AppController(
       info: await core.initCore(config: await bridgeConfig(platform)),
@@ -65,14 +68,15 @@ Future<void> quickAddMain() async {
       final uri = Uri.parse(url);
       if (uri.scheme != 'keytao' ||
           uri.authority != 'ime' ||
-          uri.path != '/add-word' ||
+          uri.pathSegments.length != 1 ||
+          !AppController.wordWindowPaths.containsKey(uri.pathSegments.single) ||
           !controller.handleLuaActionUrl(url)) {
-        throw StateError('无效的加词请求。');
+        throw StateError('无效的词条请求。');
       }
       action = controller.takePendingLuaAction();
     } else {
       action = core.LuaActionDto(
-        action: 'add_user_word',
+        action: request['action'] as String? ?? 'add_user_word',
         packageKey: request['packageKey'] as String?,
         schema: request['schema'] as String?,
         word: request['word'] as String?,
@@ -80,12 +84,21 @@ Future<void> quickAddMain() async {
       );
     }
     if (action == null ||
-        action.action != 'add_user_word' ||
+        !AppController.wordWindowPaths.containsValue(action.action) ||
         (action.packageKey == null && action.schema == null)) {
-      throw StateError('加词请求已失效，请在输入法中重新触发。');
+      throw StateError('词条请求已失效，请在输入法中重新触发。');
     }
     final package = await controller.resolveLuaActionPackage(action);
-    if (package == null) throw StateError('无法确认加词方案，请在输入法中重新触发。');
+    if (package == null) throw StateError('无法确认词条来源方案，请在输入法中重新触发。');
+    if (action.action != 'add_user_word') {
+      if (action.code?.trim().isNotEmpty != true || action.schema?.trim().isNotEmpty != true) {
+        throw StateError('缺少输入方案或编码，请选中候选词后重新触发。');
+      }
+      show(DictionaryEditor(controller: controller, initialPackage: package,
+        initialSchema: action.schema, initialCode: action.code, initialWord: action.word,
+        insertAtCandidate: action.action == 'insert_code_word', shortcut: true));
+      return;
+    }
     show(
       quickAddForm(
         controller,
@@ -99,18 +112,20 @@ Future<void> quickAddMain() async {
   } catch (error) {
     show(
       Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(errorText(error)),
-              TextButton(
-                onPressed: () =>
-                    quickAddChannel.invokeMethod<void>('close', false),
-                child: const Text('关闭'),
-              ),
-            ],
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              spacing: 16,
+              children: [
+                FAlert(title: const Text('无法打开词条窗口'), subtitle: SelectableText(errorText(error))),
+                ActionButton('关闭', onPress: () =>
+                    quickAddChannel.invokeMethod<void>('close', false)),
+              ],
+            ),
           ),
         ),
       ),

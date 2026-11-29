@@ -271,10 +271,11 @@ class _SchemePageState extends State<SchemePage> {
     onActivate: () => _activate(key),
   );
 
-  Widget _schemeGridToggle(int hiddenCount) => TableCell(
+  Widget _schemeGridToggle(String hiddenNames) => TableCell(
     verticalAlignment: TableCellVerticalAlignment.fill,
     child: FTappable(
       semanticsLabel: _schemesExpanded ? '收起' : '展开全部方案',
+      semanticsHint: _schemesExpanded ? null : hiddenNames,
       semanticsExpanded: _schemesExpanded,
       excludeSemantics: true,
       onPress: () => setState(() => _schemesExpanded = !_schemesExpanded),
@@ -282,14 +283,18 @@ class _SchemePageState extends State<SchemePage> {
         child: Center(
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
-            spacing: 12,
+            spacing: 8,
             children: [
-              if (!_schemesExpanded) const Icon(FLucideIcons.layers3, size: 24),
-              Text(
-                _schemesExpanded ? '收起' : '+$hiddenCount',
-                style: context.theme.typography.body.sm.copyWith(
-                  fontSize: 26,
-                  fontWeight: FontWeight.w700,
+              if (!_schemesExpanded) const Icon(FLucideIcons.layers3, size: 18),
+              Flexible(
+                child: Text(
+                  _schemesExpanded ? '收起' : hiddenNames,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.theme.typography.body.sm.copyWith(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
               Icon(
@@ -390,49 +395,49 @@ class _SchemePageState extends State<SchemePage> {
         LayoutBuilder(
           builder: (context, constraints) {
             const minCellWidth = 240.0;
-            final cells = <Widget>[
-              for (final key in cloudKeys)
-                HairlineGridCell(
-                  color: !mobile && key == activeKey ? palette.surface : null,
-                  padding: mobile
-                      ? const EdgeInsets.all(8)
-                      : desktop
-                      ? const EdgeInsets.all(20)
-                      : null,
-                  child: _package(key),
-                ),
-              for (final key in _homeAddonKeys) addons[key]!,
-            ];
+            final keys = [...cloudKeys, ..._homeAddonKeys];
             final columns = desktop && constraints.hasBoundedWidth
                 ? (constraints.maxWidth / minCellWidth).floor().clamp(
                     1,
-                    cells.length,
+                    keys.length,
                   )
                 : 1;
             final collapsible =
-                !mobile && columns > 1 && cells.length > columns * 2;
+                !mobile && columns > 1 && keys.length > columns * 2;
             final visibleCount = columns * 2 - 1;
-            final hiddenCount = cells.length - visibleCount;
-            if (collapsible && !_schemesExpanded) {
-              final activeScheme = c.activeSchemeKey;
-              var activeIndex = cloudKeys.indexOf(activeScheme);
-              if (activeIndex < 0) {
-                activeIndex = _homeAddonKeys.contains(activeScheme)
-                    ? cloudKeys.length + _homeAddonKeys.indexOf(activeScheme)
-                    : -1;
-              }
-              if (activeIndex >= visibleCount) {
-                cells[visibleCount - 1] = cells[activeIndex];
-              }
-              cells.removeRange(visibleCount, cells.length);
+            final visibleKeys = collapsible && !_schemesExpanded
+                ? keys.take(visibleCount).toList()
+                : keys;
+            if (visibleKeys.length < keys.length &&
+                keys.contains(c.activeSchemeKey) &&
+                !visibleKeys.contains(c.activeSchemeKey)) {
+              visibleKeys.last = c.activeSchemeKey;
             }
             return HairlineGridSection(
               key: const ValueKey('cloud-schemes'),
               minCellWidth: minCellWidth,
               columnCount: mobile ? 2 : null,
               children: [
-                ...cells,
-                if (collapsible) _schemeGridToggle(hiddenCount),
+                for (final key in visibleKeys)
+                  addons[key] ??
+                      HairlineGridCell(
+                        color: !mobile && key == activeKey
+                            ? palette.surface
+                            : null,
+                        padding: mobile
+                            ? const EdgeInsets.all(8)
+                            : desktop
+                            ? const EdgeInsets.all(20)
+                            : null,
+                        child: _package(key),
+                      ),
+                if (collapsible)
+                  _schemeGridToggle(
+                    keys
+                        .where((key) => !visibleKeys.contains(key))
+                        .map(c.packageDisplayName)
+                        .join('、'),
+                  ),
               ],
             );
           },
@@ -738,6 +743,9 @@ class SchemePackageRow extends StatelessWidget {
     final desktop = MediaQuery.sizeOf(context).width >= 720;
     final mobile = c.isMobile;
     final package = c.installedPackageFor(schemeKey);
+    final version = package == null
+        ? c.latestSchemeVersionFor(schemeKey)
+        : package.version?.trim();
     final isLocal = package?.source == 'local';
     final update = c.schemeUpdateFor(schemeKey);
     final active = package?.active == true;
@@ -1188,9 +1196,9 @@ class SchemePackageRow extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         ?cacheSize,
-        if (package?.version?.trim().isNotEmpty == true)
+        if (version != null && version.isNotEmpty)
           Text(
-            package!.version!,
+            version,
             style: context.theme.typography.body.sm.copyWith(
               color: palette.muted,
             ),
@@ -1270,13 +1278,16 @@ class SchemePackageRow extends StatelessWidget {
                 Expanded(
                   child: Wrap(
                     alignment: WrapAlignment.end,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: 6,
                     runSpacing: 4,
                     children: [
                       ?cacheSize,
-                      if (package?.version?.trim().isNotEmpty == true)
+                      if (version != null && version.isNotEmpty)
                         Text(
-                          package!.version!,
+                          version,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: context.theme.typography.body.sm.copyWith(
                             color: inUse && !mobile
                                 ? palette.successForeground
@@ -1872,6 +1883,8 @@ Map<String, Widget> _addonCells(
                   (currentPackage == packageKey && c.hasUsableBuild));
     final importing = c.isImportingLibjd && c.installingSchemeKey == packageKey;
     final uninstalled = !inUse && !installed && info != null;
+    final latestVersion = overlay ? c.addonLatestVersion : rime?.latestVersion;
+    final version = (installed ? info?.version : latestVersion)?.trim();
     final deployKey = overlay && active
         ? currentPackage ?? packageKey
         : packageKey;
@@ -1980,13 +1993,17 @@ Map<String, Widget> _addonCells(
                     EyebrowLabel(inUse && !mobile ? '在用' : '云端'),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: uninstalled
-                          ? Align(
-                              alignment: Alignment.centerRight,
-                              child: StatusPill('未安装', color: palette.muted),
-                            )
-                          : Text(
-                              installed ? info!.version : '',
+                      child: Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          if (version != null && version.isNotEmpty)
+                            Text(
+                              version,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               textAlign: TextAlign.end,
                               style: context.theme.typography.body.sm.copyWith(
                                 color: inUse && !mobile
@@ -1998,6 +2015,10 @@ Map<String, Widget> _addonCells(
                                     : FontWeight.w400,
                               ),
                             ),
+                          if (uninstalled)
+                            StatusPill('未安装', color: palette.muted),
+                        ],
+                      ),
                     ),
                   ],
                 ),

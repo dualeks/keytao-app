@@ -46,8 +46,8 @@ class AndroidHost {
       _map('setVoiceInputEnabled', {'enabled': enabled});
   Future<Map<String, dynamic>> requestVoicePermission() =>
       _map('requestVoicePermission');
-  Future<void> openVoiceInputSettings() =>
-      _channel.invokeMethod<void>('openVoiceInputSettings');
+  Future<Map<String, dynamic>> setVoiceEngine(String? component) =>
+      _map('setVoiceEngine', {'component': component});
   Future<void> openVoiceModelSettings() =>
       _channel.invokeMethod<void>('openVoiceModelSettings');
   Future<Map<String, dynamic>> storagePermissionStatus() =>

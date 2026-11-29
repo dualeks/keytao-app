@@ -6,6 +6,7 @@ import '../app/controller.dart';
 import '../rust/api/types.dart';
 import 'mobile_keyboard_preview.dart';
 import 'system_font_picker.dart';
+import 'theme_background_preview.dart';
 
 final _candidatePanelPreviews = Expando<_CandidatePanelPreviewCache>();
 
@@ -86,6 +87,7 @@ class CandidatePanelPreview extends StatelessWidget {
   const CandidatePanelPreview({
     super.key,
     required this.theme,
+    this.userRoot,
     this.orientation,
     required this.showPreedit,
     this.candidateCount = 6,
@@ -103,6 +105,7 @@ class CandidatePanelPreview extends StatelessWidget {
   }) : assert(candidateCount >= 1 && candidateCount <= 255);
 
   final Map<String, dynamic> theme;
+  final String? userRoot;
   final PanelOrientationDto? orientation;
   final int candidateCount;
   final List<({String text, String comment})> candidates;
@@ -180,6 +183,7 @@ class CandidatePanelPreview extends StatelessWidget {
     if (keyboard) {
       return MobileKeyboardPreview(
         theme: theme,
+        userRoot: userRoot,
         schemeName: keyboardSchemeName,
         logo: keyboardLogo,
         keyboardSettings: keyboardSettings,
@@ -193,6 +197,12 @@ class CandidatePanelPreview extends StatelessWidget {
     }
     final font = theme['font'] as Map<String, dynamic>;
     final panel = theme['panel'] as Map<String, dynamic>;
+    final background = _color(panel, 'background');
+    final image = themePreviewImage(
+      userRoot,
+      panel['backgroundImage'],
+      background,
+    );
     final option = theme['candidate'] as Map<String, dynamic>;
     final navigation = theme['navigation'] as Map<String, dynamic>;
     Widget edit(String path, Widget child) =>
@@ -618,7 +628,7 @@ class CandidatePanelPreview extends StatelessWidget {
                     ),
                     clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
-                      color: _color(panel, 'background'),
+                      color: image == null ? background : null,
                       boxShadow: editorPreview && panel['shadowStyle'] != null
                           ? [
                               BoxShadow(
@@ -655,7 +665,6 @@ class CandidatePanelPreview extends StatelessWidget {
                                 )
                               : null),
                     ),
-                    padding: padding,
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.topLeft,
@@ -684,7 +693,7 @@ class CandidatePanelPreview extends StatelessWidget {
                             candidateList,
                         ],
                       ),
-                    ),
+                    ).withThemeBackground(image, padding: padding),
                   ),
                 ),
               );

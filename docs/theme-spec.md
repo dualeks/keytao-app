@@ -272,6 +272,10 @@ dark:  { common?, pc?, mobile? }
 - **字体族**：规范形式是逗号分隔字符串，例如 `"PingFang SC, Microsoft YaHei UI"`。解析时也接受字符串数组，拼接成逗号分隔字符串。resolved JSON 永远输出字符串。最多 8 项，每项最多 64 字符。
 - **字重**：9 档全部保留，平台不支持时向下取最近一档。
 
+桌面候选框用 `pc.panel.backgroundImage` 指定背景图，移动键盘用 `mobile.keyboard.backgroundImage`。可选内置图为 `ink-mist`（雾山）、`tidal-blue`（潮汐）和 `dune-light`（沙丘）。导入的本机图片使用 `custom-<SHA-256>` 标识，主题分享串只携带标识。空字符串可清除继承的背景图。
+
+图片居中裁切铺满，按对应 `background` 颜色的 alpha 显示。桌面候选高亮的透明度由 `pc.candidate.selectedBackground` 独立控制。移动端的 `mobile.keyboard.backgroundOpacity` 默认为 1，可在 0 至 1 之间调节。它乘到键盘、键帽、工具栏和候选栏各自的背景 alpha 上，文字和图标保留原色。
+
 ### B.9 默认值单一来源
 
 `crates/keytao-theme/default-theme.yaml` 是唯一真源，Rust 已嵌入并总是先应用它（`lib.rs:39,792`）。

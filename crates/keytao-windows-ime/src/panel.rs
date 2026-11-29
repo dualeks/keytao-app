@@ -19,6 +19,10 @@ use std::{
 };
 use tiny_skia::*;
 
+#[path = "../../keytao-theme/src/panel_background.rs"]
+mod panel_background;
+use panel_background::{draw_rounded_rect, PanelBackground};
+
 use crate::globals::dll_related_dirs;
 
 // ── Font loader ───────────────────────────────────────────────────────────────
@@ -199,6 +203,7 @@ struct CandidateMeasurements {
 
 pub struct PanelRenderer {
     fonts: Arc<FontSet>,
+    background: RefCell<PanelBackground>,
     glyph_cache: RefCell<VecDeque<((char, u32), Option<RasterizedGlyph>)>>,
 }
 
@@ -226,6 +231,7 @@ impl PanelRenderer {
     pub fn new(fonts: Arc<FontSet>) -> Self {
         Self {
             fonts,
+            background: RefCell::default(),
             glyph_cache: RefCell::new(VecDeque::new()),
         }
     }
@@ -472,12 +478,9 @@ impl PanelRenderer {
             return RenderedPanel::empty();
         };
         pm.fill(Color::from_rgba8(0, 0, 0, 0));
-        draw_rounded_rect(
+        self.background.borrow_mut().draw(
             &mut pm,
-            0.5,
-            0.5,
-            width as f32 - 1.0,
-            height as f32 - 1.0,
+            theme.panel.background_image.as_deref(),
             theme.panel.corner_radius,
             theme.panel.background,
             theme.panel.border_color,
@@ -1201,10 +1204,6 @@ fn bgra(color: RgbaColor) -> [u8; 4] {
     [color.blue, color.green, color.red, color.alpha]
 }
 
-fn tiny_color(color: RgbaColor) -> Color {
-    Color::from_rgba8(color.red, color.green, color.blue, color.alpha)
-}
-
 fn with_panel_shadow(body: Pixmap, radius: f32, enabled: bool, scale: f32) -> (Pixmap, u32) {
     let Some(shadow) = resolved_panel_shadow(enabled) else {
         return (body, 0);
@@ -1221,11 +1220,13 @@ fn with_panel_shadow(body: Pixmap, radius: f32, enabled: bool, scale: f32) -> (P
     for (index, pixel) in result.data_mut().chunks_exact_mut(4).enumerate() {
         let dx =
             ((index % width) as f32 + 0.5 - inset as f32 - half_width).abs() - half_width + radius;
-        let dy =
-            ((index / width) as f32 + 0.5 - inset as f32 - half_height - shadow.offset_y * scale)
-                .abs()
-                - half_height
-                + radius;
+        let y = (index / width) as f32 + 0.5 - inset as f32 - half_height;
+        let body_y = y.abs() - half_height + radius;
+        // The shadow is exterior chrome and must not tint a translucent panel.
+        if dx.max(0.0).hypot(body_y.max(0.0)) + dx.max(body_y).min(0.0) <= radius {
+            continue;
+        }
+        let dy = (y - shadow.offset_y * scale).abs() - half_height + radius;
         let distance = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
         let coverage = if distance <= 0.0 {
             1.0
@@ -1251,67 +1252,7 @@ fn with_panel_shadow(body: Pixmap, radius: f32, enabled: bool, scale: f32) -> (P
     (result, inset)
 }
 
-fn draw_rounded_rect(
-    pm: &mut Pixmap,
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    radius: f32,
-    fill: RgbaColor,
-    border: RgbaColor,
-    border_width: f32,
-) {
-    let stroke_width = if border_width > 0.0 && border.alpha > 0 {
-        border_width
-    } else {
-        0.0
-    };
-    let stroke_inset = ((stroke_width - 1.0) * 0.5).max(0.0);
-    let path_x = x + stroke_inset;
-    let path_y = y + stroke_inset;
-    let path_width = (width - stroke_inset * 2.0).max(1.0);
-    let path_height = (height - stroke_inset * 2.0).max(1.0);
-    let path_radius = (radius - stroke_inset).max(0.0);
-    let Some(path) = rounded_rect_path(path_x, path_y, path_width, path_height, path_radius) else {
-        return;
-    };
-    let mut paint = Paint::default();
-    paint.anti_alias = true;
-    if fill.alpha > 0 {
-        paint.set_color(tiny_color(fill));
-        pm.fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
-    }
-    if stroke_width > 0.0 {
-        paint.set_color(tiny_color(border));
-        let mut stroke = Stroke::default();
-        stroke.width = stroke_width;
-        pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-    }
-}
 
-fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
-    let r = r.min(w * 0.5).min(h * 0.5);
-    let k = r * 0.5523;
-    let mut pb = PathBuilder::new();
-    pb.move_to(x + r, y);
-    pb.line_to(x + w - r, y);
-    pb.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
-    pb.line_to(x + w, y + h - r);
-    pb.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
-    pb.line_to(x + r, y + h);
-    pb.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
-    pb.line_to(x, y + r);
-    pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
-    pb.close();
-    pb.finish()
-}
 
 #[cfg(test)]
 mod tests {

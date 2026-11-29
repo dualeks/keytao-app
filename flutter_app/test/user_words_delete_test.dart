@@ -67,6 +67,7 @@ class _UserWordsController extends AppController {
   Future<bool> syncUserDictionary({
     UserDictionarySyncDto? confirmedDeletions,
     bool automatic = false,
+    bool blockUi = true,
   }) async {
     actions.add('sync');
     return true;

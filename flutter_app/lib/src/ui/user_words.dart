@@ -196,9 +196,10 @@ Future<void> draftAddedWords(
 
 const quickAddChannel = MethodChannel('ink.rea.keytao/quick-add');
 
-Future<bool> _openQuickAddWindow(
+Future<bool> openWordActionWindow(
   AppController controller, {
   required String package,
+  String action = 'add_user_word',
   String? schema,
   String? word,
   String? code,
@@ -206,6 +207,7 @@ Future<bool> _openQuickAddWindow(
   if (controller.isIos) return false;
   try {
     final saved = await quickAddChannel.invokeMethod<bool>('open', {
+      'action': action,
       'packageKey': package,
       'schema': ?schema,
       'word': ?word,
@@ -216,7 +218,7 @@ Future<bool> _openQuickAddWindow(
   } on MissingPluginException {
     return false;
   } on PlatformException catch (error) {
-    controller.showToast(error.message ?? '无法打开快捷加词窗口');
+    controller.showToast(error.message ?? '无法打开词条窗口');
     return true;
   }
 }
@@ -267,7 +269,7 @@ Future<void> showQuickAddUserWordDialog(
   final schema = schemaId?.isNotEmpty == true
       ? schemaId
       : (package == active ? controller.currentSchemaId : null);
-  if (await _openQuickAddWindow(controller, package: package, schema: schema,
+  if (await openWordActionWindow(controller, package: package, schema: schema,
       word: initialWord, code: initialCode)) {
     return;
   }
@@ -379,6 +381,7 @@ class UserWordsPage extends StatefulWidget {
 class _UserWordsPageState extends State<UserWordsPage> {
   final _search = TextEditingController();
   late String _scheme = widget.schemeKey;
+  late final String? _previousPageScheme;
   String get _wordPackage => widget.controller.userDictionaryPackage(_scheme);
   late bool _conflictsOnly = widget.conflictsOnly;
   List<UserWordComparisonDto> _entries = [];
@@ -390,9 +393,12 @@ class _UserWordsPageState extends State<UserWordsPage> {
   bool _searchingStock = false;
   bool _loading = true;
   bool _saving = false;
+  bool _editing = false;
   bool _comparisonAvailable = false;
-  bool _pendingLoading = false;
+  Object? _pendingRequest;
+  bool get _pendingLoading => _pendingRequest != null;
   bool _opening = false;
+  int _schemeVisit = 0;
   bool _confirmingSync = false;
   UserDictionarySyncDto? _shownSyncConfirmation;
   Object? _accountId;
@@ -412,6 +418,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
   @override
   void initState() {
     super.initState();
+    _previousPageScheme = widget.controller.userWordsPageScheme;
     _accountId = widget.controller.accountUser?.id;
     widget.controller.addListener(_controllerChanged);
     unawaited(_openScheme());
@@ -420,6 +427,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
   @override
   void dispose() {
     widget.controller.removeListener(_controllerChanged);
+    widget.controller.userWordsPageScheme = _previousPageScheme;
     unawaited(_commitPendingDelete());
     _stockDebounce?.cancel();
     if (_usedStockCache && _pendingStockRequests == 0) {
@@ -433,6 +441,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
     final c = widget.controller;
     if (_accountId != c.accountUser?.id) {
       _accountId = c.accountUser?.id;
+      _pendingRequest = null;
       _pendingAccountId = null;
       setState(() {
         _pending.clear();
@@ -440,7 +449,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
         _selected.clear();
       });
       if (_accountId != null && c.isKeytaoScheme(_scheme)) {
-        c.scheduleUserDictionarySync();
+        c.scheduleUserDictionaryPull();
       }
     }
     if (!widget.controller.busy &&
@@ -454,6 +463,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
         c.accountUser != null &&
         _pendingAccountId != c.accountUser?.id &&
         !c.busy &&
+        !c.syncingDictionary &&
         !_loading &&
         !_saving &&
         !_opening &&
@@ -465,10 +475,12 @@ class _UserWordsPageState extends State<UserWordsPage> {
         confirmation != null &&
         !identical(confirmation, _shownSyncConfirmation) &&
         !c.busy &&
+        !c.syncingDictionary &&
         !_loading &&
         !_saving &&
         !_opening &&
         !_pendingLoading &&
+        !_editing &&
         !_confirmingSync) {
       _shownSyncConfirmation = confirmation;
       _confirmingSync = true;
@@ -479,35 +491,43 @@ class _UserWordsPageState extends State<UserWordsPage> {
   }
 
   Future<void> _openScheme() async {
+    widget.controller.userWordsPageScheme = _scheme;
+    final visit = ++_schemeVisit;
     _opening = true;
+    _pendingRequest = null;
+    _pendingAccountId = null;
     try {
       await _load();
-      if (!mounted || !widget.controller.isKeytaoScheme(_scheme)) return;
+      if (!mounted || visit != _schemeVisit || !widget.controller.isKeytaoScheme(_scheme)) return;
       final c = widget.controller;
       if (c.accountUser == null) return;
       if (c.pendingDictionarySync != null) return;
       if (c.busy) {
-        c.scheduleUserDictionarySync();
+        c.scheduleUserDictionaryPull();
       } else {
-        await _sync(automatic: true);
+        await c.syncUserDictionary(automatic: true);
       }
     } finally {
-      _opening = false;
-      if (mounted) _controllerChanged();
+      if (mounted && visit == _schemeVisit) {
+        _opening = false;
+        _controllerChanged();
+      }
     }
   }
 
   Future<void> _refreshPending() async {
     final c = widget.controller;
     final account = c.accountUser?.id;
-    if (account == null || _pendingLoading || c.busy) return;
-    setState(() => _pendingLoading = true);
+    if (!c.isKeytaoScheme(_scheme) || account == null || _pendingLoading || c.busy) return;
+    final request = Object();
+    setState(() => _pendingRequest = request);
+    bool current() => mounted && identical(_pendingRequest, request) && c.accountUser?.id == account;
     _pendingAccountId = account;
     try {
       final entries = _submissionObjects(
         jsonDecode(await core.accountPendingWords()),
       );
-      if (!mounted || c.accountUser?.id != account) return;
+      if (!current()) return;
       setState(() {
         _pending
           ..clear()
@@ -518,11 +538,12 @@ class _UserWordsPageState extends State<UserWordsPage> {
         _selected.removeAll(_pending);
       });
     } catch (failure) {
-      await c.reloadAccountSession();
-      if (mounted) setState(() => _error = errorText(failure));
+      if (!current()) return;
+      await c.reloadAccountSession(checkSchemeProfile: false);
+      if (current()) setState(() => _error = errorText(failure));
     } finally {
-      if (mounted) {
-        setState(() => _pendingLoading = false);
+      if (mounted && identical(_pendingRequest, request)) {
+        setState(() => _pendingRequest = null);
         _controllerChanged();
       }
     }
@@ -548,6 +569,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
       return;
     }
     final request = ++_request;
+    final scheme = _scheme;
     final revision = widget.controller.userWordsRevision;
     setState(() {
       _loading = true;
@@ -556,7 +578,8 @@ class _UserWordsPageState extends State<UserWordsPage> {
       _comparisonAvailable = false;
     });
     try {
-      final words = await core.listUserWords(schemeKey: _scheme);
+      final words = await core.listUserWords(schemeKey: scheme);
+      if (!mounted || request != _request) return;
       var entries = [
         for (final word in words)
           UserWordComparisonDto(
@@ -566,10 +589,11 @@ class _UserWordsPageState extends State<UserWordsPage> {
             codes: const [],
           ),
       ];
+      setState(() => _entries = entries);
       String? comparisonError;
       var comparisonAvailable = false;
       try {
-        entries = await core.compareUserWords(schemeKey: _scheme);
+        entries = await core.compareUserWords(schemeKey: scheme);
         comparisonAvailable = true;
       } catch (failure) {
         comparisonError = errorText(failure);
@@ -670,6 +694,17 @@ class _UserWordsPageState extends State<UserWordsPage> {
   }
 
   Future<void> _edit([UserWordDto? entry]) async {
+    if (_editing) return;
+    _editing = true;
+    try {
+      await _openEditor(entry);
+    } finally {
+      _editing = false;
+      if (mounted) _controllerChanged();
+    }
+  }
+
+  Future<void> _openEditor(UserWordDto? entry) async {
     if (!await _commitPendingDelete() || !mounted) return;
     final scheme = _scheme;
     if (entry == null) {
@@ -683,7 +718,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
         if (mounted) await _load();
         return;
       }
-      if (await _openQuickAddWindow(controller, package: package, schema: schema)) return;
+      if (await openWordActionWindow(controller, package: package, schema: schema)) return;
       if (!mounted) return;
     }
     _UserWordEditor editor([Animation<double>? animation]) => _UserWordEditor(
@@ -816,33 +851,47 @@ class _UserWordsPageState extends State<UserWordsPage> {
     });
   }
 
-  Future<void> _sync({bool automatic = false}) async {
-    if (!await _commitPendingDelete() || !mounted) return;
+  Future<void> _sync({UserDictionarySyncDto? confirmedDeletions}) async {
     final c = widget.controller;
-    if (_saving || _pendingLoading || c.busy || c.accountUser == null) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
+    final account = c.accountUser?.id;
+    final visit = _schemeVisit;
+    bool current() => mounted && visit == _schemeVisit && c.accountUser?.id == account;
+    if (!await _commitPendingDelete() ||
+        !current() ||
+        account == null ||
+        !c.isKeytaoScheme(_scheme) ||
+        _saving ||
+        (_pendingLoading && confirmedDeletions == null) ||
+        c.busy ||
+        c.syncingDictionary) {
+      return;
+    }
+    setState(() => _error = null);
     try {
-      final synced = await c.syncUserDictionary(automatic: automatic);
-      _pendingAccountId = synced ? null : c.accountUser?.id;
-      if (mounted && !synced) setState(() => _error = c.accountError);
+      final synced = await c.syncUserDictionary(
+        confirmedDeletions: confirmedDeletions,
+        blockUi: false,
+      );
+      if (!current()) return;
+      _pendingAccountId = synced ? null : account;
+      if (!synced) setState(() => _error = c.accountError);
     } catch (failure) {
-      if (mounted) setState(() => _error = errorText(failure));
+      if (current()) setState(() => _error = errorText(failure));
     } finally {
-      if (mounted) {
-        setState(() => _saving = false);
-        _controllerChanged();
-      }
+      if (current()) _controllerChanged();
     }
   }
 
   Future<void> _confirmPendingSync(UserDictionarySyncDto pending) async {
-    if (!await _commitPendingDelete() || !mounted) return;
     final c = widget.controller;
     final account = c.accountUser?.id;
     try {
+      if (!await _commitPendingDelete() || !mounted) return;
+      if (_editing || account == null || !c.isKeytaoScheme(_scheme) ||
+          !identical(c.pendingDictionarySync, pending)) {
+        _shownSyncConfirmation = null;
+        return;
+      }
       final confirmed = await showFSheet<bool>(
         context: context,
         side: FLayout.btt,
@@ -900,7 +949,6 @@ class _UserWordsPageState extends State<UserWordsPage> {
         ),
       );
       if (!mounted ||
-          account == null ||
           c.accountUser?.id != account ||
           !identical(c.pendingDictionarySync, pending)) {
         return;
@@ -909,13 +957,11 @@ class _UserWordsPageState extends State<UserWordsPage> {
         c.dismissDictionarySyncConfirmation();
         return;
       }
-      if (!await c.syncUserDictionary(confirmedDeletions: pending) && mounted) {
-        setState(() => _error = c.accountError);
-      }
     } finally {
       _confirmingSync = false;
       if (mounted) _controllerChanged();
     }
+    await _sync(confirmedDeletions: pending);
   }
 
   Future<bool> _confirmSubmission(Map<String, dynamic> preview) =>
@@ -1039,13 +1085,13 @@ class _UserWordsPageState extends State<UserWordsPage> {
           ? 32.0
           : 16.0;
       final canContribute = c.canContributeDictionary(_wordPackage, _scheme);
-      final blocked =
+      final editingBlocked =
           c.busyWithoutPendingUserWordDeletes ||
-          _loading ||
           _saving ||
           _confirmingSync ||
-          _pendingLoading ||
           _deleteCommit != null;
+      final blocked = editingBlocked || _loading;
+      final cloudBlocked = blocked || _opening || _pendingLoading || c.syncingDictionary;
       final query = _search.text.toLowerCase();
       final removed = {
         for (final comparison in _entries)
@@ -1115,7 +1161,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
                   ActionButton(
                     '添加',
                     icon: FLucideIcons.plus,
-                    onPress: blocked ? null : _edit,
+                    onPress: editingBlocked ? null : _edit,
                   ),
                 ],
               ),
@@ -1148,7 +1194,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
                                   variant: key == _scheme
                                       ? FButtonVariant.outline
                                       : FButtonVariant.ghost,
-                                  onPress: blocked
+                                  onPress: editingBlocked
                                       ? null
                                       : () async {
                                           if (!await _commitPendingDelete() ||
@@ -1158,6 +1204,13 @@ class _UserWordsPageState extends State<UserWordsPage> {
                                           setState(() {
                                             _scheme = key;
                                             _selected.clear();
+                                            _submitted.clear();
+                                            _published.clear();
+                                            _pending.clear();
+                                            _stockRequest++;
+                                            _stockDebounce?.cancel();
+                                            _stockWords = [];
+                                            _searchingStock = false;
                                           });
                                           unawaited(_openScheme());
                                         },
@@ -1184,18 +1237,18 @@ class _UserWordsPageState extends State<UserWordsPage> {
                             if (c.isKeytaoScheme(_scheme) &&
                                 c.accountUser != null) ...[
                               if (_selected.isNotEmpty && canContribute)
-                                ActionButton('生成公共草稿', onPress: blocked ? null : _draftSelected),
+                                ActionButton('生成公共草稿', onPress: cloudBlocked ? null : _draftSelected),
                               ActionButton(
-                                '同步',
+                                c.syncingDictionary ? '同步中…' : '同步',
                                 icon: FLucideIcons.refreshCw,
-                                onPress: blocked ? null : _sync,
+                                onPress: cloudBlocked ? null : _sync,
                               ),
                               if (canContribute)
                                 ActionButton(
                                   _selected.isEmpty
                                       ? '提交到加词平台'
                                       : '提交到加词平台 (${_selected.length})',
-                                  onPress: blocked || _selected.isEmpty
+                                  onPress: cloudBlocked || _selected.isEmpty
                                       ? null
                                       : _submitSelected,
                                 ),
@@ -1263,7 +1316,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
                                     if (canSubmit) ...[
                                       FCheckbox(
                                         value: _selected.contains(key),
-                                        enabled: !blocked,
+                                        enabled: !cloudBlocked,
                                         semanticsLabel: '选择 ${entry.word}',
                                         onChange: (value) => setState(() {
                                           if (value) {
@@ -1823,38 +1876,36 @@ class _UserWordEditorState extends State<_UserWordEditor> {
               ),
             ),
           if (isNew)
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FButton(
-                  variant: !_batchMode
-                      ? FButtonVariant.outline
-                      : FButtonVariant.ghost,
-                  onPress: !canEdit
-                      ? null
-                      : () => setState(() {
-                          _batchMode = false;
-                          _submitted = false;
-                          _error = null;
-                        }),
-                  child: const Text('单个添加'),
-                ),
-                FButton(
-                  variant: _batchMode
-                      ? FButtonVariant.outline
-                      : FButtonVariant.ghost,
-                  onPress: !canEdit
-                      ? null
-                      : () => setState(() {
-                          _batchMode = true;
-                          _submitted = false;
-                          _error = null;
-                          _hint = null;
-                        }),
-                  child: const Text('批量添加（Rime 格式）'),
-                ),
-              ],
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 8,
+                children: [
+                  for (final batch in [false, true])
+                    Expanded(
+                      child: FButton(
+                        selected: _batchMode == batch,
+                        variant: _batchMode == batch
+                            ? FButtonVariant.primary
+                            : FButtonVariant.outline,
+                        onPress: !canEdit
+                            ? null
+                            : () => setState(() {
+                                _batchMode = batch;
+                                _submitted = false;
+                                _error = null;
+                                if (batch) _hint = null;
+                              }),
+                        child: Flexible(
+                          child: Text(
+                            batch ? '批量添加（Rime 格式）' : '单个添加',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           if (!_batchMode) ...[
             FTextField(

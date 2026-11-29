@@ -62,7 +62,10 @@ class KeytaoAndroidChannel(
                     voiceInputStatus(reply)
                 }
                 "requestVoicePermission" -> requestVoicePermission(reply)
-                "openVoiceInputSettings" -> openVoiceInputSettings(reply)
+                "setVoiceEngine" -> {
+                    KeytaoVoiceSupport.setVoiceEngine(activity, call.argument<String>("component"))
+                    voiceInputStatus(reply)
+                }
                 "openVoiceModelSettings" -> openVoiceModelSettings(reply)
                 "storagePermissionStatus" -> storagePermissionStatus(reply)
                 "openStoragePermissionSettings" -> openStoragePermissionSettings(reply)
@@ -364,15 +367,6 @@ class KeytaoAndroidChannel(
             }
         } catch (ex: Exception) {
             reply.error(ex.message ?: "无法请求录音权限")
-        }
-    }
-
-    private fun openVoiceInputSettings(reply: Reply) {
-        try {
-            KeytaoVoiceSupport.openVoiceInputSettings(activity)
-            reply.success()
-        } catch (ex: Exception) {
-            reply.error(ex.message ?: "无法打开系统语音输入设置")
         }
     }
 

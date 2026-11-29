@@ -57,7 +57,7 @@ class AppDelegate: FlutterAppDelegate {
         case "/quick-add":
           quickAdd.open(["pending": true])
           continue
-        case "/add-word":
+        case "/add-word", "/edit-code-order", "/insert-code-word":
           quickAdd.open(["url": url.absoluteString])
           continue
         default: break

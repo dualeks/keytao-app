@@ -1,5 +1,6 @@
 package ink.rea.keytao_app
 
+import android.view.MotionEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -7,6 +8,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeytaoImeInteractionPolicyTest {
+    @Test
+    fun `mouse secondary events never commit the row or swallow the next primary click`() {
+        val pointer = CandidateSecondaryClick()
+        var menus = 0
+        val open = { menus++; true }
+        for (time in listOf(10L, 20L)) {
+            assertTrue(pointer.button(MotionEvent.ACTION_BUTTON_PRESS, time, open))
+            assertTrue(pointer.button(MotionEvent.ACTION_BUTTON_RELEASE, time, open))
+        }
+        assertTrue(pointer.touch(MotionEvent.ACTION_DOWN, 30, true, open))
+        assertTrue(pointer.button(MotionEvent.ACTION_BUTTON_PRESS, 30, open))
+        assertTrue(pointer.button(MotionEvent.ACTION_BUTTON_RELEASE, 30, open))
+        assertTrue(pointer.touch(MotionEvent.ACTION_UP, 30, false, open))
+        assertFalse(pointer.touch(MotionEvent.ACTION_DOWN, 40, false, open))
+        assertFalse(pointer.touch(MotionEvent.ACTION_UP, 40, false, open))
+        assertEquals(3, menus)
+    }
+
+    @Test
+    fun `expanded rows preserve the raw code and package even for identical words`() {
+        val source = CandidateWordTarget("package-a", "keytao", "fy", "first")
+        assertTrue(source.copy(word = "second").hasSameSource(source))
+        assertFalse(source.copy(code = "fyv").hasSameSource(source))
+        assertFalse(source.copy(schema = "keytao-yjl").hasSameSource(source))
+        assertFalse(source.copy(packageKey = "package-b").hasSameSource(source))
+        assertFalse(source.hasSameSource(null))
+    }
+
     @Test
     fun `clipboard recording and history visibility honor every privacy setting combination`() {
         val cases = listOf(
@@ -185,7 +214,7 @@ class KeytaoImeInteractionPolicyTest {
             currentSchemaId = "easy_en",
             asciiMode = true,
         )
-        val schemaToggleToEnglish = decideLanguageMode(
+        val chineseSchemaInAscii = decideLanguageMode(
             englishMode = "schema",
             englishSchemaId = "easy_en",
             value = null,
@@ -209,7 +238,14 @@ class KeytaoImeInteractionPolicyTest {
         assertEquals(true, schemaEnglish.usesEnglishSchema)
         assertEquals(true, schemaEnglish.targetEnglish)
         assertEquals(false, schemaChinese.targetEnglish)
-        assertEquals(true, schemaToggleToEnglish.targetEnglish)
+        assertEquals(false, chineseSchemaInAscii.targetEnglish)
+        assertEquals(false, chineseSchemaInAscii.usesEnglishSchema)
+        val explicitChinese = decideLanguageMode("schema", "easy_en", "chinese", "keytao", asciiMode = true)
+        assertEquals(chineseSchemaInAscii, explicitChinese)
+        val explicitEnglish = decideLanguageMode("schema", "easy_en", "english", "keytao", asciiMode = true)
+        assertEquals(LanguageModeDecision(usesEnglishSchema = true, targetEnglish = true), explicitEnglish)
+        val manuallySelected = decideLanguageMode("ascii", "easy_en", "toggle", "easy_en", asciiMode = false)
+        assertEquals(LanguageModeDecision(usesEnglishSchema = true, targetEnglish = false), manuallySelected)
         assertEquals(false, schemaToggleToChinese.targetEnglish)
     }
 

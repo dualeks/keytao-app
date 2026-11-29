@@ -221,6 +221,16 @@ void keytao_destroy_session(void *session);
 bool keytao_session_candidate_is_user_phrase(void *session, uint32_t index);
 
 /**
+ * Return the source of a candidate on the current page. Free with keytao_free_string().
+ */
+char *keytao_session_candidate_word_action_json(void *session, uintptr_t index);
+
+/**
+ * Return the source of an expanded candidate by absolute index. Free with keytao_free_string().
+ */
+char *keytao_session_candidate_word_action_global_json(void *session, uintptr_t index);
+
+/**
  * Read the literal input without applying the schema's preedit formatting.
  * Free the returned string with keytao_free_string().
  */

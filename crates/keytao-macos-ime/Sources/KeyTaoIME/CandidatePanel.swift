@@ -1,5 +1,6 @@
 import Cocoa
 import CKeytaoCore
+import ImageIO
 
 /// A lightweight floating panel that displays Rime candidates.
 /// Positioned just below the cursor of the active text field.
@@ -7,9 +8,18 @@ class CandidatePanel: NSPanel {
 
     var onSelect: ((Int) -> Void)?
     var onPageChange: ((Bool) -> Void)?
+    var wordActionContext: ((Int) -> CandidateWordContext?)?
 
     private let rootView = NSView()
     private let containerView = NSView()
+    private let imageLayer = CALayer()
+    private let shadowHost = CALayer()
+    private let shadowLayer = CAShapeLayer()
+    private let exteriorMask = CAShapeLayer()
+    private var backgroundID: String?
+    private var imageStamp: Date?
+    private var imageSize: Int?
+    private var nextImageCheck: TimeInterval = 0
     private let preeditField = NSTextField(labelWithString: "")
     private let candidateContent = NSView()
     private var options: [CandidateOptionView] = []
@@ -45,8 +55,22 @@ class CandidatePanel: NSPanel {
 
         rootView.wantsLayer = true
         rootView.layer?.backgroundColor = NSColor.clear.cgColor
+        exteriorMask.fillRule = .evenOdd
+        shadowHost.mask = exteriorMask
+        for layer in [shadowHost, shadowLayer, exteriorMask] {
+            layer.actions = Dictionary(uniqueKeysWithValues: [
+                "bounds", "position", "path", "shadowPath", "hidden", "shadowColor",
+                "shadowRadius", "shadowOpacity", "shadowOffset"
+            ].map { ($0, NSNull()) })
+        }
+        shadowHost.addSublayer(shadowLayer)
+        rootView.layer?.addSublayer(shadowHost)
         containerView.wantsLayer = true
         containerView.layer?.masksToBounds = true
+        imageLayer.contentsGravity = .resizeAspectFill
+        imageLayer.masksToBounds = true
+        imageLayer.actions = ["contents": NSNull(), "opacity": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        containerView.layer?.insertSublayer(imageLayer, at: 0)
         preeditField.lineBreakMode = .byTruncatingTail
 
         rootView.addSubview(containerView)
@@ -115,6 +139,10 @@ class CandidatePanel: NSPanel {
             let option = CandidateOptionView(style: theme.candidate)
             option.target = self
             option.action = #selector(candidateClicked(_:))
+            option.makeWordMenu = { [weak self] index in
+                guard let self, isVisible, let context = wordActionContext?(index) else { return nil }
+                return context.menu(target: self, action: #selector(openWordAction(_:)))
+            }
             candidateContent.addSubview(option, positioned: .below, relativeTo: previousButton)
             options.append(option)
         }
@@ -217,9 +245,19 @@ class CandidatePanel: NSPanel {
         let chromeFrame = NSRect(x: chromeInset, y: chromeInset, width: panelSize.width, height: panelSize.height)
         if containerView.frame != chromeFrame || shadowCornerRadius != theme.panel.cornerRadius {
             containerView.frame = chromeFrame
+            imageLayer.frame = containerView.bounds
             shadowCornerRadius = theme.panel.cornerRadius
-            rootView.layer?.shadowPath = CGPath(roundedRect: chromeFrame, cornerWidth: theme.panel.cornerRadius,
-                                                cornerHeight: theme.panel.cornerRadius, transform: nil)
+            let shape = CGPath(roundedRect: chromeFrame, cornerWidth: theme.panel.cornerRadius,
+                               cornerHeight: theme.panel.cornerRadius, transform: nil)
+            shadowHost.frame = CGRect(origin: .zero, size: windowSize)
+            shadowLayer.frame = shadowHost.bounds
+            shadowLayer.path = shape
+            shadowLayer.shadowPath = shape
+            exteriorMask.frame = shadowHost.bounds
+            let exterior = CGMutablePath()
+            exterior.addRect(shadowHost.bounds)
+            exterior.addPath(shape)
+            exteriorMask.path = exterior
         }
         let top = panelSize.height - theme.panel.paddingTop
         preeditField.frame = preeditField.frame(forAlignmentRect: NSRect(
@@ -267,17 +305,61 @@ class CandidatePanel: NSPanel {
     private func apply(_ theme: ImeTheme) {
         let shadow = theme.panel.shadowStyle
         chromeInset = theme.panel.shadow ? (shadow?.margin ?? 0) : 0
-        rootView.layer?.shadowOpacity = theme.panel.shadow ? 1 : 0
-        rootView.layer?.shadowColor = shadow?.color.cgColor
-        rootView.layer?.shadowOffset = CGSize(width: 0, height: -(shadow?.offsetY ?? 0))
-        rootView.layer?.shadowRadius = (shadow?.blurRadius ?? 0) / 2
-        containerView.layer?.backgroundColor = theme.panel.background.cgColor
+        shadowHost.isHidden = !theme.panel.shadow
+        shadowLayer.shadowOpacity = 1
+        shadowLayer.shadowColor = shadow?.color.cgColor
+        shadowLayer.shadowOffset = CGSize(width: 0, height: -(shadow?.offsetY ?? 0))
+        shadowLayer.shadowRadius = (shadow?.blurRadius ?? 0) / 2
+        updateImage(theme.panel.backgroundImage)
+        imageLayer.opacity = Float(theme.panel.background.alpha) / 255
+        containerView.layer?.backgroundColor = imageLayer.contents == nil ? theme.panel.background.cgColor : nil
         containerView.layer?.cornerRadius = theme.panel.cornerRadius
         containerView.layer?.borderColor = theme.panel.borderColor.cgColor
         containerView.layer?.borderWidth = theme.panel.borderWidth
     }
 
+    private func updateImage(_ id: String?) {
+        guard let id else {
+            backgroundID = nil
+            imageLayer.contents = nil
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let changed = backgroundID != id
+        guard changed || now >= nextImageCheck else { return }
+        nextImageCheck = now + 2
+        backgroundID = id
+        let hex = id.utf8.dropFirst(7)
+        let validCustom = id.hasPrefix("custom-") && hex.count == 64 && hex.allSatisfy {
+            (48...57).contains($0) || (97...102).contains($0)
+        }
+        guard validCustom || ["ink-mist", "tidal-blue", "dune-light"].contains(id) else {
+            imageLayer.contents = nil
+            return
+        }
+        let url = ImeThemeManager.shared.backgroundsDirectory.appendingPathComponent("\(id).png")
+        let info = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey])
+        guard changed || imageStamp != info?.contentModificationDate || imageSize != info?.fileSize else { return }
+        imageStamp = info?.contentModificationDate
+        imageSize = info?.fileSize
+        imageLayer.contents = nil
+        guard info?.isRegularFile == true, info?.isSymbolicLink != true,
+              let size = info?.fileSize, size > 0, size <= 16 * 1024 * 1024,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetType(source) as String? == "public.png",
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int,
+              let height = props[kCGImagePropertyPixelHeight] as? Int,
+              (1...1600).contains(width), (1...1600).contains(height) else { return }
+        imageLayer.contents = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+    }
+
     // MARK: - Actions
+
+    @objc private func openWordAction(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        KeyTaoRuntime.openAppAction(url)
+    }
 
     @objc private func candidateClicked(_ sender: NSControl) {
         guard isVisible, !sender.isHidden, sender.window === self, sender.isDescendant(of: candidateContent) else { return }
@@ -325,6 +407,7 @@ private struct CandidatePanelFonts {
 }
 
 private final class CandidateOptionView: NSControl {
+    var makeWordMenu: ((Int) -> NSMenu?)?
     private let labelField = NSTextField(labelWithString: "")
     private let textField = NSTextField(labelWithString: "")
     private let commentField = NSTextField(labelWithString: "")
@@ -491,7 +574,26 @@ private final class CandidateOptionView: NSControl {
         hovered = false
     }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // Labels are decorative; the whole row owns both primary and secondary clicks.
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard !isHidden else { return nil }
+        return makeWordMenu?(tag)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let menu = menu(for: event) else { return }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            rightMouseDown(with: event)
+            return
+        }
         let pressedRevision = revision
         pressed = true
         defer { pressed = false }

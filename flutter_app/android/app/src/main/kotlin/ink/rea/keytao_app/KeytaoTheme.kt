@@ -3,11 +3,15 @@ package ink.rea.keytao_app
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.net.Uri
 import androidx.core.graphics.TypefaceCompat
 import androidx.core.provider.FontsContractCompat
 import java.io.File
+import kotlin.math.max
+import kotlin.math.roundToInt
 import org.json.JSONObject
 
 data class KeytaoColor(val red: Int, val green: Int, val blue: Int, val alpha: Int = 255) {
@@ -30,6 +34,24 @@ data class KeytaoColor(val red: Int, val green: Int, val blue: Int, val alpha: I
 }
 
 internal fun JSONObject.themeColor(field: String): KeytaoColor = getJSONObject(field).toKeytaoColor()
+
+internal object KeyboardBackgroundImage {
+    private val validId = Regex("ink-mist|tidal-blue|dune-light|custom-[0-9a-f]{64}")
+
+    fun file(root: File?, id: String?): File? =
+        if (root != null && id != null && validId.matches(id)) File(root, "theme-backgrounds/$id.png") else null
+
+    fun decode(file: File): Bitmap? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, options)
+        if (options.outMimeType != "image/png" || options.outWidth <= 0 || options.outHeight <= 0) return null
+        val longest = max(options.outWidth, options.outHeight)
+        options.inSampleSize = 1
+        while (longest / options.inSampleSize > 1600) options.inSampleSize *= 2
+        options.inJustDecodeBounds = false
+        return BitmapFactory.decodeFile(file.path, options)
+    }
+}
 
 private fun JSONObject.toKeytaoColor(): KeytaoColor =
     KeytaoColor(getInt("red"), getInt("green"), getInt("blue"), getInt("alpha"))
@@ -88,9 +110,11 @@ data class KeytaoKeyStyle(
         typeface = themeTypeface(json.getString("fontWeight"), family),
     )
 
-    fun withGroupStyle(group: KeyGroupStyle?): KeytaoKeyStyle {
+    fun withGroupStyle(group: KeyGroupStyle?, backgroundOpacity: Double): KeytaoKeyStyle {
         if (group == null) return this
-        val bg = group.background?.let(KeytaoColor::fromHex) ?: background
+        val bg = group.background?.let(KeytaoColor::fromHex)?.let {
+            it.copy(alpha = (it.alpha * backgroundOpacity).roundToInt())
+        } ?: background
         val fg = group.foreground?.let(KeytaoColor::fromHex) ?: foreground
         val hint = group.hintForeground?.let(KeytaoColor::fromHex) ?: hintForeground
         val border = group.borderColor?.let(KeytaoColor::fromHex) ?: borderColor
@@ -121,6 +145,7 @@ class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
     private val modeHint = root.getJSONObject("modeHint")
     private val mobile = root.getJSONObject("mobile")
     val keyboard = mobile.getJSONObject("keyboard")
+    val backgroundOpacity = keyboard.optDouble("backgroundOpacity", 1.0).coerceIn(0.0, 1.0)
     val candidateBar = mobile.getJSONObject("candidateBar")
     val toolbar = keyboard.getJSONObject("toolbar")
     val floating = keyboard.getJSONObject("floating")

@@ -831,7 +831,7 @@ mod tests {
             "f",
             &words,
             &order,
-            Some(("丙", "g")),
+            Some(("丙", "g", "丙")),
             false,
         )
         .unwrap();

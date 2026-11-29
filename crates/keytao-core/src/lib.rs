@@ -8099,12 +8099,61 @@ impl ImeRuntimeSession {
 
     /// The package backing the live candidates can differ from the next package on disk.
     pub fn loaded_package_key(&self) -> Option<String> {
-        self.with_engine(|_| {
-            if let Some(jd) = lock_ignore_poison(&PROCESS_RIME.libjd).as_ref() {
-                jd.package_key.clone()
-            } else {
-                desktop::loaded_runtime()?.active_package_key
+        self.with_engine(|_| Self::current_engine_package()).flatten()
+    }
+
+    fn current_engine_package() -> Option<String> {
+        if let Some(jd) = lock_ignore_poison(&PROCESS_RIME.libjd).as_ref() {
+            jd.package_key.clone()
+        } else {
+            desktop::loaded_runtime()?.active_package_key
+        }
+    }
+
+    /// Capture a visible candidate and its origin together before opening its editor.
+    pub fn candidate_word_action(&self, index: usize) -> Option<lua_action::LuaActionRequest> {
+        self.capture_candidate_word_action(index, false)
+    }
+
+    /// Capture a row from an expanded candidate list, whose indices start on page zero.
+    pub fn candidate_word_action_global(&self, index: usize) -> Option<lua_action::LuaActionRequest> {
+        self.capture_candidate_word_action(index, true)
+    }
+
+    fn capture_candidate_word_action(&self, index: usize, global: bool) -> Option<lua_action::LuaActionRequest> {
+        if self.with_package_menu(|_| ()).is_some() {
+            return None;
+        }
+        self.with_engine_access_mode(false, false, false, |engine, policy, _, _, _| {
+            if !policy.composing || !policy.learning {
+                return None;
             }
+            let state = engine.state();
+            if state.ascii_mode || state.schema_id.is_empty() || state.is_package_switcher() {
+                return None;
+            }
+            let page_index = if global {
+                index.checked_sub(state.page.checked_mul(state.page_size)?)
+            } else {
+                Some(index)
+            };
+            let word = match page_index.and_then(|i| state.candidates.get(i)) {
+                Some(candidate) => candidate.text.clone(),
+                // The mobile expanded list requests the first 96 candidates.
+                None if global && index < 96 => engine.all_candidates_limited(index + 1).into_iter().nth(index)?.text,
+                None => return None,
+            };
+            let code = engine.raw_input()?;
+            if code.trim().is_empty() || code.chars().any(char::is_control) || word.is_empty() {
+                return None;
+            }
+            Some(lua_action::LuaActionRequest {
+                action: "edit_code_order".into(),
+                package_key: Self::current_engine_package(),
+                schema: Some(state.schema_id),
+                word: Some(word),
+                code: Some(code),
+            })
         }).flatten()
     }
 

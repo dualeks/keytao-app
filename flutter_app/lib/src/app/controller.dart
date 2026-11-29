@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Locale, PlatformDispatcher;
@@ -269,14 +270,17 @@ class AppController extends ChangeNotifier {
   static const _windowsChannel = MethodChannel('keytao/windows');
   static const _windowChannel = MethodChannel('ink.rea.keytao/window');
   bool _disposed = false;
-  core.LuaActionDto? _pendingLuaAction;
+  final _pendingLuaActions = Queue<core.LuaActionDto>();
   bool _luaActionPollInFlight = false;
-  bool get hasPendingLuaAction => _pendingLuaAction != null;
-  core.LuaActionDto? takePendingLuaAction() {
-    final action = _pendingLuaAction;
-    _pendingLuaAction = null;
-    return action;
-  }
+  bool get hasPendingLuaAction => _pendingLuaActions.isNotEmpty;
+  core.LuaActionDto? takePendingLuaAction() =>
+      hasPendingLuaAction ? _pendingLuaActions.removeFirst() : null;
+
+  static const wordWindowPaths = {
+    'add-word': 'add_user_word',
+    'edit-code-order': 'edit_code_order',
+    'insert-code-word': 'insert_code_word',
+  };
 
   bool handleLuaActionUrl(String rawUrl) {
     final uri = Uri.tryParse(rawUrl.trim());
@@ -290,24 +294,20 @@ class AppController extends ChangeNotifier {
       unawaited(pollPendingLuaAction());
       return false;
     }
-    final action = switch (normalizedPath) {
-      'add-word' => 'add_user_word',
-      'edit-code-order' => 'edit_code_order',
-      _ => null,
-    };
+    final action = wordWindowPaths[normalizedPath];
     if (action == null) return false;
     String? nonEmpty(String? value) {
       final trimmed = value?.trim();
       return trimmed == null || trimmed.isEmpty ? null : trimmed;
     }
 
-    _pendingLuaAction = core.LuaActionDto(
+    _pendingLuaActions.add(core.LuaActionDto(
       action: action,
       packageKey: nonEmpty(uri.queryParameters['packageKey']),
       schema: nonEmpty(uri.queryParameters['schema']),
       word: nonEmpty(uri.queryParameters['word']),
       code: nonEmpty(uri.queryParameters['code']),
-    );
+    ));
     _changed();
     return true;
   }
@@ -344,8 +344,8 @@ class AppController extends ChangeNotifier {
     try {
       final action = await core.claimPendingLuaAction();
       if (_disposed || action == null) return;
-      if (action.action == 'add_user_word' || action.action == 'edit_code_order') {
-        _pendingLuaAction = action;
+      if (wordWindowPaths.containsValue(action.action)) {
+        _pendingLuaActions.add(action);
         _changed();
       }
     } catch (_) {
@@ -550,6 +550,7 @@ class AppController extends ChangeNotifier {
   List<IsolatedPackageDto> isolatedPackages = [];
   int _isolatedPackagesRequest = 0;
   List<SchemeUpdateDto> schemeUpdates = [];
+  final _latestSchemeVersions = <String, String>{};
   Map<String, String> dismissedSchemeUpdates = {};
   bool schemeUpdatesLoading = false;
   final Set<String> userWordsPendingDeploy = {};
@@ -631,6 +632,7 @@ class AppController extends ChangeNotifier {
     ),
   });
   String? addonLatestVersion;
+  static final _failedAddonUpdateCheck = Object();
   final _addonUpdateChecks = <String, Object>{};
   DebugLogsDto? systemLogs;
   String? error;
@@ -652,8 +654,8 @@ class AppController extends ChangeNotifier {
   LinuxImeStatusDto? linuxIme;
   AndroidImeInputSettingsDto? androidSettings;
   List<KeyboardSummaryDto> keyboards = [];
-  KeyboardSummaryDto? recommendedKeyboard;
-  KeyboardSummaryDto? pendingRecommendedKeyboard;
+  List<KeyboardSummaryDto> recommendedKeyboards = [];
+  List<KeyboardSummaryDto> pendingRecommendedKeyboards = [];
   ImeUiSettingsDto? uiSettings;
   int? candidatePageSize;
   List<({String text, String comment})> candidatePreviewCandidates = [];
@@ -1094,6 +1096,22 @@ class AppController extends ChangeNotifier {
       if (update.schemeKey == key && update.hasUpdate) return update;
     }
     return null;
+  }
+
+  String? latestSchemeVersionFor(String key) {
+    final cached = _latestSchemeVersions[key];
+    if (cached != null) return cached;
+    if (key == 'keytao') return _publishedVersion(latestRelease?.version);
+    return schemeRelease?.scheme == key
+        ? _publishedVersion(schemeRelease?.version)
+        : null;
+  }
+
+  static String? _publishedVersion(String? raw) {
+    final tag = raw?.trim();
+    return tag == null || tag.isEmpty || tag.toLowerCase() == 'unknown'
+        ? null
+        : tag;
   }
 
   bool usesImportedLibjd(String key) {
@@ -1832,7 +1850,7 @@ class AppController extends ChangeNotifier {
       unawaited(refreshLogs());
     }
     if (page == AppPage.scheme) {
-      unawaited(refreshSchemeUpdates());
+      unawaited(refreshSchemeUpdates(retryMissingAddonVersions: false));
       unawaited(_refreshLiveSchemaSwitches());
     }
     if (page == AppPage.input) {
@@ -2071,7 +2089,7 @@ class AppController extends ChangeNotifier {
     final span = beginAppOperation(AppOperationName.refreshLiveSchemaSwitches);
     try {
       final previous = _activePreviewTarget;
-      await _readSchemas();
+      await _readSchemas(refreshKeyboardOnChange: true);
       await _readSchemaSwitches();
       if (previous != _activePreviewTarget) {
         unawaited(refreshCandidatePreview());
@@ -2084,15 +2102,21 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> _readSchemas() async {
+  Future<void> _readSchemas({bool refreshKeyboardOnChange = false}) async {
+    final previous = _recommendationSchemaKey;
     if (!hasUsableBuild && !isUsingLibjd) {
       schemas = [];
       currentSchemaId = null;
-      return;
+    } else {
+      final result = await core.getSchemas();
+      schemas = result.schemas;
+      currentSchemaId = result.current;
     }
-    final result = await core.getSchemas();
-    schemas = result.schemas;
-    currentSchemaId = result.current;
+    if (refreshKeyboardOnChange &&
+        isMobile &&
+        previous != _recommendationSchemaKey) {
+      await _refreshKeyboardLibrary();
+    }
   }
 
   Future<void> refreshSchemas() async {
@@ -2116,7 +2140,7 @@ class AppController extends ChangeNotifier {
       deployWarning = local?.deployWarning;
       await _readInstalledPackages();
       await refreshIsolatedPackages(notify: false);
-      await _readSchemas();
+      await _readSchemas(refreshKeyboardOnChange: true);
       await _readSchemaSwitches();
       if (previous != _activePreviewTarget ||
           previousEngineEnabled != inputEngineEnabled) {
@@ -2278,10 +2302,6 @@ class AppController extends ChangeNotifier {
         read(() async {
           androidSettings = await core.getAndroidImeInputSettings();
         }),
-      if (isIos || (isAndroid && storageReady))
-        read(() async {
-          await _refreshKeyboardLibrary();
-        }),
       if (!isAndroid || storageReady)
         read(() async {
           uiSettings = await core.getImeUiSettings();
@@ -2297,6 +2317,9 @@ class AppController extends ChangeNotifier {
         }),
       ],
     ]);
+    if (isIos || (isAndroid && storageReady)) {
+      await _refreshKeyboardLibrary();
+    }
     if (isAndroid && !storageReady) {
       androidSettings = null;
       uiSettings = null;
@@ -2351,7 +2374,7 @@ class AppController extends ChangeNotifier {
       _startupStarted = true;
       unawaited(_loadAccount());
       unawaited(_checkAppUpdate(silent: true));
-      unawaited(refreshSchemeUpdates());
+      unawaited(refreshSchemeUpdates(retryMissingAddonVersions: false));
       unawaited(refreshRelease());
     }
     if (result && !_disposed) unawaited(_checkAddonUpdates());
@@ -2383,20 +2406,36 @@ class AppController extends ChangeNotifier {
     await _deploy();
   }
 
-  Future<void> _checkAddonUpdates() async {
+  Future<void> _checkAddonUpdates({bool retryMissing = false}) async {
     await Future.wait([
-      if (addon?.installed == true)
-        _checkAddonUpdate('easy_en', addon!.version),
+      if (addon != null)
+        _checkAddonUpdate(
+          'easy_en',
+          addon!.version,
+          retry: retryMissing && !addon!.installed,
+        ),
       if (wanxiang?.installed == true)
         _checkAddonUpdate('wanxiang', wanxiang!.version),
       for (final entry in rimeAddons.entries)
-        if (entry.value.installed)
-          _checkAddonUpdate(entry.key, entry.value.status!.version),
+        if (entry.value.installed ||
+            (entry.key == 'rime_ice' && entry.value.status != null))
+          _checkAddonUpdate(
+            entry.key,
+            entry.value.status!.version,
+            retry: retryMissing && !entry.value.installed,
+          ),
     ]);
   }
 
-  Future<void> _checkAddonUpdate(String id, String version) async {
-    if (_addonUpdateChecks.containsKey(id)) return;
+  Future<void> _checkAddonUpdate(
+    String id,
+    String version, {
+    bool retry = false,
+  }) async {
+    final previous = _addonUpdateChecks[id];
+    if (previous != null && !(retry && previous == _failedAddonUpdateCheck)) {
+      return;
+    }
     final check = Object();
     _addonUpdateChecks[id] = check;
     try {
@@ -2407,21 +2446,28 @@ class AppController extends ChangeNotifier {
         'wanxiang' => wanxiang,
         _ => slot?.status,
       };
-      if (_disposed ||
-          !identical(_addonUpdateChecks[id], check) ||
-          current?.installed != true ||
-          current!.version != version) {
+      if (_disposed || !identical(_addonUpdateChecks[id], check)) return;
+      final latest = _publishedVersion(status.latestVersion);
+      final showUninstalled = id == 'easy_en' || id == 'rime_ice';
+      if (current?.version != version ||
+          (!showUninstalled && current?.installed != true) ||
+          latest == null) {
+        _addonUpdateChecks[id] = _failedAddonUpdateCheck;
         return;
       }
       if (id == 'easy_en') {
-        addonLatestVersion = status.latestVersion;
+        addonLatestVersion = latest;
       } else if (slot != null) {
-        slot.latestVersion = status.latestVersion;
+        slot.latestVersion = latest;
       } else {
-        wanxiangLatestVersion = status.latestVersion;
+        wanxiangLatestVersion = latest;
       }
       _changed();
-    } catch (_) {}
+    } catch (_) {
+      if (identical(_addonUpdateChecks[id], check)) {
+        _addonUpdateChecks[id] = _failedAddonUpdateCheck;
+      }
+    }
   }
 
   Future<void> _readWindowsIme() async {
@@ -2557,11 +2603,16 @@ class AppController extends ChangeNotifier {
     ];
   }
 
-  Future<bool> refreshSchemeUpdates() async {
+  Future<bool> refreshSchemeUpdates({
+    bool retryMissingAddonVersions = true,
+  }) async {
     if (_disposed || schemeUpdatesLoading) return false;
     final request = ++_schemeUpdatesRequest;
     schemeUpdatesLoading = true;
     _changed();
+    if (retryMissingAddonVersions) {
+      unawaited(_checkAddonUpdates(retryMissing: true));
+    }
     try {
       await _readInstalledPackages();
       final dismissed = await core.getDismissedSchemeUpdates();
@@ -2569,6 +2620,10 @@ class AppController extends ChangeNotifier {
       if (_disposed || request != _schemeUpdatesRequest) return false;
       dismissedSchemeUpdates = dismissed;
       schemeUpdates = updates;
+      for (final update in updates) {
+        final version = _publishedVersion(update.latestVersion);
+        if (version != null) _latestSchemeVersions[update.schemeKey] = version;
+      }
       return true;
     } catch (_) {
       // Update checks are optional and must not interrupt local package actions.
@@ -2643,17 +2698,23 @@ class AppController extends ChangeNotifier {
     _dictionaryPullTimer?.cancel();
     if (_disposed || !_foreground || accountUser == null) return;
     if (!resumed || _dictionaryPullCooldown?.isActive != true) {
-      _scheduleUserDictionaryPull();
+      scheduleUserDictionaryPull();
     }
     _dictionaryPullTimer = Timer.periodic(
       const Duration(minutes: 5),
-      (_) => _scheduleUserDictionaryPull(),
+      (_) => scheduleUserDictionaryPull(),
     );
   }
 
-  void _scheduleUserDictionaryPull() {
-    if (installedPackages.any((package) => isKeytaoScheme(package.schemeKey))) {
-      scheduleUserDictionarySync();
+  String? userWordsPageScheme;
+
+  bool get _canPullUserDictionary =>
+      isKeytaoScheme(userWordsPageScheme ?? activeSchemeKey) &&
+      installedPackages.any((package) => isKeytaoScheme(package.schemeKey));
+
+  void scheduleUserDictionaryPull() {
+    if (_canPullUserDictionary && _dictionarySyncDebounce?.isActive != true) {
+      _scheduleDictionarySync(pullOnly: true);
     }
   }
 
@@ -4405,7 +4466,9 @@ class AppController extends ChangeNotifier {
     scheduleSchemeProfileSync();
   });
 
-  void scheduleUserDictionarySync() {
+  void scheduleUserDictionarySync() => _scheduleDictionarySync(pullOnly: false);
+
+  void _scheduleDictionarySync({required bool pullOnly}) {
     _dictionarySyncDebounce?.cancel();
     if (_disposed ||
         !_foreground ||
@@ -4417,11 +4480,12 @@ class AppController extends ChangeNotifier {
       if (_disposed ||
           !_foreground ||
           accountUser == null ||
-          pendingDictionarySync != null) {
+          pendingDictionarySync != null ||
+          (pullOnly && !_canPullUserDictionary)) {
         return;
       }
       if (busy || syncingDictionary) {
-        scheduleUserDictionarySync();
+        _scheduleDictionarySync(pullOnly: pullOnly);
       } else {
         unawaited(syncUserDictionary(automatic: true));
       }
@@ -4455,6 +4519,7 @@ class AppController extends ChangeNotifier {
   Future<bool> syncUserDictionary({
     UserDictionarySyncDto? confirmedDeletions,
     bool automatic = false,
+    bool blockUi = true,
   }) async {
     if (busy || syncingDictionary || accountUser == null) return false;
     final pending = pendingDictionarySync;
@@ -4469,7 +4534,8 @@ class AppController extends ChangeNotifier {
     }
     final account = accountUser?.id;
     _dictionarySyncDebounce?.cancel();
-    if (!automatic) busy = true;
+    final blocksUi = blockUi && !automatic;
+    if (blocksUi) busy = true;
     syncingDictionary = true;
     accountError = null;
     accountMessage = null;
@@ -4488,7 +4554,7 @@ class AppController extends ChangeNotifier {
               ),
       );
       accountMessage = result.message;
-      if (result.overlayChanged && accountUser?.id == account && activeSchemeKey == 'keytao') {
+      if (result.overlayChanged && accountUser?.id == account && userWordsAffectActiveScheme('keytao')) {
         _scheduleUserWordsDeploy();
       }
       pendingDictionarySync =
@@ -4517,7 +4583,7 @@ class AppController extends ChangeNotifier {
           final after = await core.listUserWords(schemeKey: 'keytao');
           if (!listEquals(before, after)) {
             if (!synced) userWordsRevision++;
-            _scheduleUserWordsDeploy();
+            if (userWordsAffectActiveScheme('keytao')) _scheduleUserWordsDeploy();
           }
         } catch (failure) {
           accountError ??= errorText(failure);
@@ -4526,7 +4592,7 @@ class AppController extends ChangeNotifier {
       }
       await reloadAccountSession();
       syncingDictionary = false;
-      if (!automatic) busy = false;
+      if (blocksUi) busy = false;
       if (automatic &&
           synced &&
           syncCompleted &&
@@ -4618,7 +4684,12 @@ class AppController extends ChangeNotifier {
               id: 'easy_en',
               androidDeploy: _androidDeploy,
             );
-      if (installed) addonLatestVersion = addon!.version;
+      if (installed) {
+        addonLatestVersion = _publishedVersion(addon!.version);
+      } else {
+        _addonUpdateChecks.remove('easy_en');
+        unawaited(_checkAddonUpdate('easy_en', addon!.version));
+      }
       addOperationLogs([
         installed
             ? AppStrings.easyEnglishInstalled(addon!.version)
@@ -4638,6 +4709,9 @@ class AppController extends ChangeNotifier {
       try {
         addon = await core.addonSchemaStatus(id: 'easy_en');
       } catch (_) {}
+      if (addon?.installed != true) {
+        _addonUpdateChecks['easy_en'] = _failedAddonUpdateCheck;
+      }
       rethrow;
     } finally {
       deployingSchemeKey = null;
@@ -4845,8 +4919,11 @@ class AppController extends ChangeNotifier {
       );
       slot.status = status;
       if (installed) {
-        slot.latestVersion = status.version;
+        slot.latestVersion = _publishedVersion(status.version);
         await _finishAddonDownload(id, status);
+      } else if (id == 'rime_ice') {
+        _addonUpdateChecks.remove(id);
+        unawaited(_checkAddonUpdate(id, status.version));
       }
       await _readLocal();
       addOperationLogs([
@@ -4863,6 +4940,9 @@ class AppController extends ChangeNotifier {
       try {
         slot.status = await slot._readStatus();
       } catch (_) {}
+      if (id == 'rime_ice' && !slot.installed) {
+        _addonUpdateChecks[id] = _failedAddonUpdateCheck;
+      }
       try {
         await _readLocal();
       } catch (_) {}
@@ -4902,9 +4982,9 @@ class AppController extends ChangeNotifier {
     voiceInput = await android.requestVoicePermission();
   });
 
-  Future<bool> openVoiceInputSettings() => run(() async {
+  Future<bool> setVoiceEngine(String? component) => run(() async {
     if (!isAndroid) return;
-    await android.openVoiceInputSettings();
+    voiceInput = await android.setVoiceEngine(component);
   });
 
   Future<bool> openVoiceModelSettings() => run(() async {
@@ -4984,12 +5064,27 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> _readKeyboardLibrary(String schemaId) async {
+    final library = await core.getKeyboardLibrary();
+    final preferred = await core.getRecommendedKeyboardForSchema(
+      schemaId: schemaId,
+    );
+    final normalized = schemaId.trim().toLowerCase();
+    keyboards = library;
+    recommendedKeyboards = [
+      ?preferred,
+      for (final keyboard in library)
+        if (keyboard.id != preferred?.id &&
+            keyboard.recommendedSchemas.any(
+              (schema) => schema.toLowerCase() == normalized,
+            ))
+          keyboard,
+    ];
+  }
+
   Future<void> _refreshKeyboardLibrary() async {
     try {
-      keyboards = await core.getKeyboardLibrary();
-      recommendedKeyboard = await core.getRecommendedKeyboardForSchema(
-        schemaId: _recommendationSchemaKey,
-      );
+      await _readKeyboardLibrary(_recommendationSchemaKey);
     } catch (failure) {
       debugPrint('Keyboard library refresh failed: ${errorText(failure)}');
     }
@@ -4999,16 +5094,10 @@ class AppController extends ChangeNotifier {
     String schemaId,
   ) async {
     try {
-      keyboards = await core.getKeyboardLibrary();
-      final recommended = await core.getRecommendedKeyboardForSchema(
-        schemaId: schemaId,
-      );
-      recommendedKeyboard = recommended;
-      if (recommended != null && !recommended.current) {
-        pendingRecommendedKeyboard = recommended;
-      } else {
-        pendingRecommendedKeyboard = null;
-      }
+      await _readKeyboardLibrary(schemaId);
+      pendingRecommendedKeyboards = recommendedKeyboards.any((k) => k.current)
+          ? []
+          : recommendedKeyboards;
       _changed();
     } catch (failure) {
       debugPrint('Recommended keyboard lookup failed: ${errorText(failure)}');
@@ -5016,15 +5105,15 @@ class AppController extends ChangeNotifier {
   }
 
   void dismissRecommendedKeyboard() {
-    if (pendingRecommendedKeyboard == null) return;
-    pendingRecommendedKeyboard = null;
+    if (pendingRecommendedKeyboards.isEmpty) return;
+    pendingRecommendedKeyboards = [];
     _changed();
   }
 
   Future<bool> applyKeyboardProfile(String id) => run(() async {
     if (isAndroid) await _requireStorage();
     await core.applyKeyboard(id: id);
-    pendingRecommendedKeyboard = null;
+    pendingRecommendedKeyboards = [];
     if (isIos || (isAndroid && storageReady)) {
       androidSettings = await core.getAndroidImeInputSettings();
     }

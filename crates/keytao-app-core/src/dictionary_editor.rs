@@ -581,6 +581,24 @@ fn chain<'a>(rows: &'a [DictionaryRow], code: &str) -> &'a [DictionaryRow] {
     &rows[first..last]
 }
 
+/// Only live dictionary entries can anchor an edit or a positional insertion.
+pub fn candidate_codes(
+    root: &Path,
+    package: &str,
+    schema: &str,
+    word: &str,
+) -> Result<Vec<String>, CoreError> {
+    let runtime = runtime(root, package)?;
+    let _lock = crate::runtime_materialize::lock_runtime(&runtime, true)?;
+    let index = index(&runtime, schema)?;
+    let mut codes: Vec<_> = index.rows.iter()
+        .filter(|row| row.word == word)
+        .map(|row| row.code.clone())
+        .collect();
+    codes.dedup(); // Rows are grouped by code.
+    Ok(codes)
+}
+
 pub fn browse(
     root: &Path,
     package: &str,
@@ -665,7 +683,7 @@ pub fn edit(
     code: &str,
     expected: &[String],
     ordered: &[String],
-    recode: Option<(&str, &str)>,
+    recode: Option<(&str, &str, &str)>,
     restore: bool,
 ) -> Result<(), CoreError> {
     let runtime = runtime(root, package)?;
@@ -691,11 +709,11 @@ pub fn edit(
     if !restore {
         let words = ordered
             .iter()
-            .filter(|word| !recode.is_some_and(|(old, _)| old == word.as_str()))
+            .filter(|word| !recode.is_some_and(|(old, _, _)| old == word.as_str()))
             .cloned()
             .collect::<Vec<_>>();
-        if let Some((word, target)) = recode {
-            validate(word, target)?;
+        if let Some((word, target, replacement)) = recode {
+            validate(replacement, target)?;
             if target == code || !expected.iter().any(|w| w == word) {
                 return Err(error("原词条或新编码无效"));
             }
@@ -703,8 +721,8 @@ pub fn edit(
                 .iter()
                 .map(|r| r.word.clone())
                 .collect();
-            if !target_chain.iter().any(|w| w == word) {
-                target_chain.push(word.into());
+            if !target_chain.iter().any(|w| w == replacement) {
+                target_chain.push(replacement.into());
             }
             affected.insert(target);
             chains.insert(target, target_chain);

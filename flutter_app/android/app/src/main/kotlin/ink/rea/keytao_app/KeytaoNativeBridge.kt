@@ -543,6 +543,8 @@ object KeytaoNativeBridge {
 
     external fun nativeRawInput(session: Long): String?
 
+    external fun nativeCandidateWordTarget(session: Long, index: Int): String?
+
     external fun nativeLoadedPackageKey(session: Long): String?
 
     external fun nativeSelectCandidateGlobal(session: Long, index: Int): String?

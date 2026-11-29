@@ -336,6 +336,7 @@ pub fn resolve_mobile_key_style(
 /// Shared source-validation and final-resolution ranges for mobile appearance.
 pub(crate) fn sanitize_mobile_number(field: &str, value: f64) -> Option<f64> {
     let (min, max) = match field {
+        "backgroundOpacity" => (0.0, 1.0),
         "borderWidth" | "buttonBorderWidth" => (0.0, 2.0),
         "selectedBorderWidth" => (0.0, 3.0),
         "cornerRadius" | "buttonCornerRadius" => (0.0, 24.0),
@@ -373,6 +374,33 @@ fn effective_command_type(key: &crate::mobile_layout::MobileKey, ascii_mode: boo
 
 fn color(value: RgbaColor) -> Value {
     json!(value)
+}
+
+/// Keep stored, inherited color values intact. Apply the multiplier only to renderer output.
+pub(crate) fn apply_background_opacity(mobile: &mut Value) {
+    let opacity = mobile["keyboard"]["backgroundOpacity"]
+        .as_f64()
+        .unwrap_or(1.0)
+        .clamp(0.0, 1.0);
+    if opacity == 1.0 {
+        return;
+    }
+    fn scale(value: &mut Value, opacity: f64) {
+        if let Some(fields) = value.as_object_mut() {
+            for (field, value) in fields {
+                if field == "background" || field.ends_with("Background") {
+                    if let Some(alpha) = value.get_mut("alpha") {
+                        if let Some(byte) = alpha.as_u64() {
+                            *alpha = json!((byte as f64 * opacity).round() as u8);
+                        }
+                    }
+                } else if value.is_object() {
+                    scale(value, opacity);
+                }
+            }
+        }
+    }
+    scale(mobile, opacity);
 }
 
 fn is_color_field(field: &str) -> bool {

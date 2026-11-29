@@ -9,7 +9,7 @@ use keytao_core::{DeployProgress, ImeState, InputContextPolicy, KeyProcessResult
 use serde::{Deserialize, Serialize};
 
 /// The server accepts this protocol version and its immediate predecessor.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientRole {
@@ -43,6 +43,9 @@ pub enum Request {
     },
     Reset,
     GetState,
+    CandidateWordAction {
+        index: usize,
+    },
     SetInputPolicy {
         policy: InputContextPolicy,
     },
@@ -94,6 +97,7 @@ pub enum Response {
     Key(Option<KeyProcessResult>),
     /// `GetState` returns `Some`; optional-state methods may return `None`.
     State(Option<ImeState>),
+    CandidateWordAction(Option<keytao_core::lua_action::LuaActionRequest>),
     English(Result<ImeState, String>),
     Generation(u64),
     DeployProgress(DeployProgress),

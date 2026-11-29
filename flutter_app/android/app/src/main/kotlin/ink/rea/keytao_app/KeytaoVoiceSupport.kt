@@ -2,7 +2,6 @@ package ink.rea.keytao_app
 
 import android.Manifest
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -14,6 +13,7 @@ import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
+import java.io.FileNotFoundException
 
 internal data class VoiceEngineInfo(
     val label: String,
@@ -36,6 +36,7 @@ internal data class VoiceInputStatus(
     val engineSelected: Boolean,
     val usesSystemDefault: Boolean,
     val selectionInvalid: Boolean,
+    val preferredEngineComponent: String?,
     val selectedEngineName: String?,
     val selectedEnginePackage: String?,
     val selectedEngineComponent: String?,
@@ -55,6 +56,7 @@ internal data class VoiceInputStatus(
         "engineSelected" to engineSelected,
         "usesSystemDefault" to usesSystemDefault,
         "selectionInvalid" to selectionInvalid,
+        "preferredEngineComponent" to preferredEngineComponent,
         "selectedEngineName" to selectedEngineName,
         "selectedEnginePackage" to selectedEnginePackage,
         "selectedEngineComponent" to selectedEngineComponent,
@@ -69,8 +71,35 @@ internal object KeytaoVoiceSupport {
     private const val disabledFlagFileName = "voice-input-disabled"
     private const val voiceRecognitionServiceSetting = "voice_recognition_service"
     private const val androidXmlNamespace = "http://schemas.android.com/apk/res/android"
-    private const val actionVoiceInputSettings = "android.settings.VOICE_INPUT_SETTINGS"
-    private const val legacyActionVoiceInputSettings = "com.android.settings.VOICE_INPUT_SETTINGS"
+    // The settings activity and the IME read this preference from separate processes.
+    private fun engineFile(context: Context) = File(context.noBackupFilesDir, "voice-recognition-engine")
+
+    private fun preferredEngine(context: Context): String? = try {
+        engineFile(context).readText().trim().ifEmpty { null }
+    } catch (_: FileNotFoundException) {
+        null
+    }
+
+    fun setVoiceEngine(context: Context, component: String?) {
+        val engine = component?.let { name ->
+            queryInstalledEngines(context).firstOrNull { it.component == name }
+                ?: throw IllegalArgumentException("语音引擎已不可用，请重新选择")
+        }
+        val file = engineFile(context)
+        val temporary = File.createTempFile("voice-engine-", ".tmp", file.parentFile)
+        try {
+            temporary.writeText(engine?.component.orEmpty())
+            check(temporary.renameTo(file)) { "无法保存语音引擎" }
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    fun createRecognizer(context: Context): SpeechRecognizer {
+        val name = preferredEngine(context) ?: return SpeechRecognizer.createSpeechRecognizer(context)
+        val component = requireNotNull(ComponentName.unflattenFromString(name)) { "语音引擎已不可用，请重新选择" }
+        return SpeechRecognizer.createSpeechRecognizer(context, component)
+    }
 
     fun isVoiceInputEnabled(context: Context): Boolean {
         return !File(context.filesDir, disabledFlagFileName).isFile
@@ -88,7 +117,12 @@ internal object KeytaoVoiceSupport {
     }
 
     fun isRecognitionAvailable(context: Context): Boolean {
-        return runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+        return runCatching {
+            val name = preferredEngine(context) ?: return@runCatching SpeechRecognizer.isRecognitionAvailable(context)
+            val component = ComponentName.unflattenFromString(name) ?: return@runCatching false
+            val service = Intent(RecognitionService.SERVICE_INTERFACE).setComponent(component)
+            context.packageManager.resolveService(service, 0) != null
+        }.getOrDefault(false)
     }
 
     fun hasRecordAudioPermission(context: Context): Boolean {
@@ -107,6 +141,7 @@ internal object KeytaoVoiceSupport {
             recognitionAvailable = recognitionAvailable,
             engines = engines,
             configuredComponent = configuredComponent,
+            preferredComponent = preferredEngine(context),
             permissionGranted = permissionGranted,
             permissionPermanentlyDenied = !permissionGranted && permissionPermanentlyDenied,
         )
@@ -119,13 +154,15 @@ internal object KeytaoVoiceSupport {
         configuredComponent: String?,
         permissionGranted: Boolean,
         permissionPermanentlyDenied: Boolean,
+        preferredComponent: String? = null,
     ): VoiceInputStatus {
-        val normalizedConfigured = normalizeComponentName(configuredComponent)
+        val normalizedConfigured = normalizeComponentName(preferredComponent ?: configuredComponent)
         val matched = normalizedConfigured?.let { target ->
             engines.firstOrNull { normalizeComponentName(it.component) == target }
         }
         val engineInstalled = engines.isNotEmpty() || recognitionAvailable
-        val selectionInvalid = normalizedConfigured != null && matched == null && engines.isNotEmpty()
+        val selectionInvalid = normalizedConfigured != null && matched == null &&
+            (preferredComponent != null || engines.isNotEmpty())
         val usesSystemDefault = normalizedConfigured == null && recognitionAvailable && engineInstalled
         val selectedEngine = when {
             matched != null -> matched
@@ -137,8 +174,6 @@ internal object KeytaoVoiceSupport {
             usesSystemDefault -> true
             else -> false
         }
-        val modelSettingsEngine = selectedEngine?.takeIf { !it.settingsActivity.isNullOrBlank() }
-            ?: engines.firstOrNull { !it.settingsActivity.isNullOrBlank() }
         return VoiceInputStatus(
             enabled = enabled,
             recognitionAvailable = recognitionAvailable,
@@ -146,10 +181,11 @@ internal object KeytaoVoiceSupport {
             engineSelected = engineSelected,
             usesSystemDefault = usesSystemDefault,
             selectionInvalid = selectionInvalid,
+            preferredEngineComponent = preferredComponent,
             selectedEngineName = selectedEngine?.label,
             selectedEnginePackage = selectedEngine?.packageName,
             selectedEngineComponent = selectedEngine?.component ?: normalizedConfigured,
-            hasModelSettings = modelSettingsEngine != null,
+            hasModelSettings = selectedEngine?.settingsActivity != null,
             permissionGranted = permissionGranted,
             permissionPermanentlyDenied = !permissionGranted && permissionPermanentlyDenied,
             engines = engines,
@@ -170,7 +206,11 @@ internal object KeytaoVoiceSupport {
     internal fun resolveSettingsActivityClass(packageName: String, rawActivity: String?): String? {
         val trimmed = rawActivity?.trim().orEmpty()
         if (trimmed.isEmpty()) return null
-        return if (trimmed.startsWith('.')) packageName + trimmed else trimmed
+        return when {
+            trimmed.startsWith('.') -> packageName + trimmed
+            '.' !in trimmed -> "$packageName.$trimmed"
+            else -> trimmed
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -199,7 +239,7 @@ internal object KeytaoVoiceSupport {
                 service.applicationInfo?.let { pm.getApplicationLabel(it).toString().trim() }
                     ?.takeIf { it.isNotEmpty() }
             }.getOrNull() ?: service.packageName
-            val settingsActivity = parseSettingsActivity(pm, info)
+            val settingsActivity = parseSettingsActivity(context, info)
             engines.add(
                 VoiceEngineInfo(
                     label = label,
@@ -212,16 +252,31 @@ internal object KeytaoVoiceSupport {
         return engines
     }
 
-    private fun parseSettingsActivity(pm: PackageManager, info: ResolveInfo): String? {
+    @Suppress("DEPRECATION")
+    private fun parseSettingsActivity(context: Context, info: ResolveInfo): String? {
+        val pm = context.packageManager
         val service = info.serviceInfo ?: return null
         return runCatching {
             val parser = service.loadXmlMetaData(pm, RecognitionService.SERVICE_META_DATA) ?: return null
             parser.use { xml ->
                 var event = xml.eventType
                 while (event != XmlPullParser.END_DOCUMENT) {
-                    if (event == XmlPullParser.START_TAG && xml.name == "recognition-service") {
-                        val raw = xml.getAttributeValue(androidXmlNamespace, "settingsActivity")
-                        return resolveSettingsActivityClass(service.packageName, raw)
+                    if (event == XmlPullParser.START_TAG &&
+                        (xml.name == "recognition-service" || xml.name == "on-device-recognition-service")
+                    ) {
+                        val resourceId = xml.getAttributeResourceValue(androidXmlNamespace, "settingsActivity", 0)
+                        val raw = if (resourceId == 0) {
+                            xml.getAttributeValue(androidXmlNamespace, "settingsActivity")
+                        } else {
+                            pm.getResourcesForApplication(service.packageName).getString(resourceId)
+                        }
+                        val name = resolveSettingsActivityClass(service.packageName, raw) ?: return null
+                        val target = pm.getActivityInfo(ComponentName(service.packageName, name), 0)
+                        val permission = target.permission
+                        return name.takeIf {
+                            target.exported && target.enabled && target.applicationInfo.enabled &&
+                                (permission == null || context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED)
+                        }
                     }
                     event = xml.next()
                 }
@@ -230,53 +285,10 @@ internal object KeytaoVoiceSupport {
         }.getOrNull()
     }
 
-    fun openVoiceInputSettings(activity: Activity) {
-        val candidates = listOf(
-            Intent(actionVoiceInputSettings),
-            Intent(legacyActionVoiceInputSettings),
-            Intent(Settings.ACTION_INPUT_METHOD_SETTINGS),
-            Intent(Settings.ACTION_SETTINGS),
-        )
-        for (intent in candidates) {
-            try {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                activity.startActivity(intent)
-                return
-            } catch (_: ActivityNotFoundException) {
-                continue
-            } catch (_: SecurityException) {
-                continue
-            }
-        }
-        throw IllegalStateException("无法打开系统语音输入设置")
-    }
-
     fun openVoiceModelSettings(activity: Activity) {
-        val engines = queryInstalledEngines(activity)
-        val configured = normalizeComponentName(
-            runCatching {
-                Settings.Secure.getString(activity.contentResolver, voiceRecognitionServiceSetting)
-            }.getOrNull(),
-        )
-        val preferred = configured?.let { target ->
-            engines.firstOrNull { normalizeComponentName(it.component) == target }
-        }?.takeIf { !it.settingsActivity.isNullOrBlank() }
-            ?: engines.firstOrNull { !it.settingsActivity.isNullOrBlank() }
-
-        if (preferred != null && !preferred.settingsActivity.isNullOrBlank()) {
-            try {
-                val intent = Intent().apply {
-                    setClassName(preferred.packageName, preferred.settingsActivity)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                activity.startActivity(intent)
-                return
-            } catch (_: ActivityNotFoundException) {
-                // Fall through to system voice input settings.
-            } catch (_: SecurityException) {
-                // Fall through to system voice input settings.
-            }
-        }
-        openVoiceInputSettings(activity)
+        val status = inspectStatus(activity)
+        val engine = status.engines.firstOrNull { it.component == status.selectedEngineComponent }
+        val settings = engine?.settingsActivity ?: throw IllegalStateException("当前语音引擎未提供可打开的设置页")
+        activity.startActivity(Intent(Intent.ACTION_MAIN).setClassName(engine.packageName, settings))
     }
 }

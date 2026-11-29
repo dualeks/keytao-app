@@ -1,0 +1,197 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keytao/src/app/controller.dart';
+import 'package:keytao/src/rust/api/types.dart';
+import 'package:keytao/src/rust/frb_generated.dart';
+import 'package:keytao/src/ui/theme.dart';
+import 'package:keytao/src/ui/user_words.dart';
+import 'package:keytao/src/ui/widgets.dart';
+
+import 'user_words_live_sync_test.dart' show FakeLiveSyncCore;
+
+class _PageCore extends FakeLiveSyncCore {
+  late final pending = Completer<String>();
+  int sessionReads = 0;
+
+  @override
+  Future<String> crateApiCoreAccountPendingWords() {
+    calls.add('pendingWords');
+    return pending.future;
+  }
+
+  @override
+  Future<AccountUserDto?> crateApiCoreAccountSession() async {
+    sessionReads++;
+    return account;
+  }
+
+  @override
+  Future<List<UserWordDto>> crateApiCoreListUserWords({
+    required String schemeKey,
+  }) async => schemeKey == 'keytao'
+      ? List.of(words)
+      : const [UserWordDto(id: 0, word: '星猫本地词', code: 'local')];
+
+  @override
+  Future<List<UserWordComparisonDto>> crateApiCoreCompareUserWords({
+    required String schemeKey,
+  }) async => [
+    for (final row in await crateApiCoreListUserWords(schemeKey: schemeKey))
+      UserWordComparisonDto(
+        entry: row,
+        status: 'none',
+        words: const [],
+        codes: const [],
+      ),
+  ];
+
+  @override
+  Future<UserWordMutationDto> crateApiCoreAddUserWord({
+    required String schemeKey,
+    required String word,
+    required String code,
+    String? weight,
+  }) async {
+    words.add(UserWordDto(id: words.length, word: word, code: code));
+    return const UserWordMutationDto(alreadyExists: false);
+  }
+}
+
+void main() {
+  late _PageCore core;
+  late AppController controller;
+
+  setUp(() {
+    core = _PageCore();
+    RustLib.initMock(api: core);
+    controller =
+        AppController(
+            info: const BridgeInfo(
+              platform: BridgePlatform.macOs,
+              appVersion: 'test',
+              userRoot: '/isolated/keytao',
+            ),
+          )
+          ..accountUser = core.account
+          ..installedPackages = const [
+            InstalledPackageDto(
+              schemeKey: 'keytao',
+              active: true,
+              hasPackageZip: true,
+              source: 'official',
+            ),
+            InstalledPackageDto(
+              schemeKey: 'xmjd',
+              active: false,
+              hasPackageZip: true,
+            ),
+          ];
+  });
+
+  tearDown(() {
+    controller.dispose();
+    RustLib.dispose();
+  });
+
+  Future<void> open(WidgetTester tester, String scheme) async {
+    await tester.pumpWidget(
+      KeyTaoTheme(
+        platform: BridgePlatform.macOs,
+        home: UserWordsPage(controller: controller, schemeKey: scheme),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> saveWhileSyncing(WidgetTester tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      quickAddChannel,
+      (_) async => throw MissingPluginException(),
+    );
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(quickAddChannel, null),
+    );
+    final add = find.widgetWithText(ActionButton, '添加');
+    expect(tester.widget<ActionButton>(add).onPress, isNotNull);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    final fields = find.byType(EditableText);
+    await tester.enterText(fields.at(1), '新词');
+    await tester.enterText(fields.at(2), 'new');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(core.words.single.word, '新词');
+    expect(find.text('新词'), findsOneWidget);
+  }
+
+  testWidgets(
+    'non-KeyTao and signed-out sessions use only the local dictionary',
+    (tester) async {
+      controller.scheduleUserDictionaryPull();
+      await open(tester, 'xmjd');
+      controller.scheduleUserDictionaryPull();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('星猫本地词'), findsOneWidget);
+      expect(core.calls, isEmpty);
+      expect(core.sessionReads, 0);
+
+      controller.accountUser = null;
+      await tester.tap(find.text('键道6'));
+      await tester.pumpAndSettle();
+      expect(core.calls, isEmpty);
+      expect(core.sessionReads, 0);
+    },
+  );
+
+  testWidgets(
+    'adding succeeds during automatic sync and a stale pending response stays on its scheme',
+    (tester) async {
+      final sync = core.syncGate = Completer<void>();
+      await open(tester, 'keytao');
+      expect(core.calls, contains('dictionarySync'));
+      await saveWhileSyncing(tester);
+
+      sync.complete();
+      await tester.pumpAndSettle();
+      expect(core.calls, contains('pendingWords'));
+      final add = find.widgetWithText(ActionButton, '添加');
+      expect(tester.widget<ActionButton>(add).onPress, isNotNull);
+      final accountReads = core.sessionReads;
+      await tester.tap(find.text(controller.packageDisplayName('xmjd')));
+      await tester.pumpAndSettle();
+      expect(find.text('星猫本地词'), findsOneWidget);
+      core.pending.completeError(StateError('old remote response'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('old remote response'), findsNothing);
+      expect(core.sessionReads, accountReads);
+      controller.onPause();
+      await tester.pump(const Duration(minutes: 1));
+    },
+  );
+
+  testWidgets(
+    'manual dictionary sync permits local saves and switching schemes',
+    (tester) async {
+      core.pending.complete('[]');
+      await open(tester, 'keytao');
+      final sync = core.syncGate = Completer<void>();
+      await tester.tap(find.text('同步'));
+      await tester.pumpAndSettle();
+      expect(find.text('同步中…'), findsOneWidget);
+      await saveWhileSyncing(tester);
+      await tester.tap(find.text(controller.packageDisplayName('xmjd')));
+      await tester.pumpAndSettle();
+      core.syncFailure = 'old sync failed';
+      sync.complete();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('old sync failed'), findsNothing);
+      expect(find.text('星猫本地词'), findsOneWidget);
+      controller.onPause();
+      await tester.pump(const Duration(minutes: 1));
+    },
+  );
+}

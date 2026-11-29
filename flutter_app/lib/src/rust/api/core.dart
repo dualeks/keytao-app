@@ -400,6 +400,16 @@ Future<UserDictionarySyncDto> accountSyncUserDictionary({
 Future<String> accountPendingWords() =>
     RustLib.instance.api.crateApiCoreAccountPendingWords();
 
+Future<List<String>> dictionaryCandidateCodes({
+  required String package,
+  required String schema,
+  required String word,
+}) => RustLib.instance.api.crateApiCoreDictionaryCandidateCodes(
+  package: package,
+  schema: schema,
+  word: word,
+);
+
 Future<DictionaryPageDto> browseDictionary({
   required String package,
   required String schema,
@@ -430,6 +440,7 @@ Future<void> editDictionary({
   required List<String> ordered,
   String? recodeWord,
   String? newCode,
+  String? replacementWord,
   required bool restore,
   PlatformInt64? expectedAccountId,
 }) => RustLib.instance.api.crateApiCoreEditDictionary(
@@ -440,6 +451,7 @@ Future<void> editDictionary({
   ordered: ordered,
   recodeWord: recodeWord,
   newCode: newCode,
+  replacementWord: replacementWord,
   restore: restore,
   expectedAccountId: expectedAccountId,
 );

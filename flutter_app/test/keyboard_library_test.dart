@@ -3,12 +3,15 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:keytao/src/app/controller.dart';
 import 'package:keytao/src/rust/api/types.dart';
+import 'package:keytao/src/rust/frb_generated.dart';
 import 'package:keytao/src/ui/input_page.dart';
 import 'package:keytao/src/ui/mobile_keyboard_preview.dart';
 import 'package:keytao/src/ui/shell.dart';
 import 'package:keytao/src/ui/theme.dart';
 
+import 'controller_parity_test.dart' show FakeCore, deployedLocal;
 import 'view_fixture.dart';
 
 Widget _testApp(Widget child) => KeyTaoTheme(
@@ -139,20 +142,10 @@ class _KeyboardTestController extends ViewController {
           previewLayoutJson: kb.previewLayoutJson,
         ),
     ];
-    if (recommendedKeyboard != null) {
-      final rec = recommendedKeyboard!;
-      recommendedKeyboard = KeyboardSummaryDto(
-        id: rec.id,
-        name: rec.name,
-        description: rec.description,
-        builtIn: rec.builtIn,
-        current: rec.id == id,
-        hasMnemonics: rec.hasMnemonics,
-        recommendedSchemas: rec.recommendedSchemas,
-        previewLayoutJson: rec.previewLayoutJson,
-      );
-    }
-    pendingRecommendedKeyboard = null;
+    recommendedKeyboards = keyboards
+        .where((kb) => recommendedKeyboards.any((rec) => rec.id == kb.id))
+        .toList();
+    pendingRecommendedKeyboards = [];
     notifyListeners();
     return true;
   }
@@ -232,7 +225,7 @@ List<KeyboardSummaryDto> _sixKeyboards({String currentId = 'keytao.qwerty26'}) =
       ),
       KeyboardSummaryDto(
         id: 'keytao.keytao30',
-        name: '键道6 键盘',
+        name: '键道6 分号键盘',
         description: '30键',
         builtIn: true,
         current: currentId == 'keytao.keytao30',
@@ -240,21 +233,21 @@ List<KeyboardSummaryDto> _sixKeyboards({String currentId = 'keytao.qwerty26'}) =
         recommendedSchemas: const ['keytao'],
         previewLayoutJson: _sampleLayoutJson(
           id: 'keytao.keytao30',
-          name: '键道6 键盘',
+          name: '键道6 分号键盘',
           hasMnemonics: true,
         ),
       ),
       KeyboardSummaryDto(
         id: 'keytao.keytao26',
-        name: '键道6 助记键盘',
+        name: '键道6 键盘',
         description: '26键助记',
         builtIn: true,
         current: currentId == 'keytao.keytao26',
         hasMnemonics: true,
-        recommendedSchemas: const [],
+        recommendedSchemas: const ['keytao'],
         previewLayoutJson: _sampleLayoutJson(
           id: 'keytao.keytao26',
-          name: '键道6 助记键盘',
+          name: '键道6 键盘',
           hasMnemonics: true,
         ),
       ),
@@ -302,7 +295,55 @@ List<KeyboardSummaryDto> _sixKeyboards({String currentId = 'keytao.qwerty26'}) =
       ),
     ];
 
+class _RecommendationCore extends FakeCore {
+  final library = _sixKeyboards(currentId: 'keytao.keytao26');
+
+  @override
+  Future<List<KeyboardSummaryDto>> crateApiCoreGetKeyboardLibrary() async =>
+      library;
+
+  @override
+  Future<KeyboardSummaryDto?> crateApiCoreGetRecommendedKeyboardForSchema({
+    required String schemaId,
+  }) async => library
+      .where((k) => k.recommendedSchemas.contains(schemaId))
+      .firstOrNull;
+
+  @override
+  Future<void> crateApiCoreSelectSchema({required String schemaId}) async {
+    previewSchemaList = SchemaListDto(current: schemaId, schemas: const []);
+  }
+}
+
 void main() {
+  test(
+    'switch keeps either recommended layout and only offers keydo for keydo',
+    () async {
+      final api = _RecommendationCore()..local = deployedLocal;
+      RustLib.initMock(api: api);
+      final c = AppController(
+        info: const BridgeInfo(
+          platform: BridgePlatform.ios,
+          appVersion: 'test',
+          userRoot: '/isolated/keyboard-recommendations',
+        ),
+      );
+      addTearDown(() async {
+        c.dispose();
+        await api.events.close();
+        RustLib.dispose();
+      });
+      expect(await c.selectSchema('keytao'), isTrue);
+      expect(c.recommendedKeyboards.map((k) => k.id), [
+        'keytao.keytao30',
+        'keytao.keytao26',
+      ]);
+      expect(c.pendingRecommendedKeyboards, isEmpty);
+      expect(await c.selectSchema('keydo'), isTrue);
+      expect(c.pendingRecommendedKeyboards.map((k) => k.id), ['keytao.keydo30']);
+    },
+  );
+
   testWidgets(
     'keyboard library sits below 候选与键盘 with compact name cards, recommendation tag, and gates mnemonic switch',
     (tester) async {
@@ -311,7 +352,7 @@ void main() {
 
       final c = _KeyboardTestController();
       c.keyboards = _sixKeyboards(currentId: 'keytao.qwerty26');
-      c.recommendedKeyboard = c.keyboards[1]; // keytao30
+      c.recommendedKeyboards = [c.keyboards[1], c.keyboards[2]];
 
       await tester.pumpWidget(
         _testApp(
@@ -348,13 +389,15 @@ void main() {
         expect(find.byKey(ValueKey('keyboard-card-${kb.id}')), findsOneWidget);
         expect(find.text(kb.name), findsAtLeastNWidgets(1));
       }
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('keyboard-card-keytao.keytao30')),
-          matching: find.text('推荐'),
-        ),
-        findsOneWidget,
-      );
+      for (final kb in c.recommendedKeyboards) {
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey('keyboard-card-${kb.id}')),
+            matching: find.text('推荐'),
+          ),
+          findsOneWidget,
+        );
+      }
 
       // Active keyboard is qwerty26 (no mnemonics) -> mnemonic switch hidden.
       expect(find.text('开启键盘助记'), findsNothing);
@@ -383,7 +426,17 @@ void main() {
 
       final c = _KeyboardTestController();
       c.keyboards = _sixKeyboards(currentId: 'keytao.qwerty26');
-      c.recommendedKeyboard = c.keyboards[1];
+      c.recommendedKeyboards = [c.keyboards[1], c.keyboards[2]];
+      final keyboard = c.keyboards.firstWhere((item) => item.current);
+      c.documents[keyboard.id] = jsonEncode({
+        ...jsonDecode(keyboard.previewLayoutJson) as Map<String, dynamic>,
+        'asciiRows': [
+          [
+            {'label': 'p', 'value': 'p'},
+            {'label': 'En', 'action': {'type': 'mode', 'value': 'toggle'}},
+          ],
+        ],
+      });
 
       await tester.pumpWidget(
         _testApp(
@@ -447,10 +500,23 @@ void main() {
         find.byKey(const ValueKey('keyboard-interactive-key-0-0')),
       );
       await tester.pumpAndSettle();
-      final inputField = tester.widget<TextField>(
-        find.byKey(const ValueKey('keyboard-test-input')),
-      );
-      expect(inputField.controller?.text, 'q');
+      final inputField = tester.widget<EditableText>(find.descendant(
+        of: find.byKey(const ValueKey('keyboard-test-input')),
+        matching: find.byType(EditableText),
+      ));
+      expect(inputField.readOnly, isTrue);
+      expect(inputField.controller.text, 'q');
+
+      await tester.tap(find.text('中文'));
+      await tester.pumpAndSettle();
+      final englishKey = find.byKey(const ValueKey('keyboard-interactive-key-0-0'));
+      expect(find.descendant(of: englishKey, matching: find.text('p')), findsOneWidget);
+      await tester.tap(englishKey);
+      await tester.pumpAndSettle();
+      expect(inputField.controller.text, 'qp');
+      await tester.tap(find.byKey(const ValueKey('keyboard-interactive-key-0-1')));
+      await tester.pumpAndSettle();
+      expect(find.text('W!'), findsWidgets);
 
       // Tap "数" key -> switches live preview to numbers layer!
       await tester.tap(
@@ -464,6 +530,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.savedDocuments.length, 1);
       expect(c.savedDocuments.first.$1, 'keytao.qwerty26');
+      expect(jsonDecode(c.savedDocuments.first.$2), isNot(contains('asciiRows')));
       expect(tester.takeException(), isNull);
     },
   );
@@ -476,7 +543,7 @@ void main() {
 
       final c = _KeyboardTestController();
       c.keyboards = _sixKeyboards(currentId: 'keytao.qwerty26');
-      c.pendingRecommendedKeyboard = c.keyboards[3]; // keydo30
+      c.pendingRecommendedKeyboards = [c.keyboards[1], c.keyboards[2]];
 
       await tester.pumpWidget(_testApp(AppShell(controller: c)));
       await tester.pumpAndSettle();
@@ -486,7 +553,6 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('切换推荐键盘'), findsOneWidget);
-      expect(find.textContaining('键道·我流'), findsAtLeastNWidgets(1));
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('recommended-keyboard-dialog')),
@@ -495,10 +561,17 @@ void main() {
         findsOneWidget,
       );
 
-      await tester.tap(find.text('切换为 键道·我流'));
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('recommended-keyboard-dialog')),
+          matching: find.text('键道6 键盘'),
+        ),
+      );
       await tester.pumpAndSettle();
-      expect(c.appliedIds, ['keytao.keydo30']);
-      expect(c.pendingRecommendedKeyboard, isNull);
+      await tester.tap(find.text('切换为 键道6 键盘'));
+      await tester.pumpAndSettle();
+      expect(c.appliedIds, ['keytao.keytao26']);
+      expect(c.pendingRecommendedKeyboards, isEmpty);
       expect(tester.takeException(), isNull);
     },
   );

@@ -6,16 +6,19 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ComposeShader
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Region
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.AudioManager
@@ -45,6 +48,7 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -75,8 +79,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         fun onChordKey(text: String, released: Boolean)
         fun onCandidate(index: Int, global: Boolean)
         fun onCandidateIsUserPhrase(index: Int): Boolean
-        fun candidateEditCode(index: Int, word: String): String?
-        fun onEditCandidate(index: Int, word: String, schema: String, code: String)
+        fun candidateWordTarget(index: Int): CandidateWordTarget?
+        fun onEditCandidate(index: Int, target: CandidateWordTarget, insert: Boolean)
         fun onDeleteCandidate(index: Int): Boolean
         fun onDismissKeyboard()
         fun onRequestExpandCandidates(callback: (List<KeytaoCandidate>) -> Unit)
@@ -131,11 +135,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val drawingRect: RectF = rect,
     )
     private data class CandidateMenuState(
+        val globalIndex: Int,
         val pageIndex: Int,
         val text: String,
         val code: String,
-        val schema: String,
-        val editCode: String?,
+        val target: CandidateWordTarget?,
         val deletionUnavailable: Boolean = false,
     )
     private data class CandidateMenuActionRect(val action: String, val rect: RectF)
@@ -343,6 +347,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private var expandedCandidateDrawingRects: Map<Int, RectF> = emptyMap()
     private var clipboardDeleteRects: List<ClipboardDeleteRect> = emptyList()
     private var expandedCandidates: List<KeytaoCandidate> = emptyList()
+    private var expandedCandidateSource: CandidateWordTarget? = null
     private var visibleCandidateGlobalIndexes: Set<Int> = emptySet()
     private var toolbarRects: List<ToolbarRect> = emptyList()
     private var candidateExpandRect: RectF? = null
@@ -357,6 +362,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private var candidateMenuActionRects: List<CandidateMenuActionRect> = emptyList()
     private var pressedCandidateMenuAction: CandidateMenuActionRect? = null
     private var candidateLongPressConsumed = false
+    private var pendingLongPressTarget: CandidateWordTarget? = null
+    private val secondaryCandidateClick = CandidateSecondaryClick()
     private val candidatePanelExpanded: Boolean get() = navigation.panel != null
     internal var candidateStripOnly = false
         set(value) {
@@ -382,10 +389,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         }
     private var rimeOptionsState = KeytaoRimeOptionsState.EMPTY
     private var currentRimeSchemaId: String? = null
+    private var englishSchemaId: String? = null
+    private var editorForcesEnglish = false
     private val isEnglishMode: Boolean
-        get() = rimeOptionsState.englishSchemaId
-            ?.let { rimeOptionsState.currentSchema?.id == it }
-            ?: state.asciiMode
+        get() = editorForcesEnglish || state.asciiMode || (englishSchemaId != null &&
+            englishSchemaId == (state.schemaId.takeIf(String::isNotBlank) ?: currentRimeSchemaId))
     private var rimeOptionsLoading = false
     private var schemeOperationProgress: String? = null
     private var rimeSchemaSelection: Pair<KeyCommand, String>? = null
@@ -502,22 +510,35 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         invalidate()
     }
     private val candidateLongPressRunnable = Runnable {
-        val candidate = pressedInlineCandidate ?: return@Runnable
-        if (candidateDragging || candidateMenu != null || candidate.command != null) return@Runnable
+        if (candidateDragging || expandedDragging) return@Runnable
+        val candidate = pressedInlineCandidate ?: pressedExpandedCandidate ?: return@Runnable
+        val target = pendingLongPressTarget?.takeIf { it == listener?.candidateWordTarget(candidate.index) }
+        showCandidateMenu(candidate, target)
+    }
+
+    private fun showCandidateMenu(candidate: CandidateRect, pressedTarget: CandidateWordTarget?): Boolean {
+        if (candidateMenu != null || candidate.command != null || !candidate.global || functionPanelActive) return false
+        val pageIndex = candidate.index - panelCandidateGlobalIndex(0)
+        val currentPageWord = state.candidates.getOrNull(pageIndex)?.text == candidate.label
+        val fromExpandedList = expandedCandidates.isNotEmpty() && candidate in expandedCandidateRects
+        val target = pressedTarget?.takeIf {
+            it.word == candidate.label && it.schema == state.schemaId &&
+                (!fromExpandedList || it.hasSameSource(expandedCandidateSource))
+        }
         candidateLongPressConsumed = true
         candidateMenu = CandidateMenuState(
-            pageIndex = candidate.pageIndex,
+            globalIndex = candidate.index,
+            pageIndex = pageIndex,
             text = candidate.label,
-            schema = state.schemaId,
-            editCode = listener?.candidateEditCode(candidate.pageIndex, candidate.label),
-            code = candidate.comment?.takeIf(String::isNotBlank)
-                ?: state.candidatePanel.preedit?.takeIf(String::isNotBlank)
-                ?: state.preedit.ifBlank { "暂无编码" },
-            deletionUnavailable = listener?.onCandidateIsUserPhrase(candidate.pageIndex) != true,
+            target = target,
+            code = target?.code ?: state.candidatePanel.preedit?.takeIf(String::isNotBlank)
+                ?: state.preedit.ifBlank { candidate.comment?.takeIf(String::isNotBlank) ?: "暂无编码" },
+            deletionUnavailable = !currentPageWord || listener?.onCandidateIsUserPhrase(pageIndex) != true,
         )
         performConfiguredHaptic(strong = true, playSound = false)
         rebuildInteractiveRects()
         invalidate()
+        return true
     }
     private val hideBackspacePreviewRunnable = Runnable {
         backspacePreviewText = null
@@ -552,7 +573,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var backgroundImageSignature: String? = null
+    private var keyboardImage: Bitmap? = null
+    private val keyboardImagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val keyboardImageMatrix = Matrix()
     private val keyboardOutline = Path()
+    private val shadowCutout = Path()
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
     }
@@ -643,8 +669,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     fun updateRimeOptions(next: KeytaoRimeOptionsState) {
+        val wasEnglish = isEnglishMode
         rimeOptionsState = next
         currentRimeSchemaId = next.currentSchema?.id
+        englishSchemaId = next.englishSchemaId
+        updateLanguageLayout(wasEnglish)
         rimeOptionsLoading = false
         invalidateExpandedCandidateItemsCache()
         resetExpandedCandidateScroll()
@@ -705,11 +734,14 @@ class KeytaoKeyboardView @JvmOverloads constructor(
      * What the current editor asked for: the Enter key caption it declared through
      * `imeOptions`/`actionLabel`, and the layer its `inputType` implies.
      */
-    fun updateEditorPresentation(enterLabel: String?, requestedLayer: String?) {
+    fun updateEditorPresentation(enterLabel: String?, requestedLayer: String?, forceEnglish: Boolean) {
+        val wasEnglish = isEnglishMode
         val labelChanged = enterLabel != enterLabelOverride
         enterLabelOverride = enterLabel
         editorRequestedLayer = requestedLayer
-        if (labelChanged) {
+        editorForcesEnglish = forceEnglish
+        updateLanguageLayout(wasEnglish)
+        if (labelChanged || wasEnglish != isEnglishMode) {
             invalidateKeyboardLayoutCache()
             invalidate()
         }
@@ -724,6 +756,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     fun updateTheme(next: KeytaoImeTheme) {
         theme = next
+        updateBackgroundImage()
         accentPreviewColor = null
         candidateWidthCache.clear()
         invalidateExpandedCandidateItemsCache()
@@ -731,6 +764,28 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         updateKeyboardOutline()
         invalidateOutline()
         invalidate()
+    }
+
+    private fun updateBackgroundImage() {
+        val id = theme.keyboard.optString("backgroundImage").takeIf(String::isNotEmpty)
+        val file = id?.let { KeyboardBackgroundImage.file(KeytaoAndroidPaths.userRootOrNull(context), it) }
+            ?.takeIf { it.isFile }
+        val signature = file?.let(::fileSignature)
+        if (backgroundImageSignature == signature) return
+        backgroundImageSignature = signature
+        keyboardImage = null
+        keyboardImagePaint.shader = null
+        if (file == null) return
+        backgroundImageExecutor.execute {
+            val image = runCatching { KeyboardBackgroundImage.decode(file) }.getOrNull() ?: return@execute
+            longPressHandler.post {
+                if (backgroundImageSignature == signature) {
+                    keyboardImage = image
+                    keyboardImagePaint.shader = BitmapShader(image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                    invalidate()
+                }
+            }
+        }
     }
 
     fun updateLayoutPresentation(
@@ -758,6 +813,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     fun updateState(next: KeytaoImeState) {
+        val wasEnglish = isEnglishMode
         if (next.isPackageSwitcher && functionPanelActive) closeCandidatePanel()
         val started = if (candidatePanelExpanded) System.nanoTime() else 0L
         val nextSignature = candidateSignature(next)
@@ -766,6 +822,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             candidateMenu = null
             candidateMenuActionRects = emptyList()
             resetCandidateTouch()
+            if (!functionPanelActive) resetExpandedCandidateTouch()
             cancelExpandedCandidateRequest()
             expandedCandidates = emptyList()
             invalidateExpandedCandidateItemsCache()
@@ -781,6 +838,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             resetExpandedCandidateScroll()
         }
         state = next
+        updateLanguageLayout(wasEnglish)
         interactiveRectsDirty = true
         ViewCompat.setStateDescription(this, rimeProgress ?: visibleDeploymentHint)
         if (schemaReady) {
@@ -796,6 +854,15 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             KeytaoRuntimeLog.event("ui", "panel_close", KeytaoRuntimeLog.elapsedMs(started))
         }
         invalidate()
+    }
+
+    private fun updateLanguageLayout(wasEnglish: Boolean) {
+        if (wasEnglish == isEnglishMode) return
+        clearActiveKeyTouches()
+        val symbols = if (isEnglishMode && config.hasLayer("symbols_en")) "symbols_en" else "symbols"
+        navigation.useLanguageSymbols(symbols)
+        resetKeyboardScroll()
+        requestLayout()
     }
 
     fun updateAvailability(ready: Boolean, message: String) {
@@ -1018,7 +1085,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         selectionModeActive = previous.selectionModeActive
         toolbarScrollX = previous.toolbarScrollX
         expandedCandidates = previous.expandedCandidates
+        expandedCandidateSource = previous.expandedCandidateSource
         rimeOptionsState = previous.rimeOptionsState
+        currentRimeSchemaId = previous.currentRimeSchemaId
+        englishSchemaId = previous.englishSchemaId
+        editorForcesEnglish = previous.editorForcesEnglish
         clipboardItems = previous.clipboardItems
         clipboardClearConfirmationPending = previous.clipboardClearConfirmationPending
         clipboardOrigin = previous.clipboardOrigin
@@ -1530,7 +1601,31 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         super.onWindowVisibilityChanged(visibility)
     }
 
+    private fun showPointerCandidateMenu(x: Float, y: Float): Boolean {
+        if (functionPanelActive || voiceState != KeytaoVoiceInput.State.IDLE) return false
+        if (interactiveRectsDirty) rebuildInteractiveRects()
+        val candidate = when {
+            isInCandidateBar(y) -> findCandidate(x, y)
+            isInExpandedCandidatePanel(y) -> findExpandedCandidate(x, y)
+            else -> null
+        } ?: return false
+        return showCandidateMenu(candidate, listener?.candidateWordTarget(candidate.index))
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.actionButton == MotionEvent.BUTTON_SECONDARY &&
+            secondaryCandidateClick.button(event.actionMasked, event.downTime) {
+                showPointerCandidateMenu(event.x, event.y)
+            }
+        ) return true
+        return super.onGenericMotionEvent(event)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val secondary = event.buttonState and MotionEvent.BUTTON_SECONDARY != 0
+        if (secondaryCandidateClick.touch(event.actionMasked, event.downTime, secondary) {
+                showPointerCandidateMenu(event.x, event.y)
+            }) return true
         if (event.actionMasked == MotionEvent.ACTION_DOWN) voiceOverlayTouchActive = false
         if (
             !voiceOverlayTouchActive && voiceState != KeytaoVoiceInput.State.IDLE &&
@@ -1642,9 +1737,6 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 pressedInlineCandidate = inlineCandidate.takeIf { candidateTouchActive }
                 candidateLongPressConsumed = false
                 longPressHandler.removeCallbacks(candidateLongPressRunnable)
-                if (pressedInlineCandidate != null) {
-                    longPressHandler.postDelayed(candidateLongPressRunnable, config.longPressDelayMs)
-                }
                 expandedTouchActive = !candidateTouchActive && !candidateExpandPressed && isInExpandedCandidatePanel(event.y)
                 candidateDragging = false
                 expandedDragging = false
@@ -1669,6 +1761,13 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                     findExpandedCandidate(event.x, event.y)
                 } else {
                     null
+                }
+                val longPressCandidate = pressedInlineCandidate ?: pressedExpandedCandidate?.takeIf {
+                    it.global && !functionPanelActive && verticalScrollBrakeSurfaceAtDown != VerticalScrollSurface.EXPANDED_PANEL
+                }
+                if (longPressCandidate?.global == true && longPressCandidate.command == null) {
+                    pendingLongPressTarget = listener?.candidateWordTarget(longPressCandidate.index)
+                    longPressHandler.postDelayed(candidateLongPressRunnable, config.longPressDelayMs)
                 }
                 beginSettingControl(event.x, event.y)
                 if (!candidateTouchActive && !toolbarTouchActive && !candidateExpandPressed && !expandedTouchActive) {
@@ -1803,6 +1902,20 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private fun drawBackground(canvas: Canvas) {
+        fun basePaint(): Paint {
+            val image = keyboardImage
+            if (image == null) {
+                paint.style = Paint.Style.FILL
+                paint.color = panelBackgroundColor()
+                return paint
+            }
+            val scale = max(width.toFloat() / image.width, height.toFloat() / image.height)
+            keyboardImageMatrix.setScale(scale, scale)
+            keyboardImageMatrix.postTranslate((width - image.width * scale) / 2f, (height - image.height * scale) / 2f)
+            keyboardImagePaint.shader.setLocalMatrix(keyboardImageMatrix)
+            keyboardImagePaint.alpha = theme.panelBackground.alpha
+            return keyboardImagePaint
+        }
         if (keyboardLayoutMode != KeyboardLayoutMode.FULL) {
             val strokeWidth = max(1f, dp(1f))
             val halfStroke = strokeWidth / 2f
@@ -1816,18 +1929,19 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             paint.style = Paint.Style.FILL
             paint.color = theme.floating.themeColor("shadowColor").toArgb()
             val shadow = RectF(panelRect).apply { offset(0f, dp(theme.key.shadowOffsetY)) }
+            canvas.save()
+            @Suppress("DEPRECATION")
+            canvas.clipPath(keyboardOutline, Region.Op.DIFFERENCE)
             canvas.drawRoundRect(shadow, radius, radius, paint)
-            paint.color = panelBackgroundColor()
-            canvas.drawRoundRect(panelRect, radius, radius, paint)
+            canvas.restore()
+            canvas.drawRoundRect(panelRect, radius, radius, basePaint())
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = strokeWidth
             paint.color = theme.floating.themeColor("borderColor").toArgb()
             canvas.drawRoundRect(panelRect, radius, radius, paint)
             return
         }
-        paint.style = Paint.Style.FILL
-        paint.color = panelBackgroundColor()
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), basePaint())
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = max(1f, dp(1f))
         paint.color = theme.panelBorder.toArgb()
@@ -1921,7 +2035,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         menu: CandidateMenuState,
     ) {
         val codeRect = candidateMenuActionRects.firstOrNull { it.action == "close" }?.rect ?: return
-        val codeText = "${menu.text} · 编码 ${menu.editCode ?: menu.code}"
+        val codeText = "${menu.text} · 编码 ${menu.code}"
         paint.style = Paint.Style.FILL
         paint.color = theme.keyBackground.toArgb()
         canvas.drawRoundRect(codeRect, dp(candidateCornerRadiusDp()), dp(candidateCornerRadiusDp()), paint)
@@ -1931,7 +2045,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         canvas.save()
         canvas.clipRect(codeRect)
         canvas.drawText(
-            if (menu.deletionUnavailable && menu.editCode == null) "$codeText · 系统词不可删除" else codeText,
+            if (menu.deletionUnavailable && menu.target == null) "$codeText · 系统词不可删除" else codeText,
             codeRect.centerX(),
             codeRect.centerY() + textBaselineOffset(textPaint),
             textPaint,
@@ -1945,7 +2059,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             canvas.drawRoundRect(rect, dp(candidateCornerRadiusDp()), dp(candidateCornerRadiusDp()), paint)
             textPaint.color = if (pressed) theme.keySelectedForeground.toArgb() else theme.keyForeground.toArgb()
             canvas.drawText(
-                if (action == "edit") "调序 / 改码" else "删除该词",
+                when (action) {
+                    "edit" -> "修改词条"
+                    "insert" -> "插入词条"
+                    else -> "删除该词"
+                },
                 rect.centerX(),
                 rect.centerY() + textBaselineOffset(textPaint),
                 textPaint,
@@ -1962,10 +2080,13 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val top = dp(7f)
         val bottom = barHeight - dp(7f)
         val buttons = buildList {
-            if (menu.editCode != null) add("edit")
+            if (menu.target != null) {
+                add("edit")
+                add("insert")
+            }
             if (!menu.deletionUnavailable) add("delete")
         }
-        val buttonWidth = if (buttons.size == 2) width * 0.28f else width * 0.38f
+        val buttonWidth = (width - 2 * leftPadding) / (buttons.size + 1)
         val codeRight = width - leftPadding - buttons.size * buttonWidth
         val actions = mutableListOf(
             CandidateMenuActionRect(
@@ -2223,7 +2344,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                         rect = hitRect,
                         global = item.global,
                         command = item.command,
-                        label = listOf(item.label, item.text).filter(String::isNotBlank).joinToString(" "),
+                        label = if (item.global) item.text else listOf(item.label, item.text).filter(String::isNotBlank).joinToString(" "),
+                        comment = item.comment,
                         clipboardKey = item.clipboardKey,
                         drawingRect = rect,
                     )
@@ -2495,7 +2617,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 )
             )
             val visibleSwitches = rimeOptionsState.switches.filterNot { schemaSwitch ->
-                rimeOptionsState.englishSchemaId != null && schemaSwitch.optionNames.contains("ascii_mode")
+                config.englishMode == "schema" && rimeOptionsState.englishSchemaId != null &&
+                    schemaSwitch.optionNames.contains("ascii_mode")
             }
             if (visibleSwitches.isEmpty()) {
                 items.add(
@@ -2820,7 +2943,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             )
             add(slider("键盘高度", "keyboardHeightDp", settingsConfig.keyboardHeightDp.toFloat(), 160f, 420f, 2f, "${settingsConfig.keyboardHeightDp} dp"))
             add(slider("候选栏高度", "candidateBarHeightDp", settingsConfig.candidateBarHeightDp.toFloat(), 36f, 96f, 1f, "${settingsConfig.candidateBarHeightDp} dp"))
-            if (settingsConfig.numberRowMode == "auto") {
+            if (isEnglishMode || settingsConfig.numberRowMode == "auto") {
                 add(toggle("常驻数字行", "numberRowEnabled", settingsConfig.numberRowEnabled))
             }
             add(section("反馈"))
@@ -4297,7 +4420,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val activeMnemonic = if (mnemonicActive) KeytaoMnemonicHints.forKey(key) else null
         val groupName = activeMnemonic?.group ?: key.group
         val groupStyle = groupName?.let { config.keyGroups[it]?.resolve(theme.isDark) }
-        val style = resolvedKeyStyle(key, command).withGroupStyle(groupStyle)
+        val style = resolvedKeyStyle(key, command).withGroupStyle(groupStyle, theme.backgroundOpacity)
         textPaint.typeface = style.typeface
         drawKeyShadow(canvas, keyRect, style)
 
@@ -5009,7 +5132,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private fun activeRows(): List<List<KeySpec>> {
-        var rows = config.rowsForLayer(keyboardLayer)
+        var rows = config.rowsForLayer(keyboardLayer, isEnglishMode)
         if (keyboardLayer == "editor") {
             val actions = listOf(
                 KeySpec(label = "选词", value = "", action = KeyCommand(KeyCommandTypes.EDIT, "selectWord")),
@@ -5042,7 +5165,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         if (keyboardLayer != "letters") {
             return rows
         }
-        if (config.numberRowEnabled && config.numberRowMode == "auto" && rows.isNotEmpty()) {
+        if (config.numberRowEnabled && (isEnglishMode || config.numberRowMode == "auto") && rows.isNotEmpty()) {
             rows = listOf(persistentNumberRow()) + rows
         }
         val query = emojiSearchQuery ?: return rows
@@ -5822,9 +5945,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 invalidate()
                 return@Runnable
             }
+            val source = callback.candidateWordTarget(panelCandidateGlobalIndex(0))
             callback.onRequestExpandCandidates { candidates ->
                 if (token != expandRequestToken || !canRequestExpandedCandidates()) return@onRequestExpandCandidates
                 expandedCandidates = candidates
+                expandedCandidateSource = source
                 expandedCandidatesLoading = false
                 coerceExpandedCandidateScroll()
                 rebuildInteractiveRects()
@@ -5883,6 +6008,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun resetCandidateTouch() {
         longPressHandler.removeCallbacks(candidateLongPressRunnable)
+        pendingLongPressTarget = null
         candidateTouchActive = false
         candidateDragging = false
         candidatePagingConsumed = false
@@ -6411,6 +6537,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private fun candidateSignature(next: KeytaoImeState): String {
         val panel = next.candidatePanel
         return buildString {
+            append(next.schemaId)
+            append('|')
             append(panel.preedit.orEmpty())
             append('|')
             append(panel.navigation.canGoPrevious)
@@ -6505,6 +6633,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 val deltaY = y - expandedDownY
                 if (!expandedDragging && abs(deltaY) > touchSlop) {
                     expandedDragging = true
+                    longPressHandler.removeCallbacks(candidateLongPressRunnable)
                     pressedExpandedCandidate = null
                     pressedClipboardDelete = null
                 }
@@ -6619,15 +6748,21 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         candidateMenu?.let { menu ->
             val action = pressedCandidateMenuAction
             pressedCandidateMenuAction = null
+            resetCandidateTouch()
+            resetExpandedCandidateTouch()
             if (action != null && action.rect.contains(x, y)) {
                 when (action.action) {
-                    "edit" -> {
+                    "edit", "insert" -> {
                         candidateMenu = null
                         rebuildInteractiveRects()
-                        menu.editCode?.let { listener?.onEditCandidate(menu.pageIndex, menu.text, menu.schema, it) }
+                        menu.target?.let {
+                            listener?.onEditCandidate(menu.globalIndex, it, insert = action.action == "insert")
+                        }
                     }
                     "delete" -> {
-                        if (listener?.onDeleteCandidate(menu.pageIndex) == true) {
+                        val sameRow = panelCandidateGlobalIndex(menu.pageIndex) == menu.globalIndex &&
+                            state.candidates.getOrNull(menu.pageIndex)?.text == menu.text
+                        if (sameRow && listener?.onDeleteCandidate(menu.pageIndex) == true) {
                             candidateMenu = null
                             candidateMenuActionRects = emptyList()
                         } else {
@@ -7285,11 +7420,19 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     )
 
     private fun drawKeyShadow(canvas: Canvas, rect: RectF, style: KeytaoKeyStyle) {
+        if (style.shadowOffsetY == 0f || style.shadowColor.alpha == 0) return
         val shadow = RectF(rect)
         shadow.offset(0f, dp(style.shadowOffsetY))
         paint.style = Paint.Style.FILL
         paint.color = style.shadowColor.toArgb()
-        canvas.drawRoundRect(shadow, dp(style.cornerRadius), dp(style.cornerRadius), paint)
+        val radius = dp(style.cornerRadius)
+        shadowCutout.rewind()
+        shadowCutout.addRoundRect(rect, radius, radius, Path.Direction.CW)
+        canvas.save()
+        @Suppress("DEPRECATION")
+        canvas.clipPath(shadowCutout, Region.Op.DIFFERENCE)
+        canvas.drawRoundRect(shadow, radius, radius, paint)
+        canvas.restore()
     }
 
     private fun drawSurfaceShadow(canvas: Canvas, rect: RectF) {
@@ -7541,6 +7684,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     companion object {
+        private val backgroundImageExecutor = Executors.newSingleThreadExecutor()
         @Volatile private var cachedEmojiKeywordIndex: Map<String, List<String>>? = null
         private const val fontSizeSp = 20f
         private const val labelSizeSp = 15f

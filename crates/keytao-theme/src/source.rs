@@ -217,13 +217,14 @@ fn source_schema(preserve_local_text: bool) -> Value {
         }
     }
     describe(&mut pc_schema, "", preserve_local_text);
+    pc_schema["panel"]["backgroundImage"] = json!("imageId");
     let style = json!({"background":"color","foreground":"color","hintForeground":"color","pressedBackground":"color","pressedForeground":"color","borderColor":"color","borderWidth":0,"cornerRadius":0,"shadowColor":"color","shadowOffsetY":0,"fontScale":1,"hintFontScale":1,"fontWeight":"weight"});
     let mut key = style.clone();
     key["swipeHintForeground"] = json!("color");
     key["swipeHintVisible"] = json!(true);
     let mut colors = style.clone();
     colors.as_object_mut().unwrap().retain(|_, v| v == "color");
-    let mobile = json!({"keyboard": {"background":"color","pageBackground":"color","key":key,
+    let mobile = json!({"keyboard": {"background":"color","backgroundImage":"imageId","backgroundOpacity":1,"pageBackground":"color","key":key,
         "keyTypes":{"character":style,"function":style,"space":style,"enter":style,"backspace":style,"shift":style},
         "keyClasses":{"accent":style,"accentPunctuation":style},"keyStates":{"selected":colors,"shiftOn":colors},
         "toolbar":{"background":"color","foreground":"color","selectedForeground":"color",
@@ -315,6 +316,9 @@ fn validate_leaf(
     }
     let text = value.as_str();
     match rule.as_str()? {
+        "imageId" => text
+            .filter(|id| id.is_empty() || crate::is_theme_background_id(id))
+            .map(|id| json!(id)),
         "color" => {
             let text = text?;
             let expanded = if text.starts_with('#')
@@ -746,6 +750,9 @@ pub fn compile_theme(source: &ThemeSource, base_theme_yaml: &str) -> Result<Stri
     });
     merge(&mut root, &resolved_to_flat(&light));
     let mut dark_flat = resolved_to_flat(&dark);
+    if light.panel.background_image.is_some() && dark.panel.background_image.is_none() {
+        dark_flat["panel"]["backgroundImage"] = json!("");
+    }
     if light.candidate.selected_indicator_color.is_some()
         && dark.candidate.selected_indicator_color.is_none()
     {
@@ -797,6 +804,48 @@ pub(crate) fn compiled_appearance_hash(root: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn backgrounds_round_trip_without_scaling_text_or_applying_opacity_twice() {
+        let layered = source(json!({
+            "common":{"accentColor":"#123456"},
+            "pc":{"panel":{"backgroundImage":"ink-mist","background":"#77777740"},
+                  "candidate":{"selectedBackground":"#01020380"}},
+            "dark":{"pc":{"panel":{"backgroundImage":""}}},
+            "mobile":{"keyboard":{"backgroundImage":"tidal-blue","backgroundOpacity":0.5,
+                                  "key":{"background":"#00000080","foreground":"#FFFFFFEE"}},
+                      "candidateBar":{"background":"#00000018","selectedBackground":"#33445520"}}
+        }));
+        let compiled = compile_theme(&layered, "").unwrap();
+        for scheme in [EffectiveColorScheme::Light, EffectiveColorScheme::Dark] {
+            let runtime = crate::resolve_compiled_theme_yaml(&compiled, scheme);
+            let preview = resolve_theme_source(&layered, scheme);
+            assert_eq!(
+                runtime.panel.background_image,
+                (scheme == EffectiveColorScheme::Light).then(|| "ink-mist".to_owned())
+            );
+            assert_eq!(runtime.candidate.selected_background.alpha, 128);
+            assert_eq!(runtime.panel.background.alpha, 64);
+            for theme in [runtime, preview] {
+                let json: Value =
+                    serde_json::from_str(&crate::resolved_renderer_theme_json(&theme).unwrap())
+                        .unwrap();
+                let mobile = &json["mobile"];
+                assert_eq!(mobile["keyboard"]["backgroundImage"], "tidal-blue");
+                assert_eq!(mobile["keyboard"]["key"]["background"]["alpha"], 64);
+                assert_eq!(mobile["keyboard"]["key"]["foreground"]["alpha"], 238);
+                assert_eq!(mobile["candidateBar"]["background"]["alpha"], 12);
+                assert_eq!(mobile["candidateBar"]["selectedBackground"]["alpha"], 16);
+            }
+        }
+        let invalid = source(json!({"pc":{"panel":{"backgroundImage":"../private"}},
+            "mobile":{"keyboard":{"backgroundImage":"../private"}}}));
+        assert!(invalid.valid.pointer("/pc/panel/backgroundImage").is_none());
+        assert!(invalid
+            .valid
+            .pointer("/mobile/keyboard/backgroundImage")
+            .is_none());
+    }
+
     fn source(extra: Value) -> ThemeSource {
         let mut v =
             json!({"version":3,"meta":{"id":"my.sample","name":"Sample","appearance":"both"}});

@@ -88,6 +88,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     private let layoutStateStore = KeyTaoIOSKeyboardLayoutStateStore()
     private var keyboardView: KeyTaoIOSKeyboardView?
     private var keyboardContainer: KeyTaoResizableKeyboardContainerView?
+    private let floatingShadow = CAShapeLayer()
+    private let floatingShadowMask = CAShapeLayer()
     private var layoutSideButton: UIButton?
     private var inputModeSwitchButton: UIButton?
     private var heightConstraint: NSLayoutConstraint?
@@ -177,7 +179,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     }
 
     public override func loadView() {
-        let inputView = KeyTaoInputView(frame: .zero, inputViewStyle: .keyboard)
+        let inputView = KeyTaoInputView(frame: .zero, inputViewStyle: .default)
         inputView.allowsSelfSizing = true
         self.inputView = inputView
         self.view = inputView
@@ -201,6 +203,9 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         )
         let container = KeyTaoResizableKeyboardContainerView(frame: .zero)
         container.backgroundColor = .clear
+        floatingShadowMask.fillRule = .evenOdd
+        floatingShadow.mask = floatingShadowMask
+        container.layer.insertSublayer(floatingShadow, at: 0)
         container.translatesAutoresizingMaskIntoConstraints = false
         container.onStateChanged = { [weak self] state, finished in
             self?.handleLayoutStateChanged(state, finished: finished)
@@ -437,14 +442,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         updateKeyboardPositionConstraints()
         updateLayoutSideButton()
         updateInputModeSwitchButton()
-        guard let container = keyboardContainer,
-              container.layer.shadowOpacity > 0 else {
-            return
-        }
-        container.layer.shadowPath = UIBezierPath(
-            roundedRect: container.bounds,
-            cornerRadius: currentTheme.panel.cornerRadius
-        ).cgPath
+        updateFloatingShadow()
     }
 
     public override func textWillChange(_ textInput: UITextInput?) {
@@ -544,7 +542,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     func keyboardViewWillBeginChord(_ view: KeyTaoIOSKeyboardView) -> Bool {
         _ = refreshInputDocumentIfNeeded()
         return inputAvailable && engine.nativeReady && !runtimeStarting
-            && currentState.chordComposer && !currentState.asciiMode && !hostTraits.bypassesRime
+            && currentState.chordComposer && !isEnglishMode
     }
 
     func keyboardView(_ view: KeyTaoIOSKeyboardView, didTriggerChordKey event: KeyTaoChordKeyEvent) {
@@ -743,18 +741,19 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         refreshInputDocumentIfNeeded() && inputAvailable && engineCapabilities.candidateDeletion && engine.candidateIsUserPhrase(index)
     }
 
-    func candidateEditCode(index: Int, word: String) -> String? {
-        guard inputAvailable, !hostTraits.isSensitive,
-              ["keytao", "keytao-bj", "keytao-dz", "keytao-yjl"].contains(currentState.schemaId),
-              currentState.candidates.indices.contains(index), currentState.candidates[index].text == word,
-              let code = engine.rawInput(), !code.isEmpty,
-              code.utf8.allSatisfy({ (97...122).contains($0) || $0 == 59 }) else { return nil }
-        return code
+    func candidateWordRequest(globalIndex: Int, word: String, schema: String) -> KeyTaoCandidateWordRequest? {
+        guard refreshInputDocumentIfNeeded(), inputAvailable, globalIndex >= 0,
+              !hostTraits.bypassesRime, !hostTraits.isSensitive, schema == currentState.schemaId else { return nil }
+        guard let request = engine.candidateWordRequest(globalIndex: globalIndex),
+              request.schema == schema, request.word == word else { return nil }
+        return request
     }
 
-    func editCandidate(index: Int, word: String, schema: String, code: String) {
-        guard refreshInputDocumentIfNeeded(), schema == currentState.schemaId,
-              candidateEditCode(index: index, word: word) == code else { return }
+    func openCandidateWordWindow(globalIndex: Int, request: KeyTaoCandidateWordRequest, insert: Bool) {
+        guard candidateWordRequest(globalIndex: globalIndex, word: request.word, schema: request.schema) == request else {
+            showMessage("候选词已变化，请重新选择")
+            return
+        }
         guard hasFullAccess, FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: KeyTaoIOSPaths.appGroupIdentifier
         ) != nil else {
@@ -762,8 +761,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             return
         }
         do {
-            var request = ["action": "edit_code_order", "schema": schema, "word": word, "code": code]
-            request["packageKey"] = engine.loadedPackageKey()
+            var request = request
+            request.action = insert ? "insert_code_word" : "edit_code_order"
             let url = KeyTaoIOSPaths.userRoot().appendingPathComponent(".keytao-pending-action.json")
             try JSONEncoder().encode(request).write(to: url, options: .atomic)
             apply(engine.clearComposition())
@@ -1532,12 +1531,13 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         return true
     }
 
-    private func handleMode(_ value: String?) {
+    private func handleMode(_ value: String?, selectEnglishSchema: Bool = false) {
+        let schemaID = currentState.schemaId.isEmpty ? currentRimeSchemaID : currentState.schemaId
         let decision = keyTaoLanguageModeDecision(
-            englishMode: configuredEnglishMode,
+            englishMode: selectEnglishSchema ? "schema" : configuredEnglishMode,
             englishSchemaID: englishSchemaID,
             value: value,
-            currentSchemaID: currentRimeSchemaID,
+            currentSchemaID: schemaID,
             asciiMode: currentState.asciiMode
         )
         guard decision.usesEnglishSchema else {
@@ -1547,7 +1547,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         guard let englishSchemaID else {
             return
         }
-        if (currentRimeSchemaID == englishSchemaID) == decision.targetEnglish {
+        if (schemaID == englishSchemaID) == decision.targetEnglish {
+            if currentState.asciiMode { apply(engine.setAsciiMode(false)) }
             return
         }
 
@@ -1587,6 +1588,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             return
         }
         var failedOptions: [String] = []
+        if state.asciiMode { state = engine.setAsciiMode(false) }
         if !decision.targetEnglish {
             for (optionName, enabled) in chineseSwitchSnapshot {
                 guard let restoredState = engine.setOption(optionName, enabled: enabled) else {
@@ -1621,11 +1623,11 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             refreshRimeOptions()
             return
         }
-        if usesEnglishSchema, schemaID == englishSchemaID {
-            handleMode("ascii")
+        if schemaID == englishSchemaID {
+            handleMode("ascii", selectEnglishSchema: true)
             return
         }
-        if usesEnglishSchema, currentRimeSchemaID == englishSchemaID {
+        if englishSchemaID != nil, currentRimeSchemaID == englishSchemaID {
             lastChineseSchemaID = schemaID
             handleMode("chinese")
             return
@@ -1695,7 +1697,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         keyboardView?.update(rimeOptions: KeyTaoRimeOptionsState(
             schemas: schemas,
             currentSchema: currentSchema,
-            englishSchemaID: usesEnglishSchema ? englishSchemaID : nil,
+            englishSchemaID: englishSchemaID,
             switches: switches,
             options: optionStates,
             packages: optionsOpen ? engine.listSwitcherPackages() : [],
@@ -2397,7 +2399,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     }
 
     private var isEnglishMode: Bool {
-        usesEnglishSchema ? currentRimeSchemaID == englishSchemaID : currentState.asciiMode
+        let schemaID = currentState.schemaId.isEmpty ? currentRimeSchemaID : currentState.schemaId
+        return hostTraits.bypassesRime || currentState.asciiMode || (englishSchemaID != nil && schemaID == englishSchemaID)
     }
 
     private func reloadIfNeeded() {
@@ -2535,7 +2538,10 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
 
     private func updateThemeForCurrentAppearance(systemColorScheme: KeyTaoEffectiveColorScheme? = nil) {
         let resolved = engine.resolveTheme(systemColorScheme: systemColorScheme ?? currentSystemColorScheme())
-        guard resolved.cacheKey == nil || resolved.cacheKey != currentThemeCacheKey else { return }
+        guard resolved.cacheKey == nil || resolved.cacheKey != currentThemeCacheKey else {
+            keyboardView?.refreshBackgroundImage()
+            return
+        }
         let theme = resolved.theme
         currentTheme = theme
         currentThemeCacheKey = resolved.cacheKey
@@ -2842,22 +2848,33 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     }
 
     private func updateLayoutAppearance() {
-        guard let keyboardView,
-              let container = keyboardContainer else {
-            return
-        }
+        guard let keyboardView else { return }
         let compact = layoutPresentation.isCompact
         let radius = compact ? currentTheme.panel.cornerRadius : 0
         keyboardView.layer.cornerRadius = radius
         keyboardView.layer.cornerCurve = .continuous
         keyboardView.layer.masksToBounds = compact
-        container.layer.shadowColor = currentTheme.mobile.keyboard.floating.shadowColor.uiColor.cgColor
-        container.layer.shadowOpacity = compact ? 1 : 0
-        container.layer.shadowRadius = 0
-        container.layer.shadowOffset = compact ? CGSize(width: 0, height: currentTheme.mobile.keyboard.key.shadowOffsetY) : .zero
-        container.layer.shadowPath = compact
-            ? UIBezierPath(roundedRect: container.bounds, cornerRadius: radius).cgPath
-            : nil
+        updateFloatingShadow()
+    }
+
+    private func updateFloatingShadow() {
+        guard let container = keyboardContainer else { return }
+        let offset = currentTheme.mobile.keyboard.key.shadowOffsetY
+        floatingShadow.isHidden = !layoutPresentation.isCompact || offset == 0
+        guard !floatingShadow.isHidden, !container.bounds.isEmpty else { return }
+        let frame = container.bounds.union(container.bounds.offsetBy(dx: 0, dy: offset))
+        let panel = container.bounds.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        let radius = currentTheme.panel.cornerRadius
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        floatingShadow.frame = frame
+        floatingShadow.fillColor = currentTheme.mobile.keyboard.floating.shadowColor.uiColor.cgColor
+        floatingShadow.path = UIBezierPath(roundedRect: panel.offsetBy(dx: 0, dy: offset), cornerRadius: radius).cgPath
+        let outside = UIBezierPath(rect: floatingShadow.bounds)
+        outside.append(UIBezierPath(roundedRect: panel, cornerRadius: radius))
+        floatingShadowMask.frame = floatingShadow.bounds
+        floatingShadowMask.path = outside.cgPath
+        CATransaction.commit()
     }
 
     /// Keyboard extensions have no scene of their own, and on iPad the host

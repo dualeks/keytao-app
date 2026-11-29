@@ -20,7 +20,7 @@ class MainActivity : FlutterActivity() {
                 if (call.method == "open") {
                     runCatching {
                         QuickAddActivity.open(this, call.arguments as? Map<*, *> ?: emptyMap<String, String>(), result)
-                    }.onFailure { result.error("quick_add", "无法打开快捷加词窗口", null) }
+                    }.onFailure { result.error("quick_add", "无法打开词条窗口", null) }
                 } else result.notImplemented()
             }
     }

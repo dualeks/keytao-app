@@ -370,6 +370,8 @@ fn is_zero_font_index(index: &u32) -> bool {
 pub struct PanelTheme {
     pub orientation: PanelOrientation,
     pub background: RgbaColor,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_image: Option<String>,
     pub border_color: RgbaColor,
     pub border_width: f32,
     pub corner_radius: f32,
@@ -1091,6 +1093,7 @@ fn resolve_legacy_partials(
 
 pub fn resolved_theme_json(theme: &ResolvedImeTheme) -> Result<String, serde_json::Error> {
     let mut resolved = serde_json::to_value(theme)?;
+    mobile_theme::apply_background_opacity(&mut resolved["mobile"]);
     resolved["font"]["family"] =
         serde_json::Value::String(theme.font.family.clone().unwrap_or_default());
     serde_json::to_string(&resolved)
@@ -1128,6 +1131,7 @@ impl ResolvedImeTheme {
             },
             panel: PanelTheme {
                 orientation: PanelOrientation::Horizontal,
+                background_image: None,
                 background: rgba(0xF8, 0xFA, 0xFF, 0xF2),
                 border_color: rgba(0xB8, 0xC3, 0xD0, 0xFF),
                 border_width: 1.0,
@@ -1472,6 +1476,7 @@ struct PartialFontTheme {
 #[serde(rename_all = "camelCase")]
 struct PartialPanelTheme {
     orientation: Option<PanelOrientation>,
+    background_image: Option<String>,
     #[serde(default, deserialize_with = "optional_color")]
     background: Option<RgbaColor>,
     #[serde(default, deserialize_with = "optional_color")]
@@ -1623,6 +1628,9 @@ impl FontTheme {
 
 impl PanelTheme {
     fn apply(&mut self, partial: PartialPanelTheme) {
+        if let Some(id) = partial.background_image {
+            self.background_image = Some(id).filter(|id| is_theme_background_id(id));
+        }
         assign(&mut self.orientation, partial.orientation);
         assign(&mut self.background, partial.background);
         assign(&mut self.border_color, partial.border_color);
@@ -1648,6 +1656,17 @@ impl PanelTheme {
         assign(&mut self.screen_margin, partial.screen_margin);
         assign(&mut self.shadow, partial.shadow);
     }
+}
+
+/// Wallpaper sources reference only images in the local theme-backgrounds directory.
+pub fn is_theme_background_id(id: &str) -> bool {
+    matches!(id, "ink-mist" | "tidal-blue" | "dune-light")
+        || id.strip_prefix("custom-").is_some_and(|hash| {
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
 }
 
 impl CandidateTheme {

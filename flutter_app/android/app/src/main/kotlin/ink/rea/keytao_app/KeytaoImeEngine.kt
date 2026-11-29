@@ -321,6 +321,17 @@ class KeytaoImeEngine(context: Context) {
     fun rawInput(): String? = KeytaoNativeBridge.rawInput(session)
 
     @Synchronized
+    fun candidateWordTarget(index: Int): CandidateWordTarget? {
+        if (!nativeReady || session == 0L || index < 0) return null
+        return runCatching {
+            val json = KeytaoNativeBridge.nativeCandidateWordTarget(session, index) ?: return null
+            val row = org.json.JSONObject(json)
+            CandidateWordTarget(row.optString("packageKey").takeIf(String::isNotEmpty),
+                row.getString("schema"), row.getString("code"), row.getString("word"))
+        }.getOrNull()
+    }
+
+    @Synchronized
     fun loadedPackageKey(): String? =
         if (nativeReady && session != 0L) KeytaoNativeBridge.nativeLoadedPackageKey(session) else null
 

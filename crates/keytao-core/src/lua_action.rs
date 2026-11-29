@@ -7,7 +7,7 @@ use std::{
 
 pub const ACTION_REQUEST_FILE: &str = ".keytao-action.json";
 pub const PENDING_APP_ACTION_FILE: &str = ".keytao-pending-action.json";
-const QUICK_ADD_ACTION_FILE: &str = ".keytao-quick-add.json";
+const WORD_WINDOW_PREFIX: &str = ".keytao-word-window-";
 const MAX_ACTION_BYTES: u64 = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +27,12 @@ pub struct LuaActionRequest {
     pub code: Option<String>,
 }
 
+impl LuaActionRequest {
+    fn supported(&self) -> bool {
+        matches!(self.action.as_str(), "add_user_word" | "edit_code_order" | "insert_code_word")
+    }
+}
+
 fn read_and_claim_action_file(path: &Path) -> Option<LuaActionRequest> {
     let metadata = std::fs::symlink_metadata(path).ok()?;
     if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > MAX_ACTION_BYTES
@@ -44,7 +50,7 @@ fn read_and_claim_action_file(path: &Path) -> Option<LuaActionRequest> {
     let _ = std::fs::remove_file(&claimed);
     let bytes = bytes?;
     let request: LuaActionRequest = serde_json::from_slice(&bytes).ok()?;
-    if !matches!(request.action.as_str(), "add_user_word" | "edit_code_order") {
+    if !request.supported() {
         return None;
     }
     Some(request)
@@ -121,16 +127,40 @@ pub fn claim_pending_app_action(control_root: &Path) -> Option<LuaActionRequest>
 
 // A separately launched form and the main app can wake up at the same time.
 pub fn stage_quick_add_action(root: &Path, request: &LuaActionRequest) -> std::io::Result<()> {
-    if request.action != "add_user_word" {
-        return Err(std::io::Error::other("Expected an add-word request"));
+    if !request.supported() {
+        return Err(std::io::Error::other("Unsupported word window request"));
     }
-    crate::schema_switch_request::write_file_atomic(
-        &root.join(QUICK_ADD_ACTION_FILE),
-        &serde_json::to_vec(request)?,
-    )
+    // Keep every trigger until its window can claim it, even while another form is open.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = root.join(format!(
+        "{WORD_WINDOW_PREFIX}{timestamp:039}-{}-{seq:020}.json",
+        std::process::id()
+    ));
+    crate::schema_switch_request::write_file_atomic(&path, &serde_json::to_vec(request)?)
 }
 
 pub fn claim_quick_add_action(root: &Path) -> Option<LuaActionRequest> {
-    read_and_claim_action_file(&root.join(QUICK_ADD_ACTION_FILE))
-        .filter(|request| request.action == "add_user_word")
+    if let Some(request) = read_and_claim_action_file(&root.join(".keytao-quick-add.json")) {
+        return Some(request);
+    }
+    let mut pending = std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with(WORD_WINDOW_PREFIX) && name.ends_with(".json"))
+        })
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    pending.sort_unstable();
+    pending
+        .iter()
+        .find_map(|path| read_and_claim_action_file(path))
 }

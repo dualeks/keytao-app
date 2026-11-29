@@ -8,6 +8,7 @@ environment:
 
 dependencies:
   code_assets: ^1.2.1
+  crypto: ^3.0.7
   file_selector: ^1.1.0
   flutter:
     sdk: flutter

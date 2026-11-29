@@ -100,6 +100,7 @@ class FakeCore implements RustLibApi {
   LocalSchemaDto local = installedLocal;
   final latestRequests = <Completer<ReleaseInfoDto>>[];
   final schemeRequests = <String, Completer<SchemeReleaseDto>>{};
+  List<SchemeUpdateDto> schemeUpdates = [];
   Completer<String>? schemeSyncState;
   final schemeSettings = <String, dynamic>{};
   final addonUpdateRequests = <String, Completer<AddonStatusDto>>{};
@@ -201,7 +202,7 @@ class FakeCore implements RustLibApi {
   @override
   Future<List<IsolatedPackageDto>> crateApiCoreIsolatedPackages() async => [];
   @override
-  Future<List<SchemeUpdateDto>> crateApiCoreCheckSchemeUpdates() async => [];
+  Future<List<SchemeUpdateDto>> crateApiCoreCheckSchemeUpdates() async => schemeUpdates;
   @override
   Future<Map<String, String>> crateApiCoreGetDismissedSchemeUpdates() async =>
       {};
@@ -1334,11 +1335,39 @@ void main() {
     expect(controller.canInstall, isTrue);
   });
 
-  test('add-on update checks skip uninstalled schemes', () async {
+  test('uninstalled catalogue versions survive partial refreshes without offering an update', () async {
+    SchemeUpdateDto available(String id, String version) => SchemeUpdateDto(
+      schemeKey: id, installedVersion: '', latestVersion: version, hasUpdate: false,
+    );
+    core.schemeUpdates = [available('txjx', ' v2 '), available('keydo', 'unknown')];
+    await controller.refreshSchemeUpdates();
+    expect(controller.latestSchemeVersionFor('txjx'), 'v2');
+    expect(controller.latestSchemeVersionFor('keydo'), isNull);
+    expect(controller.hasSchemeUpdates, isFalse);
+    core.schemeUpdates = [available('snow_jiandao', 'nightly'), available('txjx', ' ')];
+    await controller.refreshSchemeUpdates();
+    expect(controller.latestSchemeVersionFor('txjx'), 'v2');
+    expect(controller.latestSchemeVersionFor('snow_jiandao'), 'nightly');
+    expect(controller.visibleSchemeUpdates, isEmpty);
+  });
+
+  test('uninstalled home add-ons fetch versions only once and retry after an offline refresh', () async {
+    core.addonUpdateFails = true;
     await controller.refreshState();
     await controller.refreshState();
     await settle();
-    expect(core.calls.where((call) => call.startsWith('addonUpdate:')), isEmpty);
+    expect(core.calls.where((call) => call.startsWith('addonUpdate:')),
+        ['addonUpdate:easy_en', 'addonUpdate:rime_ice']);
+    core.addonUpdateFails = false;
+    await controller.refreshSchemeUpdates();
+    await controller.refreshSchemeUpdates();
+    await settle();
+    expect(core.calls.where((call) => call.startsWith('addonUpdate:')),
+        ['addonUpdate:easy_en', 'addonUpdate:rime_ice', 'addonUpdate:easy_en', 'addonUpdate:rime_ice']);
+    expect(controller.addonLatestVersion, '2');
+    expect(controller.rimeAddons['rime_ice']!.latestVersion, '2');
+    expect(controller.addonHasUpdate, isFalse);
+    expect(controller.rimeAddons['rime_ice']!.hasUpdate, isFalse);
   });
 
   test('add-on update checks run once per installed scheme per session', () async {
@@ -1349,7 +1378,7 @@ void main() {
     await controller.refreshState();
     expect(
       core.calls.where((call) => call.startsWith('addonUpdate:')),
-      ['addonUpdate:easy_en'],
+      ['addonUpdate:easy_en', 'addonUpdate:rime_ice'],
     );
     request.complete(addonUpdate);
     await settle();
@@ -1361,7 +1390,7 @@ void main() {
     await controller.refreshState();
     expect(
       core.calls.where((call) => call.startsWith('addonUpdate:')),
-      ['addonUpdate:easy_en', 'addonUpdate:wanxiang'],
+      ['addonUpdate:easy_en', 'addonUpdate:rime_ice', 'addonUpdate:wanxiang'],
     );
     expect(controller.wanxiangLatestVersion, '2');
     core.rimeIceStatus = installedAddon;
@@ -1478,6 +1507,15 @@ void main() {
       expect(controller.rimeAddons['rime_mint']!.latestVersion, installed ? '1' : null);
       expect(controller.rimeAddons['rime_frost']!.latestVersion, installed ? '1' : null);
       expect(controller.rimeAddons['triple_pinyin_lssp']!.latestVersion, installed ? '1' : null);
+      if (!installed) {
+        core.addonUpdateRequests['easy_en']!.complete(addonUpdate);
+        core.addonUpdateRequests['rime_ice']!.complete(addonUpdate);
+        await settle();
+        expect(controller.addonLatestVersion, '2');
+        expect(controller.rimeAddons['rime_ice']!.latestVersion, '2');
+        expect(controller.addonHasUpdate, isFalse);
+        expect(controller.rimeAddons['rime_ice']!.hasUpdate, isFalse);
+      }
     }
   });
 

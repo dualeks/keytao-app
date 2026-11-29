@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:forui/forui.dart';
 
 import '../rust/api/types.dart';
+import 'theme_background_preview.dart';
 
 Border? themePreviewBorder(bool highlighted) =>
     highlighted ? Border.all(color: const Color(0xFFE02020), width: 0.5) : null;
@@ -70,6 +71,7 @@ class MobileKeyboardPreview extends StatelessWidget {
   const MobileKeyboardPreview({
     super.key,
     required this.theme,
+    this.userRoot,
     required this.schemeName,
     this.logo,
     this.candidates = const [],
@@ -94,6 +96,7 @@ class MobileKeyboardPreview extends StatelessWidget {
   });
 
   final Map<String, dynamic> theme;
+  final String? userRoot;
   final String schemeName;
   final Widget? logo;
   final List<({String text, String comment})> candidates;
@@ -144,9 +147,10 @@ class MobileKeyboardPreview extends StatelessWidget {
       ],
     const [
       _PreviewKey('123', action: 'keyboardMode', weight: 1.15),
-      _PreviewKey('，', hint: '!'),
+      _PreviewKey('中/En', action: 'mode'),
+      _PreviewKey('，', asciiLabel: ',', hint: '!'),
       _PreviewKey('空格', action: 'space', weight: 4.6),
-      _PreviewKey('。', hint: '?'),
+      _PreviewKey('。', asciiLabel: '.', hint: '?'),
       _PreviewKey('↵', action: 'enter', weight: 1.45),
     ],
   ];
@@ -228,6 +232,7 @@ class MobileKeyboardPreview extends StatelessWidget {
     final toolbar = keyboard['toolbar'] as Map<String, dynamic>;
     final types = keyboard['keyTypes'] as Map<String, dynamic>;
     final classes = keyboard['keyClasses'] as Map<String, dynamic>;
+    final states = keyboard['keyStates'] as Map<String, dynamic>;
     final baseKey = keyboard['key'] as Map<String, dynamic>;
     final layout = _layout();
     final isDarkTheme =
@@ -253,6 +258,7 @@ class MobileKeyboardPreview extends StatelessWidget {
             ) ==
             true;
     final showMnemonics =
+        !asciiMode &&
         layoutHasMnemonics &&
         (mnemonicHintsOverride ??
             keyboardSettings?.mnemonicHintsEnabled ??
@@ -331,6 +337,19 @@ class MobileKeyboardPreview extends StatelessWidget {
         (maximumRowWidth - horizontalGap * (referenceRow.length - 1)) /
         rowWeight(referenceRow);
     final path = highlightPath ?? '';
+    final stateSample = letterRows
+        .expand((row) => row)
+        .where(
+          (key) =>
+              (key.action == null ||
+                  key.action == 'input' ||
+                  key.action == 'rimeInput') &&
+              !key.accent &&
+              key.stack.isEmpty,
+        )
+        .firstOrNull;
+    final groupOpacity =
+        (keyboard['backgroundOpacity'] as num?)?.toDouble() ?? 1.0;
     const toolbarPath = 'mobile.keyboard.toolbar.';
     const candidatePath = 'mobile.candidateBar.';
     final toolbarField = path.startsWith(toolbarPath)
@@ -455,6 +474,15 @@ class MobileKeyboardPreview extends StatelessWidget {
         'backspace',
       }.contains(action);
       final punctuation = _punctuation.contains(spec.label);
+      final pressed =
+          spec == stateSample &&
+          path == 'mobile.keyboard.key.pressedBackground';
+      final selected =
+          spec == stateSample &&
+          path == 'mobile.keyboard.keyStates.selected.background';
+      final shiftOn =
+          action == 'shift' &&
+          (shifted || path == 'mobile.keyboard.keyStates.shiftOn.background');
       final icon = switch (action) {
         'enter' => FLucideIcons.cornerDownLeft,
         'backspace' => FLucideIcons.delete,
@@ -466,18 +494,24 @@ class MobileKeyboardPreview extends StatelessWidget {
         ...types[function ? 'function' : 'character'] as Map<String, dynamic>,
         if (const {'space', 'enter', 'backspace', 'shift'}.contains(action))
           ...types[action] as Map<String, dynamic>,
-        if (spec.accent || accentSample || (action == 'shift' && shifted))
+        if (spec.accent || accentSample)
           ...classes['accent'] as Map<String, dynamic>,
         if (punctuation && !accentSample)
           ...classes['accentPunctuation'] as Map<String, dynamic>,
+        if (selected) ...states['selected'] as Map<String, dynamic>,
+        if (shiftOn) ...states['shiftOn'] as Map<String, dynamic>,
       };
       final fontScale = _metric(style, 'fontScale');
-      final bgColor =
-          _parseHexColor(groupStyle?['background'] as String?) ??
-          _color(style, 'background');
-      final foreground =
-          _parseHexColor(groupStyle?['foreground'] as String?) ??
-          _color(style, 'foreground');
+      // Layout colors are separate from the resolved theme color palette.
+      final groupBg = _parseHexColor(groupStyle?['background'] as String?);
+      final bgColor = pressed
+          ? _color(style, 'pressedBackground')
+          : groupBg?.withValues(alpha: groupBg.a * groupOpacity) ??
+                _color(style, 'background');
+      final foreground = pressed
+          ? _color(style, 'pressedForeground')
+          : _parseHexColor(groupStyle?['foreground'] as String?) ??
+                _color(style, 'foreground');
       final hintColor =
           _parseHexColor(groupStyle?['hintForeground'] as String?) ??
           _color(style, 'hintForeground');
@@ -554,6 +588,13 @@ class MobileKeyboardPreview extends StatelessWidget {
           action == 'keyboardMode' ||
           spec.accent ||
           accentSample;
+      final backgroundTarget = switch (action) {
+        'shift' when shiftOn => 'mobile.keyboard.keyStates.shiftOn.background',
+        'backspace' || 'shift' when !spec.accent =>
+          'mobile.keyboard.keyTypes.$action.background',
+        _ when pressed || selected => path,
+        _ => '${target}background',
+      };
       final field = sample && path.startsWith(target)
           ? path.substring(target.length)
           : null;
@@ -803,12 +844,16 @@ class MobileKeyboardPreview extends StatelessWidget {
             foregroundDecoration: BoxDecoration(
               border: themePreviewBorder(
                 field != null && !legend && !hintHighlighted ||
+                    pressed ||
+                    selected ||
+                    (action == 'backspace' || action == 'shift') &&
+                        path == backgroundTarget ||
                     spec.label == 'q' && path == 'common.cornerRadius',
               ),
             ),
             child: body,
           ),
-          '${target}background',
+          backgroundTarget,
           '$label 底色',
         ),
         layerRow,
@@ -1133,22 +1178,32 @@ class MobileKeyboardPreview extends StatelessWidget {
           : row;
     }
 
+    final background = _color(keyboard, 'background');
+    final image = themePreviewImage(
+      userRoot,
+      keyboard['backgroundImage'],
+      background,
+    );
     final keyboardSurface = edit(
       Container(
         key: const ValueKey('mobile-keyboard-preview'),
         width: _width,
         height: height,
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(color: _color(keyboard, 'background')),
+        decoration: BoxDecoration(color: image == null ? background : null),
         foregroundDecoration: BoxDecoration(
           border: themePreviewBorder(
             path == 'mobile.keyboard.background' ||
-                path == 'common.backgroundColor',
+                path == 'common.backgroundColor' ||
+                path == 'mobile.keyboard.backgroundImage' ||
+                path == 'mobile.keyboard.backgroundOpacity',
           ),
         ),
         child: Column(
           children: [
-            if (showToolbar && (showCandidates || candidateField != null))
+            if (showToolbar &&
+                candidateField != 'expandedBackground' &&
+                (showCandidates || candidateField != null))
               edit(
                 Container(
                   key: const ValueKey('mobile-candidate-bar-preview'),
@@ -1384,9 +1439,40 @@ class MobileKeyboardPreview extends StatelessWidget {
                 '${toolbarPath}background',
                 '工具栏背景',
               ),
-            buildRowsSurface(),
+            if (candidateField == 'expandedBackground')
+              Expanded(
+                child: edit(
+                  Container(
+                    key: const ValueKey('mobile-expanded-candidates-preview'),
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: _color(candidateBar, 'expandedBackground'),
+                      border: themePreviewBorder(true),
+                    ),
+                    padding: const EdgeInsets.all(8),
+                    child: SingleChildScrollView(
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        children: [
+                          for (
+                            var index = 0;
+                            index < previewCandidates.length;
+                            index++
+                          )
+                            candidateContents(index),
+                        ],
+                      ),
+                    ),
+                  ),
+                  '${candidatePath}expandedBackground',
+                  '展开候选栏背景',
+                ),
+              )
+            else
+              buildRowsSurface(),
           ],
-        ),
+        ).withThemeBackground(image),
       ),
       'mobile.keyboard.background',
       '键盘背景',

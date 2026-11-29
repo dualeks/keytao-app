@@ -254,8 +254,34 @@ class KeytaoVoiceInputTest {
         assertTrue(selectedShorthand.engineSelected)
         assertFalse(selectedShorthand.selectionInvalid)
         assertEquals("FUTO Voice", selectedShorthand.selectedEngineName)
-        assertTrue(selectedShorthand.hasModelSettings)
+        assertFalse(selectedShorthand.hasModelSettings)
         assertTrue(selectedShorthand.ready)
+
+        val override = KeytaoVoiceSupport.resolveStatus(
+            enabled = true,
+            recognitionAvailable = true,
+            engines = listOf(google, futo),
+            configuredComponent = google.component,
+            preferredComponent = futo.component,
+            permissionGranted = true,
+            permissionPermanentlyDenied = false,
+        )
+        assertEquals(futo.component, override.preferredEngineComponent)
+        assertEquals(futo.component, override.selectedEngineComponent)
+        assertFalse(override.hasModelSettings)
+
+        val removed = KeytaoVoiceSupport.resolveStatus(
+            enabled = true,
+            recognitionAvailable = true,
+            engines = listOf(google),
+            configuredComponent = google.component,
+            preferredComponent = futo.component,
+            permissionGranted = true,
+            permissionPermanentlyDenied = false,
+        )
+        assertTrue(removed.selectionInvalid)
+        assertFalse(removed.ready)
+        assertFalse(removed.hasModelSettings)
 
         val systemDefaultSingle = KeytaoVoiceSupport.resolveStatus(
             enabled = true,
@@ -269,6 +295,8 @@ class KeytaoVoiceInputTest {
         assertTrue(systemDefaultSingle.engineSelected)
         assertTrue(systemDefaultSingle.usesSystemDefault)
         assertEquals("Google Speech", systemDefaultSingle.selectedEngineName)
+        assertNull(systemDefaultSingle.preferredEngineComponent)
+        assertTrue(systemDefaultSingle.hasModelSettings)
         assertTrue(systemDefaultSingle.permissionPermanentlyDenied)
         assertFalse(systemDefaultSingle.ready)
     }
@@ -287,6 +315,10 @@ class KeytaoVoiceInputTest {
         assertEquals(
             "org.example.VoiceSettings",
             KeytaoVoiceSupport.resolveSettingsActivityClass("org.example", ".VoiceSettings"),
+        )
+        assertEquals(
+            "org.example.VoiceSettings",
+            KeytaoVoiceSupport.resolveSettingsActivityClass("org.example", "VoiceSettings"),
         )
         assertEquals(
             "com.other.Settings",

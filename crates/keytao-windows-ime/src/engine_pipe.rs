@@ -429,6 +429,16 @@ impl ImeEngineBackend for PipeEngine {
             .unwrap_or_else(ImeState::empty)
     }
 
+    fn candidate_word_action(
+        &self,
+        index: usize,
+    ) -> Option<keytao_core::lua_action::LuaActionRequest> {
+        match self.request(Request::CandidateWordAction { index })? {
+            Response::CandidateWordAction(action) => action,
+            _ => None,
+        }
+    }
+
     fn set_input_policy(&self, policy: InputContextPolicy) -> Option<ImeState> {
         self.request(Request::SetInputPolicy { policy })?
             .into_state()

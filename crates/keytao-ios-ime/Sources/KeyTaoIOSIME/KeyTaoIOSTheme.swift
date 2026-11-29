@@ -1,6 +1,30 @@
 import Foundation
+import ImageIO
 import UIKit
 import CKeytaoCore
+
+enum KeyboardBackgroundImage {
+    static func file(root: URL, id: String?) -> URL? {
+        guard let id else { return nil }
+        let bundled = ["ink-mist", "tidal-blue", "dune-light"].contains(id)
+        let custom = id.hasPrefix("custom-") && id.utf8.count == 71 &&
+            id.utf8.dropFirst(7).allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        guard bundled || custom else { return nil }
+        return root.appendingPathComponent("theme-backgrounds", isDirectory: true).appendingPathComponent(id + ".png")
+    }
+
+    static func decode(_ file: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              CGImageSourceGetType(source) as String? == "public.png" else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1600,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+}
 
 public enum KeyTaoThemeFontWeight: String, Codable {
     case ultraLight = "ultralight"
@@ -192,10 +216,11 @@ public struct KeyTaoImeTheme: Codable {
             return style
         }
 
-        func applying(groupStyle: KeyTaoKeyGroupStyle?) -> KeyStyle {
+        func applying(groupStyle: KeyTaoKeyGroupStyle?, backgroundOpacity: CGFloat) -> KeyStyle {
             guard let groupStyle else { return self }
             var style = self
-            if let hex = groupStyle.background, let color = KeyTaoThemeColor.from(hex: hex) {
+            if let hex = groupStyle.background, var color = KeyTaoThemeColor.from(hex: hex) {
+                color.alpha = Int((CGFloat(color.alpha) * backgroundOpacity).rounded())
                 style.background = color
             }
             if let hex = groupStyle.foreground, let color = KeyTaoThemeColor.from(hex: hex) {
@@ -253,6 +278,8 @@ public struct KeyTaoImeTheme: Codable {
             }
 
             public var background: KeyTaoThemeColor
+            public var backgroundImage: String?
+            public var backgroundOpacity: CGFloat?
             public var pageBackground: KeyTaoThemeColor
             public var key: KeyStyle
             public var keyTypes: [String: KeyStyleOverride]

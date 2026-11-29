@@ -28,14 +28,14 @@ use keytao_theme::{
     CandidatePanelModel, ResolvedImeTheme,
 };
 use windows::{
-    core::Result,
+    core::{w, Result},
     Win32::{
         Foundation::{COLORREF, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
         Graphics::Gdi::{
-            CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC,
-            GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER,
-            BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, MONITORINFO,
-            MONITOR_DEFAULTTONEAREST,
+            ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush,
+            GetDC, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, AC_SRC_ALPHA,
+            AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
+            MONITORINFO, MONITOR_DEFAULTTONEAREST,
         },
         System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
         System::LibraryLoader::GetModuleHandleW,
@@ -45,15 +45,17 @@ use windows::{
         UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
         UI::Shell::{FrameworkInputPane, IFrameworkInputPane},
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowLongPtrW,
-            IsWindowVisible, KillTimer, PostMessageW, RegisterClassExW, SetTimer,
-            SetWindowLongPtrW, ShowWindow, UpdateLayeredWindow, CW_USEDEFAULT,
-            EVENT_OBJECT_IME_CHANGE, EVENT_OBJECT_IME_HIDE, EVENT_OBJECT_IME_SHOW, GWLP_HWNDPARENT,
-            GWLP_USERDATA, MA_NOACTIVATE, OBJID_CLIENT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-            SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_APP,
-            WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY, WM_TIMER,
-            WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-            WS_EX_TRANSPARENT, WS_POPUP,
+            AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+            DestroyWindow, GetSystemMetrics, GetWindowLongPtrW, IsWindowVisible, KillTimer,
+            PostMessageW, RegisterClassExW, SetTimer, SetWindowLongPtrW, ShowWindow,
+            TrackPopupMenuEx, UpdateLayeredWindow, CW_USEDEFAULT, EVENT_OBJECT_IME_CHANGE,
+            EVENT_OBJECT_IME_HIDE, EVENT_OBJECT_IME_SHOW, GWLP_HWNDPARENT, GWLP_USERDATA,
+            MA_NOACTIVATE, MF_STRING, OBJID_CLIENT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+            SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY,
+            TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA, WM_APP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+            WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+            WS_POPUP,
         },
     },
 };
@@ -341,6 +343,10 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             }
             return LRESULT(0);
         }
+        WM_RBUTTONUP => {
+            let _ = candidate_word_menu(hwnd, lparam);
+            return LRESULT(0);
+        }
         WM_LBUTTONUP => {
             if let Some(target) = click_target(hwnd) {
                 target.pressed.set(None);
@@ -375,6 +381,68 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+unsafe fn candidate_word_menu(hwnd: HWND, point: LPARAM) -> Result<()> {
+    let target = match click_target(hwnd) {
+        Some(value) => value,
+        None => return Ok(()),
+    };
+    let x = (point.0 & 0xffff) as i16;
+    let y = ((point.0 >> 16) & 0xffff) as i16;
+    let Some(PanelHit::Candidate(index)) = target.hit_areas.borrow().click_at(x.into(), y.into())
+    else {
+        return Ok(());
+    };
+    let Some(state) = target.state.upgrade() else {
+        return Ok(());
+    };
+    let Some((session, word)) = state.try_borrow().ok().and_then(|s| {
+        let model = &s.candidate_win.as_ref()?.cached_panel.as_ref()?.model;
+        Some((
+            s.session()?,
+            model
+                .candidates
+                .iter()
+                .find(|item| item.index == index)?
+                .text
+                .clone(),
+        ))
+    }) else {
+        return Ok(());
+    };
+    let Some(request) = session
+        .candidate_word_action(index)
+        .filter(|action| action.word.as_deref() == Some(word.as_str()))
+    else {
+        return Ok(());
+    };
+    let mut position = POINT {
+        x: x.into(),
+        y: y.into(),
+    };
+    ClientToScreen(hwnd, &mut position).ok()?;
+    let menu = CreatePopupMenu()?;
+    let items = AppendMenuW(menu, MF_STRING, 1, w!("修改词条"))
+        .and_then(|_| AppendMenuW(menu, MF_STRING, 2, w!("插入词条")));
+    let selected = if items.is_ok() {
+        TrackPopupMenuEx(
+            menu,
+            (TPM_NONOTIFY | TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
+            position.x,
+            position.y,
+            hwnd,
+            None,
+        )
+        .0
+    } else {
+        0
+    };
+    let _ = DestroyMenu(menu);
+    if matches!(selected, 1 | 2) {
+        crate::app_actions::launch_word_action(request, selected == 2)?;
+    }
+    items
 }
 
 /// Manages the floating candidate panel window.

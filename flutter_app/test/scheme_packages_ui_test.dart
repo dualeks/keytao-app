@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -53,6 +54,12 @@ class _PackageController extends ViewController {
   }
 
   final actions = <String>[];
+  final availableVersions = <String, String>{};
+
+  @override
+  String? latestSchemeVersionFor(String key) =>
+      availableVersions[key] ?? super.latestSchemeVersionFor(key);
+
   Completer<bool>? schemaSave;
 
   List<PackageSchemaDto> schemasResult = const [
@@ -1357,16 +1364,23 @@ void main() {
     expect(tester.widget<Image>(logo).gaplessPlayback, isTrue);
   });
 
-  testWidgets('uninstalled scheme status occupies the version row', (
+  testWidgets('uninstalled scheme shows its latest version beside its status', (
     tester,
   ) async {
     final c = _PackageController();
     addTearDown(c.dispose);
+    c.availableVersions['txjx'] = 'v2026.11.29';
+    c.availableVersions['snow_jiandao'] = 'v1.0';
     await tester.pumpWidget(
       KeyTaoTheme(
         platform: c.info.platform,
         home: FScaffold(
-          child: SchemePackageRow(controller: c, schemeKey: 'txjx'),
+          child: Center(
+            child: SizedBox(
+              width: 260,
+              child: SchemePackageRow(controller: c, schemeKey: 'txjx'),
+            ),
+          ),
         ),
       ),
     );
@@ -1374,6 +1388,13 @@ void main() {
       tester.getCenter(find.text('未安装')).dy,
       closeTo(tester.getCenter(find.text('云端')).dy, 1),
     );
+    final version = find.text('v2026.11.29');
+    final source = tester.getCenter(find.text('云端'));
+    expect(tester.getCenter(version).dy, closeTo(source.dy, 1));
+    expect(tester.getCenter(version).dx, greaterThan(source.dx));
+    expect(find.text('v1.0'), findsNothing);
+    expect(find.text('下载'), findsOneWidget);
+    expect(find.text('更新'), findsNothing);
   });
 
   testWidgets('package rows expose only applicable actions', (tester) async {
@@ -1846,7 +1867,7 @@ void main() {
       final card = find.byKey(ValueKey('addon-$key'));
       final scheme = key == 'easy-en' ? 'easy_en' : 'rime_ice';
       for (final (installed, deployed, active, latest, status) in [
-        (false, false, false, '1', '未安装'),
+        (false, false, false, '20261128', '未安装'),
         (true, true, false, '1', null),
         (true, false, false, '1', AppStrings.pendingDeploy),
         (true, true, false, '2', '可更新'),
@@ -1896,6 +1917,14 @@ void main() {
         if (!installed) {
           final source = find.descendant(of: card, matching: find.text('云端'));
           final status = find.descendant(of: card, matching: find.text('未安装'));
+          final version = find.descendant(
+            of: card,
+            matching: find.text(latest),
+          );
+          expect(
+            tester.getCenter(version).dy,
+            closeTo(tester.getCenter(status).dy, 1),
+          );
           expect(
             tester.getCenter(status).dy,
             closeTo(tester.getCenter(source).dy, 1),
@@ -2219,7 +2248,9 @@ void main() {
           hasLength(visibleCount),
         );
         expect(rowTops(), hasLength(2));
-        expect(find.text('+${7 - visibleCount + 1}'), findsOneWidget);
+        final label = tester.widget<Text>(find.text('雾凇拼音、Easy English'));
+        expect(label.maxLines, 1);
+        expect(label.overflow, TextOverflow.ellipsis);
         expect(find.byKey(const ValueKey('addon-rime-lssp')), findsNothing);
         expect(
           tester.getSize(expand).width,
@@ -2273,11 +2304,18 @@ void main() {
   testWidgets('collapsed scheme grid keeps the active hidden package visible', (
     tester,
   ) async {
+    const longName = '天行键（自定义超长显示名称，用于验证折叠方案的单行省略效果）';
     final c = _PackageController()
       ..installedPackages = const [
         InstalledPackageDto(
           schemeKey: 'snow_jiandao',
           active: true,
+          hasPackageZip: true,
+        ),
+        InstalledPackageDto(
+          schemeKey: 'txjx',
+          displayName: longName,
+          active: false,
           hasPackageZip: true,
         ),
       ];
@@ -2294,7 +2332,11 @@ void main() {
       ['keytao', 'xmjd', 'snow_jiandao'],
     );
     expect(find.byKey(const ValueKey('scheme-package-txjx')), findsNothing);
-    expect(find.text('+4'), findsOneWidget);
+    final label = find.text('$longName、键道·我流、雾凇拼音、Easy English');
+    expect(
+      tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
+      isTrue,
+    );
     final expand = find.bySemanticsLabel('展开全部方案');
     await tester.ensureVisible(expand);
     await tester.tap(expand);
@@ -2317,7 +2359,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final (width, hiddenCount) in [(900.0, 2), (720.0, 4)]) {
+  for (final width in [900.0, 720.0]) {
     for (final (scheme, key) in [
       ('rime_ice', 'rime-ice'),
       ('easy_en', 'easy-en'),
@@ -2336,7 +2378,12 @@ void main() {
         await _pumpSchemePage(tester, c);
         final card = find.byKey(ValueKey('addon-$key'));
         expect(card, findsOneWidget);
-        expect(find.text('+$hiddenCount'), findsOneWidget);
+        final hiddenNames = [
+          if (width == 720) ...['天行键', '键道·我流'],
+          '冰雪键道',
+          scheme == 'easy_en' ? '雾凇拼音' : 'Easy English',
+        ].join('、');
+        expect(find.text(hiddenNames), findsOneWidget);
         final expand = find.bySemanticsLabel('展开全部方案');
         await tester.ensureVisible(expand);
         await tester.tap(expand);
@@ -2348,7 +2395,7 @@ void main() {
         await tester.tap(collapse);
         await tester.pumpAndSettle();
         expect(card, findsOneWidget);
-        expect(find.text('+$hiddenCount'), findsOneWidget);
+        expect(find.text(hiddenNames), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }

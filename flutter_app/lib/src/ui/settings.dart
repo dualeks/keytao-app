@@ -689,6 +689,7 @@ class _SettingsCardState extends State<SettingsCard> {
     final colorScheme =
         appearance ?? _previewScheme ?? s?.colorScheme ?? UiColorSchemeDto.auto;
     final preview = CandidatePanelPreview(
+      userRoot: c.info.userRoot,
       fontCatalog: SystemFontCatalog.forController(c),
       key: ValueKey((colorScheme, orientation)),
       theme: c.cachedCandidatePanelPreview(
@@ -1073,6 +1074,53 @@ class _SettingsCardState extends State<SettingsCard> {
     ];
   }
 
+  Future<void> _chooseVoiceEngine(
+    BuildContext context,
+    Map<String, dynamic> status,
+  ) async {
+    final preferred = status['preferredEngineComponent'] as String?;
+    final selected = await showFDialog<String>(
+      context: context,
+      builder: (context, _, animation) {
+        FTile option(String label, String component) {
+          final checked = component == (preferred ?? '');
+          return FTile(
+            title: Text(label),
+            subtitle: component.isEmpty ? null : Text(component),
+            selected: checked,
+            suffix: checked ? const Icon(FLucideIcons.check) : null,
+            onPress: () => Navigator.pop(context, component),
+          );
+        }
+
+        return AppDialog(
+          title: AppStrings.voiceChooseEngine,
+          animation: animation,
+          actions: [
+            ActionButton(
+              AppStrings.cancel,
+              onPress: () => Navigator.pop(context),
+            ),
+          ],
+          child: FTileGroup(
+            children: [
+              option(AppStrings.voiceFollowSystem, ''),
+              for (final engine in (status['engines'] as List? ?? const []))
+                if (engine case {
+                  'label': String label,
+                  'component': String component,
+                })
+                  option(label, component),
+            ],
+          ),
+        );
+      },
+    );
+    if (selected != null && context.mounted) {
+      await controller.setVoiceEngine(selected.isEmpty ? null : selected);
+    }
+  }
+
   Widget _voiceInputSection(BuildContext context) {
     final c = controller;
     if (c.isIos) {
@@ -1095,6 +1143,7 @@ class _SettingsCardState extends State<SettingsCard> {
     final engineSelected = status?['engineSelected'] == true;
     final usesSystemDefault = status?['usesSystemDefault'] == true;
     final selectionInvalid = status?['selectionInvalid'] == true;
+    final hasModelSettings = status?['hasModelSettings'] == true;
     final selectedEngineName = status?['selectedEngineName'] as String?;
     final permissionGranted = status?['permissionGranted'] == true;
     final permissionDenied = status?['permissionPermanentlyDenied'] == true;
@@ -1187,12 +1236,16 @@ class _SettingsCardState extends State<SettingsCard> {
             ActionButton(
               AppStrings.voiceChooseEngine,
               primary: !engineSelected,
-              onPress: c.busy ? null : c.openVoiceInputSettings,
+              onPress: c.busy || status == null
+                  ? null
+                  : () => _chooseVoiceEngine(context, status),
             ),
             if (engineInstalled)
               ActionButton(
                 AppStrings.voiceChooseModel,
-                onPress: c.busy ? null : c.openVoiceModelSettings,
+                onPress: c.busy || !hasModelSettings
+                    ? null
+                    : c.openVoiceModelSettings,
               ),
             ActionButton(
               AppStrings.recheck,
@@ -1200,6 +1253,13 @@ class _SettingsCardState extends State<SettingsCard> {
             ),
           ],
         ),
+        if (engineSelected && !hasModelSettings)
+          Text(
+            AppStrings.voiceModelSettingsUnavailable,
+            style: context.theme.typography.body.sm.copyWith(
+              color: AppPalette.of(context).muted,
+            ),
+          ),
       ],
     );
   }

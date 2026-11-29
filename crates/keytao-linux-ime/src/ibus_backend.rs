@@ -55,7 +55,7 @@ struct InputContext {
     cursor_x: Arc<AtomicI32>,
     cursor_y: Arc<AtomicI32>,
     mode: ModeIndicator,
-    x11_panel_tx: std::sync::mpsc::Sender<OverlayPanelMessage>,
+    x11_panel_tx: crate::panel::OverlaySender,
     theme_resolver: Arc<ThemeResolver>,
     content_type: ContentTypeState,
     /// Signal context for the paths the caller does not give one, such as the
@@ -261,6 +261,8 @@ impl InputContext {
         }
         let message = if has_content {
             OverlayPanelMessage::Show {
+                menu: self.deployment.word_menu.clone(),
+                session: self.session.clone(),
                 state: ime_state.clone(),
                 x: self.cursor_x.load(Ordering::Relaxed),
                 y: self.cursor_y.load(Ordering::Relaxed) + 24,
@@ -404,11 +406,28 @@ impl InputContext {
     async fn candidate_clicked(
         &self,
         index: u32,
-        _button: u32,
+        button: u32,
         _state: u32,
         #[zbus(signal_context)] ctxt: SignalContext<'_>,
     ) {
-        self.select_candidate_at(index as usize, &ctxt).await;
+        match self
+            .deployment
+            .word_click(&self.session, button, index as usize)
+        {
+            ibus_shared::LookupClick::Select => {
+                self.select_candidate_at(index as usize, &ctxt).await
+            }
+            ibus_shared::LookupClick::Display(display) => {
+                let model = state_to_panel_model(&display, &self.theme_resolver);
+                let _ = Self::update_lookup_table(
+                    &ctxt,
+                    ibus_lookup_table_value(&model),
+                    !model.candidates.is_empty(),
+                )
+                .await;
+            }
+            ibus_shared::LookupClick::Ignore => {}
+        }
     }
 
     async fn property_activate(&self, _name: &str, _state: u32) {}
@@ -437,6 +456,13 @@ impl InputContext {
             && state & keytao_core::RIME_RELEASE_MASK == 0
             && self.session.input_policy().composing
         {
+            if let Some(handled) = self.deployment.word_key(keyval) {
+                self.apply_ime_state(self.session.peek_state(), &ctxt, &active)
+                    .await;
+                if handled {
+                    return crate::hot_update::KeyReply::new(true, activity);
+                }
+            }
             self.deployment.key_pressed().await;
         }
         // The decision is shared with the GNOME engine backend; this object only
@@ -590,7 +616,7 @@ struct IBusBus {
     contexts: ContextOwners,
     active: ActiveContext,
     kimpanel_ctxt: Option<SignalContext<'static>>,
-    x11_panel_tx: std::sync::mpsc::Sender<OverlayPanelMessage>,
+    x11_panel_tx: crate::panel::OverlaySender,
     x11_panel_available: bool,
     theme_resolver: Arc<ThemeResolver>,
 }
@@ -622,6 +648,7 @@ impl IBusBus {
         let cursor_y = Arc::new(AtomicI32::new(0));
         let signal_ctxt = SignalContext::new(connection, path_str.clone()).ok();
         let deployment = ibus_shared::IbusDeploymentHint::new(
+            session.clone(),
             signal_ctxt.clone(),
             self.kimpanel_ctxt.clone(),
             "org.freedesktop.IBus.InputContext",
@@ -857,7 +884,8 @@ pub async fn run(engine: CoreEngine, frontend: crate::frontend::Frontend) {
     };
 
     let (tx, rx) = std::sync::mpsc::channel::<OverlayPanelMessage>();
-    let x11_panel_available = spawn_x11_overlay_panel(rx);
+    let tx = Arc::new(tx);
+    let x11_panel_available = spawn_x11_overlay_panel(rx, &tx);
 
     // Avoid reusing paths held by clients across re-exec, which keeps the PID.
     let ctx_seed = SystemTime::now()
@@ -1031,7 +1059,7 @@ mod tests {
                     contexts: contexts.clone(),
                     active: ActiveContext::default(),
                     kimpanel_ctxt: Some(SignalContext::new(&server, kimpanel_path).unwrap()),
-                    x11_panel_tx,
+                    x11_panel_tx: Arc::new(x11_panel_tx),
                     x11_panel_available: true,
                     theme_resolver: Arc::new(ThemeResolver::with_system_scheme(
                         None,

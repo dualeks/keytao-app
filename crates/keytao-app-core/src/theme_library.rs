@@ -5,6 +5,43 @@ use keytao_theme::theme_store::{
 };
 use std::path::{Path, PathBuf};
 
+pub(crate) fn install_theme_backgrounds(theme_path: &Path) -> Result<(), String> {
+    const IMAGES: &[(&str, &[u8])] = &[
+        (
+            "ink-mist",
+            include_bytes!("../../keytao-theme/resources/backgrounds/ink-mist.png"),
+        ),
+        (
+            "tidal-blue",
+            include_bytes!("../../keytao-theme/resources/backgrounds/tidal-blue.png"),
+        ),
+        (
+            "dune-light",
+            include_bytes!("../../keytao-theme/resources/backgrounds/dune-light.png"),
+        ),
+    ];
+    let directory = theme_path.with_file_name("theme-backgrounds");
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    if !std::fs::symlink_metadata(&directory).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err("Invalid theme background directory".into());
+    }
+    for &(id, bytes) in IMAGES {
+        let path = directory.join(format!("{id}.png"));
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if !metadata.is_file() => {
+                return Err("Invalid theme background file".into())
+            }
+            Ok(metadata) if metadata.len() == bytes.len() as u64 => continue,
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error.to_string())
+            }
+            _ => (),
+        }
+        keytao_core::write_file_atomic(&path, bytes).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 fn editor_platform() -> keytao_theme::editor::EditorPlatform {
     use keytao_theme::editor::EditorPlatform;
     match std::env::consts::OS {
@@ -71,7 +108,11 @@ pub fn get_theme_library(host: impl ImeHost) -> Result<Vec<ThemeSummary>, String
 }
 
 pub fn get_theme_editor(host: impl ImeHost) -> Result<String, String> {
-    theme_store::get_theme_editor(&theme_path(&host)?, editor_platform())
+    let path = theme_path(&host)?;
+    if let Err(error) = install_theme_backgrounds(&path) {
+        tracing::warn!(%error, "Could not install theme backgrounds");
+    }
+    theme_store::get_theme_editor(&path, editor_platform())
 }
 
 pub fn update_theme_editor(
@@ -85,6 +126,14 @@ pub fn update_theme_editor(
         .transpose()
         .map_err(|error| format!("Invalid theme edit JSON: {error}"))?;
     let theme_path = theme_path(&host)?;
+    if path.ends_with(".backgroundImage")
+        && value
+            .as_ref()
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|id| !id.is_empty() && !id.starts_with("custom-"))
+    {
+        install_theme_backgrounds(&theme_path)?;
+    }
     let snapshot =
         theme_store::update_theme_editor(&theme_path, editor_platform(), target, path, value)?;
     notify_mobile(&host, &theme_path)?;
@@ -104,6 +153,9 @@ pub fn set_theme_editor_color_scheme(
 
 pub fn apply_theme(host: impl ImeHost, id: &str) -> Result<(), String> {
     let path = theme_path(&host)?;
+    if let Err(error) = install_theme_backgrounds(&path) {
+        tracing::warn!(%error, "Could not install theme backgrounds");
+    }
     theme_store::apply_theme(&path, id)?;
     notify_mobile(&host, &path)
 }
@@ -147,6 +199,24 @@ pub fn import_theme(
 mod tests {
     use super::*;
     use keytao_theme::editor::EditorPlatform;
+
+    #[test]
+    fn bundled_backgrounds_are_installed_beside_the_theme_and_leave_custom_images_intact() {
+        let root = tempfile::tempdir().unwrap();
+        let theme = root.path().join("theme.yaml");
+        install_theme_backgrounds(&theme).unwrap();
+        let images = root.path().join("theme-backgrounds");
+        for id in ["ink-mist", "tidal-blue", "dune-light"] {
+            let bytes = std::fs::read(images.join(format!("{id}.png"))).unwrap();
+            assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+        }
+        let custom = images.join("custom-image.png");
+        std::fs::write(&custom, b"personal").unwrap();
+        std::fs::remove_file(images.join("tidal-blue.png")).unwrap();
+        install_theme_backgrounds(&theme).unwrap();
+        assert!(images.join("tidal-blue.png").is_file());
+        assert_eq!(std::fs::read(custom).unwrap(), b"personal");
+    }
 
     #[test]
     fn linux_capabilities_disable_only_verified_system_panel_backends() {

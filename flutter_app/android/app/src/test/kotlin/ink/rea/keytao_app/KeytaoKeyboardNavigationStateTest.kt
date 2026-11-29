@@ -6,6 +6,24 @@ import org.junit.Test
 
 class KeytaoKeyboardNavigationStateTest {
     @Test
+    fun `language changes follow punctuation in place and preserve other open pages`() {
+        val state = KeyboardNavigationState()
+        state.navigate("symbols")
+        state.useLanguageSymbols("symbols_en")
+        assertEquals("symbols_en", state.layer)
+        assertEquals("letters", state.resolveLayer("back"))
+        state.navigate("editor")
+        state.useLanguageSymbols("symbols")
+        assertEquals("editor", state.layer)
+        assertEquals("symbols", state.resolveLayer("back"))
+        state.navigate("symbols_emoji_animals")
+        state.useLanguageSymbols("symbols_en")
+        assertEquals("symbols_emoji_animals", state.layer)
+        assertEquals("symbols_en", state.resolveLayer("symbols:last"))
+        assertEquals("symbols_emoji_animals", state.resolveLayer("emoji:last"))
+    }
+
+    @Test
     fun `only entering a direct input page or panel requires committing composition`() {
         val state = KeyboardNavigationState()
         val targets = listOf(

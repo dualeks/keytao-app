@@ -7,12 +7,18 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+struct PendingQuick {
+  FlValue* request;
+  FlMethodCall* caller;
+};
+
 struct _MyApplication {
   GtkApplication parent_instance;
   GtkWindow* main_window;
   GtkWindow* quick_window;
   FlValue* quick_request;
   FlMethodCall* open_call;
+  GQueue pending_quick;
   gboolean busy;
   gboolean saved;
 };
@@ -39,8 +45,11 @@ static gboolean close_window(gpointer data) {
 
 static void open_quick(MyApplication* self, FlValue* request, FlMethodCall* caller) {
   if (self->quick_window != nullptr) {
+    auto* pending = g_new(PendingQuick, 1);
+    pending->request = fl_value_ref(request);
+    pending->caller = caller != nullptr ? FL_METHOD_CALL(g_object_ref(caller)) : nullptr;
+    g_queue_push_tail(&self->pending_quick, pending);
     gtk_window_present(self->quick_window);
-    if (caller != nullptr) respond(caller, nullptr);
     return;
   }
   self->quick_request = fl_value_ref(request);
@@ -91,9 +100,19 @@ static void window_destroyed(GtkWidget* widget, MyApplication* self) {
       g_clear_object(&self->open_call);
     }
     self->saved = self->busy = FALSE;
+    auto* next = static_cast<PendingQuick*>(g_queue_pop_head(&self->pending_quick));
+    if (next != nullptr) {
+      open_quick(self, next->request, next->caller);
+      fl_value_unref(next->request);
+      g_clear_object(&next->caller);
+      g_free(next);
+    }
   } else {
     self->main_window = nullptr;
     g_clear_object(&self->open_call);
+    for (GList* item = self->pending_quick.head; item != nullptr; item = item->next) {
+      g_clear_object(&static_cast<PendingQuick*>(item->data)->caller);
+    }
   }
 }
 
@@ -124,7 +143,7 @@ static void window_method_call_handler(FlMethodChannel* channel,
 static GtkWindow* create_window(MyApplication* self, gchar** args, gboolean quick) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(self)));
-  const gchar* title = quick ? "快捷加词 · KeyTao" : "KeyTao";
+  const gchar* title = quick ? "词条工具 · KeyTao" : "KeyTao";
   if (quick) {
     self->quick_window = window;
     gtk_window_set_type_hint(window, GDK_WINDOW_TYPE_HINT_DIALOG);
@@ -221,7 +240,9 @@ static gint my_application_command_line(GApplication* application, GApplicationC
   if (count == 2) {
     const gchar* arg = argv[1];
     if (g_str_equal(arg, "keytao://ime/quick-add") || g_str_equal(arg, "keytao://ime/add-word") ||
-        g_str_has_prefix(arg, "keytao://ime/add-word?")) {
+        g_str_has_prefix(arg, "keytao://ime/add-word?") ||
+        g_str_equal(arg, "keytao://ime/edit-code-order") || g_str_has_prefix(arg, "keytao://ime/edit-code-order?") ||
+        g_str_equal(arg, "keytao://ime/insert-code-word") || g_str_has_prefix(arg, "keytao://ime/insert-code-word?")) {
       g_autoptr(FlValue) request = fl_value_new_map();
       if (g_str_equal(arg, "keytao://ime/quick-add")) {
         fl_value_set_string_take(request, "pending", fl_value_new_bool(TRUE));
@@ -252,7 +273,7 @@ static void my_application_class_init(MyApplicationClass* klass) {
   G_APPLICATION_CLASS(klass)->local_command_line = my_application_local_command_line;
   G_APPLICATION_CLASS(klass)->command_line = my_application_command_line;
 }
-static void my_application_init(MyApplication* self) {}
+static void my_application_init(MyApplication* self) { g_queue_init(&self->pending_quick); }
 
 MyApplication* my_application_new(gboolean standalone_command) {
   // Set the program name to the application ID, which helps various systems

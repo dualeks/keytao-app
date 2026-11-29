@@ -1028,6 +1028,15 @@ pub struct DictionaryPageDto {
     pub tables: Vec<String>,
 }
 
+pub fn dictionary_candidate_codes(package: String, schema: String, word: String) -> Result<Vec<String>, String> {
+    let state = runtime::state()?;
+    let root = state.host.user_root()?;
+    keytao_app_core::dictionary_editor::ensure_runtime(&state.core, &root, &package)
+        .map_err(|error| error.to_string())?;
+    keytao_app_core::dictionary_editor::candidate_codes(&root, &package, &schema, &word)
+        .map_err(|error| error.to_string())
+}
+
 pub fn browse_dictionary(
     package: String, schema: String, query: String, exact_code: bool, offset: u32, limit: u32,
     table: Option<String>, modified_only: bool, homographs_only: bool,
@@ -1044,14 +1053,15 @@ pub fn browse_dictionary(
 
 pub async fn edit_dictionary(
     package: String, schema: String, code: String, expected: Vec<String>, ordered: Vec<String>,
-    recode_word: Option<String>, new_code: Option<String>, restore: bool, expected_account_id: Option<i64>,
+    recode_word: Option<String>, new_code: Option<String>, replacement_word: Option<String>,
+    restore: bool, expected_account_id: Option<i64>,
 ) -> Result<(), String> {
     let state = runtime::state()?;
     let _guard = state.install_lock.lock().await;
     let root = state.host.user_root()?;
-    let recode = match (recode_word.as_deref(), new_code.as_deref()) {
-        (Some(word), Some(code)) => Some((word, code)),
-        (None, None) => None,
+    let recode = match (recode_word.as_deref(), new_code.as_deref(), replacement_word.as_deref()) {
+        (Some(word), Some(code), replacement) => Some((word, code, replacement.unwrap_or(word))),
+        (None, None, None) => None,
         _ => return Err("请选择词条并填写新编码".into()),
     };
     keytao_app_core::dictionary_editor::ensure_runtime(&state.core, &root, &package)

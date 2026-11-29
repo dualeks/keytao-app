@@ -20,6 +20,7 @@ use crate::{globals::DllActivityGuard, guard};
 pub(crate) enum AppAction {
     OpenApp,
     Redeploy,
+    WordWindow,
 }
 
 impl AppAction {
@@ -27,12 +28,40 @@ impl AppAction {
         match self {
             Self::OpenApp => "keytao://ime/open",
             Self::Redeploy => "keytao://ime/redeploy",
+            Self::WordWindow => "keytao://ime/quick-add",
         }
     }
 }
 
 pub(crate) fn launch_action(action: AppAction) -> Result<()> {
-    spawn_action(action, open_action_uri).map(|_| ())
+    spawn_action(action, |action| open_action_uri(action.uri())).map(|_| ())
+}
+
+pub(crate) fn launch_word_action(
+    request: keytao_core::lua_action::LuaActionRequest,
+    insert: bool,
+) -> Result<()> {
+    let path = if insert {
+        "insert-code-word"
+    } else {
+        "edit-code-order"
+    };
+    let query = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(
+            [
+                ("packageKey", request.package_key),
+                ("schema", request.schema),
+                ("code", request.code),
+                ("word", request.word),
+            ]
+            .into_iter()
+            .filter_map(|(name, value)| value.map(|value| (name, value))),
+        )
+        .finish();
+    spawn_action(AppAction::WordWindow, move |_| {
+        open_action_uri(&format!("keytao://ime/{path}?{query}"))
+    })
+    .map(|_| ())
 }
 
 fn spawn_action(
@@ -65,7 +94,7 @@ fn spawn_action(
         })
 }
 
-fn open_action_uri(action: AppAction) -> Result<()> {
+fn open_action_uri(uri: &str) -> Result<()> {
     // Shell handlers can use COM. This fresh worker owns its apartment and
     // never inherits the host's TSF context, engine or foreground editor.
     unsafe {
@@ -78,7 +107,7 @@ fn open_action_uri(action: AppAction) -> Result<()> {
         }
     }
     let _apartment = ComApartment;
-    let uri = HSTRING::from(action.uri());
+    let uri = HSTRING::from(uri);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
@@ -87,8 +116,7 @@ fn open_action_uri(action: AppAction) -> Result<()> {
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    // The installer registers a quoted executable/URI command. Only fixed
-    // actions cross this boundary; no text from the editor becomes arguments.
+    // Paths are fixed; candidate fields are encoded as query values.
     unsafe { ShellExecuteExW(&mut info) }
 }
 

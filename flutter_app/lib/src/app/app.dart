@@ -203,26 +203,26 @@ class _MigrationNoticePresenterState extends State<_MigrationNoticePresenter> {
         );
         if (!mounted) return;
       }
-      if (!_luaActionDialogOpen) {
-        if (c.takePendingLuaAction() case final action?) {
-          if (action.action == 'add_user_word' || action.action == 'edit_code_order') {
-            _luaActionDialogOpen = true;
-            try {
-              final package = await c.resolveLuaActionPackage(action);
-              if (!mounted) return;
-              if (package != null && action.action == 'edit_code_order') {
-                await openDictionaryEditor(context, c, schema: action.schema,
-                  packageKey: package, code: action.code, word: action.word);
-              } else if (package != null) {
-                await showQuickAddUserWordDialog(context, c, schemaId: action.schema,
-                  packageKey: package, initialWord: action.word, initialCode: action.code);
-              }
-            } finally {
-              _luaActionDialogOpen = false;
-              if (mounted && c.hasPendingLuaAction) _onChanged();
+      if (!_luaActionDialogOpen && c.hasPendingLuaAction) {
+        _luaActionDialogOpen = true;
+        try {
+          while (c.hasPendingLuaAction) {
+            final action = c.takePendingLuaAction()!;
+            final package = await c.resolveLuaActionPackage(action);
+            if (!mounted) return;
+            if (package == null) continue;
+            if (action.action == 'edit_code_order' || action.action == 'insert_code_word') {
+              await showShortcutWordEditor(context, c, schema: action.schema,
+                package: package, code: action.code, word: action.word,
+                insertAtCandidate: action.action == 'insert_code_word');
+            } else if (action.action == 'add_user_word') {
+              await showQuickAddUserWordDialog(context, c, schemaId: action.schema,
+                packageKey: package, initialWord: action.word, initialCode: action.code);
             }
             if (!mounted) return;
           }
+        } finally {
+          _luaActionDialogOpen = false;
         }
       }
       final backupDir = c.migrationBackupDir;

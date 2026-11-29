@@ -591,6 +591,7 @@ final class KeyTaoInputController: IMKInputController {
     private func panelModel(for state: KeyTaoImeState, theme: ImeTheme) -> KeyTaoPanelModel {
         var model = state.candidatePanel
         model.isPackageSwitcher = state.isPackageSwitcher
+        model.schemaID = state.schemaId
         if theme.ui.effectiveEmbeddedComposition || state.preedit.isEmpty {
             model.preedit = nil
             model.preeditCaretRange = nil
@@ -628,6 +629,14 @@ final class KeyTaoInputController: IMKInputController {
             guard let self, let client, self.isActive, self.inputContextGeneration.isCurrent(generation) else { return }
             self.handlePageChange(backward: backward, client: client)
         }
+        panel.wordActionContext = { [weak self] index in
+            guard let self, self.isActive, self.inputContextGeneration.isCurrent(generation),
+                  !self.showingDeploymentHint, !model.isPackageSwitcher,
+                  let row = model.candidates.first(where: { $0.index == index }),
+                  let session = self.session
+            else { return nil }
+            return CandidateWordContext.read(session: session, row: row, schema: model.schemaID)
+        }
 
         measureKeyStage(\.panelUpdate) {
             panel.update(model: model, theme: theme, windowLevel: windowLevel, near: rect)
@@ -637,6 +646,7 @@ final class KeyTaoInputController: IMKInputController {
     private func hideCandidates() {
         candidatePanel?.onSelect = nil
         candidatePanel?.onPageChange = nil
+        candidatePanel?.wordActionContext = nil
         candidatePanel?.orderOut(nil)
     }
 

@@ -182,47 +182,59 @@ where
     Fetch: FnMut(String) -> FetchFuture,
     FetchFuture: std::future::Future<Output = Result<String, CoreError>>,
 {
+    let packages = core.state().installed_packages;
+    let releases = crate::scheme::BUILTIN_SCHEMES.iter().map(|&key| {
+        let request = fetch(key.to_owned());
+        async move { (key, request.await) }
+    });
     let mut updates = Vec::new();
-    for (scheme_key, package) in core.state().installed_packages {
-        if crate::scheme::validate_scheme_key(&scheme_key).is_err() {
-            continue;
-        }
-        if crate::scheme::is_local_scheme_key(&scheme_key) {
-            let git = PackageStore::new(core)
-                .read_meta(&scheme_key)
-                .ok()
-                .flatten()
-                .and_then(|meta| meta.git);
-            if let Some(git) = git {
-                match git_import::check_git_scheme_latest_version(core, &git).await {
-                    Ok(Some(latest_version)) => {
-                        let installed_version = package.version.unwrap_or_default();
-                        updates.push(SchemeUpdateInfo {
-                            has_update: has_scheme_update(&installed_version, &latest_version),
-                            scheme_key,
-                            installed_version,
-                            latest_version,
-                        });
-                    }
-                    Ok(None) => {}
-                    Err(error) => tracing::warn!(%scheme_key, %error, "Git scheme update check failed"),
-                }
-            }
-            continue;
-        }
-        match fetch(scheme_key.clone()).await {
+    for (key, result) in futures_util::future::join_all(releases).await {
+        match result {
             Ok(latest_version) => {
-                let installed_version = package.version.unwrap_or_default();
+                let latest_version = latest_version.trim();
+                if latest_version.is_empty() || latest_version.eq_ignore_ascii_case("unknown") {
+                    continue;
+                }
+                let installed_version = packages
+                    .get(key)
+                    .and_then(|package| package.version.clone())
+                    .unwrap_or_default();
                 updates.push(SchemeUpdateInfo {
-                    has_update: has_scheme_update(&installed_version, &latest_version),
-                    scheme_key,
+                    has_update: has_scheme_update(&installed_version, latest_version),
+                    scheme_key: key.to_owned(),
                     installed_version,
-                    latest_version,
+                    latest_version: latest_version.to_owned(),
                 });
             }
-            Err(error) => tracing::warn!(%scheme_key, %error, "Scheme update check failed"),
+            Err(error) => tracing::warn!(scheme_key = key, %error, "Scheme update check failed"),
         }
     }
+    for (scheme_key, package) in packages {
+        if !crate::scheme::is_local_scheme_key(&scheme_key) {
+            continue;
+        }
+        let git = PackageStore::new(core)
+            .read_meta(&scheme_key)
+            .ok()
+            .flatten()
+            .and_then(|meta| meta.git);
+        if let Some(git) = git {
+            match git_import::check_git_scheme_latest_version(core, &git).await {
+                Ok(Some(latest_version)) => {
+                    let installed_version = package.version.unwrap_or_default();
+                    updates.push(SchemeUpdateInfo {
+                        has_update: has_scheme_update(&installed_version, &latest_version),
+                        scheme_key,
+                        installed_version,
+                        latest_version,
+                    });
+                }
+                Ok(None) => {}
+                Err(error) => tracing::warn!(%scheme_key, %error, "Git scheme update check failed"),
+            }
+        }
+    }
+    updates.sort_by(|a, b| a.scheme_key.cmp(&b.scheme_key));
     updates
 }
 
@@ -1865,7 +1877,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scheme_updates_omit_failed_fetch_and_check_only_installed_packages() {
+    async fn scheme_updates_include_catalogue_versions_and_only_offer_installed_updates() {
         let dir = tempfile::tempdir().unwrap();
         let core = open_core(dir.path());
         for (scheme_key, version) in [
@@ -1882,6 +1894,9 @@ mod tests {
                 "keytao" => Ok("1.0".into()),
                 "txjx" => Err(CoreError::Other("Local source failed".into())),
                 "xmjd" => Ok("20261105".into()),
+                "snow_jiandao" => Ok(" v2.1 ".into()),
+                "xmjd-feiding" => Ok("unknown".into()),
+                "keydo" => Ok(" ".into()),
                 other => panic!("Unexpected source: {other}"),
             })
         })
@@ -1896,6 +1911,12 @@ mod tests {
                     has_update: false
                 },
                 SchemeUpdateInfo {
+                    scheme_key: "snow_jiandao".into(),
+                    installed_version: String::new(),
+                    latest_version: "v2.1".into(),
+                    has_update: false
+                },
+                SchemeUpdateInfo {
                     scheme_key: "xmjd".into(),
                     installed_version: "20261104".into(),
                     latest_version: "20261105".into(),
@@ -1903,6 +1924,6 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(fetched, ["keytao", "txjx", "xmjd"]);
+        assert_eq!(fetched, crate::scheme::BUILTIN_SCHEMES);
     }
 }

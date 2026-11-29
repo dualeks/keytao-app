@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:keytao/src/app/options.dart';
@@ -51,18 +52,6 @@ class _SettingsFeatureController extends ViewController {
   @override
   Future<bool> requestVoicePermission() async {
     calls.add('requestPermission');
-    return true;
-  }
-
-  @override
-  Future<bool> openVoiceInputSettings() async {
-    calls.add('openVoiceInputSettings');
-    return true;
-  }
-
-  @override
-  Future<bool> openVoiceModelSettings() async {
-    calls.add('openVoiceModelSettings');
     return true;
   }
 
@@ -129,7 +118,7 @@ void main() {
   );
 
   testWidgets(
-    'android voice input section shows engine and permission guidance actions',
+    'android picks a recognition service locally and opens only its available settings',
     (tester) async {
       final controller = _SettingsFeatureController(BridgePlatform.android)
         ..voiceInput = {
@@ -141,10 +130,34 @@ void main() {
           'usesSystemDefault': false,
           'selectionInvalid': false,
           'selectedEngineName': 'Google Speech',
+          'preferredEngineComponent': null,
+          'engines': [
+            {'label': 'Google Speech', 'component': 'google/google.Recognizer'},
+            {'label': 'Offline Speech', 'component': 'offline/offline.Service'},
+          ],
           'hasModelSettings': true,
           'permissionGranted': false,
           'permissionPermanentlyDenied': false,
         };
+      const channel = MethodChannel('keytao/android');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'setVoiceEngine') {
+          final component = call.arguments['component'] as String?;
+          controller.calls.add('setVoiceEngine:$component');
+          return {
+            ...controller.voiceInput!,
+            'preferredEngineComponent': component,
+            'selectedEngineName': component == null
+                ? 'Google Speech'
+                : 'Offline Speech',
+            'hasModelSettings': component == null,
+          };
+        }
+        controller.calls.add(call.method);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await _pumpInputPage(tester, controller);
 
       expect(find.text(AppStrings.voiceInput), findsOneWidget);
@@ -166,18 +179,40 @@ void main() {
       await tester.ensureVisible(engineButton);
       await tester.tap(engineButton);
       await tester.pumpAndSettle();
+      expect(find.text('Offline Speech'), findsOneWidget);
+      expect(
+        tester.widget<FTile>(find.widgetWithText(FTile, '跟随系统')).selected,
+        isTrue,
+      );
+      await tester.tap(find.text('Offline Speech'));
+      await tester.pumpAndSettle();
+      expect(
+        controller.voiceInput!['preferredEngineComponent'],
+        'offline/offline.Service',
+      );
 
       final modelButton = find.widgetWithText(
         ActionButton,
         AppStrings.voiceChooseModel,
       );
+      expect(tester.widget<ActionButton>(modelButton).onPress, isNull);
+      expect(find.text(AppStrings.voiceModelSettingsUnavailable), findsOneWidget);
+      await tester.tap(engineButton);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<FTile>(find.widgetWithText(FTile, 'Offline Speech')).selected,
+        isTrue,
+      );
+      await tester.tap(find.text('跟随系统'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(modelButton);
       await tester.tap(modelButton);
       await tester.pumpAndSettle();
 
       expect(controller.calls, [
         'requestPermission',
-        'openVoiceInputSettings',
+        'setVoiceEngine:offline/offline.Service',
+        'setVoiceEngine:null',
         'openVoiceModelSettings',
       ]);
       await tester.pumpWidget(const SizedBox.shrink());

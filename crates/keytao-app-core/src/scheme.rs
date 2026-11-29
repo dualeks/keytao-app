@@ -204,17 +204,14 @@ pub fn is_local_scheme_key(scheme: &str) -> bool {
     })
 }
 
+pub(crate) const BUILTIN_SCHEMES: &[&str] =
+    &["keytao", "xmjd", "xmjd-feiding", "txjx", "keydo", "snow_jiandao"];
+
 pub fn validate_scheme_key(scheme: &str) -> Result<&str, String> {
-    match scheme {
-        "keytao" => Ok("keytao"),
-        "xmjd" => Ok("xmjd"),
-        // 星猫键道的非顶功发行包，与 xmjd 同属一个 release
-        "xmjd-feiding" => Ok("xmjd-feiding"),
-        "txjx" => Ok("txjx"),
-        "keydo" => Ok("keydo"),
-        "snow_jiandao" => Ok("snow_jiandao"),
-        _ if is_local_scheme_key(scheme) => Ok(scheme),
-        _ => Err("不支持的方案".into()),
+    if BUILTIN_SCHEMES.contains(&scheme) || is_local_scheme_key(scheme) {
+        Ok(scheme)
+    } else {
+        Err("不支持的方案".into())
     }
 }
 

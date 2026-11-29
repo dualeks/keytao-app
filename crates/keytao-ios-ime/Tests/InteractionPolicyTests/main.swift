@@ -266,6 +266,22 @@ let editorPage = KeyTaoKeyboardLayer("editor")
 var navigation = KeyTaoKeyboardNavigation()
 expect(navigation.resolve(nil), .letters, "an unspecified field layer resolves to letters")
 expect(navigation.resolve("symbols:last"), .symbols, "symbols initially open the default category")
+do {
+    var bilingual = KeyTaoKeyboardNavigation()
+    let englishSymbols = KeyTaoKeyboardLayer("symbols_en")
+    bilingual.setSymbolLanguage(english: true, hasEnglishSymbols: true)
+    expect(bilingual.resolve("symbols:last"), englishSymbols, "English opens the English punctuation category")
+    bilingual.navigate(to: .layer(englishSymbols))
+    bilingual.setSymbolLanguage(english: false, hasEnglishSymbols: true)
+    expect(bilingual.layer, .symbols, "switching to Chinese updates the visible punctuation category")
+    bilingual.navigate(to: .layer(mathSymbols))
+    bilingual.setSymbolLanguage(english: true, hasEnglishSymbols: true)
+    expect(bilingual.layer, mathSymbols, "math stays open when switching language")
+    expect(bilingual.resolve("symbols:last"), mathSymbols, "an explicit math category stays remembered")
+    bilingual.navigate(to: .layer(.symbols))
+    bilingual.setSymbolLanguage(english: true, hasEnglishSymbols: false)
+    expect(bilingual.layer, .symbols, "custom keyboards without English symbols keep their symbols page")
+}
 expect(navigation.resolve("emoji:last"), KeyTaoKeyboardLayer("symbols_emoji_face"), "emoji initially open the face category")
 navigation.navigate(to: .layer(.numbers))
 expect(navigation.returnLayer, .letters, "numbers remember letters as their origin")
@@ -794,7 +810,7 @@ let schemaToggleToEnglish = keyTaoLanguageModeDecision(
     englishSchemaID: "easy_en",
     value: nil,
     currentSchemaID: "keytao",
-    asciiMode: true
+    asciiMode: false
 )
 let schemaToggleToChinese = keyTaoLanguageModeDecision(
     englishMode: "schema",
@@ -814,6 +830,16 @@ expect(schemaEnglish.usesEnglishSchema, true, "English schema selects the schema
 expect(schemaEnglish.targetEnglish, true, "ASCII request selects the English schema")
 expect(schemaChinese.targetEnglish, false, "Chinese request selects the Chinese schema")
 expect(schemaToggleToEnglish.targetEnglish, true, "Chinese schema toggles to English")
+for request: String? in [nil, "chinese"] {
+    let decision = keyTaoLanguageModeDecision(
+        englishMode: "schema", englishSchemaID: "easy_en", value: request, currentSchemaID: "keytao", asciiMode: true
+    )
+    expect(decision, KeyTaoLanguageModeDecision(usesEnglishSchema: false, targetEnglish: false), "leave ASCII on the current Chinese schema")
+    let manual = keyTaoLanguageModeDecision(
+        englishMode: "ascii", englishSchemaID: "easy_en", value: request, currentSchemaID: "easy_en", asciiMode: false
+    )
+    expect(manual, KeyTaoLanguageModeDecision(usesEnglishSchema: true, targetEnglish: false), "return from a manually selected English schema")
+}
 expect(schemaToggleToChinese.targetEnglish, false, "English schema toggles to Chinese")
 
 let switchValues = [

@@ -1,5 +1,4 @@
 import Foundation
-import UIKit
 import CKeytaoCore
 
 public enum KeyTaoCommandType {
@@ -327,6 +326,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
     public var hostMarkedTextEnabled: Bool
     public var swipeThresholdDp: CGFloat
     public var rows: [[KeyTaoKeySpec]]
+    public var asciiRows: [[KeyTaoKeySpec]]
     public var numberRows: [[KeyTaoKeySpec]]
     public var symbolRows: [[KeyTaoKeySpec]]
     public var customRows: [String: [[KeyTaoKeySpec]]]
@@ -392,6 +392,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         case hostMarkedText
         case swipeThresholdDp
         case rows
+        case asciiRows
         case numberRows
         case symbolRows
         case layers
@@ -450,6 +451,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         hostMarkedTextEnabled: Bool = true,
         swipeThresholdDp: CGFloat,
         rows: [[KeyTaoKeySpec]],
+        asciiRows: [[KeyTaoKeySpec]] = [],
         numberRows: [[KeyTaoKeySpec]],
         symbolRows: [[KeyTaoKeySpec]],
         customRows: [String: [[KeyTaoKeySpec]]] = [:],
@@ -503,6 +505,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         self.hostMarkedTextEnabled = hostMarkedTextEnabled
         self.swipeThresholdDp = swipeThresholdDp
         self.rows = Self.normalizeRows(rows)
+        self.asciiRows = Self.normalizeRows(asciiRows)
         self.numberRows = Self.normalizeNumberRows(numberRows)
         self.symbolRows = Self.normalizeRows(symbolRows)
         self.customRows = Self.normalizeCustomRows(customRows)
@@ -645,6 +648,9 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         self.rows = Self.normalizeRows(
             (try? container.decode([[KeyTaoKeySpec]].self, forKey: .rows)) ?? Self.fallback.rows
         )
+        self.asciiRows = Self.normalizeRows(
+            (try? container.decode([[KeyTaoKeySpec]].self, forKey: .asciiRows)) ?? []
+        )
         self.numberRows = Self.normalizeNumberRows(
             (try? container.decode([[KeyTaoKeySpec]].self, forKey: .numberRows)) ?? Self.fallback.numberRows
         )
@@ -701,8 +707,9 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         return applyRuntimeSettings(base, url: userConfigURL)
     }
 
-    public func rows(for layer: KeyTaoKeyboardLayer) -> [[KeyTaoKeySpec]] {
+    public func rows(for layer: KeyTaoKeyboardLayer, english: Bool = false) -> [[KeyTaoKeySpec]] {
         if layer == .letters {
+            if english { return asciiRows.isEmpty ? Self.fallback.rows : asciiRows }
             return rows
         }
         if layer == .numbers {
@@ -772,6 +779,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         try container.encode(hostMarkedTextEnabled, forKey: .hostMarkedText)
         try container.encode(swipeThresholdDp, forKey: .swipeThresholdDp)
         try container.encode(rows, forKey: .rows)
+        try container.encode(asciiRows, forKey: .asciiRows)
         try container.encode(numberRows, forKey: .numberRows)
         try container.encode(symbolRows, forKey: .symbolRows)
         if !customRows.isEmpty {
@@ -836,9 +844,15 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
             clipboardHideSensitive: preferences?.clipboardHideSensitive ?? Self.fallback.clipboardHideSensitive,
             swipeThresholdDp: Self.fallback.swipeThresholdDp,
             rows: keyboard.rows ?? Self.fallback.rows,
+            asciiRows: keyboard.asciiRows ?? [],
             numberRows: keyboard.numberRows ?? Self.fallback.numberRows,
             symbolRows: keyboard.symbolRows ?? Self.fallback.symbolRows,
-            customRows: keyboard.layerRows ?? Self.fallback.customRows
+            customRows: keyboard.layerRows ?? Self.fallback.customRows,
+            id: keyboard.id ?? Self.fallback.id,
+            name: keyboard.name ?? Self.fallback.name,
+            hasMnemonics: keyboard.hasMnemonics ?? false,
+            numberRow: keyboard.numberRow ?? "auto",
+            keyGroups: keyboard.keyGroups ?? [:]
         )
     }
 
@@ -1137,7 +1151,10 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
             [
                 KeyTaoKeySpec(label: "🌐", value: nil, rimeValue: nil, hint: nil, weight: 1.05, style: nil, action: KeyTaoKeyCommand(type: KeyTaoCommandType.keyboardPicker, value: nil, fallbackValue: nil), swipeUp: nil, swipeDown: nil, longPress: nil, asciiLongPress: nil, asciiLabel: nil, asciiValue: nil, asciiAction: nil),
                 KeyTaoKeySpec(label: "123", value: nil, rimeValue: nil, hint: nil, weight: 1.15, style: nil, action: KeyTaoKeyCommand(type: KeyTaoCommandType.keyboardMode, value: "numbers", fallbackValue: nil), swipeUp: nil, swipeDown: nil, longPress: nil, asciiLongPress: nil, asciiLabel: nil, asciiValue: nil, asciiAction: nil),
+                KeyTaoKeySpec(label: "中", action: KeyTaoKeyCommand(type: KeyTaoCommandType.mode, value: "toggle")),
+                KeyTaoKeySpec(label: "，", value: "，", asciiLabel: ",", asciiValue: ","),
                 KeyTaoKeySpec(label: "空格", value: nil, rimeValue: nil, hint: nil, weight: 4.6, style: nil, action: KeyTaoKeyCommand(type: KeyTaoCommandType.space, value: nil, fallbackValue: nil), swipeUp: nil, swipeDown: nil, longPress: nil, asciiLongPress: nil, asciiLabel: nil, asciiValue: nil, asciiAction: nil),
+                KeyTaoKeySpec(label: "。", value: "。", asciiLabel: ".", asciiValue: "."),
                 KeyTaoKeySpec(label: "↵", value: nil, rimeValue: nil, hint: nil, weight: 1.45, style: nil, action: KeyTaoKeyCommand(type: KeyTaoCommandType.enter, value: nil, fallbackValue: nil), swipeUp: nil, swipeDown: nil, longPress: nil, asciiLongPress: nil, asciiLabel: nil, asciiValue: nil, asciiAction: nil),
             ],
         ],
@@ -1204,6 +1221,11 @@ enum KeyTaoIOSKeyboardConfigResolver {
 }
 
 private struct KeyTaoThemeKeyboard: Decodable {
+    var id: String?
+    var name: String?
+    var hasMnemonics: Bool?
+    var numberRow: String?
+    var keyGroups: [String: KeyTaoKeyGroup]?
     var height: CGFloat?
     var candidateBarHeight: CGFloat?
     var clipboardRowHeight: CGFloat?
@@ -1215,6 +1237,7 @@ private struct KeyTaoThemeKeyboard: Decodable {
     var maxKeyHeight: CGFloat?
     var floating: KeyTaoFloatingKeyboardConfig?
     var rows: [[KeyTaoKeySpec]]?
+    var asciiRows: [[KeyTaoKeySpec]]?
     var numberRows: [[KeyTaoKeySpec]]?
     var symbolRows: [[KeyTaoKeySpec]]?
     var layers: [String: KeyTaoLayerRows]?

@@ -298,18 +298,42 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
+fn keyboard_source_hash(value: &Value) -> Result<String, String> {
+    let canonical = canonical_keyboard_json(value)?;
+    let hash = format!("{:x}", Sha256::digest(canonical.as_bytes()));
+    Ok(hash[..16].to_owned())
+}
+
+pub(crate) fn current_compiled_builtin(source: &str) -> Option<&'static str> {
+    if !source.contains("keyboardHash") {
+        return None;
+    }
+    let mut value: Value = serde_yaml::from_str(source).ok()?;
+    let object = value.as_object_mut()?;
+    let id = object.remove("keyboardId")?;
+    let stored_hash = object.remove("keyboardHash")?;
+    let (id, yaml) = BUILT_IN_KEYBOARDS
+        .iter()
+        .find(|(key, _)| id.as_str() == Some(*key))?;
+    if value.pointer("/meta/id")?.as_str()? != *id
+        || stored_hash.as_str()? != keyboard_source_hash(&value).ok()?
+    {
+        return None;
+    }
+    Some(*yaml)
+}
+
 /// Compile a keyboard source document into `<userRoot>/keyboard.yaml` with
 /// `keyboardId` and `keyboardHash` metadata preserved.
 fn compile_keyboard_yaml(id: &str, raw_yaml: &str) -> Result<String, String> {
     let mut value: Value =
         serde_yaml::from_str(raw_yaml).map_err(|e| format!("解析键盘源失败: {e}"))?;
+    let hash = keyboard_source_hash(&value)?;
     let object = value
         .as_object_mut()
         .ok_or("键盘配置根节点必须是对象")?;
-    let hash_source = canonical_keyboard_json(&Value::Object(object.clone()))?;
-    let hash = format!("{:x}", Sha256::digest(hash_source.as_bytes()));
     object.insert("keyboardId".into(), Value::String(id.to_string()));
-    object.insert("keyboardHash".into(), Value::String(hash[..16].to_string()));
+    object.insert("keyboardHash".into(), Value::String(hash));
     if !object.contains_key("version") {
         object.insert(
             "version".into(),
@@ -691,6 +715,7 @@ fn layout_to_source_yaml(layout: &MobileLayout) -> Result<String, String> {
     object.remove("author");
     object.remove("description");
     object.remove("recommendedSchemas");
+    object.remove("asciiRows");
     object.remove("hasMnemonics");
     object.remove("clipboardRowHeight");
     object.remove("clipboardDeleteHitWidth");
@@ -946,6 +971,20 @@ mod tests {
     }
 
     #[test]
+    fn compiled_builtin_refresh_preserves_manual_edits_and_custom_keyboards() {
+        let builtin = include_str!("../keyboards/keytao30.yaml");
+        let previous = builtin.replace("键道6 分号键盘", "Previous");
+        let compiled = compile_keyboard_yaml("keytao.keytao30", &previous).unwrap();
+        assert_eq!(current_compiled_builtin(&compiled), Some(builtin));
+        assert_eq!(
+            current_compiled_builtin(&compiled.replace("Previous", "Edited")),
+            None
+        );
+        let custom = compile_keyboard_yaml("custom.mine", &previous).unwrap();
+        assert_eq!(current_compiled_builtin(&custom), None);
+    }
+
+    #[test]
     fn all_six_built_in_keyboards_resolve_with_expected_mnemonics_and_recommendations() {
         let (dir, path) = temp_keyboard_path("builtins");
         let list = list_keyboards(&path).unwrap();
@@ -970,7 +1009,24 @@ mod tests {
         assert!(!by_id("keytao.lssp_3x5").has_mnemonics);
         assert!(!by_id("keytao.lssp_4x4").has_mnemonics);
 
-        // Verify schema recommendations.
+        let matches = |schema: &str| {
+            list.iter()
+                .filter(|item| item.recommended_schemas.iter().any(|s| s == schema))
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>()
+        };
+        for schema in [
+            "keytao", "keytao-yjl", "keytao-dz", "keytao-bj", "xmjd", "xmjd-feiding", "xmjd6",
+            "txjx", "snow_jiandao",
+        ] {
+            assert_eq!(
+                matches(schema),
+                ["keytao.keytao30", "keytao.keytao26"],
+                "{schema}"
+            );
+        }
+        assert_eq!(matches("keydo"), ["keytao.keydo30"]);
+
         assert_eq!(
             recommended_keyboard_for_schema(&path, "keytao")
                 .unwrap()

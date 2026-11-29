@@ -31,6 +31,42 @@ Future<void> openDictionaryEditor(
   ),
 );
 
+Future<void> showShortcutWordEditor(
+  BuildContext context,
+  AppController controller, {
+  required String package,
+  required String? schema,
+  required String? code,
+  required String? word,
+  bool insertAtCandidate = false,
+}) async {
+  if (schema == null || schema.isEmpty || code == null || code.isEmpty) {
+    controller.showToast('缺少输入方案或编码，请选中候选词后重新触发。');
+    return;
+  }
+  if (await openWordActionWindow(controller, package: package, schema: schema,
+      action: insertAtCandidate ? 'insert_code_word' : 'edit_code_order', word: word, code: code)) {
+    return;
+  }
+  if (!context.mounted) return;
+  final saved = await showFDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_, _, animation) => FDialog(
+      animation: animation,
+      semanticsLabel: '同码词条',
+      clipBehavior: Clip.antiAlias,
+      builder: (_, _) => SizedBox(
+        width: 540, height: 480,
+        child: DictionaryEditor(controller: controller, initialPackage: package,
+          initialSchema: schema, initialCode: code, initialWord: word,
+          insertAtCandidate: insertAtCandidate, shortcut: true),
+      ),
+    ),
+  );
+  if (saved == true) controller.didSaveInQuickAddWindow(package);
+}
+
 class DictionaryEditor extends StatefulWidget {
   const DictionaryEditor({
     super.key,
@@ -39,12 +75,16 @@ class DictionaryEditor extends StatefulWidget {
     this.initialSchema,
     this.initialCode,
     this.initialWord,
+    this.shortcut = false,
+    this.insertAtCandidate = false,
   });
   final AppController controller;
   final String? initialPackage;
   final String? initialSchema;
   final String? initialCode;
   final String? initialWord;
+  final bool shortcut;
+  final bool insertAtCandidate;
 
   @override
   State<DictionaryEditor> createState() => _DictionaryEditorState();
@@ -74,6 +114,9 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
   List<Map<String, dynamic>> _drafts = [];
   AccountUserDto? _account;
   int _accountRevision = 0;
+  _ChainEditor? _shortcutEditor;
+  Completer<_ChainEdit?>? _shortcutDecision;
+  bool _shortcutSaved = false;
 
   AppController get c => widget.controller;
   bool get _keytao => c.canContributeDictionary(_package, _schema);
@@ -101,6 +144,8 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
 
   @override
   void dispose() {
+    final decision = _shortcutDecision;
+    if (decision != null && !decision.isCompleted) decision.complete(null);
     _debounce?.cancel();
     unawaited(core.releaseUserWordsStockCache());
     c.removeListener(_accountChanged);
@@ -143,6 +188,12 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
         _schemas = schemas;
         _schema = selected.id;
       });
+      if (widget.shortcut) {
+        setState(() => _loading = false);
+        await _refreshDrafts();
+        if (mounted) await _edit(widget.initialCode!, focusWord: widget.initialWord);
+        return;
+      }
       await _load(0);
       if (!mounted || package != _package || selected.id != _schema) return;
       if (initial && widget.initialCode?.isNotEmpty == true) {
@@ -238,7 +289,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
     }
   }
 
-  Future<void> _deploy() async {
+  Future<bool> _deploy() async {
     final selected = _schemas.where((s) => s.id == _schema).firstOrNull;
     if (selected?.selected == false &&
         !(c.isUsingLibjd && c.currentSchemaId == _schema)) {
@@ -246,7 +297,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
         _needsDeploy = false;
         _status = '词库已保存，在方案选单启用此子方案后部署即可生效';
       });
-      return;
+      return false;
     }
     final alreadySaving = _saving;
     setState(() {
@@ -258,12 +309,43 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
       dictionaryPackage: _package,
       dictionarySchema: _schema,
     );
-    if (!mounted) return;
+    if (!mounted) return false;
     setState(() {
       _saving = alreadySaving;
       _needsDeploy = !ok;
       _status = ok ? c.progress : '词库已保存，部署未完成：${c.error ?? '请重试'}';
     });
+    return ok;
+  }
+
+  Future<List<String>> _chainWords(String package, String schema, String code) async {
+    final words = <String>[];
+    while (true) {
+      final page = await core.browseDictionary(
+        package: package, schema: schema, query: code, exactCode: true,
+        offset: words.length, limit: 500, modifiedOnly: false, homographsOnly: false,
+      );
+      words.addAll(page.rows.map((r) => r.word));
+      if (words.length >= page.total) return words;
+      if (page.rows.isEmpty) throw StateError('词典已变化，请重新打开此编码');
+    }
+  }
+
+  Future<String?> _chooseCandidateCode(String word, String input, List<String> codes) {
+    final completions = codes.where((code) => code.startsWith(input)).toList();
+    if (completions.length == 1) return Future.value(completions.single);
+    return showFDialog<String>(
+      context: context,
+      builder: (ctx, _, animation) => AppDialog(
+        title: '选择「$word」的词库编码',
+        animation: animation,
+        actions: [ActionButton('取消', onPress: () => Navigator.pop(ctx))],
+        child: FTileGroup(children: [
+          for (final code in completions.isEmpty ? codes : completions)
+            FTile(title: Text(code), onPress: () => Navigator.pop(ctx, code)),
+        ]),
+      ),
+    );
   }
 
   Future<void> _edit(String code, {String? focusWord}) async {
@@ -272,43 +354,79 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
     if (_saving || schema == null || code.isEmpty) return;
     final account = _account;
     final accountRevision = _accountRevision;
+    var windowLocked = false;
+    var closeAfterSave = false;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      final words = <String>[];
-      while (true) {
-        final page = await core.browseDictionary(
-          package: package,
-          schema: schema,
-          query: code,
-          exactCode: true,
-          offset: words.length,
-          limit: 500,
-          modifiedOnly: false,
-          homographsOnly: false,
-        );
-        words.addAll(page.rows.map((r) => r.word));
-        if (words.length >= page.total) break;
-        if (page.rows.isEmpty) throw StateError('词典已变化，请重新打开此编码');
+      if (widget.insertAtCandidate && (focusWord == null || focusWord.isEmpty)) {
+        throw StateError('缺少插入位置，请从候选词重新打开。');
+      }
+      var words = await _chainWords(package, schema, code);
+      if (!mounted) return;
+      if (widget.shortcut && focusWord != null && !words.contains(focusWord)) {
+        final codes = await core.dictionaryCandidateCodes(package: package, schema: schema, word: focusWord);
+        if (!mounted) return;
+        if (codes.isEmpty) {
+          if (!widget.insertAtCandidate) throw StateError('当前方案的可编辑词库中没有「$focusWord」。');
+        } else {
+          final selected = await _chooseCandidateCode(focusWord, code, codes);
+          if (!mounted) return;
+          if (selected == null) {
+            await _closeShortcut();
+            return;
+          }
+          code = selected;
+          words = await _chainWords(package, schema, code);
+          if (!words.contains(focusWord)) throw StateError('候选词已变化，请重新打开。');
+        }
       }
       if (!mounted) return;
-      final edit = await Navigator.push<_ChainEdit>(
-        context,
-        MaterialPageRoute(
-          builder: (_) => _ChainEditor(
-            code: code,
-            words: words,
-            focusWord: focusWord,
-            offerDraft: account != null && _keytao && _enabled,
-          ),
-        ),
+      final decision = widget.shortcut ? Completer<_ChainEdit?>() : null;
+      final form = _ChainEditor(
+        code: code,
+        words: words,
+        focusWord: focusWord,
+        insertAtCandidate: widget.insertAtCandidate,
+        loadWords: (target) => _chainWords(package, schema, target),
+        offerDraft: account != null && _keytao && _enabled,
+        onDone: decision == null ? null : (result) {
+          if (!decision.isCompleted) decision.complete(result);
+        },
       );
-      if (!mounted || edit == null) return;
+      final _ChainEdit? edit;
+      if (decision != null) {
+        setState(() {
+          _shortcutDecision = decision;
+          _shortcutEditor = form;
+        });
+        edit = await decision.future;
+        if (!mounted) return;
+        setState(() {
+          _shortcutDecision = null;
+          _shortcutEditor = null;
+        });
+      } else {
+        edit = await Navigator.push<_ChainEdit>(context, MaterialPageRoute(builder: (_) => form));
+      }
+      if (!mounted) return;
+      if (edit == null) {
+        if (widget.shortcut) await _closeShortcut();
+        return;
+      }
+      if (edit.destination case final target?) {
+        code = target.code;
+        words = target.expected;
+      }
       if (package == 'keytao' && c.isKeytaoScheme(schema) &&
           (accountRevision != _accountRevision || account?.id != c.accountUser?.id)) {
         throw StateError('账号已切换，请重新打开此编码再编辑');
+      }
+      if (widget.shortcut && c.quickAddWindow) {
+        await quickAddChannel.invokeMethod<void>('setBusy', true);
+        windowLocked = true;
       }
       await core.editDictionary(
         package: package,
@@ -319,14 +437,18 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
         ordered: edit.words,
         recodeWord: edit.recodeWord,
         newCode: edit.newCode,
+        replacementWord: edit.replacementWord,
         restore: edit.restore,
       );
       if (!mounted) return;
-      setState(() => _needsDeploy = true);
-      await _deploy();
+      setState(() {
+        _needsDeploy = true;
+        _shortcutSaved = widget.shortcut;
+      });
+      closeAfterSave = await _deploy();
       if (!mounted) return;
       if (_keytao) c.scheduleUserDictionarySync();
-      await _load(0);
+      if (!widget.shortcut) await _load(0);
       if (!mounted ||
           !edit.draft ||
           !c.canContributeDictionary(package, schema) ||
@@ -354,12 +476,51 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
           c.showToast(outcome['message'] as String);
         }
       }
-      if (mounted) await _refreshDrafts();
+      if (mounted && widget.shortcut && c.quickAddWindow) {
+        if (c.takePendingToast() case final message?) {
+          setState(() => _status = [_status, message].nonNulls.join('\n'));
+          closeAfterSave = false;
+        }
+      } else if (mounted) {
+        await _refreshDrafts();
+      }
     } catch (failure) {
       if (mounted) setState(() => _error = errorText(failure));
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) {
+        setState(() => _saving = false);
+        if (windowLocked) {
+          await quickAddChannel.invokeMethod<void>('setBusy', false);
+        }
+        if (mounted && _shortcutSaved && closeAfterSave && _error == null) await _closeShortcut();
+      }
     }
+  }
+
+  Future<void> _closeShortcut() async {
+    if (c.quickAddWindow) {
+      await quickAddChannel.invokeMethod<void>('close', _shortcutSaved);
+    } else {
+      Navigator.pop(context, _shortcutSaved);
+    }
+  }
+
+  Future<void> _retryShortcutDeploy() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    var deployed = false;
+    try {
+      if (c.quickAddWindow) await quickAddChannel.invokeMethod<void>('setBusy', true);
+      deployed = await _deploy();
+    } catch (failure) {
+      if (mounted) setState(() => _error = errorText(failure));
+    } finally {
+      if (mounted) {
+        if (c.quickAddWindow) await quickAddChannel.invokeMethod<void>('setBusy', false);
+        if (mounted) setState(() => _saving = false);
+      }
+    }
+    if (mounted && deployed) await _closeShortcut();
   }
 
   Future<void> _review(Map<String, dynamic> draft) async {
@@ -524,33 +685,37 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
               color: AppPalette.of(context).muted,
             ),
           ),
-        for (final draft in _drafts)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text('审核草稿 · ${(draft['items'] as List).length} 条'),
-            subtitle: Text(
-              (draft['items'] as List)
-                  .map((item) => item['word'])
-                  .take(6)
-                  .join('、'),
-            ),
-            trailing: const Icon(FLucideIcons.chevronRight, size: 16),
-            onTap: _saving ? null : () => _review(draft),
-          ),
+        if (_drafts.isNotEmpty)
+          FTileGroup(children: [
+            for (final draft in _drafts)
+              FTile(
+                title: Text('审核草稿 · ${(draft['items'] as List).length} 条'),
+                subtitle: Text((draft['items'] as List)
+                    .map((item) => item['word']).take(6).join('、')),
+                suffix: const Icon(FLucideIcons.chevronRight, size: 16),
+                enabled: !_saving,
+                onPress: _saving ? null : () => _review(draft),
+              ),
+          ]),
       ],
     ),
   );
 
   Widget _filter(String label, bool value, ValueChanged<bool> change) =>
-      FilterChip(
-        label: Text(label),
-        selected: value,
-        onSelected: _saving || _schema == null
-            ? null
-            : (v) {
-                setState(() => change(v));
-                _load(0);
-              },
+      Semantics(
+        toggled: value,
+        child: ActionButton(
+          label,
+          compact: true,
+          primary: value,
+          icon: value ? FLucideIcons.check : null,
+          onPress: _saving || _schema == null
+              ? null
+              : () {
+                  setState(() => change(!value));
+                  _load(0);
+                },
+        ),
       );
 
   Widget _tools(bool wide) {
@@ -664,11 +829,12 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
                       ),
                     const Spacer(),
                     if (_search.text.trim().isNotEmpty)
-                      TextButton(
-                        onPressed: _saving || _schema == null
+                      ActionButton(
+                        '编辑此编码',
+                        compact: true,
+                        onPress: _saving || _schema == null
                             ? null
                             : () => _edit(_search.text.trim()),
-                        child: const Text('编辑此编码'),
                       ),
                   ],
                 ),
@@ -676,7 +842,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
               ],
             ),
           ),
-          if (_loading || _saving) const LinearProgressIndicator(minHeight: 2),
+          if (_loading || _saving) const FProgress(),
           LayoutBuilder(
             builder: (context, area) {
               final detailed = area.maxWidth >= 560;
@@ -745,6 +911,46 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.shortcut) {
+      if (_shortcutEditor case final form?) return form;
+      final working = _loading || _saving;
+      return PopScope(
+        canPop: !working,
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 12,
+                  children: [
+                    Text('同码词条 · ${widget.initialCode}',
+                      style: context.theme.typography.display.lg),
+                    if (working) const FProgress(),
+                    if (_error case final error?) ErrorMessage(error),
+                    if (_status case final status?)
+                      Semantics(liveRegion: true,
+                        child: Text(status, style: context.theme.typography.body.sm)),
+                    if (!working)
+                      ActionRow(children: [
+                        ActionButton('关闭', onPress: _closeShortcut),
+                        if (_needsDeploy)
+                          ActionButton('重试部署', primary: true, onPress: _retryShortcutDeploy),
+                        if (!_shortcutSaved && _schema != null)
+                          ActionButton('重新加载', primary: true, onPress: () =>
+                              _edit(widget.initialCode!, focusWord: widget.initialWord)),
+                      ]),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final palette = AppPalette.of(context);
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= 720;
@@ -957,11 +1163,14 @@ class _ChainEdit {
     this.words, {
     this.recodeWord,
     this.newCode,
+    this.replacementWord,
+    this.destination,
     this.restore = false,
     this.draft = false,
   });
   final List<String> words;
-  final String? recodeWord, newCode;
+  final String? recodeWord, newCode, replacementWord;
+  final ({String code, List<String> expected})? destination;
   final bool restore, draft;
 }
 
@@ -970,12 +1179,18 @@ class _ChainEditor extends StatefulWidget {
     required this.code,
     required this.words,
     required this.offerDraft,
+    required this.insertAtCandidate,
+    required this.loadWords,
     this.focusWord,
+    this.onDone,
   });
   final String code;
   final List<String> words;
   final String? focusWord;
   final bool offerDraft;
+  final bool insertAtCandidate;
+  final Future<List<String>> Function(String) loadWords;
+  final ValueChanged<_ChainEdit?>? onDone;
   @override
   State<_ChainEditor> createState() => _ChainEditorState();
 }
@@ -984,166 +1199,439 @@ class _ChainEditorState extends State<_ChainEditor> {
   late final _words = [...widget.words];
   late bool _draft = widget.offerDraft;
   String? _recodeWord, _newCode;
+  late String _entryWord = widget.insertAtCandidate ? '' : widget.focusWord ?? '';
+  late String _targetCode = widget.code;
+  late List<String>? _targetWords = widget.words;
+  late int _insertPosition = _defaultPosition;
+  String? _targetError;
+  Timer? _codeLookup;
+  int _lookupId = 0;
+
+  int get _defaultPosition => _anchor < 0 ? widget.words.length : _anchor + 1;
+
+  @override
+  void dispose() {
+    _codeLookup?.cancel();
+    super.dispose();
+  }
+
+  void _changeTargetCode(String code) {
+    if (_targetCode == code) return;
+    _codeLookup?.cancel();
+    final request = ++_lookupId;
+    setState(() {
+      _targetCode = code;
+      _targetError = code.trim().isEmpty || code != code.trim() || RegExp(r'[\x00-\x1f\x7f]').hasMatch(code)
+          ? '请输入有效编码' : null;
+      _targetWords = code == widget.code ? widget.words : null;
+      _insertPosition = code == widget.code ? _defaultPosition : 0;
+    });
+    if (_targetError != null || code == widget.code) return;
+    _codeLookup = Timer(const Duration(milliseconds: 150), () async {
+      try {
+        final words = await widget.loadWords(code);
+        if (!mounted || request != _lookupId) return;
+        setState(() {
+          _targetWords = words;
+          _insertPosition = words.length;
+        });
+      } catch (failure) {
+        if (mounted && request == _lookupId) setState(() => _targetError = errorText(failure));
+      }
+    });
+  }
+
+  int get _anchor => widget.onDone != null && widget.focusWord != null
+      ? _words.indexOf(widget.focusWord!) : -1;
+
+  String? get _entryError {
+    final word = _entryWord.trim();
+    if (word.startsWith('#') || RegExp(r'[\x00-\x1f\x7f]').hasMatch(word)) return '词语含有无效字符';
+    final words = widget.insertAtCandidate ? _targetWords : _words;
+    if (words?.contains(word) == true && (widget.insertAtCandidate || word != widget.focusWord)) {
+      return '这个词已在候选列表中';
+    }
+    return null;
+  }
+
+  void _save() {
+    if (widget.insertAtCandidate) {
+      final target = _targetWords;
+      final word = _entryWord.trim();
+      if (target == null || word.isEmpty || _entryError != null) return;
+      final ordered = [...target]..insert(_insertPosition, word);
+      _finish(_ChainEdit(ordered, destination: (code: _targetCode, expected: target), draft: _draft));
+      return;
+    }
+    final words = [..._words];
+    final index = _anchor;
+    String? replacement;
+    if (index >= 0) {
+      final word = _entryWord.trim();
+      if (word.isEmpty || _entryError != null) return;
+      if (_recodeWord == widget.focusWord) {
+        if (word != widget.focusWord) replacement = word;
+      } else {
+        words[index] = word;
+      }
+    }
+    _finish(_ChainEdit(words, recodeWord: _recodeWord, newCode: _newCode,
+        replacementWord: replacement, draft: _draft && _recodeWord == null));
+  }
+
+  Widget _candidateFields(int index) {
+    final word = widget.focusWord!;
+    final inserting = widget.insertAtCandidate;
+    String positionLabel(List<String> words, int slot) {
+      if (words.isEmpty) return '第 1 位';
+      if (slot == 0 || (_targetCode == widget.code && slot == index)) {
+        return '第 ${slot + 1} 位 · 在「${words[slot]}」之前';
+      }
+      return '第 ${slot + 1} 位 · 在「${words[slot - 1]}」之后';
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
+        if (inserting) ...[
+          if (index < 0 && _targetCode == widget.code)
+            Text('「$word」没有固定词条，可在此编码下插入新词。', style: context.theme.typography.body.sm),
+          FTextField(
+            key: const ValueKey('insertion-code'),
+            label: const Text('目标编码'),
+            autocorrect: false, enableSuggestions: false,
+            control: FTextFieldControl.managed(initial: TextEditingValue(text: widget.code),
+              onChange: (value) => _changeTargetCode(value.text)),
+            error: _targetError == null ? null : Text(_targetError!),
+          ),
+          if (_targetWords case final words?)
+            FSelect<int>(
+              label: const Text('插入位置'),
+              items: {for (var i = 0; i <= words.length; i++) positionLabel(words, i): i},
+              control: FSelectControl.lifted(value: _insertPosition,
+                onChange: (value) { if (value != null) setState(() => _insertPosition = value); }),
+            )
+          else if (_targetError == null) const LinearProgressIndicator(),
+        ],
+        FTextField(
+          key: const ValueKey('candidate-word'),
+          label: Text(inserting ? '要插入的词语' : '修改词语 · 第 ${index + 1} 位'),
+          autofocus: inserting,
+          control: FTextFieldControl.managed(
+            initial: TextEditingValue(text: inserting ? '' : word),
+            onChange: (value) => setState(() => _entryWord = value.text),
+          ),
+          error: _entryError == null ? null : Text(_entryError!),
+        ),
+        if (!inserting)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: ActionButton('改码 · ${_recodeWord == word ? _newCode : widget.code}',
+              compact: true, icon: FLucideIcons.pencil, onPress: () => _input(recodeWord: word)),
+          ),
+      ]),
+    );
+  }
+  void _finish(_ChainEdit? edit) {
+    if (widget.onDone case final done?) {
+      done(edit);
+    } else {
+      Navigator.pop(context, edit);
+    }
+  }
   void _move(int from, int to) =>
       setState(() => _words.insert(to, _words.removeAt(from)));
 
   Future<void> _input({String? recodeWord}) async {
-    var text = '';
-    final value = await showDialog<String>(
+    var input = TextEditingValue.empty;
+    String? inputError(String text) {
+      if (recodeWord == null && _words.contains(text)) return '这个词已在候选列表中';
+      if (recodeWord != null && (text == widget.code || (recodeWord == _recodeWord && text == _newCode))) {
+        return '请输入不同的编码';
+      }
+      return null;
+    }
+    final value = await showFDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(recodeWord == null ? '添加词条' : '修改「$recodeWord」的编码'),
-        content: TextField(
-          autofocus: true,
-          decoration: InputDecoration(
-            labelText: recodeWord == null ? '词语' : '新编码',
-          ),
-          onChanged: (value) => text = value,
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, text.trim()),
-            child: const Text('确定'),
-          ),
-        ],
+      builder: (ctx, _, animation) => StatefulBuilder(
+        builder: (ctx, update) {
+          final text = input.text.trim();
+          final error = inputError(text);
+          void submit(String raw) {
+            final value = raw.trim();
+            if (value.isNotEmpty && inputError(value) == null) Navigator.pop(ctx, value);
+          }
+          return AppDialog(
+            animation: animation,
+            title: recodeWord == null ? '添加词条' : '修改编码',
+            constraints: const BoxConstraints(maxWidth: 420),
+            actions: [
+              ActionButton('取消', onPress: () => Navigator.pop(ctx)),
+              ActionButton('确定', primary: true, onPress: text.isNotEmpty && error == null ? () => submit(input.text) : null),
+            ],
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                Text(
+                  recodeWord == null ? '添加到编码 ${widget.code}' : '$recodeWord · 当前编码 ${widget.code}',
+                  style: ctx.theme.typography.body.sm.copyWith(color: AppPalette.of(ctx).muted),
+                ),
+                FTextField(
+                  autofocus: true,
+                  label: Text(recodeWord == null ? '词语' : '新编码'),
+                  autocorrect: recodeWord == null,
+                  enableSuggestions: recodeWord == null,
+                  textInputAction: TextInputAction.done,
+                  error: error == null ? null : Text(error),
+                  control: FTextFieldControl.lifted(
+                    value: input,
+                    onChange: (v) => update(() => input = v),
+                  ),
+                  onSubmit: submit,
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
-    if (!mounted || value == null || value.isEmpty) return;
+    if (!mounted || value == null) return;
     setState(() {
       if (recodeWord == null) {
-        if (!_words.contains(value)) _words.add(value);
-      } else if (value != widget.code) {
+        _words.add(value);
+      } else {
         _recodeWord = recodeWord;
         _newCode = value;
       }
     });
   }
 
+  Future<void> _restore() async {
+    final confirmed = await showFDialog<bool>(
+      context: context,
+      builder: (ctx, _, animation) => AppDialog(
+        animation: animation,
+        title: '还原 ${widget.code} 的词典顺序？',
+        constraints: const BoxConstraints(maxWidth: 420),
+        actions: [
+          ActionButton('取消', onPress: () => Navigator.pop(ctx)),
+          ActionButton('还原', icon: FLucideIcons.rotateCcw, onPress: () => Navigator.pop(ctx, true)),
+        ],
+        child: const Text('将移除这个编码的本地新增、隐藏和排序覆盖。'),
+      ),
+    );
+    if (confirmed == true && mounted) _finish(_ChainEdit(widget.words, restore: true));
+  }
+
+  Widget _wordMenu(int index, String word) => FPopoverMenu(
+    menuAnchor: Alignment.topRight,
+    childAnchor: Alignment.bottomRight,
+    menuBuilder: (_, popover, _) => [
+      FItemGroup(children: [
+        if (index != 0)
+          FItem(
+            prefix: const Icon(FLucideIcons.arrowUpToLine),
+            title: const Text('置顶'),
+            onPress: () {
+              popover.hide();
+              _move(index, 0);
+            },
+          ),
+        if (widget.words.contains(word))
+          FItem(
+            prefix: const Icon(FLucideIcons.pencil),
+            title: const Text('修改编码'),
+            onPress: () {
+              popover.hide();
+              _input(recodeWord: word);
+            },
+          ),
+        if (!widget.insertAtCandidate || widget.focusWord != word)
+        FItem(
+          prefix: const Icon(FLucideIcons.eyeOff),
+          title: const Text('隐藏此词'),
+          onPress: () {
+            popover.hide();
+            setState(() {
+              _words.removeAt(index);
+              if (_recodeWord == word) {
+                _recodeWord = null;
+                _newCode = null;
+              }
+            });
+          },
+        ),
+      ]),
+    ],
+    builder: (_, popover, _) => IconButton(
+      tooltip: '编辑 $word',
+      color: AppPalette.of(context).ink,
+      icon: const Icon(FLucideIcons.ellipsis, size: 18),
+      onPressed: popover.toggle,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
-    final changed =
+    final palette = AppPalette.of(context);
+    final type = context.theme.typography;
+    final accent = ChromeAccent.of(context);
+    final standalone = widget.onDone != null;
+    final anchor = _anchor;
+    final wordReady = _entryWord.trim().isNotEmpty && _entryError == null;
+    final entryReady = widget.insertAtCandidate ? _targetWords != null && wordReady : anchor < 0 || wordReady;
+    final displayedWords = widget.insertAtCandidate ? (_targetWords ?? const <String>[]) : _words;
+    final changed = widget.insertAtCandidate || (anchor >= 0 && _entryWord.trim() != widget.focusWord) ||
         _recodeWord != null || jsonEncode(_words) != jsonEncode(widget.words);
     return Scaffold(
-      appBar: AppBar(
-        title: Text('同码词条 · ${widget.code}'),
-        actions: [
-          TextButton(
-            onPressed: changed
-                ? () => Navigator.pop(
-                    context,
-                    _ChainEdit(
-                      _words,
-                      recodeWord: _recodeWord,
-                      newCode: _newCode,
-                      draft: _draft && _recodeWord == null,
-                    ),
-                  )
-                : null,
-            child: const Text('保存并部署'),
-          ),
-        ],
-      ),
+      backgroundColor: palette.ground,
       body: SafeArea(
-        child: Column(
-          children: [
-            if (widget.offerDraft)
-              SwitchSetting(
-                '纳入公共词库草稿',
-                value: _draft,
-                onChanged: (v) => setState(() => _draft = v),
-              ),
-            Wrap(
-              spacing: 12,
-              children: [
-                TextButton(onPressed: _input, child: const Text('添加词条')),
-                TextButton(
-                  onPressed: () async {
-                    final confirmed = await showDialog<bool>(
-                      context: context,
-                      builder: (ctx) => AlertDialog(
-                        title: Text('还原 ${widget.code} 的词典顺序？'),
-                        content: const Text('将移除这个编码的本地新增、隐藏和排序覆盖。'),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(ctx),
-                            child: const Text('取消'),
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    spacing: 8,
+                    children: [
+                      IconButton(
+                        tooltip: standalone ? '关闭' : '返回',
+                        color: palette.ink,
+                        icon: Icon(standalone ? FLucideIcons.x : FLucideIcons.arrowLeft),
+                        onPressed: () => _finish(null),
+                      ),
+                      Expanded(
+                        child: Text.rich(
+                          TextSpan(text: '同码词条 · ', children: [
+                            TextSpan(text: widget.insertAtCandidate ? _targetCode : widget.code, style: TextStyle(fontFamily: 'monospace', color: accent)),
+                          ]),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.display.lg.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      ActionButton(
+                        '保存并部署',
+                        primary: true,
+                        compact: true,
+                        onPress: changed && entryReady ? _save : null,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: ReorderableListView.builder(
+                      buildDefaultDragHandles: false,
+                      itemCount: displayedWords.length,
+                      onReorderItem: _move,
+                      header: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (widget.insertAtCandidate || anchor >= 0) _candidateFields(anchor),
+                          if (!widget.insertAtCandidate) Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              ActionButton('添加词条', icon: FLucideIcons.plus, onPress: _input),
+                              ActionButton('还原此编码', icon: FLucideIcons.rotateCcw, onPress: _restore),
+                            ],
                           ),
-                          TextButton(
-                            onPressed: () => Navigator.pop(ctx, true),
-                            child: const Text('还原'),
+                          if (widget.offerDraft)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: FCheckbox(
+                                label: const Text('纳入公共词库草稿'),
+                                description: _recodeWord == null ? null : const Text('改码操作不生成公共草稿。'),
+                                enabled: _recodeWord == null,
+                                value: _draft && _recodeWord == null,
+                                onChange: (v) => setState(() => _draft = v),
+                              ),
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(0, 20, 0, 8),
+                            child: Text(
+                              '候选顺序 · ${displayedWords.length}',
+                              style: type.body.sm.copyWith(color: palette.muted, fontWeight: FontWeight.w600),
+                            ),
                           ),
                         ],
                       ),
-                    );
-                    if (confirmed == true && context.mounted) {
-                      Navigator.pop(
-                        context,
-                        _ChainEdit(widget.words, restore: true),
-                      );
-                    }
-                  },
-                  child: const Text('还原此编码'),
-                ),
-              ],
-            ),
-            Expanded(
-              child: ReorderableListView.builder(
-                itemCount: _words.length,
-                buildDefaultDragHandles: false,
-                onReorderItem: _move,
-                itemBuilder: (_, i) {
-                  final w = _words[i];
-                  return ListTile(
-                    key: ValueKey(w),
-                    selected: w == widget.focusWord,
-                    leading: ReorderableDragStartListener(
-                      index: i,
-                      child: const Icon(
-                        Icons.drag_handle,
-                        semanticLabel: '拖动排序',
-                      ),
-                    ),
-                    title: Text(w),
-                    subtitle: _recodeWord == w ? Text('新编码 $_newCode') : null,
-                    trailing: PopupMenuButton<String>(
-                      tooltip: '编辑 $w',
-                      onSelected: (action) {
-                        if (action == 'top') _move(i, 0);
-                        if (action == 'recode') _input(recodeWord: w);
-                        if (action == 'remove') {
-                          setState(() {
-                            _words.removeAt(i);
-                            if (_recodeWord == w) {
-                              _recodeWord = null;
-                              _newCode = null;
-                            }
-                          });
-                        }
-                      },
-                      itemBuilder: (_) => [
-                        if (i != 0)
-                          const PopupMenuItem(value: 'top', child: Text('置顶')),
-                        if (widget.words.contains(w))
-                          const PopupMenuItem(
-                            value: 'recode',
-                            child: Text('修改编码'),
+                      footer: displayedWords.isEmpty && (!widget.insertAtCandidate || _targetWords != null) ? Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Center(child: Text('暂无候选词', style: type.body.sm.copyWith(color: palette.muted))),
+                      ) : null,
+                      itemBuilder: (_, index) {
+                        final word = displayedWords[index];
+                        final selected = word == widget.focusWord && (!widget.insertAtCandidate || _targetCode == widget.code);
+                        final rank = Text(
+                          '${index + 1}',
+                          style: type.body.sm.copyWith(
+                            color: selected ? accent : palette.muted,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
-                        const PopupMenuItem(
-                          value: 'remove',
-                          child: Text('隐藏此词'),
-                        ),
-                      ],
+                        );
+                        return Semantics(
+                          key: ValueKey(word),
+                          selected: selected,
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 54),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            decoration: BoxDecoration(
+                              color: selected ? Color.alphaBlend(accent.withValues(alpha: .09), palette.surface) : palette.surface,
+                              borderRadius: BorderRadius.vertical(
+                                top: Radius.circular(index == 0 ? 12 : 0),
+                                bottom: Radius.circular(index == displayedWords.length - 1 ? 12 : 0),
+                              ),
+                              border: Border(
+                                top: index == 0 ? BorderSide(color: palette.hairline) : BorderSide.none,
+                                left: BorderSide(color: palette.hairline),
+                                right: BorderSide(color: palette.hairline),
+                                bottom: BorderSide(color: palette.hairline),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                if (!widget.insertAtCandidate && _words.length > 1)
+                                  ReorderableDragStartListener(
+                                    index: index,
+                                    child: SizedBox.square(
+                                      dimension: 40,
+                                      child: Icon(FLucideIcons.gripVertical, size: 16, color: palette.muted, semanticLabel: '拖动排序'),
+                                    ),
+                                  ),
+                                SizedBox(width: 32, child: Center(child: rank)),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 10),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(word, style: type.body.md.copyWith(color: palette.ink, fontWeight: FontWeight.w600)),
+                                        if (_recodeWord == word)
+                                          Text('新编码 $_newCode', style: type.body.sm.copyWith(color: accent)),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                if (selected) Icon(FLucideIcons.check, size: 16, color: accent, semanticLabel: '当前候选'),
+                                if (!widget.insertAtCandidate) _wordMenu(index, word),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
                     ),
-                  );
-                },
+                  ),
+                ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

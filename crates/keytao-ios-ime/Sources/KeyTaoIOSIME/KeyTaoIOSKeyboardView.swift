@@ -7,8 +7,8 @@ protocol KeyTaoIOSKeyboardViewDelegate: AnyObject {
     func keyboardView(_ view: KeyTaoIOSKeyboardView, didTriggerChordKey event: KeyTaoChordKeyEvent)
     func keyboardView(_ view: KeyTaoIOSKeyboardView, didSelectCandidate index: Int, global: Bool)
     func keyboardView(_ view: KeyTaoIOSKeyboardView, candidateIsUserPhrase index: Int) -> Bool
-    func candidateEditCode(index: Int, word: String) -> String?
-    func editCandidate(index: Int, word: String, schema: String, code: String)
+    func candidateWordRequest(globalIndex: Int, word: String, schema: String) -> KeyTaoCandidateWordRequest?
+    func openCandidateWordWindow(globalIndex: Int, request: KeyTaoCandidateWordRequest, insert: Bool)
     func keyboardView(_ view: KeyTaoIOSKeyboardView, deleteCandidate index: Int) -> Bool
     func keyboardView(_ view: KeyTaoIOSKeyboardView, requestExpandedCandidates completion: @escaping ([KeyTaoCandidate]) -> Void)
     func keyboardView(_ view: KeyTaoIOSKeyboardView, requestClipboardHistory completion: @escaping ([ClipboardEntry]) -> Void)
@@ -187,11 +187,11 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private struct CandidateMenuState {
-        var pageIndex: Int
+        var globalIndex: Int
+        var pageIndex: Int?
         var text: String
         var code: String
-        var schema: String
-        var editCode: String?
+        var request: KeyTaoCandidateWordRequest?
         var deletionUnavailable: Bool = false
     }
 
@@ -257,6 +257,10 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var config: KeyTaoIOSImeConfig
     private var settingsConfig: KeyTaoIOSImeConfig
     private var theme: KeyTaoImeTheme
+    private let themeRoot: URL
+    private var backgroundImageSignature: String?
+    private var keyboardBackgroundImage: UIImage?
+    private static let backgroundImageQueue = DispatchQueue(label: "ink.rea.keytao.keyboard.background", qos: .utility)
     private var state: KeyTaoImeState
     private var layoutPresentation = KeyTaoIOSKeyboardLayoutPresentation(
         mode: .full,
@@ -289,14 +293,17 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var rimeOptionsState = KeyTaoRimeOptionsState.empty
     // Keep engine schema identity independent of transient panel state.
     private var currentRimeSchemaID: String?
+    private var englishSchemaID: String?
+    private var lastLayoutWasEnglish = false
     private var isEnglishMode: Bool {
-        rimeOptionsState.englishSchemaID.map { rimeOptionsState.currentSchema?.id == $0 }
-            ?? state.asciiMode
+        let schemaID = state.schemaId.isEmpty ? currentRimeSchemaID : state.schemaId
+        return hostTraits.bypassesRime || state.asciiMode || (englishSchemaID != nil && schemaID == englishSchemaID)
     }
     private var rimeOptionsLoading = false
     private var schemeOperationProgress: String?
     private var rimeSchemaSelection: (token: UUID, message: String)?
     private var expandedCandidates: [KeyTaoCandidate] = []
+    private var expandedCandidateOrigin: KeyTaoCandidateWordRequest?
     private var expandedCandidatesLoading = false
     private var clipboardItemsLoading = false
     private var clipboardItems: [ClipboardEntry] = []
@@ -450,6 +457,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         self.config = config
         self.settingsConfig = config
         self.theme = theme
+        self.themeRoot = engine.userRoot
         self.state = state
         super.init(frame: .zero)
         schemaLogoImage = engine.schemaLogoImage
@@ -458,15 +466,18 @@ final class KeyTaoIOSKeyboardView: UIView {
             self?.setNeedsDisplay()
         }
         setup()
+        refreshBackgroundImage()
     }
 
     required init?(coder: NSCoder) {
         self.config = .fallback
         self.settingsConfig = .fallback
         self.theme = .fallback
+        self.themeRoot = KeyTaoIOSPaths.userRoot()
         self.state = .empty
         super.init(coder: coder)
         setup()
+        refreshBackgroundImage()
     }
 
     func update(config: KeyTaoIOSImeConfig) {
@@ -511,9 +522,32 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     func update(theme: KeyTaoImeTheme) {
         self.theme = theme
+        refreshBackgroundImage()
         expandedCandidateItemsCacheSignature = ""
         expandedCandidateItemsCache = []
         invalidateLayoutAndDisplay()
+    }
+
+    func refreshBackgroundImage() {
+        let file = KeyboardBackgroundImage.file(root: themeRoot, id: theme.mobile.keyboard.backgroundImage)
+        let signature = file.flatMap { url -> String? in
+            guard let attributes = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
+                  attributes.isRegularFile == true else { return nil }
+            return "\(url.path)|\(attributes.fileSize ?? 0)|\(attributes.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+        }
+        guard signature != backgroundImageSignature else { return }
+        backgroundImageSignature = signature
+        keyboardBackgroundImage = nil
+        setNeedsDisplay()
+        guard let file, let signature else { return }
+        Self.backgroundImageQueue.async { [weak self] in
+            guard let image = KeyboardBackgroundImage.decode(file) else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.backgroundImageSignature == signature else { return }
+                self.keyboardBackgroundImage = UIImage(cgImage: image)
+                self.setNeedsDisplay()
+            }
+        }
     }
 
     func updateLayoutPresentation(_ presentation: KeyTaoIOSKeyboardLayoutPresentation) {
@@ -594,6 +628,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     func update(rimeOptions: KeyTaoRimeOptionsState) {
         rimeOptionsState = rimeOptions
         currentRimeSchemaID = rimeOptions.currentSchema?.id
+        englishSchemaID = rimeOptions.englishSchemaID
         rimeOptionsLoading = false
         resetExpandedCandidateScroll()
         expandedCandidateItemsCacheSignature = ""
@@ -661,6 +696,10 @@ final class KeyTaoIOSKeyboardView: UIView {
             return
         }
         self.hostTraits = hostTraits
+        if hostTraits.isSensitive || hostTraits.bypassesRime {
+            candidateMenu = nil
+            clearCandidateOrPanelTouchState()
+        }
         if isEnglishMode, hostTraits.autocapitalizationType == .allCharacters {
             shiftState = .locked
         }
@@ -914,6 +953,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if event?.buttonMask.contains(.secondary) == true { return }
         for touch in touches {
             beginTouch(touch)
             if let keyTouch = activeTouches[ObjectIdentifier(touch)] {
@@ -1009,13 +1049,31 @@ final class KeyTaoIOSKeyboardView: UIView {
         isAccessibilityElement = false
         isMultipleTouchEnabled = true
         contentMode = .redraw
+        let secondaryClick = UITapGestureRecognizer(target: self, action: #selector(secondaryCandidateClick(_:)))
+        secondaryClick.buttonMaskRequired = .secondary
+        secondaryClick.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        addGestureRecognizer(secondaryClick)
         lightHapticGenerator.prepare()
         mediumHapticGenerator.prepare()
         selectionHapticGenerator.prepare()
         notificationHapticGenerator.prepare()
     }
 
+    @objc private func secondaryCandidateClick(_ recognizer: UITapGestureRecognizer) {
+        let point = recognizer.location(in: self)
+        let rects = point.y < config.candidateBarHeightDp ? inlineCandidateRects : expandedCandidateRects
+        if let candidate = rects.first(where: { $0.rect.contains(point) }) {
+            presentCandidateMenu(candidate)
+        }
+    }
+
     private func invalidateLayoutAndDisplay() {
+        if lastLayoutWasEnglish != isEnglishMode {
+            lastLayoutWasEnglish = isEnglishMode
+            navigation.setSymbolLanguage(english: isEnglishMode, hasEnglishSymbols: config.hasLayer(KeyTaoKeyboardLayer("symbols_en")))
+            clearActiveTouches()
+            resetKeyboardScroll()
+        }
         backgroundColor = .clear
         rebuildInteractiveRects()
         setNeedsDisplay()
@@ -1162,6 +1220,10 @@ final class KeyTaoIOSKeyboardView: UIView {
             pressedClipboardDelete = clipboardDeleteRects.first { $0.rect.contains(point) }
             if pressedClipboardDelete == nil {
                 pressedCandidate = expandedCandidateRects.first { $0.rect.contains(point) }
+                if !functionPanelActive, !expandedScrollWasAnimatingAtDown, pressedCandidate?.command == nil,
+                   pressedCandidate != nil {
+                    scheduleCandidateLongPress()
+                }
             }
             beginSettingControl(at: point)
         }
@@ -1278,6 +1340,8 @@ final class KeyTaoIOSKeyboardView: UIView {
             if !expandedDragging && abs(deltaY) > 6 {
                 expandedDragging = true
                 pressedCandidate = nil
+                candidateLongPressWorkItem?.cancel()
+                candidateLongPressWorkItem = nil
                 pressedClipboardDelete = nil
             }
             if expandedDragging {
@@ -1342,32 +1406,12 @@ final class KeyTaoIOSKeyboardView: UIView {
             }
             return
         }
-        if var menu = candidateMenu {
+        if candidateMenu != nil {
             let action = pressedCandidateMenuAction
-            pressedCandidateMenuAction = nil
+            clearCandidateOrPanelTouchState()
             if let action, action.rect.contains(point) {
-                switch action.action {
-                case "edit":
-                    candidateMenu = nil
-                    if let code = menu.editCode {
-                        delegate?.editCandidate(index: menu.pageIndex, word: menu.text, schema: menu.schema, code: code)
-                    }
-                case "delete":
-                    if delegate?.keyboardView(self, deleteCandidate: menu.pageIndex) == true {
-                        candidateMenu = nil
-                        candidateMenuActionRects = []
-                    } else {
-                        menu.deletionUnavailable = true
-                        candidateMenu = menu
-                    }
-                    performSelectionFeedback(playSound: false)
-                case "close":
-                    candidateMenu = nil
-                default:
-                    break
-                }
+                activateCandidateMenuAction(action.action)
             }
-            candidateGestureTouchIdentifier = nil
             invalidateLayoutAndDisplay()
             return
         }
@@ -1642,36 +1686,67 @@ final class KeyTaoIOSKeyboardView: UIView {
         candidateLongPressWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in
             guard let self,
-                  self.inlineCandidateTouchActive,
-                  !self.candidateDragging,
-                  let candidate = self.pressedCandidate,
-                  candidate.command == nil else {
+                  self.inlineCandidateTouchActive || self.expandedTouchActive,
+                  !self.candidateDragging, !self.expandedDragging,
+                  let candidate = self.pressedCandidate else {
                 return
             }
             self.candidateLongPressConsumed = true
-            self.candidateMenu = CandidateMenuState(
-                pageIndex: candidate.pageIndex,
-                text: candidate.label,
-                code: candidate.comment?.isEmpty == false
-                    ? candidate.comment!
-                    : ((self.state.candidatePanel.preedit ?? self.state.preedit).isEmpty
-                        ? "暂无编码"
-                        : (self.state.candidatePanel.preedit ?? self.state.preedit)),
-                schema: self.state.schemaId,
-                editCode: self.delegate?.candidateEditCode(index: candidate.pageIndex, word: candidate.label),
-                deletionUnavailable: self.delegate?.keyboardView(
-                    self,
-                    candidateIsUserPhrase: candidate.pageIndex
-                ) != true
-            )
-            self.performMediumFeedback(playSound: false)
-            self.invalidateLayoutAndDisplay()
+            self.presentCandidateMenu(candidate)
         }
         candidateLongPressWorkItem = workItem
         DispatchQueue.main.asyncAfter(
             deadline: .now() + Double(config.longPressDelayMs) / 1_000,
             execute: workItem
         )
+    }
+
+    private func presentCandidateMenu(_ candidate: CandidateRect) {
+        guard candidate.command == nil, candidate.global, !functionPanelActive,
+              !hostTraits.isSensitive, !hostTraits.bypassesRime else { return }
+        let pageIndex = candidate.selectIndex - panelCandidateGlobalIndex(0)
+        let local = state.candidates.indices.contains(pageIndex) && state.candidates[pageIndex].text == candidate.label
+            ? pageIndex : nil
+        let request = delegate?.candidateWordRequest(globalIndex: candidate.selectIndex, word: candidate.label, schema: state.schemaId)
+        if candidate.rect.midY >= config.candidateBarHeightDp, !expandedCandidates.isEmpty,
+           (expandedCandidateOrigin?.packageKey != request?.packageKey ||
+            expandedCandidateOrigin?.schema != request?.schema ||
+            expandedCandidateOrigin?.code != request?.code) {
+            expandedCandidates = []
+            requestExpandedCandidatesAsync()
+            return
+        }
+        let preedit = state.candidatePanel.preedit ?? state.preedit
+        candidateMenu = CandidateMenuState(
+            globalIndex: candidate.selectIndex, pageIndex: local, text: candidate.label,
+            code: request?.code ?? candidate.comment.flatMap { $0.isEmpty ? nil : $0 } ?? (preedit.isEmpty ? "暂无编码" : preedit),
+            request: request,
+            deletionUnavailable: local.map { delegate?.keyboardView(self, candidateIsUserPhrase: $0) != true } ?? true
+        )
+        performMediumFeedback(playSound: false)
+        invalidateLayoutAndDisplay()
+    }
+
+    private func activateCandidateMenuAction(_ action: String) {
+        guard var menu = candidateMenu else { return }
+        candidateMenu = nil
+        switch action {
+        case "edit", "insert":
+            if let request = menu.request {
+                delegate?.openCandidateWordWindow(globalIndex: menu.globalIndex, request: request, insert: action == "insert")
+            }
+        case "delete":
+            if let index = menu.pageIndex,
+               state.candidates.indices.contains(index), state.candidates[index].text == menu.text,
+               delegate?.keyboardView(self, deleteCandidate: index) != true {
+                menu.deletionUnavailable = true
+                candidateMenu = menu
+            }
+            performSelectionFeedback(playSound: false)
+        default:
+            break
+        }
+        invalidateLayoutAndDisplay()
     }
 
     private func scheduleToolbarLongPress() {
@@ -1703,7 +1778,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     ) {
         let chordEnabled: Bool
         // chord_composer rejects shifted letters; keep Shift on the normal input path.
-        if state.chordComposer && !state.asciiMode && shiftState == .off && !hostTraits.bypassesRime && !isEmojiSearching {
+        if state.chordComposer && !isEnglishMode && shiftState == .off && !isEmojiSearching {
             let command = resolveCommand(key.spec, deltaY: 0, rect: key.rect, releaseY: point.y)
             chordEnabled = [KeyTaoCommandType.input, KeyTaoCommandType.rimeInput].contains(command.type)
                 && delegate?.keyboardViewWillBeginChord(self) == true
@@ -2237,9 +2312,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         let top: CGFloat = 7
         let bottom = config.candidateBarHeightDp - 7
         var buttons: [String] = []
-        if menu.editCode != nil { buttons.append("edit") }
+        if menu.request != nil { buttons += ["edit", "insert"] }
         if !menu.deletionUnavailable { buttons.append("delete") }
-        let buttonWidth = bounds.width * (buttons.count == 2 ? 0.28 : 0.38)
+        let buttonWidth = min(86, (bounds.width - 2 * leftPadding) / CGFloat(buttons.count + 1))
         let codeRight = bounds.width - leftPadding - CGFloat(buttons.count) * buttonWidth
         let codeRect = CGRect(
             x: leftPadding,
@@ -2300,6 +2375,19 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func makeAccessibilityElements() -> [UIAccessibilityElement] {
         var elements: [UIAccessibilityElement] = []
+        if candidateMenu != nil {
+            return candidateMenuActionRects.map { button in
+                let element = KeyTaoActivatingAccessibilityElement(accessibilityContainer: self)
+                element.accessibilityFrameInContainerSpace = button.rect
+                element.accessibilityTraits = .button
+                element.accessibilityLabel = candidateMenuActionLabel(button.action)
+                element.activation = { [weak self] in
+                    self?.activateCandidateMenuAction(button.action)
+                    return self != nil
+                }
+                return element
+            }
+        }
         if isEmojiSearching {
             let query = UIAccessibilityElement(accessibilityContainer: self)
             query.accessibilityFrameInContainerSpace = emojiSearchQueryRect()
@@ -2340,6 +2428,13 @@ final class KeyTaoIOSKeyboardView: UIView {
                 .compactMap { $0 }
                 .filter { !$0.isEmpty }
                 .joined(separator: "，")
+            if candidate.command == nil, candidate.global, !functionPanelActive,
+               !hostTraits.isSensitive, !hostTraits.bypassesRime {
+                element.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "词条操作") { [weak self] _ in
+                    self?.presentCandidateMenu(candidate)
+                    return self?.candidateMenu != nil
+                }]
+            }
             element.activation = { [weak self] in
                 guard let self, self.isSelectable(candidate) else {
                     return false
@@ -2421,19 +2516,25 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func drawBackground() {
-        theme.mobile.keyboard.background.uiColor.setFill()
-        guard layoutPresentation.isCompact else {
-            UIBezierPath(rect: bounds).fill()
-            return
-        }
+        guard !bounds.isEmpty, let context = UIGraphicsGetCurrentContext() else { return }
         let borderWidth = theme.mobile.keyboard.key.borderWidth
         let inset = borderWidth / 2
-        let panelRect = bounds.insetBy(dx: inset, dy: inset)
-        let path = UIBezierPath(
-            roundedRect: panelRect,
-            cornerRadius: theme.mobile.keyboard.key.cornerRadius
-        )
-        path.fill()
+        let path = layoutPresentation.isCompact
+            ? UIBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), cornerRadius: theme.mobile.keyboard.key.cornerRadius)
+            : UIBezierPath(rect: bounds)
+        if let image = keyboardBackgroundImage {
+            context.saveGState()
+            path.addClip()
+            let scale = max(bounds.width / image.size.width, bounds.height / image.size.height)
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            let rect = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
+            image.draw(in: rect, blendMode: .normal, alpha: CGFloat(theme.mobile.keyboard.background.alpha) / 255)
+            context.restoreGState()
+        } else {
+            theme.mobile.keyboard.background.uiColor.setFill()
+            path.fill()
+        }
+        guard layoutPresentation.isCompact else { return }
         theme.mobile.keyboard.floating.borderColor.uiColor.setStroke()
         path.lineWidth = borderWidth
         path.stroke()
@@ -2540,15 +2641,24 @@ final class KeyTaoIOSKeyboardView: UIView {
         drawLogo(in: logoRect())
     }
 
+    private func candidateMenuActionLabel(_ action: String) -> String {
+        switch action {
+        case "edit": return "修改词条"
+        case "insert": return "插入词条"
+        case "delete": return "删除该词"
+        default: return "关闭"
+        }
+    }
+
     private func drawCandidateMenu(_ menu: CandidateMenuState) {
-        let codeText = "\(menu.text) · 编码 \(menu.editCode ?? menu.code)"
+        let codeText = "\(menu.text) · 编码 \(menu.code)"
         guard let codeRect = candidateMenuActionRects.first(where: { $0.action == "close" })?.rect else {
             return
         }
         keyBackgroundColor().setFill()
         UIBezierPath(roundedRect: codeRect, cornerRadius: candidateCornerRadius()).fill()
         drawText(
-            menu.deletionUnavailable && menu.editCode == nil ? "\(codeText) · 系统词不可删除" : codeText,
+            menu.deletionUnavailable && menu.request == nil ? "\(codeText) · 无可用操作" : codeText,
             in: codeRect,
             color: theme.mobile.candidateBar.foreground.uiColor,
             size: candidateLabelSize(),
@@ -2561,7 +2671,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             (pressed ? theme.mobile.candidateBar.selectedBackground.uiColor : keyBackgroundColor()).setFill()
             UIBezierPath(roundedRect: button.rect, cornerRadius: candidateCornerRadius()).fill()
             drawText(
-                button.action == "edit" ? "调序 / 改码" : "删除该词",
+                candidateMenuActionLabel(button.action),
                 in: button.rect,
                 color: pressed ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.candidateBar.foreground.uiColor,
                 size: candidateLabelSize(),
@@ -4006,7 +4116,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         let groupName = activeMnemonic?.group ?? key.group
         let isDarkTheme = theme.ui.effectiveColorScheme == "dark"
         let groupStyle = groupName.flatMap { config.keyGroups[$0]?.resolve(isDark: isDarkTheme) }
-        let style = resolvedKeyStyle(key, selected: isActiveKey(key)).applying(groupStyle: groupStyle)
+        let style = resolvedKeyStyle(key, selected: isActiveKey(key)).applying(
+            groupStyle: groupStyle, backgroundOpacity: theme.mobile.keyboard.backgroundOpacity ?? 1
+        )
         if let stack = key.stack, !stack.isEmpty {
             drawStackKey(
                 stack,
@@ -4396,9 +4508,18 @@ final class KeyTaoIOSKeyboardView: UIView {
         style: KeyTaoImeTheme.KeyStyle? = nil
     ) {
         let style = style ?? theme.mobile.keyboard.key
+        guard style.shadowOffsetY != 0, style.shadowColor.alpha > 0,
+              let context = UIGraphicsGetCurrentContext() else { return }
         let shadow = rect.offsetBy(dx: 0, dy: style.shadowOffsetY)
+        let radius = cornerRadius ?? style.cornerRadius
+        let outside = UIBezierPath(rect: rect.union(shadow))
+        outside.append(UIBezierPath(roundedRect: rect, cornerRadius: radius))
+        outside.usesEvenOddFillRule = true
+        context.saveGState()
+        outside.addClip()
         style.shadowColor.uiColor.setFill()
-        UIBezierPath(roundedRect: shadow, cornerRadius: cornerRadius ?? style.cornerRadius).fill()
+        UIBezierPath(roundedRect: shadow, cornerRadius: radius).fill()
+        context.restoreGState()
     }
 
     private func drawText(_ text: String, in rect: CGRect, color: UIColor, size: CGFloat, weight: KeyTaoThemeFontWeight, alignment: NSTextAlignment) {
@@ -5391,7 +5512,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 )
             )
             let visibleSwitches = rimeOptionsState.switches.filter { schemaSwitch in
-                rimeOptionsState.englishSchemaID == nil || !schemaSwitch.optionNames.contains("ascii_mode")
+                config.englishMode != "schema" || rimeOptionsState.englishSchemaID == nil || !schemaSwitch.optionNames.contains("ascii_mode")
             }
             if visibleSwitches.isEmpty {
                 items.append(
@@ -5459,7 +5580,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 })
         let selected = selectedGlobalCandidateIndex()
         return source.enumerated().map { index, candidate in
-            let globalIndex = candidate.index ?? index
+            let globalIndex = candidate.index ?? (expandedCandidates.isEmpty ? panelCandidateGlobalIndex(index) : index)
             return CandidateDrawItem(
                 identifierIndex: globalIndex,
                 selectIndex: globalIndex,
@@ -5741,7 +5862,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func activeRows() -> [[KeyTaoKeySpec]] {
-        var rows = config.rows(for: layerMode)
+        var rows = config.rows(for: layerMode, english: isEnglishMode)
         if !hostTraits.isSensitive,
            layerMode.id == Self.emojiRecentLayer,
            !visibleRecentEmojis.isEmpty,
@@ -5756,7 +5877,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             rows.insert(contentsOf: recentRows, at: 1)
         }
         if layerMode == .letters {
-            if config.numberRowEnabled, config.numberRow == "auto", !rows.isEmpty {
+            if config.numberRowEnabled, isEnglishMode || config.numberRow == "auto", !rows.isEmpty {
                 rows.insert(persistentNumberRow(), at: 0)
             }
         }
@@ -6190,12 +6311,14 @@ final class KeyTaoIOSKeyboardView: UIView {
             guard let self, token == self.expandRequestToken, self.canRequestExpandedCandidates() else {
                 return
             }
+            let origin = self.currentPageWordOrigin()
             self.delegate?.keyboardView(self, requestExpandedCandidates: { [weak self] candidates in
                 DispatchQueue.main.async {
                     guard let self, token == self.expandRequestToken, self.canRequestExpandedCandidates() else {
                         return
                     }
-                    self.expandedCandidates = candidates
+                    self.expandedCandidateOrigin = origin
+                    self.expandedCandidates = origin == self.currentPageWordOrigin() ? candidates : []
                     self.expandedCandidatesLoading = false
                     self.resetExpandedCandidateScroll()
                     self.invalidateLayoutAndDisplay()
@@ -6205,6 +6328,13 @@ final class KeyTaoIOSKeyboardView: UIView {
         pendingExpandedCandidateWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Self.expandedCandidateLoadDelayMs), execute: workItem)
         invalidateLayoutAndDisplay()
+    }
+
+    private func currentPageWordOrigin() -> KeyTaoCandidateWordRequest? {
+        guard let first = state.candidatePanel.candidates.first else { return nil }
+        return delegate?.candidateWordRequest(
+            globalIndex: panelCandidateGlobalIndex(first.index), word: first.text, schema: state.schemaId
+        )
     }
 
     private func requestClipboardItemsAsync() {

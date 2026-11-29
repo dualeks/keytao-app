@@ -180,7 +180,7 @@ pub struct IBusFactory {
     engine: CoreEngine,
     counter: Arc<AtomicU32>,
     theme_resolver: Arc<ThemeResolver>,
-    x11_panel_tx: Option<std::sync::mpsc::Sender<OverlayPanelMessage>>,
+    x11_panel_tx: Option<crate::panel::OverlaySender>,
 }
 
 #[interface(name = "org.freedesktop.IBus.Factory")]
@@ -200,6 +200,7 @@ impl IBusFactory {
         let cursor_x = Arc::new(AtomicI32::new(0));
         let cursor_y = Arc::new(AtomicI32::new(0));
         let deployment = ibus_shared::IbusDeploymentHint::new(
+            session.clone(),
             signal_ctxt.clone(),
             None,
             "org.freedesktop.IBus.Engine",
@@ -274,7 +275,7 @@ pub struct IBusEngine {
     mode: ModeIndicator,
     /// `None` when the desktop runs its own IBus panel: drawing a second
     /// candidate window next to gnome-shell's would show every candidate twice.
-    x11_panel_tx: Option<std::sync::mpsc::Sender<OverlayPanelMessage>>,
+    x11_panel_tx: Option<crate::panel::OverlaySender>,
     content_type: ContentTypeState,
     /// Signal context for paths that do not get one from the caller, such as the
     /// `ContentType` property setter.
@@ -386,6 +387,8 @@ impl IBusEngine {
         if self.draws_candidates() {
             self.overlay(if has_content {
                 OverlayPanelMessage::Show {
+                    menu: self.deployment.word_menu.clone(),
+                    session: self.session.clone(),
                     state: ime_state.clone(),
                     x: self.cursor_x.load(Ordering::Relaxed),
                     y: self.cursor_y.load(Ordering::Relaxed) + 24,
@@ -516,6 +519,12 @@ impl IBusEngine {
         }
         let started = Instant::now();
         if state & keytao_core::RIME_RELEASE_MASK == 0 && self.session.input_policy().composing {
+            if let Some(handled) = self.deployment.word_key(keyval) {
+                self.apply_ime_state(self.session.peek_state(), &ctxt).await;
+                if handled {
+                    return crate::hot_update::KeyReply::new(true, activity);
+                }
+            }
             self.deployment.key_pressed().await;
         }
         // The decision is shared with the standalone IBus shim; this object only
@@ -627,11 +636,28 @@ impl IBusEngine {
     async fn candidate_clicked(
         &self,
         index: u32,
-        _button: u32,
+        button: u32,
         _state: u32,
         #[zbus(signal_context)] ctxt: SignalContext<'_>,
     ) {
-        self.select_candidate_at(index as usize, &ctxt).await;
+        match self
+            .deployment
+            .word_click(&self.session, button, index as usize)
+        {
+            ibus_shared::LookupClick::Select => {
+                self.select_candidate_at(index as usize, &ctxt).await
+            }
+            ibus_shared::LookupClick::Display(display) => {
+                let model = state_to_panel_model(&display, &self.theme_resolver);
+                let _ = Self::update_lookup_table(
+                    &ctxt,
+                    ibus_lookup_table_value(&model),
+                    !model.candidates.is_empty(),
+                )
+                .await;
+            }
+            ibus_shared::LookupClick::Ignore => {}
+        }
     }
 
     async fn property_activate(&self, _name: &str, _state: u32) {}
@@ -651,7 +677,7 @@ impl IBusEngine {
 pub struct IBusEngineService {
     session: ImeSession,
     deployment: Arc<ibus_shared::IbusDeploymentHint>,
-    x11_panel_tx: Option<std::sync::mpsc::Sender<OverlayPanelMessage>>,
+    x11_panel_tx: Option<crate::panel::OverlaySender>,
 }
 
 // Use the same serialized dispatch as IBusEngine, including Destroy.
@@ -821,7 +847,8 @@ pub async fn run(engine: CoreEngine, frontend: crate::frontend::Frontend) {
     let has_display = std::env::var_os("DISPLAY").is_some();
     let x11_panel_tx = if should_draw_overlay(force_overlay, has_panel, has_display) {
         let (tx, rx) = std::sync::mpsc::channel::<OverlayPanelMessage>();
-        if spawn_x11_overlay_panel(rx) {
+        let tx = Arc::new(tx);
+        if spawn_x11_overlay_panel(rx, &tx) {
             tracing::info!("IBus engine backend: drawing candidates in the X11 overlay");
             Some(tx)
         } else {

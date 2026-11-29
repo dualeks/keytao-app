@@ -35,17 +35,25 @@ class QuickAddActivity : Activity() {
     private var waitingForPermission = false
     private var saving = false
     private var completed = false
+    private val pending = ArrayDeque<Intent>()
 
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setLayout(1, 1)
         window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         waitingForPermission = savedInstanceState?.getBoolean("waitingForPermission") ?: false
+        savedInstanceState?.getParcelable<Intent>("currentRequest")?.let(::setIntent)
+        savedInstanceState?.getParcelableArrayList<Intent>("pendingRequests")?.let(pending::addAll)
+        showRequest()
+    }
+
+    private fun showRequest() {
         if (Settings.canDrawOverlays(this)) showEditor()
         else if (!waitingForPermission) {
             AlertDialog.Builder(this)
-                .setTitle("在当前应用上方加词")
-                .setMessage("请在系统设置中允许 KeyTao 显示在其他应用上层。关闭加词窗口即可返回输入。")
+                .setTitle("在当前应用上方编辑词条")
+                .setMessage("请在系统设置中允许 KeyTao 显示在其他应用上层。关闭词条窗口即可返回输入。")
                 .setNegativeButton("取消") { _, _ -> complete(false) }
                 .setPositiveButton("去授权") { _, _ ->
                     waitingForPermission = true
@@ -62,6 +70,8 @@ class QuickAddActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean("waitingForPermission", waitingForPermission)
+        outState.putParcelable("currentRequest", intent)
+        outState.putParcelableArrayList("pendingRequests", ArrayList(pending))
     }
 
     @Deprecated("Use Activity Result API for new AndroidX activities")
@@ -80,8 +90,7 @@ class QuickAddActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // A repeated keyboard shortcut must preserve an in-progress form.
-        intent.receiver()?.send(alreadyOpen, Bundle.EMPTY)
+        pending.addLast(intent)
     }
 
     private fun showEditor() {
@@ -125,7 +134,7 @@ class QuickAddActivity : Activity() {
             popupEngine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint(assets, "quickAddMain"))
             popupEngine.lifecycleChannel.appIsResumed()
         } catch (_: Exception) {
-            fail("无法显示快捷加词窗口")
+            fail("无法显示词条窗口")
         }
     }
 
@@ -149,23 +158,46 @@ class QuickAddActivity : Activity() {
         if (completed) return
         completed = true
         intent.receiver()?.send(if (saved) RESULT_OK else RESULT_CANCELED, Bundle.EMPTY)
-        finishAndRemoveTask()
+        if (pending.isEmpty()) {
+            finishAndRemoveTask()
+        } else {
+            // Deliver the method reply before tearing down this request's Flutter engine.
+            Handler(Looper.getMainLooper()).post {
+                if (!isFinishing && !isDestroyed) {
+                    releaseEditor()
+                    setIntent(pending.removeFirst())
+                    saving = false
+                    completed = false
+                    showRequest()
+                }
+            }
+        }
     }
 
-    override fun onDestroy() {
+    private fun releaseEditor() {
         overlay?.dismiss()
         flutterView?.detachFromFlutterEngine()
         engine?.lifecycleChannel?.appIsDetached()
         engine?.destroy()
-        if (!completed && isFinishing) intent.receiver()?.send(RESULT_CANCELED, Bundle.EMPTY)
+        overlay = null
+        flutterView = null
+        engine = null
+        androidChannel = null
+    }
+
+    override fun onDestroy() {
+        releaseEditor()
+        if (isFinishing) {
+            if (!completed) intent.receiver()?.send(RESULT_CANCELED, Bundle.EMPTY)
+            pending.forEach { it.receiver()?.send(RESULT_CANCELED, Bundle.EMPTY) }
+        }
         super.onDestroy()
     }
 
     companion object {
         const val channelName = "ink.rea.keytao/quick-add"
         private const val permissionRequest = 4603
-        private const val alreadyOpen = 2
-        private val fields = arrayOf("packageKey", "schema", "word", "code")
+        private val fields = arrayOf("action", "packageKey", "schema", "word", "code")
 
         @Suppress("DEPRECATION")
         private fun Intent.receiver(): ResultReceiver? = getParcelableExtra("reply")
@@ -176,7 +208,7 @@ class QuickAddActivity : Activity() {
             if (reply != null) {
                 intent.putExtra("reply", object : ResultReceiver(Handler(Looper.getMainLooper())) {
                     override fun onReceiveResult(code: Int, data: Bundle?) {
-                        reply.success(if (code == alreadyOpen) null else code == RESULT_OK)
+                        reply.success(code == RESULT_OK)
                     }
                 })
             }

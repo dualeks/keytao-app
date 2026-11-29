@@ -74,6 +74,16 @@ struct KeyTaoKeyboardNavigation {
     private(set) var lastEmojiCategory = KeyTaoKeyboardLayer("symbols_emoji_face")
     var shift = KeyTaoShiftState.off
 
+    mutating func setSymbolLanguage(english: Bool, hasEnglishSymbols: Bool) {
+        let englishSymbols = KeyTaoKeyboardLayer("symbols_en")
+        let target = english && hasEnglishSymbols ? englishSymbols : .symbols
+        if lastSymbolCategory == .symbols || lastSymbolCategory == englishSymbols {
+            lastSymbolCategory = target
+        }
+        if layer == .symbols || layer == englishSymbols { layer = target }
+        if returnLayer == .symbols || returnLayer == englishSymbols { returnLayer = target }
+    }
+
     func resolve(_ value: String?) -> KeyTaoKeyboardLayer {
         switch value {
         case "back": return layer == .numbers ? .letters : returnLayer
@@ -718,8 +728,9 @@ func keyTaoLanguageModeDecision(
     currentSchemaID: String?,
     asciiMode: Bool
 ) -> KeyTaoLanguageModeDecision {
-    let usesEnglishSchema = englishMode.trimmingCharacters(in: .whitespacesAndNewlines)
+    let prefersEnglishSchema = englishMode.trimmingCharacters(in: .whitespacesAndNewlines)
         .caseInsensitiveCompare("schema") == .orderedSame && englishSchemaID != nil
+    let onEnglishSchema = englishSchemaID != nil && currentSchemaID == englishSchemaID
     let targetEnglish: Bool
     switch value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
     case "ascii", "english", "en":
@@ -727,10 +738,10 @@ func keyTaoLanguageModeDecision(
     case "chinese", "zh", "cn":
         targetEnglish = false
     default:
-        targetEnglish = usesEnglishSchema ? currentSchemaID != englishSchemaID : !asciiMode
+        targetEnglish = !onEnglishSchema && !asciiMode
     }
     return KeyTaoLanguageModeDecision(
-        usesEnglishSchema: usesEnglishSchema,
+        usesEnglishSchema: onEnglishSchema || (prefersEnglishSchema && targetEnglish),
         targetEnglish: targetEnglish
     )
 }

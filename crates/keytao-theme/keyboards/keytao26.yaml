@@ -2,9 +2,14 @@ version: 2
 
 meta:
   id: "keytao.keytao26"
-  name: "键道6 助记键盘"
+  name: "键道6 键盘"
   author: "KeyTao"
   description: "标准 26 键排布，内置键道6 音形助记（默认关闭，可在设置开启）"
+  recommendedSchemas: [
+    keytao, keytao-dz, keytao-bj, keytao-yjl, keytao-cx,
+    xmjd, xmjd-feiding, xmjd6, xmjd6.cx, xmjd6.gbk, xmjd6.o,
+    txjx, txjx.cx, txjx.danzi, txjx.gbk, snow_jiandao,
+  ]
 
 inheritsDefaultLayers: true
 numberRow: auto

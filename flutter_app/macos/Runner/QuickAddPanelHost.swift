@@ -7,20 +7,32 @@ final class QuickAddPanelHost: NSObject, NSWindowDelegate {
   private var engine: FlutterEngine?
   private var channel: FlutterMethodChannel?
   private var completion: FlutterResult?
+  private var waiting: [(request: [String: Any], completion: FlutterResult?)] = []
   private(set) var busy = false
   private var saved = false
-  var isOpen: Bool { panel != nil }
+  var isOpen: Bool { panel != nil || !waiting.isEmpty }
 
   func open(_ request: [String: Any], completion: FlutterResult? = nil) {
+    waiting.append((request, completion))
     if let panel {
-      panel.makeKeyAndOrderFront(nil)
-      completion?(nil)
+      if panel.isVisible { panel.makeKeyAndOrderFront(nil) }
       return
     }
-    let engine = FlutterEngine(name: "KeyTao quick add", project: nil)
+    presentNext()
+  }
+
+  private func presentNext() {
+    while panel == nil && !waiting.isEmpty {
+      let next = waiting.removeFirst()
+      present(next.request, completion: next.completion)
+    }
+  }
+
+  private func present(_ request: [String: Any], completion: FlutterResult?) {
+    let engine = FlutterEngine(name: "KeyTao word tools", project: nil)
     let controller = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
     guard engine.run(withEntrypoint: "quickAddMain") else {
-      completion?(FlutterError(code: "QUICK_ADD_START", message: "无法打开快捷加词窗口", details: nil))
+      completion?(FlutterError(code: "QUICK_ADD_START", message: "无法打开词条工具窗口", details: nil))
       return
     }
     let channel = FlutterMethodChannel(name: Self.channelName, binaryMessenger: engine.binaryMessenger)
@@ -48,7 +60,7 @@ final class QuickAddPanelHost: NSObject, NSWindowDelegate {
       styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
       backing: .buffered, defer: true)
     panel.contentMinSize = NSSize(width: 370, height: 340)
-    panel.title = "快捷添加自造词"
+    panel.title = "词条工具"
     panel.isReleasedWhenClosed = false
     panel.isFloatingPanel = true
     panel.animationBehavior = .none
@@ -79,14 +91,18 @@ final class QuickAddPanelHost: NSObject, NSWindowDelegate {
     channel?.setMethodCallHandler(nil)
     channel = nil
     panel.delegate = nil
-    self.panel = nil
     let closedEngine = engine
     engine = nil
     panel.orderOut(nil)
     DispatchQueue.main.async {
       panel.contentViewController = nil
       closedEngine?.shutDownEngine()
-      (NSApp.delegate as? AppDelegate)?.quickAddWindowDidClose()
+      self.panel = nil
+      // Let Cocoa release the closed engine before the next panel sends lifecycle events.
+      DispatchQueue.main.async {
+        self.presentNext()
+        (NSApp.delegate as? AppDelegate)?.quickAddWindowDidClose()
+      }
     }
     finish?(didSave)
   }

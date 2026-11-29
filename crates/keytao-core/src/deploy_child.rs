@@ -1782,8 +1782,14 @@ printf '%s\n' '{"preview":{"candidates":[],"page_size":1}}' '{"ok":true}'
         assert!(claim_lua_action(&root).is_none());
 
         crate::lua_action::stage_quick_add_action(&root, &claimed).unwrap();
+        let edit = LuaActionRequest { action: "edit_code_order".into(), ..claimed.clone() };
+        crate::lua_action::stage_quick_add_action(&root, &edit).unwrap();
+        let insert = LuaActionRequest { action: "insert_code_word".into(), ..claimed.clone() };
+        crate::lua_action::stage_quick_add_action(&root, &insert).unwrap();
         assert!(claim_pending_app_action(&root).is_none());
         assert_eq!(crate::lua_action::claim_quick_add_action(&root), Some(claimed.clone()));
+        assert_eq!(crate::lua_action::claim_quick_add_action(&root), Some(edit));
+        assert_eq!(crate::lua_action::claim_quick_add_action(&root), Some(insert));
         assert!(crate::lua_action::claim_quick_add_action(&root).is_none());
         stage_pending_app_action(&root, &claimed);
         let pending = claim_pending_app_action(&root).expect("pending claimed");

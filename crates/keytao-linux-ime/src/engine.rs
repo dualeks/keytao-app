@@ -65,6 +65,54 @@ impl DeploymentHint {
 
 pub type ImeSession = Arc<keytao_core::ImeRuntimeSession>;
 
+pub(crate) struct WordMenu(keytao_core::lua_action::LuaActionRequest);
+pub(crate) type WordMenuSlot = Arc<Mutex<Option<WordMenu>>>;
+
+impl WordMenu {
+    pub fn capture(session: &ImeSession, index: usize, word: &str) -> Option<Self> {
+        session
+            .candidate_word_action(index)
+            .filter(|action| action.word.as_deref() == Some(word))
+            .map(Self)
+    }
+
+    pub fn display(&self) -> ImeState {
+        let mut display = ImeState::empty();
+        display.preedit = self.0.word.clone().unwrap_or_default();
+        display.page_size = 2;
+        display.candidates = ["修改词条", "插入词条"]
+            .into_iter()
+            .map(|label| keytao_core::Candidate {
+                text: label.to_owned(),
+                comment: None,
+            })
+            .collect();
+        display
+    }
+
+    pub fn choose(mut self, index: usize) {
+        self.0.action = match index {
+            0 => "edit_code_order",
+            1 => "insert_code_word",
+            _ => return,
+        }
+        .into();
+        if let Some(root) = keytao_core::default_user_data_dir() {
+            crate::open_word_window(&root, &self.0);
+        }
+    }
+
+    pub fn press(self, keysym: u32) -> bool {
+        match keysym {
+            0x31 | 0xff0d => self.choose(0),
+            0x32 => self.choose(1),
+            0xff1b => {}
+            _ => return false,
+        }
+        true
+    }
+}
+
 pub fn candidate_panel_layout(
     theme: &keytao_theme::ResolvedImeTheme,
 ) -> keytao_core::key_policy::CandidatePanelLayout {

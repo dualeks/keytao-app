@@ -13,6 +13,14 @@ struct ClipboardEntry {
     var pinned: Bool = false
 }
 
+struct KeyTaoCandidateWordRequest: Codable, Equatable {
+    var action: String
+    let packageKey: String?
+    let schema: String
+    let word: String
+    let code: String
+}
+
 public struct KeyTaoCandidate: Codable, Equatable {
     public var text: String
     public var comment: String?

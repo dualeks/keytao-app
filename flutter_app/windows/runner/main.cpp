@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cwchar>
 #include <deque>
+#include <utility>
 
 #include "flutter_window.h"
 #include "single_instance.h"
@@ -45,7 +46,9 @@ class AppWindows {
       if (arg == "keytao://ime/quick-add") {
         return OpenQuick({{Value("pending"), Value(true)}}, nullptr);
       }
-      if (arg == "keytao://ime/add-word" || arg.rfind("keytao://ime/add-word?", 0) == 0) {
+      if (arg == "keytao://ime/add-word" || arg.rfind("keytao://ime/add-word?", 0) == 0 ||
+          arg == "keytao://ime/edit-code-order" || arg.rfind("keytao://ime/edit-code-order?", 0) == 0 ||
+          arg == "keytao://ime/insert-code-word" || arg.rfind("keytao://ime/insert-code-word?", 0) == 0) {
         return OpenQuick({{Value("url"), Value(arg)}}, nullptr);
       }
       if (arg == "--quick-add-window") return false;
@@ -65,19 +68,25 @@ class AppWindows {
  private:
   bool OpenQuick(const flutter::EncodableMap& request, FlutterWindow::OpenResult result) {
     ReapWindows();
+    pending_quick_.emplace_back(request, std::move(result));
     if (quick_) {
       quick_->Present();
-      if (result) result->Success();
       return true;
     }
+    return OpenNextQuick();
+  }
+
+  bool OpenNextQuick() {
+    auto [request, result] = std::move(pending_quick_.front());
+    pending_quick_.pop_front();
     flutter::DartProject project(L"data");
     project.set_dart_entrypoint("quickAddMain");
     quick_ = std::make_unique<FlutterWindow>(project, receiver_, nullptr,
         std::make_unique<flutter::EncodableValue>(request));
-    if (!quick_->Create(L"\u5feb\u6377\u52a0\u8bcd \u00b7 KeyTao",
+    if (!quick_->Create(L"\u8bcd\u6761\u5de5\u5177 \u00b7 KeyTao",
                         {0, 0}, {540, 580}, true)) {
       quick_.reset();
-      if (result) result->Error("WINDOW_FAILED", "Could not open the quick-add window.");
+      if (result) result->Error("WINDOW_FAILED", "Could not open the dictionary window.");
       return false;
     }
     opener_ = std::move(result);
@@ -87,6 +96,7 @@ class AppWindows {
   void ReapWindows() {
     if (main_ && !main_->GetHandle()) {
       opener_.reset();
+      for (auto& request : pending_quick_) request.second.reset();
       main_.reset();
     }
     if (quick_ && !quick_->GetHandle()) {
@@ -135,6 +145,7 @@ class AppWindows {
     }
     if (self && message == kKeyTaoWindowClosed) {
       self->ReapWindows();
+      while (!self->quick_ && !self->pending_quick_.empty()) self->OpenNextQuick();
       if (!self->main_ && !self->quick_ && self->activations_.empty()) PostQuitMessage(0);
       return 0;
     }
@@ -144,6 +155,7 @@ class AppWindows {
   HWND receiver_ = nullptr;
   static constexpr UINT kDispatchArgs = WM_APP + 3;
   std::deque<std::vector<std::string>> activations_;
+  std::deque<std::pair<flutter::EncodableMap, FlutterWindow::OpenResult>> pending_quick_;
   std::unique_ptr<FlutterWindow> main_;
   std::unique_ptr<FlutterWindow> quick_;
   FlutterWindow::OpenResult opener_;

@@ -369,24 +369,27 @@ final class KeyTaoRuntime {
         guard keytao_claim_lua_action_url(&buffer, UInt(buffer.count)) else { return }
         let rawUrl = String(cString: buffer)
         guard let url = URL(string: rawUrl) else { return }
-        DispatchQueue.main.async {
-            let workspace = NSWorkspace.shared
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = url.path != "/quick-add"
-            if let appURL = workspace.urlForApplication(withBundleIdentifier: "ink.rea.keytao-app")
-                ?? (FileManager.default.fileExists(atPath: "/Applications/KeyTao.app")
-                    ? URL(fileURLWithPath: "/Applications/KeyTao.app")
-                    : nil)
-            {
-                workspace.open([url], withApplicationAt: appURL, configuration: config) { _, error in
-                    if let error {
-                        NSLog("KeyTao: failed to open lua action url: %@", error.localizedDescription)
-                        workspace.open(url, configuration: config, completionHandler: nil)
-                    }
+        DispatchQueue.main.async { Self.openAppAction(url) }
+    }
+
+    static func openAppAction(_ url: URL) {
+        let workspace = NSWorkspace.shared
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = !["/quick-add", "/add-word", "/edit-code-order", "/insert-code-word"].contains(url.path)
+        if let appURL = workspace.urlForApplication(withBundleIdentifier: "ink.rea.keytao-app")
+            ?? (FileManager.default.fileExists(atPath: "/Applications/KeyTao.app")
+                ? URL(fileURLWithPath: "/Applications/KeyTao.app")
+                : nil)
+        {
+            workspace.open([url], withApplicationAt: appURL, configuration: config) { _, error in
+                if let error {
+                    let reason = error as NSError
+                    NSLog("KeyTao: failed to open IME action (%@, %ld)", reason.domain, reason.code)
+                    workspace.open(url, configuration: config, completionHandler: nil)
                 }
-            } else {
-                workspace.open(url, configuration: config, completionHandler: nil)
             }
+        } else {
+            workspace.open(url, configuration: config, completionHandler: nil)
         }
     }
 

@@ -22,6 +22,7 @@ struct KeyTaoPanelModel: Decodable {
     var preedit: String?
     var preeditCaretRange: NSRange? = nil
     var isPackageSwitcher: Bool = false
+    var schemaID: String = ""
     var orientation: CandidatePanelOrientation
     var candidates: [KeyTaoPanelCandidate]
     var navigation: KeyTaoPanelNavigation

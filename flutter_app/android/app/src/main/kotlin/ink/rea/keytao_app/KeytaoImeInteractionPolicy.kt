@@ -1,9 +1,44 @@
 package ink.rea.keytao_app
 
+import android.view.MotionEvent
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.BreakIterator
 import java.util.Locale
+
+internal class CandidateSecondaryClick {
+    private var handledPress = false
+    private var releasedDownTime = -1L
+
+    fun button(action: Int, downTime: Long, showMenu: () -> Boolean): Boolean {
+        return when (action) {
+            MotionEvent.ACTION_BUTTON_PRESS -> {
+                handledPress = handledPress || showMenu()
+                handledPress
+            }
+            MotionEvent.ACTION_BUTTON_RELEASE -> {
+                if (!handledPress) return false
+                handledPress = false
+                releasedDownTime = downTime
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun touch(action: Int, downTime: Long, secondary: Boolean, showMenu: () -> Boolean): Boolean {
+        if (action == MotionEvent.ACTION_DOWN) {
+            releasedDownTime = -1L
+            handledPress = secondary && (handledPress || showMenu())
+        }
+        if (!handledPress && downTime != releasedDownTime) return false
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            handledPress = false
+            releasedDownTime = -1L
+        }
+        return true
+    }
+}
 
 internal enum class DeleteSpeed {
     SLOW,
@@ -377,12 +412,13 @@ internal fun decideLanguageMode(
     asciiMode: Boolean,
 ): LanguageModeDecision {
     val usesEnglishSchema = englishMode.trim().equals("schema", ignoreCase = true) && englishSchemaId != null
+    val onEnglishSchema = englishSchemaId != null && currentSchemaId == englishSchemaId
     val targetEnglish = when (value?.trim()?.lowercase(Locale.ROOT)) {
         "ascii", "english", "en" -> true
         "chinese", "zh", "cn" -> false
-        else -> if (usesEnglishSchema) currentSchemaId != englishSchemaId else !asciiMode
+        else -> !(onEnglishSchema || asciiMode)
     }
-    return LanguageModeDecision(usesEnglishSchema, targetEnglish)
+    return LanguageModeDecision(onEnglishSchema || (usesEnglishSchema && targetEnglish), targetEnglish)
 }
 
 internal fun snapshotChineseSwitchOptions(
@@ -518,6 +554,12 @@ internal class KeyboardNavigationState {
         "symbols:last" -> lastSymbolCategory
         "emoji:last" -> lastEmojiCategory
         else -> value?.takeIf(String::isNotBlank) ?: "letters"
+    }
+
+    fun useLanguageSymbols(symbolLayer: String) {
+        if (layer == "symbols" || layer == "symbols_en") layer = symbolLayer
+        if (returnLayer == "symbols" || returnLayer == "symbols_en") returnLayer = symbolLayer
+        lastSymbolCategory = symbolLayer
     }
 
     fun shouldCommitBeforeNavigation(layer: String, panel: KeyboardPanel?, reset: Boolean = false): Boolean {

@@ -1,17 +1,21 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
 import '../app/options.dart';
+import '../platform/theme_background.dart';
 import '../rust/api/types.dart';
 import 'candidate_panel_preview.dart';
 import 'color_picker.dart';
 import 'mobile_keyboard_preview.dart' show themePreviewOutline;
 import 'system_font_picker.dart';
 import 'theme.dart';
+import 'theme_background_preview.dart';
 import 'theme_library.dart';
 import 'widgets.dart';
 
@@ -314,12 +318,14 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     return _linkedPadding(edit.$1, edit.$2)?[path.substring(_panelPath.length)];
   }
 
-  Object? _value(String path) {
+  Object? _value(String path, {bool colorControl = false}) {
     if (_draft != null) {
       if (_pendingValue(path, _previewField) case final value?) return value;
     }
     final raw =
         _snapshot![_target == 'dark' ? 'resolvedDark' : 'resolvedLight'];
+    // The input color retains its local alpha. Rendering applies the keyboard-wide multiplier.
+    final palette = colorControl && _mobile ? raw : _resolved;
     final resolvedPath = path.startsWith('pc.') ? path.substring(3) : path;
     if (path.startsWith('common.')) {
       return switch (path) {
@@ -331,7 +337,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           _at(_source, '$_target.$path') ??
               _at(_source, path) ??
               _at(
-                _resolved,
+                palette,
                 _mobile ? 'mobile.keyboard.background' : 'panel.background',
               ),
         'common.cornerRadius' =>
@@ -342,18 +348,26 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
       };
     }
     final rawValue = _at(raw, resolvedPath);
-    final value = rawValue is Map ? _at(_resolved, resolvedPath) : rawValue;
+    final value = rawValue is Map ? _at(palette, resolvedPath) : rawValue;
+    if (value == null && path == 'mobile.keyboard.backgroundOpacity') {
+      return 1.0;
+    }
     if (value == null && path == _mobileCommentSizePath) {
       return 12 * (_at(_resolved, 'mobile.candidateBar.fontScale') as num);
     }
     if (value != null || !path.startsWith('mobile.keyboard.key')) return value;
     final field = path.split('.').last;
     if (path.startsWith('mobile.keyboard.keyTypes.space.') ||
-        path.startsWith('mobile.keyboard.keyTypes.enter.')) {
-      return _at(_resolved, 'mobile.keyboard.keyTypes.function.$field') ??
-          _at(_resolved, 'mobile.keyboard.key.$field');
+        path.startsWith('mobile.keyboard.keyTypes.enter.') ||
+        path.startsWith('mobile.keyboard.keyTypes.backspace.')) {
+      return _at(palette, 'mobile.keyboard.keyTypes.function.$field') ??
+          _at(palette, 'mobile.keyboard.key.$field');
     }
-    return _at(_resolved, 'mobile.keyboard.key.$field');
+    if (path.startsWith('mobile.keyboard.keyTypes.shift.')) {
+      return _at(palette, 'mobile.keyboard.keyTypes.character.$field') ??
+          _at(palette, 'mobile.keyboard.key.$field');
+    }
+    return _at(palette, 'mobile.keyboard.key.$field');
   }
 
   bool _supported(String path) =>
@@ -782,6 +796,86 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
         ),
       );
 
+  Widget _backgroundImage(String path) {
+    final current = _value(path) as String? ?? '';
+    final enabled = _enabled && _supported(path);
+    final options = {
+      '': '无',
+      ...themeBackgroundPresets,
+      if (current.isNotEmpty && !themeBackgroundPresets.containsKey(current))
+        current: '自选图片',
+    };
+    return LayoutBuilder(
+      builder: (context, constraints) => _field(
+        '背景图',
+        path,
+        Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: _select(
+                '背景图',
+                current,
+                options,
+                enabled ? (id) => _save(path, id) : null,
+              ),
+            ),
+            FButton(
+              variant: FButtonVariant.outline,
+              size: FButtonSizeVariant.sm,
+              mainAxisSize: MainAxisSize.min,
+              prefix: const Icon(FLucideIcons.folderOpen, size: 15),
+              onPress: enabled ? () => _importImage(path) : null,
+              child: const Text('导入图片'),
+            ),
+          ],
+        ),
+        compact: constraints.maxWidth < 420,
+      ),
+    );
+  }
+
+  Future<void> _importImage(String path) {
+    final target = _target;
+    return _perform(() async {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: '图片',
+            extensions: ['png', 'jpg', 'jpeg', 'webp'],
+            mimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+            uniformTypeIdentifiers: [
+              'public.png',
+              'public.jpeg',
+              'org.webmproject.webp',
+            ],
+          ),
+        ],
+      );
+      if (file == null) return _snapshot!;
+      final size = await file.length();
+      if (size > maxThemeBackgroundBytes) {
+        throw const FormatException('请选择 24 MiB 以内的图片');
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final part in file.openRead(0, size)) {
+        if (part.length > maxThemeBackgroundBytes - bytes.length) {
+          throw const FormatException('请选择 24 MiB 以内的图片');
+        }
+        bytes.add(part);
+      }
+      final id = await importThemeBackground(
+        _controller.info.userRoot,
+        bytes.takeBytes(),
+      );
+      return _controller.updateThemeEditor(
+        target: target,
+        path: path,
+        value: id,
+      );
+    });
+  }
+
   Widget _toggle(String label, String path) => _field(
     label,
     path,
@@ -913,9 +1007,9 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
   }
 
   String _colorValue(String path) {
-    final color = _value(path);
+    final color = _value(path, colorControl: true);
     if (color is String) {
-      return _draft != null && _previewField?.$1 == path ? color : '';
+      return color == 'transparent' || color.startsWith('#') ? color : '';
     }
     if (color is! Map<String, dynamic>) return '';
     return '#${['red', 'green', 'blue', 'alpha'].map((part) => (color[part] as int).toRadixString(16).padLeft(2, '0')).join().toUpperCase()}';
@@ -1215,6 +1309,9 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 2,
     children: [
+      _backgroundImage(
+        mobile ? 'mobile.keyboard.backgroundImage' : 'pc.panel.backgroundImage',
+      ),
       _colors(const {
         'common.accentColor': '强调色',
         'common.backgroundColor': '背景色',
@@ -1299,6 +1396,14 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           ]),
         ]),
       ] else ...[
+        _slider(
+          '背景整体不透明度',
+          'mobile.keyboard.backgroundOpacity',
+          0,
+          100,
+          100,
+          scale: true,
+        ),
         _colors(const {
           'mobile.keyboard.background': '键盘背景',
           'mobile.keyboard.key.background': '按键底色',
@@ -1324,6 +1429,9 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
             },
             for (final entry in _keyTypes.entries)
               'mobile.keyboard.${entry.key}.foreground': '${entry.value}字色',
+            'mobile.keyboard.keyTypes.backspace.background': '退格键底色',
+            'mobile.keyboard.keyTypes.shift.background': 'Shift 键底色',
+            'mobile.keyboard.keyStates.shiftOn.background': 'Shift 开启底色',
           }),
           _compactRows([
             for (final entry in _keyTypes.entries)
@@ -1340,6 +1448,8 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           _colors(const {
             'mobile.keyboard.key.borderColor': '边框',
             'mobile.keyboard.key.shadowColor': '阴影',
+            'mobile.keyboard.key.pressedBackground': '按下底色',
+            'mobile.keyboard.keyStates.selected.background': '选中底色',
           }),
           _compactRows([
             _slider('边框宽度', 'mobile.keyboard.key.borderWidth', 0, 2, 4),
@@ -1374,6 +1484,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
               'commentColor': '注释字色',
               'selectedCommentColor': '高亮注释',
               'background': '栏背景',
+              'expandedBackground': '展开背景',
             }.entries)
               'mobile.candidateBar.${entry.key}': entry.value,
           }),
@@ -1443,6 +1554,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
       width: 360,
       child: mobile
           ? CandidatePanelPreview(
+              userRoot: _controller.info.userRoot,
               editorPreview: true,
               highlightPath: _highlightPath,
               onEditField: _focusPreviewField,
@@ -1466,6 +1578,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
               spacing: 12,
               children: [
                 CandidatePanelPreview(
+                  userRoot: _controller.info.userRoot,
                   editorPreview: true,
                   highlightPath: _highlightPath,
                   onEditField: _focusPreviewField,

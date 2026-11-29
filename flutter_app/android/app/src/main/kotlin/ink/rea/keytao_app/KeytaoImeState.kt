@@ -21,6 +21,11 @@ data class KeytaoCandidate(
     val comment: String? = null,
 )
 
+data class CandidateWordTarget(val packageKey: String?, val schema: String, val code: String, val word: String) {
+    fun hasSameSource(other: CandidateWordTarget?): Boolean =
+        other != null && packageKey == other.packageKey && schema == other.schema && code == other.code
+}
+
 data class KeytaoPanelCandidate(
     val index: Int,
     val label: String,

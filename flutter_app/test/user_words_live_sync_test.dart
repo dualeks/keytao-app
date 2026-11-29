@@ -220,6 +220,26 @@ void main() {
     await tester.pump(const Duration(seconds: 60));
   });
 
+  testWidgets('a KeyTao cloud response never redeploys another active libjd package', (tester) async {
+    controller.accountUser = core.account;
+    core.syncGate = Completer<void>();
+    core.syncedWords = [const UserWordDto(id: 1, word: 'remote', code: 'abcd')];
+    final sync = controller.syncUserDictionary(automatic: true);
+    await tester.pump();
+    controller
+      ..inputEngine = 'libjd_engine'
+      ..local = const LocalSchemaDto(installed: true, deployed: true, installedScheme: 'xmjd', schemas: ['xmjd6'])
+      ..installedPackages = const [
+        InstalledPackageDto(schemeKey: 'xmjd', active: true, hasPackageZip: true, engine: 'libjd_engine'),
+      ];
+    expect(controller.isUsingLibjd, isTrue);
+    core.syncGate!.complete();
+    expect(await sync, isTrue);
+    await tester.pump(AppController.userWordsDeployDebounceDuration);
+    expect(core.deployedPackages, isEmpty);
+    await tester.pump(const Duration(seconds: 60));
+  });
+
   testWidgets('resumes within 60 seconds share one background pull', (
     tester,
   ) async {

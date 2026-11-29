@@ -79,6 +79,12 @@ pub trait ImeEngineBackend: Send + Sync {
     fn change_page(&self, backward: bool) -> Option<ImeState>;
     fn reset(&self) -> Option<ImeState>;
     fn state(&self) -> ImeState;
+    fn candidate_word_action(
+        &self,
+        _index: usize,
+    ) -> Option<keytao_core::lua_action::LuaActionRequest> {
+        None
+    }
     fn set_input_policy(&self, policy: InputContextPolicy) -> Option<ImeState>;
     fn set_context_ascii_mode(&self, enabled: Option<bool>) -> Option<ImeState>;
     fn set_english_mode(&self, enabled: bool) -> Result<ImeState, String>;
@@ -766,6 +772,13 @@ impl ImeEngineBackend for InProcEngine {
     fn state(&self) -> ImeState {
         self.session()
             .map_or_else(ImeState::empty, |session| session.state())
+    }
+
+    fn candidate_word_action(
+        &self,
+        index: usize,
+    ) -> Option<keytao_core::lua_action::LuaActionRequest> {
+        self.session()?.candidate_word_action(index)
     }
 
     fn set_input_policy(&self, mut policy: InputContextPolicy) -> Option<ImeState> {

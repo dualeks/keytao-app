@@ -148,6 +148,9 @@ pub struct MobileLayout {
     pub phrases: Vec<String>,
     pub floating: MobileFloatingLayout,
     pub rows: Vec<Vec<MobileKey>>,
+    /// Built-in QWERTY rows used in English mode regardless of the selected layout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ascii_rows: Vec<Vec<MobileKey>>,
     pub number_rows: Vec<Vec<MobileKey>>,
     pub symbol_rows: Vec<Vec<MobileKey>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -287,6 +290,7 @@ impl Default for MobileLayout {
                 .collect(),
             floating: MobileFloatingLayout::default(),
             rows: Vec::new(),
+            ascii_rows: Vec::new(),
             number_rows: Vec::new(),
             symbol_rows: Vec::new(),
             layers: BTreeMap::new(),
@@ -321,9 +325,18 @@ pub fn resolve_mobile_layout_from_paths(
     default_layout_path: Option<&Path>,
     user_layout_path: Option<&Path>,
 ) -> MobileLayout {
-    let mut layout = MobileLayout::default();
-    for partial in layout_partials(default_layout_path, user_layout_path) {
-        layout.apply(partial);
+    let mut layout = bundled_layout(true);
+    for path in [default_layout_path, user_layout_path]
+        .into_iter()
+        .flatten()
+    {
+        if let Ok(content) = fs::read_to_string(path) {
+            let source =
+                crate::keyboard_store::current_compiled_builtin(&content).unwrap_or(&content);
+            if let Some(partial) = parse_mobile_layout_yaml(source) {
+                layout.apply(partial);
+            }
+        }
     }
     sanitize(layout)
 }
@@ -331,17 +344,12 @@ pub fn resolve_mobile_layout_from_paths(
 /// Resolves a mobile keyboard layout directly from a YAML or JSON document
 /// overlaid onto the bundled default layout (unless `inheritsDefaultLayers` is false).
 pub fn resolve_mobile_layout_from_yaml(content: &str) -> MobileLayout {
-    let mut layout = MobileLayout::default();
     let overlay = parse_mobile_layout_yaml(content);
     let inherits_default = overlay
         .as_ref()
         .and_then(|partial| partial.inherits_default_layers)
         .unwrap_or(true);
-    if inherits_default {
-        if let Some(base) = parse_mobile_layout_yaml(DEFAULT_MOBILE_LAYOUT_YAML) {
-            layout.apply(base);
-        }
-    }
+    let mut layout = bundled_layout(inherits_default);
     if let Some(partial) = overlay {
         layout.apply(partial);
     }
@@ -388,26 +396,17 @@ pub fn mobile_layout_json(layout: &MobileLayout) -> Result<String, serde_json::E
     serde_json::to_string(layout)
 }
 
-fn layout_partials(
-    default_layout_path: Option<&Path>,
-    user_layout_path: Option<&Path>,
-) -> Vec<PartialMobileLayout> {
-    let mut partials = Vec::new();
-    if let Some(partial) = parse_mobile_layout_yaml(DEFAULT_MOBILE_LAYOUT_YAML) {
-        partials.push(partial);
-    }
-    for path in [default_layout_path, user_layout_path]
-        .into_iter()
-        .flatten()
-    {
-        let Ok(content) = fs::read_to_string(path) else {
-            continue;
-        };
-        if let Some(partial) = parse_mobile_layout_yaml(&content) {
-            partials.push(partial);
+fn bundled_layout(inherit_layers: bool) -> MobileLayout {
+    let mut layout = MobileLayout::default();
+    if let Some(base) = parse_mobile_layout_yaml(DEFAULT_MOBILE_LAYOUT_YAML) {
+        if inherit_layers {
+            layout.apply(base);
+            layout.ascii_rows = layout.rows.clone();
+        } else {
+            layout.ascii_rows = base.rows.unwrap_or_default();
         }
     }
-    partials
+    layout
 }
 
 fn parse_mobile_layout_yaml(content: &str) -> Option<PartialMobileLayout> {
@@ -668,6 +667,45 @@ impl MobileFloatingProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheme_layouts_keep_their_own_rows_and_share_english_qwerty() {
+        let standard = resolve_mobile_layout_from_paths(None, None);
+        let expected: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&standard.rows).unwrap()).unwrap();
+        let letters: String = standard
+            .ascii_rows
+            .iter()
+            .flatten()
+            .filter_map(|key| key.value.as_deref())
+            .filter(|value| value.len() == 1 && value.as_bytes()[0].is_ascii_lowercase())
+            .collect();
+        assert_eq!(letters, "qwertyuiopasdfghjklzxcvbnm");
+        let bottom = standard.ascii_rows.last().unwrap();
+        for (chinese, english) in [("，", ","), ("。", ".")] {
+            assert!(bottom
+                .iter()
+                .any(|key| key.label == chinese && key.ascii_value.as_deref() == Some(english)));
+        }
+        assert!(bottom.iter().any(|key| key
+            .action
+            .as_ref()
+            .is_some_and(
+                |action| action.command_type == "mode" && action.value.as_deref() == Some("toggle")
+            )));
+        for source in [
+            include_str!("../keyboards/lssp_3x5.yaml"),
+            include_str!("../keyboards/lssp_4x4.yaml"),
+            include_str!("../keyboards/keydo30.yaml"),
+            "inheritsDefaultLayers: false\nrows: [[{label: 自, value: z}]]",
+        ] {
+            let layout = resolve_mobile_layout_from_yaml(source);
+            let json: serde_json::Value =
+                serde_json::from_str(&mobile_layout_json(&layout).unwrap()).unwrap();
+            assert_ne!(json["rows"], expected);
+            assert_eq!(json["asciiRows"], expected);
+        }
+    }
 
     #[test]
     fn default_layout_yaml_resolves() {

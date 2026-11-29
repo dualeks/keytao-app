@@ -146,6 +146,7 @@ class _KeyboardLibrarySectionState extends State<KeyboardLibrarySection> {
               Text(preview.name),
               MobileKeyboardPreview(
                 theme: widget.previewTheme,
+                userRoot: widget.controller.info.userRoot,
                 schemeName: widget.schemeName,
                 layoutJsonOverride: preview.previewLayoutJson,
                 mnemonicHintsOverride: preview.hasMnemonics,
@@ -204,7 +205,7 @@ class _KeyboardLibrarySectionState extends State<KeyboardLibrarySection> {
   @override
   Widget build(BuildContext context) {
     final keyboards = _controller.keyboards;
-    final recommended = _controller.recommendedKeyboard;
+    final recommended = _controller.recommendedKeyboards;
     final current = _current;
 
     return Column(
@@ -288,7 +289,7 @@ class _KeyboardLibrarySectionState extends State<KeyboardLibrarySection> {
                       child: _CompactKeyboardCard(
                         key: ValueKey('keyboard-card-${kb.id}'),
                         keyboard: kb,
-                        isRecommended: recommended?.id == kb.id,
+                        isRecommended: recommended.any((k) => k.id == kb.id),
                         enabled: _enabled,
                         onTap: () => _apply(kb),
                       ),
@@ -391,10 +392,10 @@ class _Badge extends StatelessWidget {
   );
 }
 
-Future<bool?> showRecommendedKeyboardDialog(
+Future<String?> showRecommendedKeyboardDialog(
   BuildContext context,
   AppController controller,
-  KeyboardSummaryDto recommended,
+  List<KeyboardSummaryDto> choices,
 ) {
   final s = controller.uiSettings;
   final accent =
@@ -413,44 +414,66 @@ Future<bool?> showRecommendedKeyboardDialog(
       controller.installedPackageFor(controller.activeSchemeKey)?.displayName ??
       schemeDisplayName(controller.activeSchemeKey);
 
-  return showFDialog<bool>(
+  var selected = choices.first;
+  return showFDialog<String>(
     context: context,
-    builder: (context, _, animation) => AppDialog(
-      title: '切换推荐键盘',
-      animation: animation,
-      actions: [
-        ActionButton('暂不切换', onPress: () => Navigator.pop(context, false)),
-        ActionButton(
-          '切换为 ${recommended.name}',
-          primary: true,
-          onPress: () => Navigator.pop(context, true),
-        ),
-      ],
-      child: Column(
-        key: const ValueKey('recommended-keyboard-dialog'),
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          Text(
-            '当前方案推荐使用「${recommended.name}」，是否立即切换？',
-            style: context.theme.typography.body.sm,
-          ),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: MobileKeyboardPreview(
-              theme: theme,
-              schemeName: schemeName,
-              layoutJsonOverride: recommended.previewLayoutJson,
-              mnemonicHintsOverride:
-                  recommended.hasMnemonics &&
-                  (recommended.id == 'keytao.keytao26' ||
-                      recommended.id == 'keytao.keydo30'),
-              showToolbar: false,
-              fullHeight: true,
-            ),
+    builder: (context, _, animation) => StatefulBuilder(
+      builder: (context, setState) => AppDialog(
+        title: '切换推荐键盘',
+        animation: animation,
+        actions: [
+          ActionButton('暂不切换', onPress: () => Navigator.pop(context)),
+          ActionButton(
+            '切换为 ${selected.name}',
+            primary: true,
+            onPress: () => Navigator.pop(context, selected.id),
           ),
         ],
+        child: Column(
+          key: const ValueKey('recommended-keyboard-dialog'),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 12,
+          children: [
+            if (choices.length == 1)
+              Text(
+                '当前方案推荐使用「${selected.name}」，是否立即切换？',
+                style: context.theme.typography.body.sm,
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final keyboard in choices)
+                    Semantics(
+                      selected: keyboard.id == selected.id,
+                      child: ActionButton(
+                        keyboard.name,
+                        compact: true,
+                        primary: keyboard.id == selected.id,
+                        onPress: () => setState(() => selected = keyboard),
+                      ),
+                    ),
+                ],
+              ),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: MobileKeyboardPreview(
+                theme: theme,
+                userRoot: controller.info.userRoot,
+                schemeName: schemeName,
+                layoutJsonOverride: selected.previewLayoutJson,
+                mnemonicHintsOverride:
+                    selected.hasMnemonics &&
+                    (selected.id == 'keytao.keytao26' ||
+                        selected.id == 'keytao.keydo30'),
+                showToolbar: false,
+                fullHeight: true,
+              ),
+            ),
+          ],
+        ),
       ),
     ),
   );
