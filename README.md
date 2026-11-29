@@ -5,7 +5,7 @@ KeyTao 是 macOS、Windows、Linux、Android 和 iOS 的系统输入法。用 Ri
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/showcase-dark.jpg">
-    <img src="docs/images/showcase.jpg" alt="KeyTao 2.0 输入工作台。左侧为 macOS 方案库与桌面候选条，右侧为 Android 工作台与键道6键盘。">
+    <img src="docs/images/showcase.jpg" alt="KeyTao 2.0 工作台与键盘。候选词「这」旁展开了右键菜单，包含修改词条、插入词条、置顶和隐藏。">
   </picture>
 </p>
 

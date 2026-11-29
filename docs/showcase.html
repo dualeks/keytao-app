@@ -16,7 +16,7 @@
   <label><input type="radio" name="mode" value="dark"> 深色</label>
   <button id="download" disabled>下载展示图</button>
 </nav>
-<canvas width="2280" height="1440" role="img" aria-label="KeyTao 2.0 的 macOS 和 Android 输入工作台、方案库、桌面候选条与手机键盘。"></canvas>
+<canvas width="2280" height="1440" role="img" aria-label="KeyTao 2.0 工作台与键盘。候选词「这」旁展开了右键菜单，包含修改词条、插入词条、置顶和隐藏。"></canvas>
 <p id="status" role="status"></p>
 <script type="module">
   const canvas = document.querySelector('canvas');
@@ -37,12 +37,17 @@
   }
 
   // A bundle of pen strokes folds from the window into the keyboard.
-  function paper(dark) {
+  function paper(dark, texture) {
     const base = ctx.createLinearGradient(0, height, width, 0);
-    const colors = dark ? ['#101a2d', '#15243b', '#182347'] : ['#e3edf2', '#edf6f6', '#dbdffa'];
+    const colors = dark ? ['#071723', '#123556', '#2e2360'] : ['#e2f5f6', '#ebefff', '#d2ccfa'];
     colors.forEach((color, i) => base.addColorStop(i / 2, color));
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, width, height);
+    ctx.save();
+    ctx.globalAlpha = dark ? 0.58 : 0.16;
+    ctx.globalCompositeOperation = dark ? 'screen' : 'luminosity';
+    ctx.drawImage(texture, 0, 0, width, height);
+    ctx.restore();
     const ink = ctx.createLinearGradient(100, 500, width, 20);
     const inks = dark ? ['#5776db', '#40bfc7', '#8183f6', '#bda2ff'] : ['#386bbc', '#38a1ab', '#5967c4', '#9566c1'];
     inks.forEach((color, i) => ink.addColorStop(i / 3, color));
@@ -61,26 +66,48 @@
     ctx.globalAlpha = 1;
   }
 
-  function photo(img, left, y, width, maxHeight, radius, dark) {
-    const w = Math.min(width, maxHeight * img.width / img.height);
+  function photo(img, x, y, w, angle, radius, dark) {
     const h = w * img.height / img.width;
-    const x = left + (width - w) / 2;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle * Math.PI / 180);
     const frame = new Path2D();
-    frame.roundRect(x, y, w, h, radius);
+    frame.roundRect(0, 0, w, h, radius);
     ctx.save();
     ctx.shadowColor = dark ? '#030814a6' : '#253b614a';
-    ctx.shadowBlur = 30;
-    ctx.shadowOffsetY = 12;
+    ctx.shadowBlur = 38;
+    ctx.shadowOffsetY = 17;
     ctx.fillStyle = dark ? '#1d242e' : '#edf3fb';
     ctx.fill(frame);
     ctx.restore();
     ctx.save();
     ctx.clip(frame);
-    ctx.drawImage(img, x, y, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
     ctx.restore();
     ctx.strokeStyle = dark ? '#c5e5ff44' : '#233f5430';
     ctx.lineWidth = 1.25;
     ctx.stroke(frame);
+    ctx.restore();
+  }
+
+  function openMenu(menu, x, y, w) {
+    ctx.save();
+    ctx.shadowColor = '#07101d66';
+    ctx.shadowBlur = 20;
+    ctx.shadowOffsetY = 9;
+    ctx.drawImage(menu, x + 6, y + 9, w, w * menu.height / menu.width);
+    ctx.restore();
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1.15, 1.15);
+    const pointer = new Path2D('M0 0 L2 25 L8 19 L13 29 L18 26 L13 17 L22 16 Z');
+    ctx.fillStyle = '#142031';
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2.5;
+    ctx.lineJoin = 'round';
+    ctx.stroke(pointer);
+    ctx.fill(pointer);
+    ctx.restore();
   }
 
   function loadImage(src) {
@@ -94,29 +121,25 @@
     download.disabled = true;
     status.textContent = '';
     try {
-      const [logo, desktop, candidate, phone, keyboard] = await Promise.all([
+      const [logo, texture, desktop, candidate, phone, keyboard, menu] = await Promise.all([
         loadImage('../packaging/icons/icon.png'),
-        ...['desktop', 'candidate', 'phone', 'keyboard'].map(name => loadImage(`images/showcase/${name}-${mode}.webp`)),
+        loadImage('themes/recipes/theme-backgrounds/tidal-blue.png'),
+        ...['desktop', 'candidate', 'phone', 'keyboard', 'menu'].map(name => loadImage(`images/showcase/${name}-${mode}.webp`)),
       ]);
       if (mode !== selected()) return;
       ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
       ctx.imageSmoothingQuality = 'high';
-      paper(dark);
+      paper(dark, texture);
       const fg = dark ? '#eff9fc' : '#142844';
-      const muted = dark ? '#b6cddd' : '#354f6a';
-      ctx.drawImage(logo, 53, 56, 93, 93);
-      const end = 164 + title('KeyTao', 164, 137, 93, 750, fg);
-      title('输入法 2.0', end + 20, 134, 49, 550, fg);
-      title('macOS  /  Windows  /  Linux  /  Android  /  iOS', 62, 190, 24, 550, muted);
-      title('macOS', 62, 277, 35, 700, fg);
-      title('输入工作台', 192, 276, 23, 550, muted);
-      title('Android', 987, 277, 35, 700, fg);
-      title('工作台与键盘', 1140, 276, 23, 550, muted);
-      photo(desktop, 52, 298, 905, 470, 15, dark);
-      photo(phone, 982, 298, 219, 570, 18, dark);
-      photo(candidate, 65, 777, 875, 86, 42, dark);
-      photo(keyboard, 1211, 486, 281, 300, 9, dark);
-      title('右键候选词即可置顶、隐藏或编辑', 63, 909, 23, 550, muted);
+      ctx.drawImage(logo, 43, 30, 110, 110);
+      const end = 169 + title('KeyTao', 169, 120, 110, 800, fg);
+      title('输入法', end + 24, 118, 47, 600, fg);
+      title('2.0', 1017, 168, 178, 800, dark ? '#b4ccf7' : '#5268a3');
+      photo(desktop, 38, 239, 1005, -2.7, 17, dark);
+      photo(phone, 1162, 151, 273, 5.5, 23, dark);
+      photo(keyboard, 973, 556, 492, 2.2, 11, dark);
+      photo(candidate, 57, 703, 905, -2.7, 50, dark);
+      openMenu(menu, 135, 748, 148);
       download.disabled = false;
     } catch (error) {
       if (mode === selected()) status.textContent = '图片加载失败，请检查展示图素材是否齐全。';
