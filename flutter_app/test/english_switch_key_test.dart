@@ -92,7 +92,7 @@ void main() {
         home: FScaffold(
           child: ListenableBuilder(
             listenable: controller,
-            builder: (_, _) => InputPage(controller: controller),
+            builder: (_, _) => InputSettingsPage(controller: controller),
           ),
         ),
       ),
@@ -150,7 +150,7 @@ void main() {
         home: FScaffold(
           child: ListenableBuilder(
             listenable: controller,
-            builder: (_, _) => InputPage(controller: controller),
+            builder: (_, _) => InputSettingsPage(controller: controller),
           ),
         ),
       ),

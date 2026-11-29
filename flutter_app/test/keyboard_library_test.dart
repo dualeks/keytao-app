@@ -9,6 +9,7 @@ import 'package:keytao/src/rust/frb_generated.dart';
 import 'package:keytao/src/ui/input_page.dart';
 import 'package:keytao/src/ui/mobile_keyboard_preview.dart';
 import 'package:keytao/src/ui/shell.dart';
+import 'package:keytao/src/ui/skin_page.dart';
 import 'package:keytao/src/ui/theme.dart';
 
 import 'controller_parity_test.dart' show FakeCore, deployedLocal;
@@ -345,7 +346,7 @@ void main() {
   );
 
   testWidgets(
-    'keyboard library sits below 候选与键盘 with compact name cards, recommendation tag, and gates mnemonic switch',
+    'skin page manages keyboards and input settings use the selected layout',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(420, 1400));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -361,20 +362,13 @@ void main() {
             child: SingleChildScrollView(
               child: ListenableBuilder(
                 listenable: c,
-                builder: (_, _) => InputPage(controller: c),
+                builder: (_, _) => SkinPage(controller: c),
               ),
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
-
-      // 键盘方案 section sits BELOW 候选与键盘.
-      final candidateSectionRect = tester.getRect(find.text('候选与键盘'));
-      final keyboardLibraryRect = tester.getRect(
-        find.byKey(const ValueKey('mobile-keyboard-library')),
-      );
-      expect(keyboardLibraryRect.top, greaterThan(candidateSectionRect.top));
 
       // Compact cards show names, recommendation tag on recommended card, and 更多键盘 button.
       expect(
@@ -412,7 +406,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.appliedIds, ['keytao.keytao30']);
 
-      // Now mnemonic switch MUST appear!
+      await tester.pumpWidget(_testApp(InputSettingsPage(controller: c)));
+      await tester.pumpAndSettle();
       expect(find.text('开启键盘助记'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -445,7 +440,7 @@ void main() {
             child: SingleChildScrollView(
               child: ListenableBuilder(
                 listenable: c,
-                builder: (_, _) => InputPage(controller: c),
+                builder: (_, _) => SkinPage(controller: c),
               ),
             ),
           ),

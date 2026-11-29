@@ -93,8 +93,9 @@ void main() {
     c.detectedAndroid(enabled: true, selected: true, writable: true);
     await tester.pumpAndSettle();
     expect(find.byType(OnboardingPage), findsNothing);
-    expect(find.byKey(const PageStorageKey('scheme')), findsOneWidget);
-    expect(c.activePage, AppPage.scheme);
+    expect(find.byKey(const PageStorageKey('ime')), findsOneWidget);
+    expect(c.activePage, AppPage.input);
+    expect(find.byKey(const ValueKey('scheme-shelf')), findsOneWidget);
     expect(c.finishCalls, 1);
     expect(c.local!.installed, isFalse);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
@@ -127,8 +128,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
     expect(find.byType(OnboardingPage), findsNothing);
-    expect(find.byKey(const PageStorageKey('scheme')), findsOneWidget);
-    expect(c.activePage, AppPage.scheme);
+    expect(find.byKey(const PageStorageKey('ime')), findsOneWidget);
+    expect(c.activePage, AppPage.input);
+    expect(find.byKey(const ValueKey('scheme-shelf')), findsOneWidget);
     expect(c.finishCalls, 1);
     await tester.pump(const Duration(seconds: 1));
     expect(c.iosChecks, 1);

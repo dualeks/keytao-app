@@ -7,26 +7,27 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:keytao/src/app/app.dart';
+import 'package:keytao/src/app/controller.dart' show formatLogBytes;
 import 'package:keytao/src/app/options.dart';
 import 'package:keytao/src/rust/api/core.dart'
     show AddonStatusDto, WanxiangGrammarStatusDto;
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/ui/shell.dart';
-import 'package:keytao/src/ui/theme.dart';
+import 'package:keytao/src/ui/system_font_picker.dart';
 import 'package:keytao/src/ui/widgets.dart';
 
 import '../view_fixture.dart';
 
 final _directory =
     Platform.environment['SCREENSHOTS_DIR'] ?? '../target/scheme-shots';
+late Uint8List _cjkFontBytes;
 const _cjkFamily = 'SchemeScreenshotCjk';
 const _captureKey = ValueKey('scheme-page-screenshot');
 
 class _SchemeScreenshotController extends ViewController {
   _SchemeScreenshotController(super.platform) {
-    activePage = info.platform == BridgePlatform.macOs
-        ? AppPage.input
-        : AppPage.scheme;
+    activePage = AppPage.input;
     appUpdate = null;
     activeSchemaLogoPath = File('assets/logo.png').absolute.path;
     installedPackages = [
@@ -85,7 +86,7 @@ class _SchemeScreenshotController extends ViewController {
       available: true,
       installed: false,
       version: '',
-      size: BigInt.zero,
+      size: BigInt.from(390786092),
       enabledPackages: const [],
     );
     final rimeIceStatus = rimeAddons['rime_ice']!.status;
@@ -93,6 +94,34 @@ class _SchemeScreenshotController extends ViewController {
       slot.status = rimeIceStatus;
     }
   }
+
+  @override
+  Map<String, dynamic> resolveCandidatePanelPreview({
+    required UiColorSchemeDto colorScheme,
+    required String accentColor,
+    double? cornerRadius,
+    String backgroundColor = '',
+    required double fontSize,
+    required bool systemDark,
+  }) {
+    final theme = super.resolveCandidatePanelPreview(
+      colorScheme: colorScheme,
+      accentColor: accentColor,
+      cornerRadius: cornerRadius,
+      backgroundColor: backgroundColor,
+      fontSize: fontSize,
+      systemDark: systemDark,
+    );
+    if (Platform.environment['SCREENSHOTS'] != '1') return theme;
+    (theme['font'] as Map<String, dynamic>)
+      ..['family'] = _cjkFamily
+      ..['effectiveFamily'] = _cjkFamily;
+    return theme;
+  }
+
+  @override
+  Future<Uint8List> loadSystemFontBytes({required String family}) async =>
+      _cjkFontBytes;
 }
 
 Future<void> _loadFonts() async {
@@ -113,9 +142,10 @@ Future<void> _loadFonts() async {
     final file = File(path);
     if (!file.existsSync()) continue;
     try {
+      _cjkFontBytes = await file.readAsBytes();
       await (FontLoader(
         _cjkFamily,
-      )..addFont(file.readAsBytes().then(ByteData.sublistView))).load();
+      )..addFont(Future.value(ByteData.sublistView(_cjkFontBytes)))).load();
       return;
     } on Object catch (_) {
       // Try the next system font when this collection cannot be loaded.
@@ -129,7 +159,7 @@ Future<void> _capture(WidgetTester tester, String name) async {
     find.byKey(_captureKey),
   );
   await tester.runAsync(() async {
-    final image = await boundary.toImage();
+    final image = await boundary.toImage(pixelRatio: 2);
     try {
       final png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
       expect(png.lengthInBytes, greaterThan(10000));
@@ -169,6 +199,12 @@ void main() {
 
   for (final device in [
     (
+      name: 'desktop-light-1440x900',
+      size: const Size(1440, 900),
+      platform: BridgePlatform.macOs,
+      brightness: Brightness.light,
+    ),
+    (
       name: 'desktop-dark-1440x900',
       size: const Size(1440, 900),
       platform: BridgePlatform.macOs,
@@ -191,18 +227,23 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       await tester.pumpWidget(const SizedBox(key: _captureKey));
-      await tester.runAsync(
-        () => precacheImage(
+      await tester.runAsync(() async {
+        final context = tester.element(find.byKey(_captureKey));
+        await precacheImage(
           FileImage(File(controller.activeSchemaLogoPath!)),
-          tester.element(find.byKey(_captureKey)),
+          context,
           onError: (error, stack) => Error.throwWithStackTrace(error, stack!),
-        ),
-      );
+        );
+        await precacheImage(const AssetImage(logoAsset), context);
+        if (screenshots) {
+          await SystemFontCatalog.forController(controller).load(_cjkFamily);
+        }
+      });
       await tester.pumpWidget(
         RepaintBoundary(
           key: _captureKey,
-          child: KeyTaoTheme(
-            platform: device.platform,
+          child: ActiveSkinTheme(
+            controller: controller,
             home: Builder(
               builder: (context) {
                 final theme = context.theme;
@@ -241,87 +282,78 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byKey(_captureKey)), device.size);
-      expect(find.text('远程方案'), findsOneWidget);
-      expect(find.text('键道方案'), findsNothing);
-      expect(find.byKey(const ValueKey('addon-schemes-button')), findsNothing);
-      expect(find.byKey(const ValueKey('add-scheme-button')), findsOneWidget);
-      expect(find.bySemanticsLabel('展开全部方案'), findsNothing);
+      expect(find.text('方案库'), findsOneWidget);
+      final schemeShelf = find.byKey(const ValueKey('scheme-shelf'));
+      final modelShelf = find.byKey(const ValueKey('model-shelf'));
       final cards = [
-        for (final key in ['keytao', 'xmjd', 'txjx', 'keydo', 'snow_jiandao'])
-          find
-              .ancestor(
-                of: find.byKey(ValueKey('scheme-package-$key')),
-                matching: find.byType(HairlineGridCell),
-              )
-              .first,
-        find.byKey(const ValueKey('addon-rime-ice')),
-        find.byKey(const ValueKey('addon-easy-en')),
-        for (final key in ['wanxiang', 'rime-mint', 'rime-frost', 'rime-lssp'])
-          find.byKey(ValueKey('addon-$key')),
+        for (final key in [
+          ...schemes.keys,
+          'easy_en',
+          'wanxiang',
+          'local-custom',
+        ])
+          find.byKey(ValueKey('shelf-scheme-$key')),
       ];
-      expect(
-        tester.getTopLeft(cards.first).dy -
-            tester.getBottomLeft(find.text('远程方案')).dy,
-        inInclusiveRange(0, 40),
-      );
       for (final card in cards) {
+        expect(
+          find.descendant(of: schemeShelf, matching: card),
+          findsOneWidget,
+        );
+        expect(tester.getTopLeft(card).dy, tester.getTopLeft(cards.first).dy);
         expect(tester.getSize(card).width, tester.getSize(cards.first).width);
       }
-      if (device.platform == BridgePlatform.macOs) {
-        expect(tester.getTopLeft(cards[0]).dy, tester.getTopLeft(cards[1]).dy);
-        expect(tester.getTopLeft(cards[4]).dy, tester.getTopLeft(cards[5]).dy);
-        for (final (card, title) in [
-          (cards[5], AppStrings.rimeIce),
-          (cards[6], schemeDisplayName('easy_en')),
-        ]) {
-          if (screenshots) {
-            final paragraph = tester.renderObject<RenderParagraph>(
-              find.descendant(of: card, matching: find.text(title)),
-            );
-            expect(paragraph.didExceedMaxLines, isFalse, reason: title);
-          }
-        }
-        expect(
-          tester.getTopLeft(cards[1]).dx,
-          greaterThan(tester.getTopLeft(cards[0]).dx),
+      expect(
+        tester.getTopLeft(modelShelf).dy,
+        greaterThan(tester.getBottomLeft(schemeShelf).dy),
+      );
+      expect(tester.takeException(), isNull);
+      await Scrollable.ensureVisible(tester.element(modelShelf), alignment: .4);
+      await tester.pumpAndSettle();
+      expect(controller.effectiveGrammarModels, hasLength(4));
+      final viewport = tester.getRect(find.byKey(_captureKey));
+      for (final model in controller.effectiveGrammarModels) {
+        final title = find.descendant(
+          of: modelShelf,
+          matching: find.text(model.shortName),
         );
-      } else {
-        final rects = cards.map(tester.getRect).toList();
-        final columnLefts = {rects[0].left, rects[1].left};
-        expect(columnLefts, hasLength(2));
-        expect(rects[1].left, greaterThanOrEqualTo(rects[0].right));
-        for (var index = 0; index < rects.length; index++) {
-          final rect = rects[index];
-          expect(columnLefts, contains(rect.left));
-          for (final previous in rects.take(index)) {
-            expect(rect.overlaps(previous), isFalse);
-            if (rect.left == previous.left) {
-              expect(rect.top, greaterThan(previous.top));
-            }
-          }
+        final size = find.descendant(
+          of: modelShelf,
+          matching: find.text(formatLogBytes(model.size)),
+        );
+        expect(title, findsOneWidget);
+        expect(size, findsOneWidget);
+        if (device.platform == BridgePlatform.macOs) {
+          expect(viewport.contains(tester.getBottomRight(title)), isTrue);
+          expect(viewport.contains(tester.getTopLeft(size)), isTrue);
         }
       }
       expect(tester.takeException(), isNull);
-      if (screenshots) await _capture(tester, device.name);
-      final scrollable = find
-          .descendant(
-            of: find.byKey(PageStorageKey(controller.activePage.id)),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      final position = tester.state<ScrollableState>(scrollable).position;
-      position.jumpTo(position.maxScrollExtent);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('wanxiang-grammar')), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      if (screenshots && device.platform == BridgePlatform.macOs) {
+      if (screenshots) {
         await _capture(tester, '${device.name}-scrolled');
+        if (device.platform == BridgePlatform.android) {
+          final scrollable = find
+              .descendant(of: modelShelf, matching: find.byType(Scrollable))
+              .first;
+          final position = tester.state<ScrollableState>(scrollable).position;
+          position.jumpTo(position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          await _capture(tester, '${device.name}-models-end');
+        }
+      }
+      if (screenshots) {
+        final page = find.byKey(PageStorageKey(controller.activePage.id));
+        final scrollable = find
+            .descendant(of: page, matching: find.byType(Scrollable))
+            .first;
+        tester.state<ScrollableState>(scrollable).position.jumpTo(0);
+        await tester.pumpAndSettle();
+        await _capture(tester, device.name);
       }
       final addScheme = find.byKey(const ValueKey('add-scheme-button'));
       await tester.ensureVisible(addScheme);
       await tester.tap(addScheme);
       await tester.pumpAndSettle();
-      expect(find.byType(AppDialog), findsNothing);
+      expect(find.byType(AppDialog), findsOneWidget);
       expect(find.byKey(const ValueKey('add-custom-scheme')), findsOneWidget);
       expect(tester.takeException(), isNull);
       if (screenshots) await _capture(tester, '${device.name}-add-scheme');

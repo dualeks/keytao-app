@@ -284,7 +284,8 @@ void main() {
         matching: find.byType(FButton),
       );
       final page = find.byKey(const PageStorageKey('website'));
-      expect(tester.getRect(external).right, tester.getRect(page).right - 18);
+      final pageRect = tester.getRect(page);
+      expect(tester.getRect(external).right, pageRect.right - (pageRect.width >= 720 ? 18 : 16));
 
       await tester.tap(find.text('keytao.rea.ink'));
       await tester.pumpAndSettle();

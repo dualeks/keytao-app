@@ -28,18 +28,21 @@ class AppMenus extends StatelessWidget {
   Widget _buildMenus() {
     final pages =
         controller?.visiblePages ??
-        [
-          for (final page in AppPage.values)
-            if (!(platform == BridgePlatform.macOs && page == AppPage.scheme))
-              page,
+        const [
+          AppPage.input,
+          AppPage.skin,
+          AppPage.library,
+          AppPage.settings,
+          AppPage.about,
+          AppPage.website,
         ];
     if (platform != BridgePlatform.macOs) {
       final usesCommand = platform == BridgePlatform.ios;
       return CallbackShortcuts(
         bindings: {
-          for (final page in pages)
+          for (final (index, page) in pages.indexed)
             CharacterActivator(
-              '${page.shortcutDigit}',
+              '${index + 1}',
               meta: usesCommand,
               control: !usesCommand,
             ): () =>

@@ -7101,6 +7101,7 @@ impl SseDecode for crate::api::types::BridgeInfo {
         let mut var_platform = <crate::api::types::BridgePlatform>::sse_decode(deserializer);
         let mut var_appVersion = <String>::sse_decode(deserializer);
         let mut var_userRoot = <String>::sse_decode(deserializer);
+        let mut var_bundledSchemeDirectory = <Option<String>>::sse_decode(deserializer);
         let mut var_appUpdatePrereleases = <bool>::sse_decode(deserializer);
         let mut var_websiteOrigin = <Option<String>>::sse_decode(deserializer);
         let mut var_websiteHidden = <bool>::sse_decode(deserializer);
@@ -7109,6 +7110,7 @@ impl SseDecode for crate::api::types::BridgeInfo {
             platform: var_platform,
             app_version: var_appVersion,
             user_root: var_userRoot,
+            bundled_scheme_directory: var_bundledSchemeDirectory,
             app_update_prereleases: var_appUpdatePrereleases,
             website_origin: var_websiteOrigin,
             website_hidden: var_websiteHidden,
@@ -9702,6 +9704,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::BridgeInfo {
             self.platform.into_into_dart().into_dart(),
             self.app_version.into_into_dart().into_dart(),
             self.user_root.into_into_dart().into_dart(),
+            self.bundled_scheme_directory.into_into_dart().into_dart(),
             self.app_update_prereleases.into_into_dart().into_dart(),
             self.website_origin.into_into_dart().into_dart(),
             self.website_hidden.into_into_dart().into_dart(),
@@ -11561,6 +11564,7 @@ impl SseEncode for crate::api::types::BridgeInfo {
         <crate::api::types::BridgePlatform>::sse_encode(self.platform, serializer);
         <String>::sse_encode(self.app_version, serializer);
         <String>::sse_encode(self.user_root, serializer);
+        <Option<String>>::sse_encode(self.bundled_scheme_directory, serializer);
         <bool>::sse_encode(self.app_update_prereleases, serializer);
         <Option<String>>::sse_encode(self.website_origin, serializer);
         <bool>::sse_encode(self.website_hidden, serializer);

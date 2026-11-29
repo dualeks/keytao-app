@@ -59,6 +59,11 @@ pub(crate) fn initialize(config: BridgeConfig) -> Result<BridgeInfo, String> {
             platform: config.platform,
             app_version: current.app_version.clone(),
             user_root: current_root.to_string_lossy().into_owned(),
+            bundled_scheme_directory: Some(
+                keytao_app_core::deploy::deploy_shared_data_dir(&state.core, &current_root)
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
             app_update_prereleases: keytao_app_core::update::includes_prereleases(&state.core),
             website_origin: preferences.website_origin,
             website_hidden: preferences.website_hidden,
@@ -78,6 +83,11 @@ pub(crate) fn initialize(config: BridgeConfig) -> Result<BridgeInfo, String> {
         platform: config.platform,
         app_version: config.app_version,
         user_root: root.to_string_lossy().into_owned(),
+        bundled_scheme_directory: Some(
+            keytao_app_core::deploy::deploy_shared_data_dir(&core, &root)
+                .to_string_lossy()
+                .into_owned(),
+        ),
         app_update_prereleases: keytao_app_core::update::includes_prereleases(&core),
         website_origin: preferences.website_origin,
         website_hidden: preferences.website_hidden,

@@ -209,6 +209,11 @@ class AppController extends ChangeNotifier {
     isolatedPackages = await core.isolatedPackages();
     inputEngine = await core.inputEngine();
     accountUser = await core.accountSession();
+    try {
+      uiSettings = await core.getImeUiSettings();
+    } catch (failure) {
+      debugPrint('Quick-add appearance unavailable: $failure');
+    }
   }
 
   void didSaveInQuickAddWindow(String package) {
@@ -457,6 +462,7 @@ class AppController extends ChangeNotifier {
   bool _savingWebsiteSettings = false;
   bool get canEditWebsiteSettings => !_savingWebsiteSettings;
   bool savingTheme = false;
+  int skinRevision = 0;
   bool get canSaveTheme =>
       !savingTheme &&
       !_applyingCloudProfile &&
@@ -506,10 +512,12 @@ class AppController extends ChangeNotifier {
   bool _savingReduceMotion = false;
   bool get canSaveReduceMotion => !_savingReduceMotion;
   List<AppPage> get visiblePages => [
-    for (final page in AppPage.values)
-      if (!(info.platform == BridgePlatform.macOs && page == AppPage.scheme) &&
-          !(websiteHidden && page == AppPage.website))
-        page,
+    AppPage.input,
+    AppPage.skin,
+    AppPage.library,
+    AppPage.settings,
+    AppPage.about,
+    if (!websiteHidden) AppPage.website,
   ];
   OperationKind? operation;
   bool checkingStorage = false;
@@ -964,8 +972,7 @@ class AppController extends ChangeNotifier {
   }
 
   List<InstalledPackageDto> get rememberedGitSchemes {
-    final configs = <String, GitSchemeConfigDto>{};
-    final names = <String, String?>{};
+    final packages = <String, InstalledPackageDto>{};
     final stored = _schemeSettings['custom_git_schemes'];
     if (stored is List) {
       for (final value in stored.whereType<Map>()) {
@@ -978,53 +985,31 @@ class AppController extends ChangeNotifier {
             mode is! String) {
           continue;
         }
-        configs[key] = GitSchemeConfigDto(
-          repoUrl: repoUrl,
-          mode: mode,
-          branch: value['branch'] as String?,
-          assetName: value['asset_name'] as String?,
+        packages[key] = InstalledPackageDto(
+          schemeKey: key,
+          active: false,
+          inUse: false,
+          hasPackageZip: false,
+          source: 'git',
+          displayName: value['display_name'] as String?,
+          git: GitSchemeConfigDto(
+            repoUrl: repoUrl,
+            mode: mode,
+            branch: value['branch'] as String?,
+            assetName: value['asset_name'] as String?,
+          ),
         );
-        names[key] = value['display_name'] as String?;
       }
     }
     for (final package in installedPackages) {
-      if (package.git case final git?) {
-        configs[package.schemeKey] = git;
-        names[package.schemeKey] =
-            package.displayName ?? names[package.schemeKey];
+      if (package.git != null) {
+        packages[package.schemeKey] = package;
+      } else {
+        packages.remove(package.schemeKey);
       }
     }
-    return [
-      for (final key in configs.keys)
-        _rememberedGitPackage(
-          key,
-          configs[key]!,
-          names[key],
-          installedPackageFor(key),
-        ),
-    ];
+    return packages.values.toList();
   }
-
-  InstalledPackageDto _rememberedGitPackage(
-    String key,
-    GitSchemeConfigDto git,
-    String? displayName,
-    InstalledPackageDto? installed,
-  ) => InstalledPackageDto(
-    schemeKey: key,
-    version: installed?.version,
-    active: installed?.active ?? false,
-    inUse: installed?.inUse ?? false,
-    hasPackageZip: installed?.hasPackageZip ?? false,
-    supportsUserWords: installed?.supportsUserWords ?? true,
-    source: installed?.source ?? 'git',
-    displayName: installed?.displayName ?? displayName,
-    logoPath: installed?.logoPath,
-    engine: installed?.engine ?? 'rime',
-    git: installed?.git ?? git,
-    buildCacheBytes: installed?.buildCacheBytes,
-    imeJdCacheBytes: installed?.imeJdCacheBytes,
-  );
 
   bool _rememberGitScheme({
     required String schemeKey,
@@ -1370,7 +1355,7 @@ class AppController extends ChangeNotifier {
         version: wx?.version ?? '',
         size: wx != null && wx.size > BigInt.zero
             ? wx.size
-            : BigInt.from(407160876),
+            : BigInt.from(390786092),
       ),
       core.GrammarModelItemDto(
         id: 'wanxiang-lts-zh-hant',
@@ -2041,7 +2026,7 @@ class AppController extends ChangeNotifier {
   }
 
   void selectPage(AppPage page) {
-    if (info.platform == BridgePlatform.macOs && page == AppPage.scheme) {
+    if (page == AppPage.scheme) {
       page = AppPage.input;
     }
     if (activePage == page || (page == AppPage.website && websiteHidden)) {
@@ -2053,12 +2038,9 @@ class AppController extends ChangeNotifier {
       sharedLogPath = null;
       unawaited(refreshLogs());
     }
-    if (page == AppPage.scheme ||
-        (page == AppPage.input && info.platform == BridgePlatform.macOs)) {
+    if (page == AppPage.input) {
       unawaited(refreshSchemeUpdates(retryMissingAddonVersions: false));
       unawaited(_refreshLiveSchemaSwitches());
-    }
-    if (page == AppPage.input) {
       unawaited(refreshSchemas());
     }
     _changed();
@@ -2274,11 +2256,7 @@ class AppController extends ChangeNotifier {
     final marker = File('${info.userRoot}$_liveSwitchesPath');
     DateTime? lastModified;
     _schemaSwitchPoll = Timer.periodic(const Duration(seconds: 1), (_) async {
-      final watchSwitches =
-          activePage == AppPage.scheme ||
-          (activePage == AppPage.input &&
-              info.platform == BridgePlatform.macOs);
-      if (!_foreground || !watchSwitches) return;
+      if (!_foreground || activePage != AppPage.input) return;
       final stat = await marker.stat();
       if (_disposed || !_foreground || stat.type != FileSystemEntityType.file) {
         return;
@@ -3310,6 +3288,9 @@ class AppController extends ChangeNotifier {
   Future<bool> importLocalScheme({
     String? schemeKey,
     bool? fromArchive,
+    String? bundledDirectory,
+    String? bundledSchemaId,
+    String? bundledDisplayName,
     Future<List<String>?> Function(LocalImportInspectionDto inspection)?
     selectSchemas,
   }) async {
@@ -3322,7 +3303,14 @@ class AppController extends ChangeNotifier {
       try {
         final String sourcePath;
         final String displayName;
-        if (isMobile) {
+        List<String>? selectedSchemas;
+        if (bundledDirectory != null &&
+            bundledSchemaId != null &&
+            bundledDisplayName != null) {
+          sourcePath = bundledDirectory;
+          displayName = bundledDisplayName;
+          selectedSchemas = [bundledSchemaId];
+        } else if (isMobile) {
           final selected = fromArchive == null
               ? (isIos
                     ? await const IosHost().importLocalSchemeSource()
@@ -3374,9 +3362,9 @@ class AppController extends ChangeNotifier {
               .where((segment) => segment.isNotEmpty);
           displayName = segments.isEmpty ? 'local-scheme' : segments.last;
         }
-        List<String>? selectedSchemas;
-        var userSelectedBeforeImport = false;
-        if (schemeKey == null && selectSchemas != null) {
+        if (selectedSchemas == null &&
+            schemeKey == null &&
+            selectSchemas != null) {
           final inspection = await core.inspectLocalScheme(
             directoryPath: sourcePath,
           );
@@ -3384,7 +3372,6 @@ class AppController extends ChangeNotifier {
             final chosen = await selectSchemas(inspection);
             if (chosen == null || chosen.isEmpty) return;
             selectedSchemas = chosen;
-            userSelectedBeforeImport = true;
           }
         }
         final key = await core.importLocalScheme(
@@ -3394,6 +3381,7 @@ class AppController extends ChangeNotifier {
           selectedSchemas: selectedSchemas,
         );
         importedKey = key;
+        final userSelectedBeforeImport = selectedSchemas != null;
         _pendingCloudPackageUploads.remove(key);
         _invalidateSchemeUpdates();
         if (prefersLibjd) {
@@ -3976,7 +3964,10 @@ class AppController extends ChangeNotifier {
       } else {
         await _readState();
       }
-      if ((dictionaryPackage == null || dictionaryPackage == activeSchemeKey) && !prefersLibjd && !hasPackageDeployProgress && local?.deployed != true) {
+      if ((dictionaryPackage == null || dictionaryPackage == activeSchemeKey) &&
+          !prefersLibjd &&
+          !hasPackageDeployProgress &&
+          local?.deployed != true) {
         throw StateError(AppStrings.deployCheckFailed);
       }
       final effectiveWarning = warning?.isNotEmpty == true
@@ -5009,40 +5000,40 @@ class AppController extends ChangeNotifier {
       managingGrammarModelId = wanxiangHansModelId;
       _startOperation(
         OperationKind.wanxiangGrammar,
-      installed ? AppStrings.installing : AppStrings.uninstall,
-    );
-    wanxiangGrammarError = null;
-    wanxiangGrammarProgress = null;
-    try {
-      if (!showWanxiangGrammar) {
-        throw StateError(AppStrings.wanxiangGrammarUnavailable);
-      }
-      if (isAndroid) await _requireStorage();
-      wanxiangGrammar = await core.manageWanxiangGrammar(
-        installed: installed,
-        androidDeploy: _androidDeploy,
+        installed ? AppStrings.installing : AppStrings.uninstall,
       );
+      wanxiangGrammarError = null;
+      wanxiangGrammarProgress = null;
       try {
-        grammarModels = await core.grammarModelsStatus();
-      } catch (_) {}
-      await _readLocal();
-      addOperationLogs([
-        installed
-            ? AppStrings.wanxiangGrammarInstalled
-            : AppStrings.wanxiangGrammarRemoved,
-      ]);
-    } catch (failure) {
-      wanxiangGrammarError = errorText(failure);
-      try {
-        await _readWanxiangGrammar();
+        if (!showWanxiangGrammar) {
+          throw StateError(AppStrings.wanxiangGrammarUnavailable);
+        }
+        if (isAndroid) await _requireStorage();
+        wanxiangGrammar = await core.manageWanxiangGrammar(
+          installed: installed,
+          androidDeploy: _androidDeploy,
+        );
+        try {
+          grammarModels = await core.grammarModelsStatus();
+        } catch (_) {}
         await _readLocal();
-      } catch (_) {}
-      rethrow;
-    } finally {
-      managingGrammarModelId = null;
-      operation = null;
-    }
-  });
+        addOperationLogs([
+          installed
+              ? AppStrings.wanxiangGrammarInstalled
+              : AppStrings.wanxiangGrammarRemoved,
+        ]);
+      } catch (failure) {
+        wanxiangGrammarError = errorText(failure);
+        try {
+          await _readWanxiangGrammar();
+          await _readLocal();
+        } catch (_) {}
+        rethrow;
+      } finally {
+        managingGrammarModelId = null;
+        operation = null;
+      }
+    });
   }
 
   Future<bool> manageGrammarModel(String modelId, bool installed) {
@@ -5552,7 +5543,10 @@ class AppController extends ChangeNotifier {
     try {
       if (isAndroid) await _requireStorage();
       final result = await action();
-      if (refresh) uiSettings = await core.getImeUiSettings();
+      if (refresh) {
+        uiSettings = await core.getImeUiSettings();
+        skinRevision++;
+      }
       return result;
     } finally {
       savingTheme = false;

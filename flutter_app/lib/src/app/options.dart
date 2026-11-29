@@ -112,7 +112,8 @@ enum AppPage {
   skin('skin', AppStrings.skin),
   library('library', AppStrings.library),
   about('about', AppStrings.about),
-  website('website', AppStrings.website);
+  website('website', AppStrings.website),
+  settings('settings', '输入设置');
 
   const AppPage(this.id, this.title);
   final String id;

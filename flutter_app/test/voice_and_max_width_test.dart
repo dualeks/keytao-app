@@ -5,6 +5,7 @@ import 'package:forui/forui.dart';
 import 'package:keytao/src/app/options.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/ui/input_page.dart';
+import 'package:keytao/src/ui/skin_page.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
 
@@ -77,7 +78,7 @@ Future<void> _pumpInputPage(
       home: FScaffold(
         child: ListenableBuilder(
           listenable: controller,
-          builder: (_, _) => InputPage(controller: controller),
+          builder: (_, _) => controller.isMobile ? InputSettingsPage(controller: controller) : SkinPage(controller: controller),
         ),
       ),
     ),
@@ -97,7 +98,7 @@ void main() {
       );
       expect(sliderFinder, findsOneWidget);
       expect(find.text(AppStrings.candidatePanelMaxWidth), findsOneWidget);
-      expect(find.text(AppStrings.candidatePanelMaxWidthAuto), findsOneWidget);
+      expect(find.descendant(of: sliderFinder, matching: find.text(AppStrings.candidatePanelMaxWidthAuto)), findsOneWidget);
 
       await controller.saveCandidatePanelMaxWidth(560);
       await tester.pumpAndSettle();
@@ -111,7 +112,7 @@ void main() {
 
       expect(controller.savedMaxWidths, [560.0, null]);
       expect(controller.uiSettings!.candidatePanelMaxWidth, isNull);
-      expect(find.text(AppStrings.candidatePanelMaxWidthAuto), findsOneWidget);
+      expect(find.descendant(of: sliderFinder, matching: find.text(AppStrings.candidatePanelMaxWidthAuto)), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),

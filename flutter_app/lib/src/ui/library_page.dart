@@ -4,7 +4,6 @@ import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
 import '../app/options.dart';
-import '../rust/api/types.dart';
 import 'dictionary_editor.dart';
 import 'settings.dart';
 import 'user_words.dart';
@@ -86,8 +85,7 @@ class LibraryPage extends StatelessWidget {
                 ],
               ),
             ),
-            if (c.info.platform != BridgePlatform.macOs || c.accountUser != null)
-              HairlineGridCell(child: AccountCard(controller: c)),
+            HairlineGridCell(child: AccountCard(controller: c)),
             HairlineGridCell(
               child: Section(
                 title: '应用设置',

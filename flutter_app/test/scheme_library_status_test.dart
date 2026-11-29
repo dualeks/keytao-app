@@ -76,9 +76,7 @@ Future<void> _pumpPage(
       home: FScaffold(
         child: ListenableBuilder(
           listenable: controller,
-          builder: (_, _) => controller.info.platform == BridgePlatform.macOs
-              ? InputPage(controller: controller)
-              : SchemePage(controller: controller),
+          builder: (_, _) => InputPage(controller: controller),
         ),
       ),
     ),
@@ -110,7 +108,7 @@ void main() {
 
     final status = find.byKey(const ValueKey('scheme-library-status'));
     final cancel = find.widgetWithText(ActionButton, AppStrings.cancel);
-    expect(find.text('远程方案'), findsOneWidget);
+    expect(find.text('方案库'), findsOneWidget);
     expect(c.canCancelDownload, isTrue);
     expect(status, findsOneWidget);
     expect(cancel, findsOneWidget);
@@ -237,7 +235,7 @@ void main() {
     BridgePlatform.android,
     BridgePlatform.ios,
   ]) {
-    testWidgets('${platform.name} keeps a single standalone scheme status', (
+    testWidgets('${platform.name} keeps a single workbench scheme status', (
       tester,
     ) async {
       final c = _StatusController(platform)
@@ -250,7 +248,10 @@ void main() {
       addTearDown(c.dispose);
       await _pumpPage(tester, c);
 
-      expect(find.byKey(const ValueKey('scheme-library-status')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('scheme-library-status')),
+        findsOneWidget,
+      );
       expect(find.text(_saveFailure), findsOneWidget);
       expect(find.text(_installFailure), findsOneWidget);
       expect(
@@ -258,14 +259,14 @@ void main() {
           of: find.byType(SchemeLibrarySections),
           matching: find.text(_saveFailure),
         ),
-        findsNothing,
+        findsOneWidget,
       );
       expect(
         find.descendant(
           of: find.byType(SchemeLibrarySections),
           matching: find.text(_installFailure),
         ),
-        findsNothing,
+        findsOneWidget,
       );
       final cancel = find.widgetWithText(ActionButton, AppStrings.cancel);
       expect(cancel, findsOneWidget);

@@ -17,7 +17,7 @@ import 'input_page.dart';
 import 'keyboard_library.dart';
 import 'library_page.dart';
 import 'login.dart';
-import 'scheme_page.dart';
+import 'progress.dart';
 import 'skin_page.dart';
 import 'theme.dart';
 import 'website_page.dart';
@@ -26,10 +26,25 @@ import 'widgets.dart';
 const _mobileChromeTopExtent = 8.0;
 const _mobileChromeCollapseExtent = 96.0;
 
+const _primaryPages = [
+  AppPage.input,
+  AppPage.skin,
+  AppPage.library,
+  AppPage.settings,
+];
+
 extension PageIcon on AppPage {
+  String get heading => switch (this) {
+    AppPage.input => '输入工作台',
+    AppPage.skin => '皮肤与键盘',
+    AppPage.about => '关于 KeyTao',
+    _ => title,
+  };
+
   IconData get icon => switch (this) {
     AppPage.input => FLucideIcons.keyboard,
     AppPage.scheme => FLucideIcons.download,
+    AppPage.settings => FLucideIcons.settings,
     AppPage.skin => FLucideIcons.palette,
     AppPage.library => FLucideIcons.library,
     AppPage.about => FLucideIcons.info,
@@ -38,11 +53,7 @@ extension PageIcon on AppPage {
 }
 
 bool _showSchemeUpdateIndicator(AppPage page, AppController controller) =>
-    page ==
-        (controller.info.platform == BridgePlatform.macOs
-            ? AppPage.input
-            : AppPage.scheme) &&
-    controller.hasSchemeUpdates;
+    page == AppPage.input && controller.hasSchemeUpdates;
 
 Widget _navigationIcon(AppPage page, AppController controller, double size) =>
     _showSchemeUpdateIndicator(page, controller)
@@ -242,6 +253,39 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  void _showMore(BuildContext context, AppController c) {
+    showFDialog<void>(
+      context: context,
+      builder: (context, _, animation) => AppDialog(
+        title: '更多',
+        animation: animation,
+        actions: [
+          ActionButton(AppStrings.close, onPress: () => Navigator.pop(context)),
+        ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final page in c.visiblePages.where(
+              (page) => !_primaryPages.contains(page),
+            ))
+              ActionButton(
+                page.heading,
+                key: ValueKey('nav-${page.id}'),
+                icon: page.icon,
+                onPress: () {
+                  Navigator.pop(context);
+                  c.selectPage(page);
+                },
+              ),
+            OperationLogButton(controller: c),
+            _AccountButton(controller: c, showName: true),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
@@ -264,97 +308,74 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               keyboardInset > 0 && availableHeight < 160;
           final mobileWebsite = c.isMobile && c.activePage == AppPage.website;
           final reduceMotion = MediaQuery.disableAnimationsOf(context);
+          final deck = _PageDeck(
+            activePage: c.activePage,
+            animate: !reduceMotion,
+            touchOnly: c.isMobile,
+            nativeWebsiteOverlay: c.isLinux,
+            onSelect: select,
+            children: {
+              AppPage.input: InputPage(controller: c),
+              AppPage.skin: SkinPage(controller: c),
+              AppPage.library: LibraryPage(controller: c),
+              AppPage.settings: InputSettingsPage(controller: c),
+              AppPage.about: AboutPage(controller: c),
+              if (!c.websiteHidden)
+                AppPage.website: WebsitePage(
+                  controller: c,
+                  active: c.activePage == AppPage.website,
+                  mobileAccount: c.isMobile
+                      ? _AccountButton(controller: c)
+                      : null,
+                  mobileToolbarVisible: !hideHeaderForKeyboard,
+                  mobileToolbarFraction: _mobileChrome,
+                  onScrollOffset: c.isMobile
+                      ? (offset) => _mobileScrolled(AppPage.website, offset)
+                      : null,
+                ),
+            },
+            onScrollOffset: c.isMobile ? _mobileScrolled : null,
+          );
+          final header = Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: wide ? 24 : 16,
+              vertical: wide ? 12 : 0,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    c.activePage.heading,
+                    style: context.theme.typography.display.xl2.copyWith(
+                      fontSize: wide ? 26 : 20,
+                      fontWeight: FontWeight.w700,
+                      color: palette.ink,
+                    ),
+                  ),
+                ),
+                if (c.activePage == AppPage.input) _ShellStatus(controller: c),
+                if (!wide) _AccountButton(controller: c),
+              ],
+            ),
+          );
           return FScaffold(
             scaffoldStyle: FScaffoldStyleDelta.delta(
               backgroundColor: palette.ground,
-              headerDecoration: DecorationDelta.value(
-                BoxDecoration(
-                  border: wide
-                      ? Border(bottom: BorderSide(color: palette.hairline))
-                      : null,
-                ),
-              ),
+              headerDecoration: const DecorationDelta.value(BoxDecoration()),
               footerDecoration: const DecorationDelta.value(BoxDecoration()),
               systemOverlayStyle: c.isAndroid
                   ? AppSystemBars.styleOf(context)
                   : null,
             ),
             childPad: false,
-            header: hideHeaderForKeyboard || mobileWebsite
+            header: wide || hideHeaderForKeyboard || mobileWebsite
                 ? null
                 : SafeArea(
                     bottom: false,
                     child: ScrollChrome(
                       fraction: _mobileChrome,
                       alignment: Alignment.bottomCenter,
-                      child: Padding(
-                        padding: wide
-                            ? const EdgeInsets.symmetric(
-                                horizontal: 18,
-                                vertical: 12,
-                              )
-                            : const EdgeInsets.symmetric(horizontal: 12),
-                        child: Align(
-                          alignment: Alignment.topCenter,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth: wide ? 1392 : 760,
-                            ),
-                            child: SizedBox(
-                              width: double.infinity,
-                              child: wide
-                                  ? Wrap(
-                                      alignment: WrapAlignment.spaceBetween,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      spacing: 16,
-                                      runSpacing: 16,
-                                      children: [
-                                        _DesktopNavigation(
-                                          controller: c,
-                                          onSelect: select,
-                                        ),
-                                        Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            _ShellStatus(controller: c),
-                                            const SizedBox(width: 12),
-                                            _AccountButton(
-                                              controller: c,
-                                              showName: true,
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    )
-                                  : Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            c.activePage.title,
-                                            style: context
-                                                .theme
-                                                .typography
-                                                .display
-                                                .xl2
-                                                .copyWith(
-                                                  fontSize: 20,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: palette.ink,
-                                                ),
-                                          ),
-                                        ),
-                                        if (c.activePage == AppPage.input) ...[
-                                          _ShellStatus(controller: c),
-                                          const SizedBox(width: 4),
-                                        ],
-                                        _AccountButton(controller: c),
-                                      ],
-                                    ),
-                            ),
-                          ),
-                        ),
-                      ),
+                      child: header,
                     ),
                   ),
             footer: wide
@@ -413,51 +434,57 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             ),
                           ),
                         ),
-                        index: c.visiblePages.indexOf(c.activePage),
-                        onChange: (index) => select(c.visiblePages[index]),
+                        index: _primaryPages.contains(c.activePage)
+                            ? _primaryPages.indexOf(c.activePage)
+                            : _primaryPages.length,
+                        onChange: (index) => index < _primaryPages.length
+                            ? select(_primaryPages[index])
+                            : _showMore(context, c),
+
                         children: [
-                          for (final page in c.visiblePages)
+                          for (final page in _primaryPages)
                             FBottomNavigationBarItem(
                               key: ValueKey('nav-${page.id}'),
                               icon: _navigationIcon(page, c, 20),
                               label: Text(
-                                page.title,
+                                page == AppPage.settings
+                                    ? '设置'
+                                    : page == AppPage.library
+                                    ? '词库'
+                                    : page.title,
                                 textAlign: TextAlign.center,
                               ),
                             ),
+                          const FBottomNavigationBarItem(
+                            key: ValueKey('nav-more'),
+                            icon: Icon(FLucideIcons.menu),
+                            label: Text('更多'),
+                          ),
                         ],
                       ),
                     ),
                   ),
-            child: _PageDeck(
-              activePage: c.activePage,
-              animate: !reduceMotion,
-              touchOnly: c.isMobile,
-              nativeWebsiteOverlay: c.isLinux,
-              onSelect: select,
-              children: {
-                AppPage.input: InputPage(controller: c),
-                if (c.visiblePages.contains(AppPage.scheme))
-                  AppPage.scheme: SchemePage(controller: c),
-                AppPage.skin: SkinPage(controller: c),
-                AppPage.library: LibraryPage(controller: c),
-                AppPage.about: AboutPage(controller: c),
-                if (!c.websiteHidden)
-                  AppPage.website: WebsitePage(
-                    controller: c,
-                    active: c.activePage == AppPage.website,
-                    mobileAccount: c.isMobile
-                        ? _AccountButton(controller: c)
-                        : null,
-                    mobileToolbarVisible: !hideHeaderForKeyboard,
-                    mobileToolbarFraction: _mobileChrome,
-                    onScrollOffset: c.isMobile
-                        ? (offset) => _mobileScrolled(AppPage.website, offset)
-                        : null,
-                  ),
-              },
-              onScrollOffset: c.isMobile ? _mobileScrolled : null,
-            ),
+            child: wide
+                ? Row(
+                    children: [
+                      SizedBox(
+                        width: 172,
+                        child: _DesktopNavigation(
+                          controller: c,
+                          onSelect: select,
+                        ),
+                      ),
+                      Expanded(
+                        child: Column(
+                          children: [
+                            header,
+                            Expanded(child: deck),
+                          ],
+                        ),
+                      ),
+                    ],
+                  )
+                : deck,
           );
         },
       );
@@ -534,7 +561,9 @@ class _PageDeckState extends State<_PageDeck>
       _dragOwner = null;
       _incoming = null;
       _outgoing = oldWidget.activePage;
-      _direction = widget.activePage.index > oldWidget.activePage.index
+      final pages = widget.children.keys.toList(growable: false);
+      _direction =
+          pages.indexOf(widget.activePage) > pages.indexOf(oldWidget.activePage)
           ? 1
           : -1;
       _slide.value = progress;
@@ -779,84 +808,99 @@ class _DesktopNavigation extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final accent = ChromeAccent.of(context);
-    return Semantics(
-      key: const ValueKey('desktop-navigation'),
-      container: true,
-      role: SemanticsRole.tabBar,
-      label: '主导航',
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: palette.controlSurface,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(4),
-          child: Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            children: [
-              for (final page in controller.visiblePages)
-                FTappable(
-                  key: ValueKey('nav-${page.id}'),
-                  semanticsButton: false,
-                  semanticsRole: SemanticsRole.tab,
-                  selected: controller.activePage == page,
-                  onPress: () => onSelect(page),
-                  builder: (context, variants, _) => Container(
-                    constraints: const BoxConstraints(minHeight: 44),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: controller.activePage == page
-                          ? accent
-                          : variants.contains(FTappableVariant.hovered) ||
-                                variants.contains(FTappableVariant.pressed)
-                          ? palette.hairline
-                          : null,
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          page.title,
-                          semanticsLabel: page.title,
-                          style: context.theme.typography.body.sm.copyWith(
-                            fontSize: 13,
-                            height: 1.5,
-                            fontWeight: controller.activePage == page
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                            color: controller.activePage == page
-                                ? ChromeAccent.foreground(accent)
-                                : palette.ink,
-                          ),
-                        ),
-                        if (_showSchemeUpdateIndicator(page, controller)) ...[
-                          const SizedBox(width: 8),
-                          Semantics(
-                            label: AppStrings.checkUpdate,
-                            child: Container(
-                              key: const ValueKey('scheme-update-indicator'),
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: controller.activePage == page
-                                    ? ChromeAccent.foreground(accent)
-                                    : accent,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border(right: BorderSide(color: palette.hairline)),
+      ),
+      child: SafeArea(
+        child: ListView(
+          primary: false,
+          padding: const EdgeInsets.fromLTRB(12, 16, 12, 12),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 0, 24),
+              child: Row(
+                spacing: 10,
+                children: [
+                  Image.asset(logoAsset, width: 32, height: 32),
+                  Flexible(
+                    child: Text(
+                      'KeyTao',
+                      maxLines: 1,
+                      style: context.theme.typography.body.md.copyWith(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                ),
-            ],
-          ),
+                ],
+              ),
+            ),
+            Semantics(
+              key: const ValueKey('desktop-navigation'),
+              container: true,
+              role: SemanticsRole.tabBar,
+              label: '主导航',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 4,
+                children: [
+                  for (final page in controller.visiblePages)
+                    FTappable(
+                      key: ValueKey('nav-${page.id}'),
+                      semanticsButton: false,
+                      semanticsRole: SemanticsRole.tab,
+                      selected: controller.activePage == page,
+                      onPress: () => onSelect(page),
+                      builder: (context, variants, _) {
+                        final selected = controller.activePage == page;
+                        return Container(
+                          constraints: const BoxConstraints(minHeight: 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            color: selected
+                                ? accent.withValues(alpha: .12)
+                                : variants.contains(FTappableVariant.hovered)
+                                ? palette.controlSurface
+                                : null,
+                          ),
+                          child: IconTheme.merge(
+                            data: IconThemeData(
+                              color: selected ? accent : palette.muted,
+                            ),
+                            child: Row(
+                              spacing: 10,
+                              children: [
+                                _navigationIcon(page, controller, 18),
+                                Flexible(
+                                  child: Text(
+                                    page.heading,
+                                    style: context.theme.typography.body.sm
+                                        .copyWith(
+                                          color: selected
+                                              ? palette.ink
+                                              : palette.muted,
+                                          fontWeight: selected
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                        ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            OperationLogButton(controller: controller),
+            _AccountButton(controller: controller, showName: true),
+          ],
         ),
       ),
     );

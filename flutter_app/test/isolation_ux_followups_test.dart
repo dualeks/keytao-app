@@ -797,6 +797,8 @@ void main() {
       expect(find.text('已部署'), findsNothing);
       expect(find.byKey(const ValueKey('input-deploy-button')), findsOneWidget);
       expect(find.widgetWithText(ActionButton, '重新部署'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('nav-settings')));
+      await tester.pumpAndSettle();
       expect(find.widgetWithText(SwitchSetting, '算法引擎'), findsOneWidget);
       expect(find.text('切换引擎'), findsNothing);
       expect(find.text('切换方案'), findsNothing);
@@ -807,6 +809,8 @@ void main() {
         matching: find.text('可使用'),
       );
       expect(macosReady, findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('nav-ime')));
+      await tester.pumpAndSettle();
       api.local = const LocalSchemaDto(
         installed: true,
         deployed: false,
@@ -837,7 +841,7 @@ void main() {
       expect(find.text('已部署'), findsNothing);
       expect(find.text('未部署'), findsNothing);
       expect(find.text('改动待部署'), findsNothing);
-      expect(macosReady, findsOneWidget);
+      expect(c.macosImeBadgeText, '可使用');
       expect(find.textContaining('请前往方案页下载并转换你的方案'), findsNothing);
 
       final stalePreview = Completer<String>();
@@ -867,7 +871,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(macosReady, findsOneWidget);
+      expect(c.macosImeBadgeText, '可使用');
       expect(find.textContaining('请前往方案页下载并转换你的方案'), findsNothing);
 
       expect(await c.downloadSchemePackage('keytao'), isTrue);
@@ -1083,33 +1087,37 @@ void main() {
       expect(find.text('自定义 Git 方案'), findsOneWidget);
       expect(c.isLocalScheme('local-git-demo'), isFalse);
 
-      await tester.tap(addScheme);
-      await tester.pumpAndSettle();
       final remembered = find.byKey(
         const ValueKey('add-remembered-git-scheme-local-git-demo'),
       );
-      expect(remembered, findsOneWidget);
-      await tester.tap(remembered);
+      final more = find.descendant(
+        of: find.byKey(const ValueKey('scheme-package-local-git-demo')),
+        matching: find.byIcon(FLucideIcons.ellipsis),
+      );
+      await tester.ensureVisible(more);
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('配置 Git 来源'));
       await tester.pumpAndSettle();
       expect(find.text('配置 Git 方案'), findsOneWidget);
 
-      final urlField = tester.widget<TextField>(
+      final urlField = tester.widget<EditableText>(
         find.descendant(
           of: find.byKey(const ValueKey('git-scheme-url')),
-          matching: find.byType(TextField),
+          matching: find.byType(EditableText),
         ),
       );
       expect(
-        urlField.controller?.text,
+        urlField.controller.text,
         'https://github.com/acme/rime-custom',
       );
       expect(
-        tester.widget<TextField>(
+        tester.widget<EditableText>(
           find.descendant(
             of: find.byKey(const ValueKey('git-scheme-asset')),
-            matching: find.byType(TextField),
+            matching: find.byType(EditableText),
           ),
-        ).controller?.text,
+        ).controller.text,
         'full.zip',
       );
       Navigator.of(
@@ -1129,12 +1137,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('从 Git 添加方案'), findsOneWidget);
       expect(
-        tester.widget<TextField>(
+        tester.widget<EditableText>(
           find.descendant(
             of: find.byKey(const ValueKey('git-scheme-url')),
-            matching: find.byType(TextField),
+            matching: find.byType(EditableText),
           ),
-        ).controller?.text,
+        ).controller.text,
         'https://github.com/acme/rime-custom',
       );
       await tester.tap(find.byKey(const ValueKey('git-scheme-submit')));

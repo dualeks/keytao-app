@@ -97,15 +97,14 @@ void main() {
         find.byKey(const ValueKey('input-open-directory-button')),
       );
       await tester.pumpAndSettle();
+      final add = find.byKey(const ValueKey('add-scheme-button'));
+      await tester.ensureVisible(add);
+      await tester.tap(add);
+      await tester.pumpAndSettle();
       final checkLocal = find.byKey(const ValueKey('input-check-local-button'));
       await tester.ensureVisible(checkLocal);
       await tester.pumpAndSettle();
-      final cleanup = tester.getRect(
-        find.widgetWithText(ActionButton, '清理残留文件'),
-      );
-      final check = tester.getRect(checkLocal);
-      expect(check.left, greaterThan(cleanup.right));
-      expect(check.top, closeTo(cleanup.top, .1));
+      expect(find.widgetWithText(ActionButton, '清理残留文件'), findsOneWidget);
       await tester.tap(checkLocal);
       await tester.pumpAndSettle();
       expect(c.calls, ['deploy', 'sync', 'open-directory', 'check-local']);
@@ -125,7 +124,6 @@ void main() {
       'input-deploy-button',
       'rime-sync-button',
       'input-open-directory-button',
-      'input-check-local-button',
     ]) {
       expect(button(key).onPress, isNull, reason: key);
     }
@@ -156,10 +154,10 @@ void main() {
       c.inputEngine = 'libjd_engine';
     });
     await tester.pumpAndSettle();
-    expect(button('input-deploy-button').onPress, isNull);
+    expect(button('input-deploy-button').onPress, isNotNull);
+    await tester.tap(find.byKey(const ValueKey('input-deploy-button')));
     expect(button('rime-sync-button').onPress, isNotNull);
     expect(button('input-open-directory-button').onPress, isNotNull);
-    expect(button('input-check-local-button').onPress, isNotNull);
     c.update(() {
       c.inputEngine = 'rime';
       c.local = const LocalSchemaDto(
@@ -170,7 +168,7 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(button('input-deploy-button').onPress, isNull);
-    expect(c.calls, isEmpty);
+    expect(c.calls, ['deploy']);
     expect(tester.takeException(), isNull);
   });
 }

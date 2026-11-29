@@ -43,12 +43,14 @@ Future<void> main(List<String> args) async {
 Future<void> quickAddMain() async {
   WidgetsFlutterBinding.ensureInitialized();
   final platform = hostPlatform();
-  void show(Widget body) => runApp(
-    KeyTaoTheme(
-      platform: platform,
-      home: Scaffold(resizeToAvoidBottomInset: false, body: body),
-    ),
-  );
+  AppController? activeController;
+  void show(Widget body) {
+    final home = Scaffold(resizeToAvoidBottomInset: false, body: body);
+    runApp(switch (activeController) {
+      final c? => ActiveSkinTheme(controller: c, home: home),
+      null => KeyTaoTheme(platform: platform, home: home),
+    });
+  }
   show(const Center(child: SizedBox(width: 180, child: FProgress())));
   try {
     final request = await quickAddChannel.invokeMapMethod<String, dynamic>(
@@ -61,6 +63,7 @@ Future<void> quickAddMain() async {
       quickAddWindow: true,
     );
     await controller.prepareQuickAddWindow();
+    activeController = controller;
     final core.LuaActionDto? action;
     if (request['pending'] == true) {
       action = await core.claimQuickAddAction();

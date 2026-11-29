@@ -27,9 +27,9 @@ void unifiedGateCases(BridgePlatform platform) {
       platform == BridgePlatform.android || platform == BridgePlatform.ios;
   final expectedPages = [
     AppPage.input,
-    if (platform != BridgePlatform.macOs) AppPage.scheme,
     AppPage.skin,
     AppPage.library,
+    AppPage.settings,
     AppPage.about,
     AppPage.website,
   ];
@@ -152,23 +152,35 @@ void unifiedGateCases(BridgePlatform platform) {
               'library',
               'about',
               'website',
+              'settings',
             ]);
-            expect(AppPage.about.shortcutDigit, 5);
-            expect(AppPage.library.shortcutDigit, 4);
             expect(c.visiblePages, expectedPages);
             expect(
               find.byKey(const ValueKey('nav-scheme'), skipOffstage: false),
-              platform == BridgePlatform.macOs ? findsNothing : findsOneWidget,
+              findsNothing,
             );
             expect(
               find.byKey(
                 const ValueKey('page-slide-scheme'),
                 skipOffstage: false,
               ),
-              platform == BridgePlatform.macOs ? findsNothing : findsOneWidget,
+              findsNothing,
             );
             expect(find.byKey(const ValueKey('nav-extension')), findsNothing);
-            expect(find.byKey(const ValueKey('nav-website')), findsOneWidget);
+            expect(
+              find.byKey(const ValueKey('nav-website')),
+              desktopNavigation ? findsOneWidget : findsNothing,
+            );
+            expect(
+              find.byKey(const ValueKey('nav-more')),
+              desktopNavigation ? findsNothing : findsOneWidget,
+            );
+            expect(
+              find.byKey(const ValueKey('workbench-trial-input')),
+              findsOneWidget,
+            );
+            await tester.tap(find.byKey(const ValueKey('nav-settings')));
+            await tester.pumpAndSettle();
             if (platform == BridgePlatform.windows) {
               expect(find.text(AppStrings.windowsIme), findsOneWidget);
               expect(
@@ -189,6 +201,8 @@ void unifiedGateCases(BridgePlatform platform) {
               expect(find.text(AppStrings.openStoragePermission), findsNothing);
               expect(find.text(AppStrings.chooseKeytao), findsNothing);
             }
+            await tester.tap(find.byKey(const ValueKey('nav-ime')));
+            await tester.pumpAndSettle();
             final input = find.byKey(const PageStorageKey('ime'));
             await tester.drag(input, const Offset(0, -300));
             await tester.pumpAndSettle();
@@ -207,12 +221,16 @@ void unifiedGateCases(BridgePlatform platform) {
             }
             final offset = scroll.position.pixels;
             for (final page in [
-              if (platform != BridgePlatform.macOs) AppPage.scheme,
               AppPage.skin,
               AppPage.library,
+              AppPage.settings,
               AppPage.about,
               AppPage.input,
             ]) {
+              if (page == AppPage.about && !desktopNavigation) {
+                await tester.tap(find.byKey(const ValueKey('nav-more')));
+                await tester.pumpAndSettle();
+              }
               await tester.tap(find.byKey(ValueKey('nav-${page.id}')));
               await tester.pumpAndSettle();
               expect(c.activePage, page);
@@ -271,9 +289,9 @@ void unifiedGateCases(BridgePlatform platform) {
               await tester.sendKeyDownEvent(modifier);
               try {
                 for (final (key, character, page) in const [
-                  (LogicalKeyboardKey.digit2, '2', AppPage.scheme),
-                  (LogicalKeyboardKey.digit3, '3', AppPage.skin),
-                  (LogicalKeyboardKey.digit4, '4', AppPage.library),
+                  (LogicalKeyboardKey.digit2, '2', AppPage.skin),
+                  (LogicalKeyboardKey.digit3, '3', AppPage.library),
+                  (LogicalKeyboardKey.digit4, '4', AppPage.settings),
                   (LogicalKeyboardKey.digit5, '5', AppPage.about),
                   (LogicalKeyboardKey.digit1, '1', AppPage.input),
                 ]) {
@@ -293,9 +311,7 @@ void unifiedGateCases(BridgePlatform platform) {
             await tester.pumpAndSettle();
             c.selectPage(legacyScheme!);
             await tester.pumpAndSettle();
-            final legacyTarget = platform == BridgePlatform.macOs
-                ? AppPage.input
-                : AppPage.scheme;
+            const legacyTarget = AppPage.input;
             expect(c.activePage, legacyTarget);
             expect(find.byKey(PageStorageKey(legacyTarget.id)), findsOneWidget);
             expect(
@@ -303,7 +319,7 @@ void unifiedGateCases(BridgePlatform platform) {
                 const ValueKey('page-slide-scheme'),
                 skipOffstage: false,
               ),
-              platform == BridgePlatform.macOs ? findsNothing : findsOneWidget,
+              findsNothing,
             );
           }
           tester.platformDispatcher.platformBrightnessTestValue =
@@ -348,9 +364,7 @@ void unifiedGateCases(BridgePlatform platform) {
           ),
         );
         await tester.pumpAndSettle();
-        if (desktopUngated) {
-          await tester.tap(find.byKey(const ValueKey('nav-scheme')));
-        } else {
+        if (!desktopUngated) {
           await tester.tap(find.byKey(const ValueKey('setup-nav-install')));
         }
         await tester.pumpAndSettle();

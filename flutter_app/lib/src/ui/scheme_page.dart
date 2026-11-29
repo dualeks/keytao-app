@@ -3,8 +3,10 @@ import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
 import 'package:forui/forui.dart';
 
+import '../app/builtin_schemes.dart';
 import '../app/controller.dart';
 import '../app/options.dart';
+import '../rust/api/core.dart' show GrammarModelItemDto;
 import '../rust/api/types.dart' show BridgePlatform;
 import 'git_scheme_dialog.dart';
 import 'progress.dart';
@@ -264,9 +266,35 @@ class SchemeLibrarySections extends StatefulWidget {
 }
 
 class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
+  Future<List<BundledSchemeChoice>>? _bundled;
+  late bool _storageReady;
+  String? _addingBundled;
+  String? _bundleError;
+
+  void _resetBundled() {
+    _storageReady = widget.controller.storageReady;
+    _bundled = null;
+  }
+
+  Future<void> _addBundled(BundledSchemeChoice choice) async {
+    if (_addingBundled != null || widget.controller.busy) return;
+    setState(() {
+      _addingBundled = choice.packageKey;
+      _bundleError = null;
+    });
+    try {
+      await widget.controller.addBundledScheme(choice);
+    } catch (error) {
+      if (mounted) setState(() => _bundleError = errorText(error));
+    } finally {
+      if (mounted) setState(() => _addingBundled = null);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _resetBundled();
     widget.controller.addListener(_onControllerChanged);
     _onControllerChanged();
   }
@@ -275,6 +303,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
   void didUpdateWidget(covariant SchemeLibrarySections oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
+      _resetBundled();
       oldWidget.controller.removeListener(_onControllerChanged);
       widget.controller.addListener(_onControllerChanged);
       _onControllerChanged();
@@ -288,6 +317,10 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
   }
 
   void _onControllerChanged() {
+    if (widget.controller.isAndroid &&
+        widget.controller.storageReady != _storageReady) {
+      setState(_resetBundled);
+    }
     if (!widget.controller.hasPendingSchemaSelectionPrompt) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -317,272 +350,538 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
     onActivate: () => _activate(key),
   );
 
-  Widget _addSchemeMenu(List<String> hiddenKeys) {
+  void _showAddSchemes() {
     final c = widget.controller;
-    final rememberedGitPackages =
-        c.rememberedGitSchemes
-            .where(
-              (package) =>
-                  c.installedPackageFor(package.schemeKey) == null ||
-                  !c.isSchemeHidden(package.schemeKey),
-            )
-            .toList()
-          ..sort((a, b) {
-            final aName = a.displayName?.trim() ?? '';
-            final bName = b.displayName?.trim() ?? '';
-            return (aName.isEmpty ? a.schemeKey : aName).compareTo(
-              bName.isEmpty ? b.schemeKey : bName,
-            );
-          });
-    return FPopoverMenu(
-      key: const ValueKey('scheme-add-menu'),
-      menuAnchor: Alignment.topRight,
-      childAnchor: Alignment.bottomRight,
-      menuBuilder: (_, popover, _) => [
-        if (hiddenKeys.isNotEmpty)
-          FItemGroup(
-            children: [
-              for (final key in hiddenKeys)
-                FItem(
-                  key: ValueKey('add-hidden-scheme-$key'),
-                  title: Text(c.packageDisplayName(key)),
-                  prefix: const Icon(FLucideIcons.plus),
-                  enabled: !c.busy,
-                  onPress: c.busy
-                      ? null
-                      : () {
-                          popover.hide();
-                          unawaited(c.setSchemeHidden(key, false));
-                        },
-                ),
-            ],
-          ),
-        if (rememberedGitPackages.isNotEmpty)
-          FItemGroup(
-            children: [
-              for (final package in rememberedGitPackages)
-                FItem(
-                  key: ValueKey(
-                    'add-remembered-git-scheme-${package.schemeKey}',
-                  ),
-                  title: Text(
-                    package.displayName?.trim().isNotEmpty == true
-                        ? package.displayName!.trim()
-                        : c.packageDisplayName(package.schemeKey),
-                  ),
-                  prefix: const Icon(FLucideIcons.gitBranch),
-                  enabled: !c.busy,
-                  onPress: c.busy
-                      ? null
-                      : () {
-                          popover.hide();
-                          showGitSchemeDialog(context, c, existing: package);
-                        },
-                ),
-            ],
-          ),
-        FItemGroup(
-          children: [
-            FItem(
-              key: const ValueKey('add-custom-scheme'),
-              title: const Text('增加自定义方案'),
-              prefix: const Icon(FLucideIcons.gitBranch),
-              enabled: !c.busy,
-              onPress: c.busy
-                  ? null
-                  : () {
-                      popover.hide();
-                      showGitSchemeDialog(context, c);
-                    },
-            ),
-          ],
-        ),
-      ],
-      builder: (_, popover, _) => ActionButton(
-        '增加方案',
-        key: const ValueKey('add-scheme-button'),
-        icon: FLucideIcons.plus,
-        onPress: c.busy ? null : popover.toggle,
-      ),
-    );
-  }
+    final pageContext = context;
+    showFDialog<void>(
+      context: pageContext,
+      builder: (dialogContext, _, animation) => ListenableBuilder(
+        listenable: c,
+        builder: (_, _) {
+          final optional = _addonCells(dialogContext, c, compact: true);
+          final hidden = {
+            ...schemes.keys,
+            ...optional.keys,
+            for (final package in c.installedPackages) package.schemeKey,
+          }.where(c.isSchemeHidden);
+          final remembered = c.rememberedGitSchemes.where(
+            (package) => c.installedPackageFor(package.schemeKey) == null,
+          );
+          void open(VoidCallback action) {
+            Navigator.pop(dialogContext);
+            action();
+          }
 
-  @override
-  Widget build(BuildContext context) {
-    final c = widget.controller;
-    final xmjdScheme = c.schemeFamily == 'xmjd'
-        ? c.scheme
-        : c.activeSchemeKey == 'xmjd-feiding'
-        ? 'xmjd-feiding'
-        : 'xmjd';
-    final addons = _addonCells(context, c);
-    final schemeKeys = <String>{
-      for (final key in schemes.keys) key == 'xmjd' ? xmjdScheme : key,
-      'rime_ice',
-      'easy_en',
-      ...addons.keys,
-      for (final package in c.installedPackages)
-        xmjdVariantSchemes.containsKey(package.schemeKey)
-            ? xmjdScheme
-            : package.schemeKey,
-    };
-    final desktop = MediaQuery.sizeOf(context).width >= 720;
-    final mobile = c.isMobile;
-    final palette = AppPalette.of(context);
-    final remoteKeys = schemeKeys.where((key) => !c.isLocalScheme(key));
-    final cloudKeys = remoteKeys
-        .where((key) => !c.isSchemeHidden(key))
-        .toList();
-    final hiddenKeys = remoteKeys.where(c.isSchemeHidden).toList();
-    final activeKey = c.installedPackages
-        .where((package) => package.active)
-        .map((package) => package.schemeKey)
-        .firstOrNull;
-    final localKeys = schemeKeys.where(c.isLocalScheme);
-    return HairlineGridSection(
-      columnCount: 1,
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            desktop ? 24 : 0,
-            8,
-            desktop ? 24 : 0,
-            12,
-          ),
-          child: Row(
-            key: const ValueKey('scheme-toolbar'),
-            spacing: 8,
-            children: [
-              Expanded(
-                child: Row(
-                  spacing: 8,
+          return AppDialog(
+            title: '添加方案',
+            animation: animation,
+            constraints: const BoxConstraints(minWidth: 280, maxWidth: 720),
+            actions: [
+              ActionButton(
+                AppStrings.close,
+                onPress: () => Navigator.pop(dialogContext),
+              ),
+            ],
+            child: Column(
+              key: const ValueKey('scheme-add-menu'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                const EyebrowLabel('自行导入'),
+                ActionRow(
                   children: [
-                    const EyebrowLabel('远程方案'),
-                    Flexible(child: _SchemeSource(controller: c)),
-                    FTooltip(
-                      tipBuilder: (_, _) => const Text(AppStrings.checkUpdate),
-                      child: FButton.icon(
-                        key: const ValueKey('scheme-update-button'),
-                        variant: FButtonVariant.ghost,
-                        onPress: c.schemeUpdatesLoading
-                            ? null
-                            : c.refreshSchemeUpdates,
-                        child: const Icon(
-                          FLucideIcons.refreshCw,
-                          size: 16,
-                          semanticLabel: AppStrings.checkUpdate,
-                        ),
-                      ),
+                    ActionButton(
+                      '导入本地方案',
+                      key: const ValueKey('add-local-scheme'),
+                      icon: FLucideIcons.folderOpen,
+                      onPress: c.busy
+                          ? null
+                          : () => open(
+                              () =>
+                                  _showLocalSchemeImportDialog(pageContext, c),
+                            ),
+                    ),
+                    ActionButton(
+                      '从 Git 添加',
+                      key: const ValueKey('add-custom-scheme'),
+                      icon: FLucideIcons.gitBranch,
+                      onPress: c.busy
+                          ? null
+                          : () =>
+                                open(() => showGitSchemeDialog(pageContext, c)),
                     ),
                   ],
                 ),
-              ),
-              _addSchemeMenu(hiddenKeys),
-            ],
-          ),
-        ),
-        if (c.info.platform == BridgePlatform.macOs &&
-            (c.installError != null ||
-                c.schemeSyncError != null ||
-                (c.canCancelDownload && !c.isManagingLibjd)))
-          HairlineGridCell(
-            key: const ValueKey('scheme-library-status'),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 8,
-              children: [
-                if (c.installError case final error?) ErrorMessage(error),
-                if (c.schemeSyncError case final error?) ErrorMessage(error),
-                if (c.canCancelDownload && !c.isManagingLibjd)
+                if (hidden.isNotEmpty) ...[
+                  const EyebrowLabel('已隐藏方案'),
                   ActionRow(
                     children: [
-                      ActionButton(
-                        AppStrings.cancel,
-                        onPress: c.cancelDownload,
-                      ),
+                      for (final key in hidden)
+                        ActionButton(
+                          c.packageDisplayName(key),
+                          key: ValueKey('add-hidden-scheme-$key'),
+                          icon: FLucideIcons.eye,
+                          onPress: c.busy
+                              ? null
+                              : () => c.setSchemeHidden(key, false),
+                        ),
                     ],
                   ),
-              ],
-            ),
-          ),
-        if (c.schemeUpdatesLoading) const FProgress(),
-        HairlineGridSection(
-          key: const ValueKey('cloud-schemes'),
-          minCellWidth: 240,
-          columnCount: mobile ? 2 : null,
-          children: [
-            for (final key in cloudKeys)
-              if (addons[key] case final addon?)
-                addon
-              else
-                HairlineGridCell(
-                  color: !mobile && key == activeKey ? palette.surface : null,
-                  padding: mobile
-                      ? const EdgeInsets.all(8)
-                      : desktop
-                      ? const EdgeInsets.all(20)
-                      : null,
-                  child: _package(key),
-                ),
-          ],
-        ),
-        HairlineGridCell(
-          child: Section(
-            key: const ValueKey('local-schemes'),
-            title: AppStrings.localSchemeTitle,
-            trailing: ActionButton(
-              '从目录导入',
-              icon: FLucideIcons.plus,
-              onPress: c.busy
-                  ? null
-                  : () => _showLocalSchemeImportDialog(context, c),
-            ),
-            children: [
-              StatusMessage(
-                '请导入纯 Rime 文件夹或 Rime 方案 .zip 压缩包（自动过滤 build 目录，上限 512 MB）',
-                icon: FLucideIcons.info,
-              ),
-              HairlineGridSection(
-                minCellWidth: 320,
-                columnCount: mobile ? 2 : null,
-                children: [
-                  for (final key in localKeys)
-                    HairlineGridCell(
-                      color: !mobile && key == activeKey
-                          ? palette.surface
-                          : null,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: mobile ? 8 : (desktop ? 20 : 12),
-                        vertical: mobile ? 8 : 16,
-                      ),
-                      child: _package(key),
-                    ),
                 ],
-              ),
-              ActionRow(
-                children: [
-                  ActionButton(
-                    '清理残留文件',
-                    icon: FLucideIcons.trash2,
-                    onPress: c.busy
-                        ? null
-                        : () => showPackageOrphans(context, c),
+                if (remembered.isNotEmpty) ...[
+                  const EyebrowLabel('已保存的 Git 来源'),
+                  ActionRow(
+                    children: [
+                      for (final package in remembered)
+                        ActionButton(
+                          package.displayName ?? package.schemeKey,
+                          key: ValueKey(
+                            'add-remembered-git-scheme-${package.schemeKey}',
+                          ),
+                          icon: FLucideIcons.gitBranch,
+                          onPress: c.busy
+                              ? null
+                              : () => open(
+                                  () => showGitSchemeDialog(
+                                    pageContext,
+                                    c,
+                                    existing: package,
+                                  ),
+                                ),
+                        ),
+                    ],
                   ),
-                  if (c.info.platform == BridgePlatform.macOs)
+                ],
+                const EyebrowLabel('可选方案'),
+                HairlineGridSection(
+                  key: const ValueKey('addon-schemes'),
+                  minCellWidth: 248,
+                  children: [
+                    for (final entry in optional.entries)
+                      if (!c.isSchemeHidden(entry.key)) entry.value,
+                  ],
+                ),
+                const EyebrowLabel('方案维护'),
+                ActionRow(
+                  children: [
+                    _SchemeSource(controller: c),
+                    ActionButton(
+                      AppStrings.checkUpdate,
+                      key: const ValueKey('scheme-update-button'),
+                      icon: FLucideIcons.refreshCw,
+                      onPress: c.busy || c.schemeUpdatesLoading
+                          ? null
+                          : c.refreshSchemeUpdates,
+                    ),
                     ActionButton(
                       AppStrings.checkLocal,
                       key: const ValueKey('input-check-local-button'),
                       icon: FLucideIcons.refreshCw,
                       onPress: c.busy ? null : c.refreshState,
                     ),
-                ],
-              ),
+                    ActionButton(
+                      '清理残留文件',
+                      icon: FLucideIcons.trash2,
+                      onPress: c.busy
+                          ? null
+                          : () =>
+                                open(() => showPackageOrphans(pageContext, c)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FutureBuilder<List<BundledSchemeChoice>>(
+        future: _bundled ??= widget.controller.listBundledSchemes(),
+        builder: (context, result) => _library(context, result),
+      );
+
+  Widget _library(
+    BuildContext context,
+    AsyncSnapshot<List<BundledSchemeChoice>> result,
+  ) {
+    final c = widget.controller;
+    final xmjdScheme = c.schemeFamily == 'xmjd'
+        ? c.scheme
+        : c.activeSchemeKey == 'xmjd-feiding'
+        ? 'xmjd-feiding'
+        : 'xmjd';
+    String visibleKey(String key) =>
+        xmjdVariantSchemes.containsKey(key) ? xmjdScheme : key;
+    final installedAddons = {
+      if (c.addon?.installed == true) 'easy_en',
+      if (c.wanxiang?.installed == true) 'wanxiang',
+      for (final entry in c.rimeAddons.entries)
+        if (entry.value.installed) entry.key,
+      for (final pkg in c.isolatedPackages)
+        if (c.rimeAddons.containsKey(pkg.packageKey) ||
+            pkg.packageKey == 'wanxiang')
+          pkg.packageKey,
+    };
+    final addons = _addonCells(context, c, keys: installedAddons);
+    final accountPackages = {
+      if (c.accountUser != null)
+        for (final p in c.cloudPackages)
+          if (p['schemeKey'] is String && p['id'] is String)
+            p['schemeKey'] as String: p,
+    };
+    final schemeKeys = <String>{
+      for (final key in schemes.keys) visibleKey(key),
+      for (final pkg in c.installedPackages) visibleKey(pkg.schemeKey),
+      ...addons.keys,
+      ...accountPackages.keys.map(visibleKey),
+    };
+    final activeKey = visibleKey(c.activeSchemeKey);
+    final ordered = [
+      if (schemeKeys.contains(activeKey)) activeKey,
+      ...schemeKeys.where((key) => key != activeKey),
+    ].where((key) => !c.isSchemeHidden(key));
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: MediaQuery.sizeOf(context).width >= 720 ? 20 : 0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _CardShelf(
+            id: 'scheme',
+            title: '方案库',
+            noun: '方案',
+            action: ActionButton(
+              '添加方案',
+              key: const ValueKey('add-scheme-button'),
+              compact: true,
+              primary: true,
+              icon: FLucideIcons.plus,
+              onPress: _showAddSchemes,
+            ),
+            children: [
+              for (final key in ordered)
+                _ShelfCard(
+                  key: ValueKey('shelf-scheme-$key'),
+                  active: key == activeKey && c.hasUsableBuild,
+                  child:
+                      addons[key] ??
+                      (accountPackages.containsKey(key) &&
+                              !schemes.containsKey(key) &&
+                              c.installedPackageFor(key) == null
+                          ? _accountPackage(accountPackages[key]!)
+                          : _package(key)),
+                ),
+              for (final choice in result.data ?? const <BundledSchemeChoice>[])
+                if (!schemeKeys.contains(choice.packageKey))
+                  _ShelfCard(
+                    key: ValueKey('shelf-scheme-${choice.packageKey}'),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 9,
+                      children: [
+                        _CardStamp(label: choice.name.characters.first),
+                        Text(
+                          choice.name,
+                          style: context.theme.typography.body.lg.copyWith(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const EyebrowLabel('应用内置'),
+                        ActionButton(
+                          _addingBundled == choice.packageKey
+                              ? AppStrings.installing
+                              : '添加',
+                          icon: FLucideIcons.plus,
+                          onPress: c.busy || _addingBundled != null
+                              ? null
+                              : () => _addBundled(choice),
+                        ),
+                      ],
+                    ),
+                  ),
             ],
           ),
+          if (c.showWanxiangGrammar) ...[
+            const SizedBox(height: 22),
+            _ModelsSection(controller: c),
+          ],
+          if (result.hasError && result.connectionState == ConnectionState.done)
+            ActionRow(
+              children: [
+                ErrorMessage(errorText(result.error!)),
+                ActionButton(
+                  '重试加载内置方案',
+                  key: const ValueKey('retry-bundled-schemes'),
+                  icon: FLucideIcons.refreshCw,
+                  onPress: () => setState(_resetBundled),
+                ),
+              ],
+            ),
+          if (_bundleError case final error?) ErrorMessage(error),
+          if (c.schemeUpdatesLoading) const FProgress(),
+          if (c.installError != null ||
+              c.schemeSyncError != null ||
+              c.packageError != null ||
+              (c.canCancelDownload && !c.isManagingLibjd))
+            Padding(
+              key: const ValueKey('scheme-library-status'),
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
+                children: [
+                  for (final error in {
+                    c.installError,
+                    c.schemeSyncError,
+                    c.packageError,
+                  }.nonNulls)
+                    ErrorMessage(error),
+                  if (c.canCancelDownload && !c.isManagingLibjd)
+                    ActionButton(AppStrings.cancel, onPress: c.cancelDownload),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _accountPackage(Map<String, dynamic> package) {
+    final c = widget.controller;
+    final key = package['schemeKey'] as String;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 10,
+      children: [
+        const EyebrowLabel('账号方案'),
+        Text(
+          c.packageDisplayName(key),
+          style: context.theme.typography.body.lg.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
         ),
-        if (c.showWanxiangGrammar)
-          HairlineGridCell(child: _ModelsSection(controller: c)),
+        ActionButton(
+          AppStrings.download,
+          icon: FLucideIcons.download,
+          onPress: c.busy
+              ? null
+              : () => showCloudPackageTransfer(
+                  context,
+                  c,
+                  schemeKey: key,
+                  packageId: package['id'] as String,
+                  totalBytes: (package['size'] as num?)?.toInt() ?? 0,
+                ),
+        ),
       ],
+    );
+  }
+}
+
+class _CardShelf extends StatefulWidget {
+  const _CardShelf({
+    required this.id,
+    required this.title,
+    required this.noun,
+    this.action,
+    required this.children,
+  });
+  final String id;
+  final String title;
+  final String noun;
+  final Widget? action;
+  final List<Widget> children;
+
+  @override
+  State<_CardShelf> createState() => _CardShelfState();
+}
+
+class _CardShelfState extends State<_CardShelf> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final width = bounds.maxWidth;
+      final cardWidth = width < 700
+          ? 198.0
+          : (width * .244).clamp(210.0, 278.0);
+      const gap = 12.0;
+      final maxOffset =
+          ((cardWidth + gap) * widget.children.length - gap - width).clamp(
+            0.0,
+            double.infinity,
+          );
+      Widget arrow(int dir) => AnimatedBuilder(
+        animation: _scroll,
+        builder: (_, _) {
+          final offset = _scroll.hasClients ? _scroll.offset : 0.0;
+          final enabled = dir < 0 ? offset > 1 : offset < maxOffset - 1;
+          final label = '${dir < 0 ? '上一组' : '下一组'}${widget.noun}';
+          return IconButton(
+            key: ValueKey('${widget.id}-${dir < 0 ? 'previous' : 'next'}'),
+            tooltip: label,
+            visualDensity: VisualDensity.compact,
+            onPressed: enabled
+                ? () {
+                    final target = (_scroll.offset + dir * width * .75).clamp(
+                      0.0,
+                      _scroll.position.maxScrollExtent,
+                    );
+                    if (MediaQuery.disableAnimationsOf(context)) {
+                      _scroll.jumpTo(target);
+                    } else {
+                      _scroll.animateTo(
+                        target,
+                        duration: const Duration(milliseconds: 210),
+                        curve: Curves.easeOut,
+                      );
+                    }
+                  }
+                : null,
+            icon: Icon(
+              dir < 0 ? FLucideIcons.chevronLeft : FLucideIcons.chevronRight,
+              size: 18,
+            ),
+          );
+        },
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (width < MediaQuery.textScalerOf(context).scale(230))
+            Column(
+              key: ValueKey('${widget.id}-toolbar'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    widget.title,
+                    style: context.theme.typography.display.sm.copyWith(
+                      fontSize: width < 700 ? 21 : 24,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [?widget.action, arrow(-1), arrow(1)],
+                ),
+              ],
+            )
+          else
+            Row(
+              key: ValueKey('${widget.id}-toolbar'),
+              children: [
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      widget.title,
+                      style: context.theme.typography.display.sm.copyWith(
+                        fontSize: width < 700 ? 21 : 24,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                ?widget.action,
+                arrow(-1),
+                arrow(1),
+              ],
+            ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            key: ValueKey('${widget.id}-shelf'),
+            primary: false,
+            controller: _scroll,
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: gap,
+              children: [
+                for (final card in widget.children)
+                  SizedBox(width: cardWidth, child: card),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+class _ShelfCard extends StatelessWidget {
+  const _ShelfCard({super.key, required this.child, this.active = false});
+  final Widget child;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final accent = ChromeAccent.of(context);
+    return Container(
+      constraints: const BoxConstraints(minHeight: 152),
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: active
+            ? Color.alphaBlend(accent.withValues(alpha: .06), palette.surface)
+            : palette.surface,
+        border: Border.all(
+          color: active
+              ? Color.lerp(accent, palette.hairline, .4)!
+              : palette.hairline,
+        ),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _CardStamp extends StatelessWidget {
+  const _CardStamp({this.label, this.icon, this.child});
+  final String? label;
+  final IconData? icon;
+  final Widget? child;
+  @override
+  Widget build(BuildContext context) {
+    final accent = ChromeAccent.of(context);
+    return Container(
+      width: 36,
+      height: 36,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(
+          accent.withValues(alpha: .12),
+          AppPalette.of(context).surface,
+        ),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child:
+          child ??
+          (icon == null
+              ? Text(
+                  label!,
+                  style: context.theme.typography.body.lg.copyWith(
+                    color: AppPalette.of(context).ink,
+                    fontWeight: FontWeight.w700,
+                  ),
+                )
+              : Icon(icon, size: 20, color: accent)),
     );
   }
 }
@@ -655,7 +954,7 @@ class _SchemeHideButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => FTooltip(
     tipBuilder: (_, _) => Text(
-      controller.isSchemeDeployed(schemeKey) ? '已部署的方案不能隐藏' : '隐藏后可从「增加方案」恢复',
+      controller.isSchemeDeployed(schemeKey) ? '已部署的方案不能隐藏' : '隐藏后可从「添加方案」恢复',
     ),
     child: FButton(
       key: ValueKey('hide-scheme-$schemeKey'),
@@ -683,10 +982,8 @@ class _SchemeCardHeader extends StatelessWidget {
     required this.metadata,
     required this.heading,
     this.trailing,
-    this.versionAndStatus = false,
   });
 
-  final bool versionAndStatus;
   final Widget metadata;
   final Widget heading;
   final Widget? trailing;
@@ -701,20 +998,14 @@ class _SchemeCardHeader extends StatelessWidget {
           spacing: 4,
           children: [
             Expanded(child: metadata),
-            if (!versionAndStatus) ?trailing,
+            ?trailing,
           ],
         ),
       ),
       const SizedBox(height: 4),
       ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 44),
-        child: Row(
-          spacing: 4,
-          children: [
-            Expanded(child: heading),
-            if (versionAndStatus) ?trailing,
-          ],
-        ),
+        child: Align(alignment: Alignment.centerLeft, child: heading),
       ),
     ],
   );
@@ -1125,7 +1416,7 @@ class SchemePackageRow extends StatelessWidget {
           ),
       ],
     );
-    final name = package?.displayName ?? schemeDisplayName(schemeKey);
+    final name = c.packageDisplayName(schemeKey);
     const xmjdVariants = {'xmjd': '顶功', 'xmjd-feiding': '非顶'};
     final xmjdVariant = xmjdVariants[schemeKey];
     Widget titleButton(VoidCallback onPress) => Semantics(
@@ -1154,11 +1445,7 @@ class SchemePackageRow extends StatelessWidget {
             maxLines: mobile ? 1 : null,
             overflow: mobile ? TextOverflow.ellipsis : null,
             style: context.theme.typography.body.sm.copyWith(
-              fontSize: compact || mobile
-                  ? 16
-                  : desktop
-                  ? 22
-                  : 24,
+              fontSize: 17,
               height: 1.1,
               fontWeight: FontWeight.w700,
               letterSpacing: compact ? 0 : -.34,
@@ -1273,13 +1560,6 @@ class SchemePackageRow extends StatelessWidget {
         : Row(
             spacing: 6,
             children: [
-              if (hasLogo)
-                SchemaLogo(
-                  controller: c,
-                  size: mobile ? 24 : (desktop ? 32 : 30),
-                  schemeKey: schemeKey,
-                  appLogoFallback: false,
-                ),
               Flexible(child: title),
               if (!mobile && !uninstalledInHeader) ?state,
             ],
@@ -1292,22 +1572,22 @@ class SchemePackageRow extends StatelessWidget {
           heading
         else
           _SchemeCardHeader(
-            versionAndStatus:
-                uninstalledInHeader && version?.isNotEmpty == true,
             heading: heading,
             trailing: !isLocal && schemeKey != 'keytao'
                 ? _SchemeHideButton(controller: c, schemeKey: schemeKey)
                 : null,
             metadata: Row(
               children: [
-                EyebrowLabel(
-                  inUse && !mobile
-                      ? '在用'
-                      : package?.git != null
-                      ? 'Git'
-                      : isLocal
-                      ? '本地'
-                      : '云端',
+                _CardStamp(
+                  label: name.characters.first,
+                  child: hasLogo
+                      ? SchemaLogo(
+                          controller: c,
+                          size: 28,
+                          schemeKey: schemeKey,
+                          appLogoFallback: false,
+                        )
+                      : null,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -1346,6 +1626,17 @@ class SchemePackageRow extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+        if (!compact)
+          Text(
+            package?.git != null
+                ? 'Git'
+                : isLocal
+                ? '本地'
+                : '云端',
+            style: context.theme.typography.body.xs.copyWith(
+              color: palette.muted,
             ),
           ),
         SizedBox(height: mobile ? 6 : 10),
@@ -1712,30 +2003,11 @@ FItemMixin _wanxiangGrammarMenuItem(
                       ),
                     )
                   : null,
-              onPress: c.busy
+              enabled: !c.busy && model.installed,
+              onPress: c.busy || !model.installed
                   ? null
                   : () {
                       popover.hide();
-                      if (!model.installed) {
-                        showFDialog<void>(
-                          context: context,
-                          builder: (context, _, animation) => ListenableBuilder(
-                            listenable: c,
-                            builder: (_, _) => AppDialog(
-                              title: AppStrings.modelsTitle,
-                              animation: animation,
-                              actions: [
-                                ActionButton(
-                                  AppStrings.close,
-                                  onPress: () => Navigator.pop(context),
-                                ),
-                              ],
-                              child: _ModelsSection(controller: c),
-                            ),
-                          ),
-                        );
-                        return;
-                      }
                       unawaited(c.setPackageGrammarModel(packageKey, model.id));
                     },
             ),
@@ -1752,22 +2024,19 @@ class _ModelsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
-    final mobile = c.isMobile;
     final models = c.effectiveGrammarModels;
     return Column(
       key: const ValueKey('addon-models'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Padding(
-          padding: EdgeInsets.only(bottom: 8),
-          child: EyebrowLabel(AppStrings.modelsTitle),
-        ),
-        HairlineGridSection(
-          minCellWidth: 260,
-          columnCount: mobile ? 1 : null,
+        _CardShelf(
+          id: 'model',
+          title: '语法模型',
+          noun: '模型',
           children: [
-            for (final model in models) _modelCard(context, c, model, mobile),
+            for (final model in models)
+              _ShelfCard(child: _modelCard(context, c, model)),
           ],
         ),
         if (c.wanxiangGrammarError case final error?) ...[
@@ -1781,60 +2050,60 @@ class _ModelsSection extends StatelessWidget {
   Widget _modelCard(
     BuildContext context,
     AppController c,
-    dynamic model,
-    bool mobile,
+    GrammarModelItemDto model,
   ) {
-    final id = model.id as String;
-    final name = model.name as String;
-    final description = model.description as String;
-    final repoUrl = model.repoUrl as String;
-    final installed = model.installed as bool;
-    final size = model.size as BigInt;
+    final id = model.id;
+    final installed = model.installed;
     final isWanxiangHans = id == AppController.wanxiangHansModelId;
     final managing = c.isManagingGrammarModel(id);
-    final sizeText = isWanxiangHans
-        ? c.wanxiangGrammarSize
-        : formatLogBytes(size);
+    final sizeText = formatLogBytes(model.size);
     final pct = c.wanxiangGrammarProgress?.percent ?? 0;
     final canCancel = c.canCancelWanxiangGrammarDownload;
     return HairlineGridCell(
       key: isWanxiangHans
           ? const ValueKey('wanxiang-grammar')
           : ValueKey('grammar-model-$id'),
-      padding: EdgeInsets.all(mobile ? 10 : 14),
+      padding: EdgeInsets.zero,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
+          Row(
             spacing: 8,
-            runSpacing: 4,
             children: [
-              Text(
-                name,
-                style: context.theme.typography.body.sm.copyWith(
-                  fontWeight: FontWeight.w700,
+              _CardStamp(icon: FLucideIcons.cpu),
+              Expanded(
+                child: Text(
+                  sizeText,
+                  textAlign: TextAlign.end,
+                  style: context.theme.typography.body.xs.copyWith(
+                    color: AppPalette.of(context).muted,
+                  ),
                 ),
               ),
-              Text(
-                sizeText,
-                style: context.theme.typography.body.xs.copyWith(
-                  color: context.theme.colors.mutedForeground,
-                ),
-              ),
-              if (installed)
-                StatusPill('已安装', color: AppPalette.of(context).success),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 9),
           Text(
-            description,
-            style: context.theme.typography.body.xs.copyWith(
-              color: context.theme.colors.mutedForeground,
+            model.shortName,
+            semanticsLabel: model.name,
+            style: context.theme.typography.body.lg.copyWith(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 10),
+          Tooltip(
+            message: model.description,
+            child: Text(
+              model.description,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: context.theme.typography.body.xs.copyWith(
+                color: AppPalette.of(context).muted,
+              ),
+            ),
+          ),
+          const SizedBox(height: 9),
           ActionRow(
             children: [
               if (managing)
@@ -1868,7 +2137,7 @@ class _ModelsSection extends StatelessWidget {
                         prefix: const Icon(FLucideIcons.externalLink),
                         onPress: () {
                           popover.hide();
-                          c.open(repoUrl);
+                          c.open(model.repoUrl);
                         },
                       ),
                     ],
@@ -1885,7 +2154,13 @@ class _ModelsSection extends StatelessWidget {
   }
 }
 
-Map<String, Widget> _addonCells(BuildContext context, AppController c) {
+Map<String, Widget> _addonCells(
+  BuildContext context,
+  AppController c, {
+  bool compact = false,
+  Iterable<String>? keys,
+}) {
+  final allowedKeys = keys?.toSet();
   Widget addon({
     required String key,
     required String packageKey,
@@ -1900,7 +2175,6 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
     required bool active,
     required int? progressPercent,
     required String? error,
-    Widget? variant,
     Widget? extra,
   }) {
     final overlay = packageKey == 'easy_en';
@@ -2020,34 +2294,28 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
         : titleText;
     return HairlineGridCell(
       key: ValueKey(key),
-      padding: mobile
-          ? const EdgeInsets.all(8)
-          : MediaQuery.sizeOf(context).width >= 720
-          ? const EdgeInsets.all(20)
-          : null,
+      padding: compact ? const EdgeInsets.all(12) : EdgeInsets.zero,
       child: _SchemeCardMenu(
         builder: (context, menu) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _SchemeCardHeader(
-              versionAndStatus: uninstalled && version?.isNotEmpty == true,
-              trailing: _SchemeHideButton(controller: c, schemeKey: packageKey),
+              trailing: compact
+                  ? null
+                  : _SchemeHideButton(controller: c, schemeKey: packageKey),
               metadata: Row(
                 children: [
-                  EyebrowLabel(inUse && !mobile ? '在用' : '云端'),
+                  _CardStamp(label: title.characters.first),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Wrap(
-                      alignment: WrapAlignment.end,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        if (version != null && version.isNotEmpty)
-                          Text(
-                            version,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                    child: uninstalled && (version == null || version.isEmpty)
+                        ? Align(
+                            alignment: Alignment.centerRight,
+                            child: StatusPill('未安装', color: palette.muted),
+                          )
+                        : Text(
+                            version ?? '',
+                            textAlign: TextAlign.end,
                             style: context.theme.typography.body.sm.copyWith(
                               color: inUse && !mobile
                                   ? palette.successForeground
@@ -2058,10 +2326,6 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                                   : FontWeight.w400,
                             ),
                           ),
-                        if (uninstalled)
-                          StatusPill('未安装', color: palette.muted),
-                      ],
-                    ),
                   ),
                 ],
               ),
@@ -2074,7 +2338,6 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
               ),
             ),
             SizedBox(height: mobile ? 6 : 10),
-            if (variant != null) ...[variant, const SizedBox(height: 12)],
             ActionRow(
               keepPairTogether: mobile,
               children: [
@@ -2139,6 +2402,63 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                   menuBuilder: (_, popover, _) => [
                     FItemGroup(
                       children: [
+                        if (packageKey == 'wanxiang')
+                          FSubmenuItem(
+                            key: const ValueKey('wanxiang-variant-submenu'),
+                            title: const Text('版本切换'),
+                            prefix: const Icon(FLucideIcons.layers),
+                            suffix: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              spacing: 4,
+                              children: [
+                                Text(
+                                  AppStrings.wanxiangVariants[c
+                                          .selectedWanxiangVariant] ??
+                                      c.selectedWanxiangVariant,
+                                  style: context.theme.typography.body.xs
+                                      .copyWith(
+                                        color: context
+                                            .theme
+                                            .colors
+                                            .mutedForeground,
+                                      ),
+                                ),
+                                const Icon(FLucideIcons.chevronRight, size: 14),
+                              ],
+                            ),
+                            enabled: !c.busy,
+                            submenuMaxHeight: 320,
+                            submenu: [
+                              FItemGroup(
+                                enabled: !c.busy,
+                                children: [
+                                  for (final entry
+                                      in AppStrings.wanxiangVariants.entries)
+                                    FItem(
+                                      key: ValueKey(
+                                        'wanxiang-variant-${entry.key}',
+                                      ),
+                                      title: Text(entry.value),
+                                      semanticsChecked:
+                                          c.selectedWanxiangVariant ==
+                                          entry.key,
+                                      suffix:
+                                          c.selectedWanxiangVariant == entry.key
+                                          ? const Icon(FLucideIcons.check)
+                                          : null,
+                                      onPress: c.busy
+                                          ? null
+                                          : () {
+                                              popover.hide();
+                                              c.selectWanxiangVariant(
+                                                entry.key,
+                                              );
+                                            },
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
                         if (!overlay && installed && !c.prefersLibjd)
                           FItem(
                             title: const Text('重新部署'),
@@ -2200,7 +2520,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                             c.open(repositoryUrl);
                           },
                         ),
-                        if (!overlay && installed)
+                        if (installed)
                           FItem(
                             title: const Text(AppStrings.uninstall),
                             variant: FItemVariant.destructive,
@@ -2237,7 +2557,6 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
               const SizedBox(height: 8),
               ErrorMessage(cardError),
             ],
-            if (extra != null) ...[const SizedBox(height: 16), extra],
           ],
         ),
       ),
@@ -2267,58 +2586,42 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
   }
 
   return {
-    'easy_en': addon(
-      key: 'addon-easy-en',
-      packageKey: 'easy_en',
-      title: schemeDisplayName('easy_en'),
-      repositoryUrl: schemeRepositoryUrls['easy_en']!,
-      label: c.addonButtonLabel,
-      tooltip: c.addonTooltip,
-      showInstall: c.showAddonInstall,
-      install: c.canInstallAddon ? c.installAddon : null,
-      installed: c.addon?.installed == true,
-      uninstall: c.canUninstallAddon ? c.uninstallAddon : null,
-      active: c.isManagingAddon,
-      progressPercent: c.addonProgress?.percent,
-      error: c.addonError,
-    ),
-    'wanxiang': addon(
-      key: 'addon-wanxiang',
-      packageKey: 'wanxiang',
-      title: AppStrings.wanxiang,
-      repositoryUrl: schemeRepositoryUrls['wanxiang']!,
-      variant: Align(
-        alignment: Alignment.centerLeft,
-        child: SizedBox(
-          width: 160,
-          child: Semantics(
-            label: AppStrings.wanxiangVariant,
-            enabled: !c.busy,
-            child: FSelect<String>(
-              enabled: !c.busy,
-              control: FSelectControl.lifted(
-                value: c.selectedWanxiangVariant,
-                onChange: c.selectWanxiangVariant,
-              ),
-              items: {
-                for (final entry in AppStrings.wanxiangVariants.entries)
-                  entry.value: entry.key,
-              },
-            ),
-          ),
-        ),
+    if (allowedKeys == null || allowedKeys.contains('easy_en'))
+      'easy_en': addon(
+        key: 'addon-easy-en',
+        packageKey: 'easy_en',
+        title: schemeDisplayName('easy_en'),
+        repositoryUrl: schemeRepositoryUrls['easy_en']!,
+        label: c.addonButtonLabel,
+        tooltip: c.addonTooltip,
+        showInstall: c.showAddonInstall,
+        install: c.canInstallAddon ? c.installAddon : null,
+        installed: c.addon?.installed == true,
+        uninstall: c.canUninstallAddon ? c.uninstallAddon : null,
+        active: c.isManagingAddon,
+        progressPercent: c.addonProgress?.percent,
+        error: c.addonError,
       ),
-      label: c.wanxiangButtonLabel,
-      tooltip: c.wanxiangTooltip,
-      showInstall: c.showWanxiangInstall,
-      install: c.canInstallWanxiang ? () => c.manageWanxiang(true) : null,
-      installed: c.wanxiang?.installed == true,
-      uninstall: c.canUninstallWanxiang ? () => c.manageWanxiang(false) : null,
-      active: c.isManagingWanxiang,
-      progressPercent: c.wanxiangProgress?.percent,
-      error: c.wanxiangError,
-    ),
+    if (allowedKeys == null || allowedKeys.contains('wanxiang'))
+      'wanxiang': addon(
+        key: 'addon-wanxiang',
+        packageKey: 'wanxiang',
+        title: AppStrings.wanxiang,
+        repositoryUrl: schemeRepositoryUrls['wanxiang']!,
+        label: c.wanxiangButtonLabel,
+        tooltip: c.wanxiangTooltip,
+        showInstall: c.showWanxiangInstall,
+        install: c.canInstallWanxiang ? () => c.manageWanxiang(true) : null,
+        installed: c.wanxiang?.installed == true,
+        uninstall: c.canUninstallWanxiang
+            ? () => c.manageWanxiang(false)
+            : null,
+        active: c.isManagingWanxiang,
+        progressPercent: c.wanxiangProgress?.percent,
+        error: c.wanxiangError,
+      ),
     for (final entry in c.rimeAddons.entries)
-      entry.key: rimeAddon(entry.key, entry.value),
+      if (allowedKeys == null || allowedKeys.contains(entry.key))
+        entry.key: rimeAddon(entry.key, entry.value),
   };
 }

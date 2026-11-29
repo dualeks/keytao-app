@@ -355,6 +355,7 @@ class BridgeInfo {
   final BridgePlatform platform;
   final String appVersion;
   final String userRoot;
+  final String? bundledSchemeDirectory;
   final bool appUpdatePrereleases;
   final String? websiteOrigin;
   final bool websiteHidden;
@@ -364,6 +365,7 @@ class BridgeInfo {
     required this.platform,
     required this.appVersion,
     required this.userRoot,
+    this.bundledSchemeDirectory,
     this.appUpdatePrereleases = false,
     this.websiteOrigin,
     this.websiteHidden = false,
@@ -375,6 +377,7 @@ class BridgeInfo {
       platform.hashCode ^
       appVersion.hashCode ^
       userRoot.hashCode ^
+      bundledSchemeDirectory.hashCode ^
       appUpdatePrereleases.hashCode ^
       websiteOrigin.hashCode ^
       websiteHidden.hashCode ^
@@ -388,6 +391,7 @@ class BridgeInfo {
           platform == other.platform &&
           appVersion == other.appVersion &&
           userRoot == other.userRoot &&
+          bundledSchemeDirectory == other.bundledSchemeDirectory &&
           appUpdatePrereleases == other.appUpdatePrereleases &&
           websiteOrigin == other.websiteOrigin &&
           websiteHidden == other.websiteHidden &&

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:keytao/src/app/controller.dart';
+import 'package:keytao/src/app/strings.dart';
 import 'package:keytao/src/rust/api/core.dart' show AddonStatusDto;
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
@@ -216,21 +217,21 @@ void main() {
     final c = _VisibilityController();
     controller = c;
     await _pumpLibrary(tester, c);
-    final grid = find.byKey(const ValueKey('cloud-schemes'));
-    expect(tester.widget<HairlineGridSection>(grid).children, hasLength(11));
-    for (final key in [
-      'rime-ice',
-      'easy-en',
-      'wanxiang',
-      'rime-mint',
-      'rime-frost',
-      'rime-lssp',
-    ]) {
-      expect(
-        find.descendant(of: grid, matching: find.byKey(ValueKey('addon-$key'))),
-        findsOneWidget,
-      );
-    }
+    final grid = find.byKey(const ValueKey('scheme-shelf'));
+    expect(
+      find.descendant(
+        of: grid,
+        matching: find.byKey(const ValueKey('addon-easy-en')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: grid,
+        matching: find.byKey(const ValueKey('addon-rime-mint')),
+      ),
+      findsNothing,
+    );
     expect(find.bySemanticsLabel('展开全部方案'), findsNothing);
     expect(find.byKey(const ValueKey('addon-schemes-button')), findsNothing);
     expect(find.byKey(const ValueKey('hide-scheme-keytao')), findsNothing);
@@ -240,14 +241,14 @@ void main() {
           .onPress,
       isNull,
     );
-    for (final key in ['txjx', 'rime_mint']) {
+    for (final key in ['txjx', 'keydo']) {
       final hide = find.byKey(ValueKey('hide-scheme-$key'));
       await tester.ensureVisible(hide);
       await tester.tap(hide);
       await tester.pumpAndSettle();
     }
     expect(find.byKey(const ValueKey('scheme-package-txjx')), findsNothing);
-    expect(find.byKey(const ValueKey('addon-rime-mint')), findsNothing);
+    expect(find.byKey(const ValueKey('scheme-package-keydo')), findsNothing);
     final add = find.byKey(const ValueKey('add-scheme-button'));
     expect(
       tester.getBottomLeft(add).dy,
@@ -259,14 +260,12 @@ void main() {
     final restore = find.byKey(const ValueKey('add-hidden-scheme-txjx'));
     expect(restore, findsOneWidget);
     expect(
-      find.byKey(const ValueKey('add-hidden-scheme-rime_mint')),
+      find.byKey(const ValueKey('add-hidden-scheme-keydo')),
       findsOneWidget,
     );
-    expect(
-      tester.getTopLeft(find.byKey(const ValueKey('add-custom-scheme'))).dy,
-      greaterThan(tester.getTopLeft(restore).dy),
-    );
     await tester.tap(restore);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ActionButton, AppStrings.close));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('scheme-package-txjx')), findsOneWidget);
     expect(c.installs, isEmpty);
@@ -281,16 +280,14 @@ void main() {
       controller.dispose();
       controller = _VisibilityController();
       await _pumpLibrary(tester, controller);
-      expect(find.widgetWithText(ActionButton, '从目录导入'), findsOneWidget);
+      expect(find.byKey(const ValueKey('add-local-scheme')), findsNothing);
       expect(find.widgetWithText(ActionButton, '从 Git 添加'), findsNothing);
       final add = find.byKey(const ValueKey('add-scheme-button'));
       await tester.ensureVisible(add);
       await tester.tap(add);
       await tester.pumpAndSettle();
-      final items = tester.widgetList<FItem>(find.byType(FItem));
-      expect(items.map((item) => item.key), [
-        const ValueKey('add-custom-scheme'),
-      ]);
+      expect(find.byKey(const ValueKey('add-local-scheme')), findsOneWidget);
+      expect(find.byKey(const ValueKey('addon-rime-mint')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('add-custom-scheme')));
       await tester.pumpAndSettle();
       expect(find.text('从 Git 添加方案'), findsOneWidget);

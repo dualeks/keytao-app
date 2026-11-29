@@ -52,7 +52,15 @@ BridgePlatform get _desktopPlatform =>
     ? BridgePlatform.windows
     : BridgePlatform.macOs;
 
+Future<void> revealPage(WidgetTester tester, String id) async {
+  if (find.byKey(ValueKey('nav-$id')).evaluate().isEmpty) {
+    await tester.tap(find.byKey(const ValueKey('nav-more')));
+    await tester.pumpAndSettle();
+  }
+}
+
 Future<Finder> openWebsite(WidgetTester tester) async {
+  await revealPage(tester, 'website');
   await tester.tap(find.byKey(const ValueKey('nav-website')));
   await tester.pump();
   final webView = find.byType(WebViewWidget);
@@ -81,22 +89,24 @@ void main() {
   });
 
   for (final platform in [BridgePlatform.macOs, BridgePlatform.android]) {
-    final nextPage = platform == BridgePlatform.macOs
-        ? AppPage.skin
-        : AppPage.scheme;
+    const nextPage = AppPage.skin;
     testWidgets('tabs are visible in order on ${platform.name}', (
       tester,
     ) async {
       await mountShell(tester, platform);
 
+      final desktop = platform == BridgePlatform.macOs;
       var previousCenter = 0.0;
       for (final (id, label) in [
-        ('ime', '输入'),
-        if (platform != BridgePlatform.macOs) ('scheme', '方案'),
-        ('skin', '皮肤'),
-        ('library', '词库与设置'),
-        ('about', '关于'),
-        ('website', '网站'),
+        ('ime', desktop ? '输入工作台' : '输入'),
+        ('skin', desktop ? '皮肤与键盘' : '皮肤'),
+        ('library', desktop ? '词库与设置' : '词库'),
+        ('settings', desktop ? '输入设置' : '设置'),
+        if (desktop) ...[
+          ('about', '关于 KeyTao'),
+          ('website', '网站'),
+        ] else
+          ('more', '更多'),
       ]) {
         final tab = find.byKey(ValueKey('nav-$id'));
         expect(tab.hitTestable(), findsOneWidget);
@@ -104,18 +114,12 @@ void main() {
           find.descendant(of: tab, matching: find.text(label)),
           findsOneWidget,
         );
-        final center = tester.getCenter(tab).dx;
+        final position = tester.getCenter(tab);
+        final center = desktop ? position.dy : position.dx;
         expect(center, greaterThan(previousCenter));
         previousCenter = center;
       }
-      expect(
-        find.byKey(const ValueKey('nav-scheme'), skipOffstage: false),
-        platform == BridgePlatform.macOs ? findsNothing : findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('page-slide-scheme'), skipOffstage: false),
-        platform == BridgePlatform.macOs ? findsNothing : findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('nav-scheme')), findsNothing);
       expect(find.byKey(const ValueKey('nav-debug')), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -180,7 +184,7 @@ void main() {
       expect(controller.activePage, AppPage.input);
       expect(
         find.byKey(const ValueKey('page-slide-scheme'), skipOffstage: false),
-        platform == BridgePlatform.macOs ? findsNothing : findsOneWidget,
+        findsNothing,
       );
     });
   }
@@ -209,6 +213,7 @@ void main() {
         AppPage.input,
         AppPage.skin,
         AppPage.library,
+        AppPage.settings,
         AppPage.about,
         AppPage.website,
       ]);
@@ -217,9 +222,12 @@ void main() {
       for (final page in const [
         AppPage.skin,
         AppPage.library,
+        AppPage.settings,
         AppPage.about,
         AppPage.input,
       ]) {
+        await revealPage(tester, page.id);
+        await revealPage(tester, page.id);
         final tab = find.byKey(ValueKey('nav-${page.id}'));
         expect(tab.hitTestable(), findsOneWidget);
         await tester.tap(tab);
@@ -380,17 +388,14 @@ void main() {
     expect(scroll.pixels, greaterThan(0));
     expect(controller.activePage, AppPage.input);
 
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
     for (final (kind, page) in [
       (PointerDeviceKind.trackpad, AppPage.input),
-      (
-        PointerDeviceKind.mouse,
-        _desktopPlatform == BridgePlatform.macOs
-            ? AppPage.skin
-            : AppPage.scheme,
-      ),
+      (PointerDeviceKind.mouse, AppPage.skin),
     ]) {
       await tester.dragFrom(
-        const Offset(700, 170),
+        const Offset(900, 76),
         const Offset(-440, 0),
         kind: kind,
       );
@@ -425,9 +430,7 @@ void main() {
         await drag.up();
         await tester.pumpAndSettle();
 
-        final nextPage = _desktopPlatform == BridgePlatform.macOs
-            ? AppPage.skin
-            : AppPage.scheme;
+        const nextPage = AppPage.skin;
         expect(controller.activePage, nextPage);
         expect(offsetOf(tester, nextPage.id), 0);
       },
@@ -515,7 +518,7 @@ void main() {
     final nav = find.byKey(const ValueKey('nav-ime'));
     final page = find.byKey(const PageStorageKey('ime'));
     final inactivePage = find.byKey(
-      const PageStorageKey('scheme'),
+      const PageStorageKey('skin'),
       skipOffstage: false,
     );
     final inactiveHeight = tester.getSize(inactivePage).height;
@@ -560,7 +563,7 @@ void main() {
     await tester.pumpAndSettle();
     final resizedHeight = tester.getSize(page).height;
     expect(tester.getSize(inactivePage).height, inactiveHeight);
-    await tester.tap(find.byKey(const ValueKey('nav-scheme')));
+    await tester.tap(find.byKey(const ValueKey('nav-skin')));
     await tester.pumpAndSettle();
     expect(tester.getSize(inactivePage).height, resizedHeight);
   });
@@ -597,10 +600,10 @@ void main() {
       tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue,
     );
     await mountShell(tester, BridgePlatform.android);
-    await tester.tap(find.byKey(const ValueKey('nav-scheme')));
+    await tester.tap(find.byKey(const ValueKey('nav-skin')));
     await tester.pump();
     final slide = tester.widget<SlideTransition>(
-      find.byKey(const ValueKey('page-slide-scheme')),
+      find.byKey(const ValueKey('page-slide-skin')),
     );
     expect(slide.position.value, Offset.zero);
     expect(find.byKey(const PageStorageKey('ime')), findsNothing);

@@ -104,10 +104,10 @@ Future<void> _pumpSettings(
         child: ListenableBuilder(
           listenable: controller,
           builder: (_, _) => controller.isMobile
-              ? InputPage(controller: controller)
+              ? InputSettingsPage(controller: controller)
               : Column(
                   children: [
-                    Expanded(child: InputPage(controller: controller)),
+                    Expanded(child: InputSettingsPage(controller: controller)),
                     Expanded(child: SkinPage(controller: controller)),
                   ],
                 ),
@@ -146,8 +146,8 @@ void main() {
         final editor = find.widgetWithText(FButton, '编辑主题');
         final pageSize = find.widgetWithText(SettingRow, '候选个数');
         final isMacOs = entry.key == BridgePlatform.macOs;
-        final candidatePage = find.byType(isMacOs ? SkinPage : InputPage);
-        final otherPage = find.byType(isMacOs ? InputPage : SkinPage);
+        final candidatePage = find.byType(isMacOs ? SkinPage : InputSettingsPage);
+        final otherPage = find.byType(isMacOs ? InputSettingsPage : SkinPage);
 
         for (final control in [mode, pageSize, embedded]) {
           expect(
@@ -350,7 +350,7 @@ void main() {
       expect(find.text(AppStrings.embedded), findsNothing);
       expect(
         find.descendant(
-          of: find.byType(InputPage),
+          of: find.byType(InputSettingsPage),
           matching: find.widgetWithText(SettingRow, '候选个数'),
         ),
         findsOneWidget,

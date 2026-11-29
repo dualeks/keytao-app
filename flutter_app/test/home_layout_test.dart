@@ -2,91 +2,60 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:keytao/src/rust/api/types.dart';
-import 'package:keytao/src/ui/candidate_panel_preview.dart';
+import 'package:keytao/src/ui/scheme_page.dart';
 import 'package:keytao/src/ui/input_page.dart';
-import 'package:keytao/src/ui/settings.dart';
 import 'package:keytao/src/ui/theme.dart';
 
 import 'view_fixture.dart';
 
 void main() {
-  testWidgets(
-    'macOS input keeps a two-column header and separate scheme rows',
-    (tester) async {
-      final controller = ViewController(BridgePlatform.macOs)
-        ..appUpdate = null
-        ..schemaSwitches = const [
-          SchemaSwitchDto(
-            schemaId: 'keytao',
-            name: 'ascii_mode',
-            states: ['中文', '西文'],
-            options: [],
-            value: 0,
-          ),
-        ]
-        ..installedPackages = const [
-          InstalledPackageDto(
-            schemeKey: 'keytao',
-            active: true,
-            hasPackageZip: true,
-          ),
-          InstalledPackageDto(
-            schemeKey: 'local-custom',
-            source: 'local',
-            displayName: '本地双拼',
-            active: false,
-            hasPackageZip: true,
-          ),
-        ];
-      addTearDown(controller.dispose);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-
-      for (final width in [390.0, 840.0, 1120.0, 1440.0]) {
-        tester.view.physicalSize = Size(width, 1400);
-        await tester.pumpWidget(
-          KeyTaoTheme(
-            platform: controller.info.platform,
-            home: FScaffold(child: InputPage(controller: controller)),
-          ),
+  for (final platform in [
+    BridgePlatform.macOs,
+    BridgePlatform.windows,
+    BridgePlatform.linux,
+    BridgePlatform.android,
+    BridgePlatform.ios,
+  ]) {
+    testWidgets(
+      '${platform.name} workbench adapts trial and scheme shelf to its available width',
+      (tester) async {
+        final c = ViewController(platform)..appUpdate = null;
+        addTearDown(c.dispose);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        for (final width in [390.0, 960.0]) {
+          tester.view.physicalSize = Size(width, 1200);
+          await tester.pumpWidget(
+            KeyTaoTheme(
+              platform: platform,
+              home: FScaffold(child: InputPage(controller: c)),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final current = finderRect(tester, 'current-schema-selector');
+          final trial = finderRect(tester, 'workbench-trial-input');
+          if (width < 720) {
+            expect(trial.top, greaterThan(current.bottom));
+          } else {
+            expect(trial.left, greaterThan(current.right));
+          }
+          final shelf = find.byType(SchemeLibrarySections);
+          expect(shelf, findsOneWidget);
+          expect(tester.getTopLeft(shelf).dy, greaterThan(trial.bottom));
+          expect(find.text('输入试打'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        }
+        final field = find.descendant(
+          of: find.byKey(const ValueKey('workbench-trial-input')),
+          matching: find.byType(EditableText),
         );
-        await tester.pumpAndSettle();
-
-        expect(find.text('当前方案 · Rime'), findsOneWidget);
-        expect(find.text('远程方案'), findsOneWidget);
-        expect(find.byType(CandidatePanelPreview), findsNothing);
-        final switches = find.byType(SchemaSwitchesSection);
-        final header = find
-            .ancestor(of: switches, matching: find.byType(Row))
-            .first;
-        expect(
-          find.descendant(
-            of: header,
-            matching: find.byKey(const ValueKey('current-schema-selector')),
-          ),
-          findsOneWidget,
-        );
-        final columns = tester.widget<Row>(header).children;
-        expect(columns, hasLength(2));
-        expect(columns, everyElement(isA<Expanded>()));
-        final left = tester.getRect(find.byWidget(columns[0]));
-        final right = tester.getRect(find.byWidget(columns[1]));
-        expect(left.width, closeTo(right.width, 0.5));
-        expect(left.right, closeTo(right.left, 0.5));
-
-        final remote = find.byKey(const ValueKey('cloud-schemes'));
-        final local = find.byKey(const ValueKey('local-schemes'));
-        expect(
-          tester.getTopLeft(remote).dy,
-          greaterThanOrEqualTo(tester.getBottomLeft(header).dy),
-        );
-        expect(
-          tester.getTopLeft(local).dy,
-          greaterThanOrEqualTo(tester.getBottomLeft(remote).dy),
-        );
-        expect(tester.takeException(), isNull, reason: 'width $width');
-      }
-    },
-  );
+        await tester.enterText(field, 'KeyTao');
+        expect(tester.widget<EditableText>(field).controller.text, 'KeyTao');
+      },
+    );
+  }
 }
+
+Rect finderRect(WidgetTester tester, String key) =>
+    tester.getRect(find.byKey(ValueKey(key)));

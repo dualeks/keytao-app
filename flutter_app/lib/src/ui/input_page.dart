@@ -62,16 +62,77 @@ class InputPage extends StatelessWidget {
       SettingsCard(
         controller: controller,
         hero: _CurrentSchemeHero(controller: controller),
-        inputSections: [
-          if (controller.info.platform == BridgePlatform.macOs)
-            SchemeLibrarySections(controller: controller),
-        ],
-        inputCells: _homeCells(context),
       ),
+      SchemeLibrarySections(controller: controller),
+      if (controller.hasUsableBuild &&
+          !controller.usesLibjd(controller.activeSchemeKey) &&
+          (controller.schemaSwitches.isNotEmpty ||
+              controller.schemaSwitchError != null))
+        HairlineGridCell(child: SchemaSwitchesSection(controller: controller)),
+      HairlineGridCell(
+        child: Section(
+          title: '输入工具',
+          children: [
+            ActionRow(
+              children: [
+                ActionButton(
+                  '输入设置',
+                  icon: FLucideIcons.settings,
+                  onPress: () => controller.selectPage(AppPage.settings),
+                ),
+                ActionButton(
+                  '自造词与词典',
+                  icon: FLucideIcons.bookOpen,
+                  onPress: () => controller.selectPage(AppPage.library),
+                ),
+                OperationLogButton(controller: controller),
+              ],
+            ),
+          ],
+        ),
+      ),
+      if (controller.operationLogs.any(
+        (line) => line.contains('[DEPLOY]') || line.contains('[DEPLOY ERROR]'),
+      ))
+        HairlineGridCell(
+          child: Section(
+            title: '刚刚',
+            children: [
+              for (final line
+                  in controller.operationLogs.reversed
+                      .where(
+                        (line) =>
+                            line.contains('[DEPLOY]') ||
+                            line.contains('[DEPLOY ERROR]'),
+                      )
+                      .take(4))
+                _RecentOperation(line),
+            ],
+          ),
+        ),
+      if (controller.userWordsReport != null ||
+          controller.userWordsReportError != null)
+        UserWordsNotice(controller: controller),
+    ],
+  );
+}
+
+class InputSettingsPage extends StatelessWidget {
+  const InputSettingsPage({super.key, required this.controller});
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) => AppPageBody(
+    controller: controller,
+    page: AppPage.settings,
+    fullWidth: true,
+    spacing: 0,
+    children: [
+      SettingsCard(controller: controller, inputCells: _settingsCells(context)),
     ],
   );
 
-  List<Widget> _homeCells(BuildContext context) => [
+  List<Widget> _settingsCells(BuildContext context) => [
     HairlineGridCell(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -122,20 +183,7 @@ class InputPage extends StatelessWidget {
                 ? null
                 : controller.setInputEngineEnabled,
           ),
-          if (controller.info.platform != BridgePlatform.macOs)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: ActionButton(
-                controller.isDeploying
-                    ? AppStrings.deploying
-                    : AppStrings.redeploy,
-                onPress: controller.busy || !controller.activeSchemeDownloaded
-                    ? null
-                    : controller.deploy,
-              ),
-            ),
-          if (controller.info.platform == BridgePlatform.macOs &&
-              !controller.prefersLibjd)
+          if (!controller.isMobile && !controller.prefersLibjd)
             ActionRow(
               children: [
                 ActionButton(
@@ -154,30 +202,6 @@ class InputPage extends StatelessWidget {
         controller.deploySteps.isNotEmpty &&
         !_showActiveDeploySteps(controller))
       HairlineGridCell(child: DeploySteps(controller: controller)),
-    if (controller.operationLogs.any(
-      (line) => line.contains('[DEPLOY]') || line.contains('[DEPLOY ERROR]'),
-    ))
-      HairlineGridCell(
-        child: Section(
-          title: '刚刚',
-          children: [
-            for (final line
-                in controller.operationLogs.reversed
-                    .where(
-                      (line) =>
-                          line.contains('[DEPLOY]') ||
-                          line.contains('[DEPLOY ERROR]'),
-                    )
-                    .take(4))
-              _RecentOperation(line),
-            if (controller.info.platform == BridgePlatform.macOs)
-              ActionRow(children: [OperationLogButton(controller: controller)]),
-          ],
-        ),
-      ),
-    if (controller.userWordsReport != null ||
-        controller.userWordsReportError != null)
-      UserWordsNotice(controller: controller),
   ];
 }
 
@@ -602,33 +626,12 @@ class _CurrentSchemeHero extends StatelessWidget {
     final caption = schemeName == null ? null : status;
     final engine = c.prefersLibjd ? 'ime-jd' : 'Rime';
     final engineAvailable = c.libjd?.available == true;
-    final platform = c.info.platform == BridgePlatform.macOs
-        ? '当前方案'
-        : '${c.aboutValues['平台']} 系统输入法';
+    const platform = '当前方案';
     final source = downloadSources[package?.source];
     final syncError = c.rimeSyncError ?? c.rimeSyncSettings?.lastSyncError;
     final lastSyncAt = c.rimeSyncSettings?.lastSyncAt.toInt() ?? 0;
-    final showDeploy =
-        c.info.platform != BridgePlatform.macOs &&
-        installed &&
-        !c.prefersLibjd &&
-        !c.hasUsableBuild;
-    final showInstall =
-        c.info.platform != BridgePlatform.macOs &&
-        choices.isEmpty &&
-        (!c.prefersLibjd || c.hasConvertedSchemes);
-    return Container(
-      margin: desktop ? EdgeInsets.zero : const EdgeInsets.only(top: 4),
-      padding: desktop
-          ? const EdgeInsets.symmetric(horizontal: 24, vertical: 30)
-          : const EdgeInsets.all(12),
-      decoration: desktop
-          ? null
-          : BoxDecoration(
-              color: palette.surface,
-              border: Border.all(color: palette.hairline),
-              borderRadius: BorderRadius.circular(18),
-            ),
+    return Padding(
+      padding: desktop ? const EdgeInsets.all(20) : const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: desktop ? 15 : 9,
@@ -717,18 +720,18 @@ class _CurrentSchemeHero extends StatelessWidget {
                 if (source != null) Text('来自 $source'),
               ],
             ),
-          if (c.info.platform == BridgePlatform.macOs)
-            ActionRow(
-              key: const ValueKey('current-scheme-actions'),
-              children: [
-                ActionButton(
-                  c.isDeploying ? AppStrings.deploying : AppStrings.deploy,
-                  key: const ValueKey('input-deploy-button'),
-                  icon: desktop ? FLucideIcons.play : null,
-                  compact: !desktop,
-                  tooltip: c.deployTooltip,
-                  onPress: c.canDeploy ? c.deploy : null,
-                ),
+          ActionRow(
+            key: const ValueKey('current-scheme-actions'),
+            children: [
+              ActionButton(
+                c.isDeploying ? AppStrings.deploying : AppStrings.deploy,
+                key: const ValueKey('input-deploy-button'),
+                icon: desktop ? FLucideIcons.play : null,
+                compact: !desktop,
+                tooltip: c.deployTooltip,
+                onPress: !c.busy && installed ? c.deploy : null,
+              ),
+              if (c.info.platform == BridgePlatform.macOs)
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   spacing: 4,
@@ -787,6 +790,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                     ),
                   ],
                 ),
+              if (!c.isAndroid)
                 ActionButton(
                   AppStrings.openDirectory,
                   key: const ValueKey('input-open-directory-button'),
@@ -794,8 +798,8 @@ class _CurrentSchemeHero extends StatelessWidget {
                   compact: !desktop,
                   onPress: c.busy ? null : c.openActiveSchemeDirectory,
                 ),
-              ],
-            ),
+            ],
+          ),
           if (c.info.platform == BridgePlatform.macOs) ...[
             if (c.rimeSyncing) const FProgress(),
             if (!c.rimeSyncing && syncError != null) ErrorMessage(syncError),
@@ -816,18 +820,9 @@ class _CurrentSchemeHero extends StatelessWidget {
             ),
           if (_showActiveDeploySteps(c)) DeploySteps(controller: c),
           if (c.prefersLibjd && !c.hasConvertedSchemes) ...[
-            Text(
-              c.info.platform == BridgePlatform.macOs
-                  ? '请在下方下载并转换你的方案。ime-jd 目前仅支持键道方案。'
-                  : '请前往方案页下载并转换你的方案。ime-jd 目前仅支持键道方案。',
-            ),
+            const Text('请在下方下载并转换你的方案。ime-jd 目前仅支持键道方案。'),
             ActionRow(
               children: [
-                if (c.info.platform != BridgePlatform.macOs)
-                  ActionButton(
-                    '前往方案页',
-                    onPress: () => c.selectPage(AppPage.scheme),
-                  ),
                 ActionButton(
                   '了解 ime-jd',
                   onPress: () => c.open(AppController.libjdRepositoryUrl),
@@ -835,30 +830,12 @@ class _CurrentSchemeHero extends StatelessWidget {
               ],
             ),
           ],
-          if (c.packageError != null) ErrorMessage(c.packageError),
           if (c.isImportingLibjd)
             InstallProgressView(
               active: true,
               progress: c.installProgress,
               fraction: c.installFraction,
               message: c.progress,
-            ),
-          if (showDeploy || showInstall)
-            ActionRow(
-              children: [
-                if (showDeploy)
-                  ActionButton(
-                    AppStrings.deploy,
-                    primary: true,
-                    tooltip: c.deployTooltip,
-                    onPress: c.canDeploy ? c.deploy : null,
-                  ),
-                if (showInstall)
-                  ActionButton(
-                    '前往安装方案',
-                    onPress: () => c.selectPage(AppPage.scheme),
-                  ),
-              ],
             ),
         ],
       ),

@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 
 import '../rust/api/types.dart';
-import '../ui/color_picker.dart';
+import '../ui/color_picker.dart' show parseAccentColor;
 import '../ui/dictionary_editor.dart';
 import '../ui/menus.dart';
 import '../ui/onboarding.dart';
@@ -14,6 +14,82 @@ import '../ui/user_words.dart';
 import '../ui/widgets.dart';
 import 'controller.dart';
 import 'options.dart';
+
+class ActiveSkinTheme extends StatefulWidget {
+  const ActiveSkinTheme({
+    super.key,
+    required this.controller,
+    required this.home,
+  });
+  final AppController controller;
+  final Widget home;
+
+  @override
+  State<ActiveSkinTheme> createState() => _ActiveSkinThemeState();
+}
+
+class _ActiveSkinThemeState extends State<ActiveSkinTheme> {
+  (ImeUiSettingsDto?, int)? _selection;
+  Future<Map<String, dynamic>?>? _snapshot;
+
+  Future<Map<String, dynamic>?> _readSkin(AppController controller) async {
+    try {
+      return await controller.getThemeEditor();
+    } catch (error) {
+      debugPrint('Could not read active skin: $error');
+      return null;
+    }
+  }
+
+  void _refresh() {
+    final c = widget.controller;
+    final selection = (c.uiSettings, c.skinRevision);
+    if (selection == _selection) return;
+    _selection = selection;
+    setState(() {
+      _snapshot = c.uiSettings == null ? null : _readSkin(c);
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_refresh);
+    _refresh();
+  }
+
+  @override
+  void didUpdateWidget(ActiveSkinTheme oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.controller == oldWidget.controller) return;
+    oldWidget.controller.removeListener(_refresh);
+    widget.controller.addListener(_refresh);
+    _selection = null;
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_refresh);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>?>(
+    future: _snapshot,
+    builder: (context, snapshot) => KeyTaoTheme(
+      platform: widget.controller.info.platform,
+      home: widget.home,
+      skin: _snapshot == null ? null : snapshot.data,
+      accent: switch (widget.controller.uiSettings?.accentColor) {
+        final color? => parseAccentColor(color),
+        null => ChromeAccent.defaultColor,
+      },
+      scheme:
+          widget.controller.uiSettings?.colorScheme ?? UiColorSchemeDto.auto,
+    ),
+  );
+}
 
 class KeyTaoApp extends StatefulWidget {
   const KeyTaoApp({
@@ -29,26 +105,11 @@ class KeyTaoApp extends StatefulWidget {
 
 class _KeyTaoAppState extends State<KeyTaoApp> {
   late bool _completed = widget.initialOnboarding.completed;
-  late String? _accent = _selectedAccent;
   late final AppLifecycleListener _lifecycle;
-
-  String? get _selectedAccent => widget.controller.uiSettings?.accentColor;
-
-  void _accentChanged() {
-    final accent = _selectedAccent;
-    if (accent != _accent) setState(() => _accent = accent);
-  }
 
   @override
   void initState() {
     super.initState();
-    final c = widget.controller;
-    if (c.isWindows &&
-        c.local?.installed == false &&
-        c.activePage == AppPage.input) {
-      c.selectPage(AppPage.scheme);
-    }
-    c.addListener(_accentChanged);
     _lifecycle = AppLifecycleListener(
       onResume: widget.controller.onResume,
       onHide: widget.controller.onPause,
@@ -58,18 +119,7 @@ class _KeyTaoAppState extends State<KeyTaoApp> {
   }
 
   @override
-  void didUpdateWidget(covariant KeyTaoApp oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.controller != oldWidget.controller) {
-      oldWidget.controller.removeListener(_accentChanged);
-      widget.controller.addListener(_accentChanged);
-      _accent = _selectedAccent;
-    }
-  }
-
-  @override
   void dispose() {
-    widget.controller.removeListener(_accentChanged);
     _lifecycle.dispose();
     super.dispose();
   }
@@ -86,12 +136,8 @@ class _KeyTaoAppState extends State<KeyTaoApp> {
         child: child!,
       );
     },
-    child: KeyTaoTheme(
-      platform: widget.controller.info.platform,
-      accent: switch (_accent) {
-        final value? => parseAccentColor(value),
-        null => ChromeAccent.defaultColor,
-      },
+    child: ActiveSkinTheme(
+      controller: widget.controller,
       home: AppMenus(
         platform: widget.controller.info.platform,
         controller: widget.controller,
@@ -110,7 +156,7 @@ class _KeyTaoAppState extends State<KeyTaoApp> {
                         controller: widget.controller,
                         onFinished: () {
                           final c = widget.controller;
-                          if (c.isMobile) c.selectPage(AppPage.scheme);
+                          if (c.isMobile) c.selectPage(AppPage.input);
                           setState(() => _completed = true);
                         },
                       ),
@@ -211,13 +257,26 @@ class _MigrationNoticePresenterState extends State<_MigrationNoticePresenter> {
             final package = await c.resolveLuaActionPackage(action);
             if (!mounted) return;
             if (package == null) continue;
-            if (action.action == 'edit_code_order' || action.action == 'insert_code_word') {
-              await showShortcutWordEditor(context, c, schema: action.schema,
-                package: package, code: action.code, word: action.word,
-                insertAtCandidate: action.action == 'insert_code_word');
+            if (action.action == 'edit_code_order' ||
+                action.action == 'insert_code_word') {
+              await showShortcutWordEditor(
+                context,
+                c,
+                schema: action.schema,
+                package: package,
+                code: action.code,
+                word: action.word,
+                insertAtCandidate: action.action == 'insert_code_word',
+              );
             } else if (action.action == 'add_user_word') {
-              await showQuickAddUserWordDialog(context, c, schemaId: action.schema,
-                packageKey: package, initialWord: action.word, initialCode: action.code);
+              await showQuickAddUserWordDialog(
+                context,
+                c,
+                schemaId: action.schema,
+                packageKey: package,
+                initialWord: action.word,
+                initialCode: action.code,
+              );
             }
             if (!mounted) return;
           }

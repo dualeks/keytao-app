@@ -258,12 +258,12 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('macOS library no longer shows the sync entry', (tester) async {
+  testWidgets('macOS library keeps account configuration alongside home Rime sync', (tester) async {
     await _show(tester, controller, library: true);
 
     expect(find.byType(LibraryPage), findsOneWidget);
-    expect(find.byType(AccountCard), findsNothing);
-    expect(find.text('账号与同步'), findsNothing);
+    expect(find.byType(AccountCard), findsOneWidget);
+    expect(find.text('账号与同步'), findsOneWidget);
     expect(find.byKey(const ValueKey('rime-sync-button')), findsNothing);
     expect(find.byType(AppDialog), findsNothing);
     expect(tester.takeException(), isNull);

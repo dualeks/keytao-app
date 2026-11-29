@@ -227,19 +227,16 @@ class SettingsCard extends StatefulWidget {
     super.key,
     required this.controller,
     this.hero,
-    this.inputSections = const [],
     this.inputCells = const [],
   }) : appearance = false;
 
   const SettingsCard.skin({super.key, required this.controller})
     : appearance = true,
       hero = null,
-      inputSections = const [],
       inputCells = const [];
 
   final AppController controller;
   final Widget? hero;
-  final List<Widget> inputSections;
   final List<Widget> inputCells;
   final bool appearance;
 
@@ -426,41 +423,67 @@ class _SettingsCardState extends State<SettingsCard> {
   Widget _input(BuildContext context) {
     final c = controller;
     final s = c.uiSettings;
-    final Widget? headerPanel;
-    if (c.info.platform == BridgePlatform.macOs) {
-      final showSwitches =
-          c.hasUsableBuild &&
-          !c.usesLibjd(c.activeSchemeKey) &&
-          (c.schemaSwitches.isNotEmpty || c.schemaSwitchError != null);
-      headerPanel = showSwitches
-          ? HairlineGridCell(child: SchemaSwitchesSection(controller: c))
-          : null;
-    } else {
-      headerPanel = c.isMobile
-          ? _preview(context, keyboard: true)
-          : s != null && !s.hideCandidatePanel
-          ? _preview(context)
-          : null;
+    final preview = c.isMobile
+        ? _preview(context, keyboard: true)
+        : s != null && !s.hideCandidatePanel
+        ? _preview(context)
+        : null;
+    if (widget.hero case final hero?) {
+      final palette = AppPalette.of(context);
+      final panel = BoxDecoration(
+        color: palette.surface,
+        border: Border.all(color: palette.hairline),
+        borderRadius: BorderRadius.circular(16),
+      );
+      final scheme = DecoratedBox(decoration: panel, child: hero);
+      final trial = Container(
+        decoration: panel,
+        padding: const EdgeInsets.all(16),
+        child: Section(
+          title: '输入试打',
+          icon: FLucideIcons.keyboard,
+          children: [
+            const FTextField(
+              key: ValueKey('workbench-trial-input'),
+              hint: AppStrings.testInput,
+              maxLines: 3,
+            ),
+            if (preview != null) ...[
+              EyebrowLabel(c.isMobile ? '键盘预览' : '候选框预览'),
+              preview,
+            ],
+          ],
+        ),
+      );
+      return Padding(
+        padding: MediaQuery.sizeOf(context).width >= 720
+            ? const EdgeInsets.fromLTRB(20, 4, 20, 20)
+            : const EdgeInsets.only(top: 4, bottom: 16),
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            if (bounds.maxWidth < 700) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 12,
+                children: [scheme, trial],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 16,
+              children: [
+                Expanded(child: scheme),
+                Expanded(child: trial),
+              ],
+            );
+          },
+        ),
+      );
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if ((c.info.platform == BridgePlatform.macOs ||
-                MediaQuery.sizeOf(context).width >= 880) &&
-            widget.hero != null &&
-            headerPanel != null)
-          Row(
-            children: [
-              Expanded(child: widget.hero!),
-              Expanded(child: headerPanel),
-            ],
-          )
-        else ...[
-          ?widget.hero,
-          if (c.isMobile) const SizedBox(height: 12),
-          ?headerPanel,
-        ],
-        ...widget.inputSections,
+        if (c.info.platform != BridgePlatform.macOs && preview != null) preview,
         HairlineGridSection(
           children: [
             if (!c.isMobile && c.info.platform != BridgePlatform.macOs)
@@ -484,14 +507,24 @@ class _SettingsCardState extends State<SettingsCard> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (isMacOs)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _candidateSettings()),
-              Expanded(
-                child: showPanel ? _preview(context) : const SizedBox.shrink(),
-              ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final controls = _candidateSettings();
+              if (!showPanel) return controls;
+              final preview = _preview(context);
+              return constraints.maxWidth >= 660
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: controls),
+                        Expanded(child: preview),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [preview, controls],
+                    );
+            },
           )
         else if (showPanel)
           LayoutBuilder(
@@ -513,8 +546,8 @@ class _SettingsCardState extends State<SettingsCard> {
           ),
         HairlineGridSection(
           minCellWidth: 420,
-          columnCount: MediaQuery.sizeOf(context).width >= 880 ? 2 : 1,
           children: [
+            if (c.isMobile) _keyboardLibrary(context),
             if (settings == null) ...[
               if (!isMacOs) _candidateSettings(),
             ] else ...[
@@ -618,7 +651,9 @@ class _SettingsCardState extends State<SettingsCard> {
       max: candidatePanelMaxWidthMax,
       divisions: candidatePanelMaxWidthDivisions,
       unit: 'px',
-      valueText: configured == null ? AppStrings.candidatePanelMaxWidthAuto : null,
+      valueText: configured == null
+          ? AppStrings.candidatePanelMaxWidthAuto
+          : null,
       onPreview: (value) => _schedulePreview(() {
         _previewMaxWidth = value;
         _resetMaxWidth = false;
@@ -732,8 +767,8 @@ class _SettingsCardState extends State<SettingsCard> {
       candidateCount: c.candidatePageSize ?? c.candidatePreviewPageSize ?? 6,
       candidates: c.candidatePreviewCandidates,
       keyboard: keyboard,
-      showKeyboardCandidates: keyboard && widget.appearance,
-      editorPreview: keyboard && widget.appearance,
+      showKeyboardCandidates: keyboard && (widget.appearance || widget.hero != null),
+      editorPreview: keyboard && (widget.appearance || widget.hero != null),
       keyboardSettings: keyboard ? c.androidSettings : null,
       keyboardSchemeName:
           c.currentSchemaName ??
@@ -789,6 +824,37 @@ class _SettingsCardState extends State<SettingsCard> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _keyboardLibrary(BuildContext context) {
+    final c = controller;
+    final previewUi = c.uiSettings;
+    final previewAccent =
+        _previewAccent ??
+        previewUi?.accentColor ??
+        '#${(ChromeAccent.of(context).toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+    final keyboardPreviewTheme = c.cachedCandidatePanelPreview(
+      colorScheme:
+          _previewScheme ?? previewUi?.colorScheme ?? UiColorSchemeDto.auto,
+      accentColor: previewAccent,
+      cornerRadius: _resetRadius
+          ? null
+          : _previewRadius ?? previewUi?.cornerRadius,
+      backgroundColor: _previewBackground ?? previewUi?.backgroundColor ?? '',
+      fontSize: _previewFontSize ?? previewUi?.fontSize ?? 18,
+      systemDark: MediaQuery.platformBrightnessOf(context) == Brightness.dark,
+    );
+    final keyboardSchemeName =
+        c.currentSchemaName ??
+        c.installedPackageFor(c.activeSchemeKey)?.displayName ??
+        schemeDisplayName(c.activeSchemeKey);
+    return HairlineGridCell(
+      child: KeyboardLibrarySection(
+        controller: c,
+        previewTheme: keyboardPreviewTheme,
+        schemeName: keyboardSchemeName,
       ),
     );
   }
@@ -851,26 +917,6 @@ class _SettingsCardState extends State<SettingsCard> {
       options: options,
       onChanged: enabled ? (value) => save(field, value) : null,
     );
-    final previewUi = c.uiSettings;
-    final previewAccent =
-        _previewAccent ??
-        previewUi?.accentColor ??
-        '#${(ChromeAccent.of(context).toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
-    final keyboardPreviewTheme = c.cachedCandidatePanelPreview(
-      colorScheme:
-          _previewScheme ?? previewUi?.colorScheme ?? UiColorSchemeDto.auto,
-      accentColor: previewAccent,
-      cornerRadius: _resetRadius
-          ? null
-          : _previewRadius ?? previewUi?.cornerRadius,
-      backgroundColor: _previewBackground ?? previewUi?.backgroundColor ?? '',
-      fontSize: _previewFontSize ?? previewUi?.fontSize ?? 18,
-      systemDark: MediaQuery.platformBrightnessOf(context) == Brightness.dark,
-    );
-    final keyboardSchemeName =
-        c.currentSchemaName ??
-        c.installedPackageFor(c.activeSchemeKey)?.displayName ??
-        schemeDisplayName(c.activeSchemeKey);
     return [
       HairlineGridCell(
         child: Semantics(
@@ -967,13 +1013,6 @@ class _SettingsCardState extends State<SettingsCard> {
               ),
             ],
           ),
-        ),
-      ),
-      HairlineGridCell(
-        child: KeyboardLibrarySection(
-          controller: c,
-          previewTheme: keyboardPreviewTheme,
-          schemeName: keyboardSchemeName,
         ),
       ),
       HairlineGridCell(child: _voiceInputSection(context)),

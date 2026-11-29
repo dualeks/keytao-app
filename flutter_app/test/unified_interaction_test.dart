@@ -196,7 +196,7 @@ void main() {
     final context = tester.element(library);
     expect(ChromeAccent.of(context), const Color(0xFF178E73));
     expect(AppPalette.of(context).ground, isNot(originalGround));
-    expect(Theme.of(context).brightness, Brightness.light);
+    expect(Theme.of(context).brightness, Brightness.dark);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
@@ -218,7 +218,7 @@ void main() {
       expect(find.text(c.changelogBody!), findsOneWidget);
       await tester.tap(find.text(AppStrings.close));
       await tester.pumpAndSettle();
-      final logs = find.text(AppStrings.operationLogCount(c.operationLogCount));
+      final logs = find.descendant(of: find.byKey(const PageStorageKey('ime')), matching: find.text(AppStrings.operationLogCount(c.operationLogCount)));
       await tester.ensureVisible(logs);
       await tester.tap(logs);
       await tester.pumpAndSettle();
@@ -274,7 +274,7 @@ void main() {
   testWidgets(
     'mobile keyboard height commits a five percent step after dragging',
     (tester) async {
-      final c = _EditingController(BridgePlatform.android);
+      final c = _EditingController(BridgePlatform.android)..activePage = AppPage.settings;
       await _pump(tester, c, const Size(400, 860));
       final row = find.widgetWithText(SliderSetting, AppStrings.keyboardHeight);
       await tester.ensureVisible(row);
@@ -341,7 +341,7 @@ void main() {
   testWidgets('clipboard controls follow history and suggestion switches', (
     tester,
   ) async {
-    final c = _EditingController(BridgePlatform.android);
+    final c = _EditingController(BridgePlatform.android)..activePage = AppPage.settings;
     await _pump(tester, c, const Size(400, 860));
     SwitchSetting toggle(String label) =>
         tester.widget<SwitchSetting>(find.widgetWithText(SwitchSetting, label));

@@ -548,11 +548,17 @@ void main() {
 
   test('iOS detects keyboard prerequisites at startup and after resume', () async {
     final c = create(BridgePlatform.ios);
-    Future<void> resumeAndWait() async {
+    Future<void> resumeAndWait({required bool enabled, bool? fullAccess}) async {
+      final previousCalls = iosCalls.length;
       final refreshed = Completer<void>();
       void onRefreshed() {
         expect(c.busy, isFalse);
-        if (!refreshed.isCompleted) refreshed.complete();
+        if (!refreshed.isCompleted &&
+            iosCalls.length > previousCalls &&
+            c.iosKeyboardEnabled == enabled &&
+            c.iosKeyboardFullAccess == fullAccess) {
+          refreshed.complete();
+        }
       }
 
       c.addListener(onRefreshed);
@@ -586,13 +592,13 @@ void main() {
     }
 
     iosKeyboardStatus = {'enabled': true, 'fullAccess': true};
-    await resumeAndWait();
+    await resumeAndWait(enabled: true, fullAccess: true);
     expect(c.iosKeyboardEnabled, isTrue);
     expect(c.iosKeyboardFullAccess, isTrue);
     expect(SetupStep.fullAccess.isComplete(c), isTrue);
 
     iosKeyboardStatus = {'enabled': false, 'fullAccess': null};
-    await resumeAndWait();
+    await resumeAndWait(enabled: false);
     expect(c.iosKeyboardEnabled, isFalse);
     expect(c.iosKeyboardFullAccess, isNull);
     expect(SetupStep.enable.isComplete(c), isFalse);

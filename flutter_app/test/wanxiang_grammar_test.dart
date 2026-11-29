@@ -4,8 +4,9 @@ import 'package:forui/forui.dart';
 import 'package:keytao/src/app/controller.dart';
 import 'package:keytao/src/rust/api/core.dart';
 import 'package:keytao/src/rust/api/types.dart';
-import 'package:keytao/src/ui/input_page.dart';
+import 'package:keytao/src/app/options.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
+import 'package:keytao/src/ui/input_page.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
 
@@ -67,7 +68,9 @@ Future<void> _pump(WidgetTester tester, _GrammarController controller) async {
     KeyTaoTheme(
       platform: controller.info.platform,
       home: FScaffold(
-        child: SingleChildScrollView(child: AddonCard(controller: controller)),
+        child: SingleChildScrollView(
+          child: SchemeLibrarySections(controller: controller),
+        ),
       ),
     ),
   );
@@ -195,7 +198,10 @@ void main() {
     Finder action(String text) =>
         find.descendant(of: row, matching: find.text(text));
     await _pump(tester, c);
-    expect(action('407 MB'), findsOneWidget);
+    expect(
+      action(formatLogBytes(BigInt.from(390786092))),
+      findsOneWidget,
+    );
     await tester.tap(action('下载'));
     expect(c.actions, ['grammar:true']);
 
@@ -414,50 +420,45 @@ void main() {
     }
   });
 
-  testWidgets(
-    'input catalogue keeps all schemes visible and models in a separate section',
-    (tester) async {
-      final c = _GrammarController(BridgePlatform.macOs);
-      addTearDown(c.dispose);
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(900, 1200);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-
-      await tester.pumpWidget(
-        KeyTaoTheme(
-          platform: c.info.platform,
-          home: FScaffold(child: InputPage(controller: c)),
-        ),
+  testWidgets('model shelf reports live catalogue size before download', (
+    tester,
+  ) async {
+    final c = _GrammarController(BridgePlatform.macOs)
+      ..grammarModels = GrammarModelsOverviewDto(
+        available: true,
+        models: [
+          GrammarModelItemDto(
+            id: AppController.wanxiangHansModelId,
+            name: 'Test model',
+            shortName: 'Test',
+            description: 'Test description',
+            repoUrl: '',
+            installed: false,
+            version: '',
+            size: BigInt.from(1048576),
+          ),
+        ],
+        packageModels: const {},
       );
-      await tester.pumpAndSettle();
-
-      final catalogue = find.byKey(const ValueKey('cloud-schemes'));
-      expect(
-        find.descendant(
-          of: catalogue,
-          matching: find.byKey(const ValueKey('addon-easy-en')),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: catalogue,
-          matching: find.byKey(const ValueKey('scheme-package-keydo')),
-        ),
-        findsOneWidget,
-      );
-      final models = find.byKey(const ValueKey('addon-models'));
-      expect(
-        find.descendant(of: models, matching: find.byKey(rowKey)),
-        findsOneWidget,
-      );
-      expect(
-        tester.getTopLeft(models).dy,
-        greaterThanOrEqualTo(tester.getBottomRight(catalogue).dy),
-      );
-    },
-  );
+    addTearDown(c.dispose);
+    await _pump(tester, c);
+    final model = find.byKey(rowKey);
+    expect(
+      find.descendant(
+        of: model,
+        matching: find.text(formatLogBytes(BigInt.from(1048576))),
+      ),
+      findsOneWidget,
+    );
+    final download = find.descendant(
+      of: model,
+      matching: find.widgetWithText(ActionButton, AppStrings.download),
+    );
+    await tester.ensureVisible(download);
+    await tester.tap(download);
+    await tester.pumpAndSettle();
+    expect(c.actions, ['grammar:true']);
+  });
 
   testWidgets(
     'downloading a cloud scheme keeps card height unchanged and puts cancel on button',

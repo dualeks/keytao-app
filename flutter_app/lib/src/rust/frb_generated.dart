@@ -7149,16 +7149,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BridgeInfo dco_decode_bridge_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return BridgeInfo(
       platform: dco_decode_bridge_platform(arr[0]),
       appVersion: dco_decode_String(arr[1]),
       userRoot: dco_decode_String(arr[2]),
-      appUpdatePrereleases: dco_decode_bool(arr[3]),
-      websiteOrigin: dco_decode_opt_String(arr[4]),
-      websiteHidden: dco_decode_bool(arr[5]),
-      reduceMotion: dco_decode_bool(arr[6]),
+      bundledSchemeDirectory: dco_decode_opt_String(arr[3]),
+      appUpdatePrereleases: dco_decode_bool(arr[4]),
+      websiteOrigin: dco_decode_opt_String(arr[5]),
+      websiteHidden: dco_decode_bool(arr[6]),
+      reduceMotion: dco_decode_bool(arr[7]),
     );
   }
 
@@ -8971,6 +8972,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_platform = sse_decode_bridge_platform(deserializer);
     var var_appVersion = sse_decode_String(deserializer);
     var var_userRoot = sse_decode_String(deserializer);
+    var var_bundledSchemeDirectory = sse_decode_opt_String(deserializer);
     var var_appUpdatePrereleases = sse_decode_bool(deserializer);
     var var_websiteOrigin = sse_decode_opt_String(deserializer);
     var var_websiteHidden = sse_decode_bool(deserializer);
@@ -8979,6 +8981,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       platform: var_platform,
       appVersion: var_appVersion,
       userRoot: var_userRoot,
+      bundledSchemeDirectory: var_bundledSchemeDirectory,
       appUpdatePrereleases: var_appUpdatePrereleases,
       websiteOrigin: var_websiteOrigin,
       websiteHidden: var_websiteHidden,
@@ -11218,6 +11221,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bridge_platform(self.platform, serializer);
     sse_encode_String(self.appVersion, serializer);
     sse_encode_String(self.userRoot, serializer);
+    sse_encode_opt_String(self.bundledSchemeDirectory, serializer);
     sse_encode_bool(self.appUpdatePrereleases, serializer);
     sse_encode_opt_String(self.websiteOrigin, serializer);
     sse_encode_bool(self.websiteHidden, serializer);

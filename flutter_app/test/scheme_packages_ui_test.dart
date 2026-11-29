@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -7,9 +8,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:keytao/src/app/app.dart';
+import 'package:keytao/src/app/builtin_schemes.dart';
 import 'package:keytao/src/app/controller.dart'
     show AppController, DeployStep, DeployStepState, OperationKind;
 import 'package:keytao/src/app/options.dart';
+import 'package:keytao/src/platform/android_host.dart';
 import 'package:keytao/src/rust/api/core.dart'
     show AddonStatusDto, WanxiangGrammarStatusDto;
 import 'package:keytao/src/rust/api/types.dart';
@@ -36,6 +39,25 @@ const _update = SchemeUpdateDto(
 
 class _SchemaSwitchCore extends FakeCore {
   @override
+  String crateApiCoreResolveCandidatePanelPreview({
+    required UiColorSchemeDto colorScheme,
+    required String accentColor,
+    required double fontSize,
+    required bool systemDark,
+    double? cornerRadius,
+    required String backgroundColor,
+  }) => jsonEncode(
+    ViewController(BridgePlatform.macOs).resolveCandidatePanelPreview(
+      colorScheme: colorScheme,
+      accentColor: accentColor,
+      fontSize: fontSize,
+      systemDark: systemDark,
+      cornerRadius: cornerRadius,
+      backgroundColor: backgroundColor,
+    ),
+  );
+
+  @override
   Future<List<SchemaSwitchDto>> crateApiCoreGetSchemaSwitches() async => const [
     SchemaSwitchDto(
       schemaId: 'JD6',
@@ -51,6 +73,10 @@ class _PackageController extends ViewController {
   _PackageController([super.platform = BridgePlatform.macOs]) {
     appUpdate = null;
   }
+
+  String? temporaryRoot;
+  @override
+  String get defaultDir => temporaryRoot ?? super.defaultDir;
 
   final actions = <String>[];
   final availableVersions = <String, String>{};
@@ -169,6 +195,12 @@ class _PackageController extends ViewController {
   }
 
   @override
+  Future<bool> setPackageWanxiangGrammar(String key, bool enabled) async {
+    actions.add('pkg-grammar:$key:$enabled');
+    return true;
+  }
+
+  @override
   Future<bool> manageRimeAddon(String id, bool installed) async {
     actions.add('$id:$installed');
     return true;
@@ -178,6 +210,9 @@ class _PackageController extends ViewController {
   Future<bool> importLocalScheme({
     String? schemeKey,
     bool? fromArchive,
+    String? bundledDirectory,
+    String? bundledSchemaId,
+    String? bundledDisplayName,
     Future<List<String>?> Function(LocalImportInspectionDto inspection)?
     selectSchemas,
   }) async {
@@ -226,6 +261,37 @@ class _PackageController extends ViewController {
   }
 }
 
+class _BundledAndroidHost extends AndroidHost {
+  _BundledAndroidHost(this.prepare);
+  final Future<void> Function() prepare;
+  int permissionRequests = 0;
+
+  @override
+  Future<void> prepareRimeData() => prepare();
+
+  @override
+  Future<void> openStoragePermissionSettings() async {
+    permissionRequests++;
+  }
+}
+
+class _AndroidBundleController extends _PackageController {
+  _AndroidBundleController(this.root, this.host)
+    : super(BridgePlatform.android);
+
+  final String root;
+  final _BundledAndroidHost host;
+  @override
+  AndroidHost get android => host;
+  @override
+  BridgeInfo get info => BridgeInfo(
+    platform: BridgePlatform.android,
+    userRoot: root,
+    appVersion: 'test',
+    bundledSchemeDirectory: '$root/rime-data',
+  );
+}
+
 void _size(WidgetTester tester, Size size) {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -264,25 +330,6 @@ Future<void> _pumpAddons(
   await tester.pumpAndSettle();
 }
 
-Future<void> _pumpSchemePage(
-  WidgetTester tester,
-  AppController controller, {
-  bool settle = true,
-}) async {
-  await tester.pumpWidget(
-    KeyTaoTheme(
-      platform: controller.info.platform,
-      home: FScaffold(
-        child: ListenableBuilder(
-          listenable: controller,
-          builder: (_, _) => SchemePage(controller: controller),
-        ),
-      ),
-    ),
-  );
-  if (settle) await tester.pumpAndSettle();
-}
-
 Future<void> _pumpInputPage(
   WidgetTester tester,
   AppController controller, {
@@ -303,9 +350,14 @@ Future<void> _pumpInputPage(
 }
 
 Future<void> _pumpLibraryPage(WidgetTester tester, AppController controller) =>
-    controller.info.platform == BridgePlatform.macOs
-    ? _pumpInputPage(tester, controller)
-    : _pumpSchemePage(tester, controller);
+    _pumpInputPage(tester, controller);
+
+Future<void> _openAddSchemes(WidgetTester tester) async {
+  final button = find.byKey(const ValueKey('add-scheme-button'));
+  await tester.ensureVisible(button);
+  await tester.tap(button);
+  await tester.pumpAndSettle();
+}
 
 List<String> _actionLabels(WidgetTester tester) => tester
     .widgetList<ActionButton>(find.byType(ActionButton))
@@ -314,6 +366,69 @@ List<String> _actionLabels(WidgetTester tester) => tester
     .toList();
 
 void main() {
+  test(
+    'Android discovers bundled schemas on first launch after extraction',
+    () async {
+      final root = await Directory.systemTemp.createTemp(
+        'keytao-bundled-test-',
+      );
+      addTearDown(() => root.delete(recursive: true));
+      final host = _BundledAndroidHost(() async {
+        final shared = await Directory('${root.path}/rime-data').create();
+        await File('${shared.path}/luna_pinyin.schema.yaml')
+            .writeAsString('schema: {}');
+      });
+      final c = _AndroidBundleController(root.path, host);
+      addTearDown(c.dispose);
+      expect((await c.listBundledSchemes()).map((s) => s.id), ['luna_pinyin']);
+      expect(host.permissionRequests, 0);
+    },
+  );
+
+  testWidgets(
+    'Android library waits for access and retries preparation on demand',
+    (tester) async {
+      _size(tester, const Size(1200, 900));
+      var attempts = 0;
+      final host = _BundledAndroidHost(() async {
+        attempts++;
+        throw StateError('fixture preparation failed');
+      });
+      final c = _AndroidBundleController('/fixture', host)
+        ..storage = {'granted': false, 'writable': false};
+      addTearDown(c.dispose);
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: c.info.platform,
+          home: FScaffold(
+            child: SingleChildScrollView(
+              child: SchemeLibrarySections(controller: c),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(attempts, 0);
+      expect(host.permissionRequests, 0);
+
+      c.storage = {'granted': true, 'writable': true};
+      c.rebuild();
+      await tester.pumpAndSettle();
+      expect(attempts, 1);
+      final retry = find.byKey(const ValueKey('retry-bundled-schemes'));
+      expect(retry, findsOneWidget);
+      expect(find.byKey(const ValueKey('add-scheme-button')), findsOneWidget);
+      c.rebuild();
+      await tester.pumpAndSettle();
+      expect(attempts, 1);
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(attempts, 2);
+      expect(host.permissionRequests, 0);
+    },
+  );
+
   testWidgets('package cache menu shows sizes and requires confirmation', (
     tester,
   ) async {
@@ -501,32 +616,9 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        if (platform == BridgePlatform.windows) {
-          expect(c.activePage, AppPage.scheme);
-          expect(find.byType(SchemePage), findsOneWidget);
-          await tester.tap(find.byKey(const ValueKey('nav-ime')));
-          await tester.pumpAndSettle();
-        }
-        expect(
-          find.descendant(
-            of: find.byKey(const ValueKey('current-schema-selector')),
-            matching: find.text(AppStrings.schemeMissing),
-          ),
-          findsOneWidget,
-        );
-        if (platform == BridgePlatform.macOs) {
-          expect(find.byType(InputPage), findsOneWidget);
-          expect(find.byType(SchemePage), findsNothing);
-          expect(find.text('远程方案'), findsOneWidget);
-          expect(find.widgetWithText(ActionButton, '前往安装方案'), findsNothing);
-        } else {
-          final button = find.widgetWithText(ActionButton, '前往安装方案');
-          await tester.ensureVisible(button);
-          await tester.tap(button);
-          await tester.pumpAndSettle();
-          expect(c.activePage, AppPage.scheme);
-          expect(find.byType(SchemePage), findsOneWidget);
-        }
+        expect(find.byType(InputPage), findsOneWidget);
+        expect(find.text('方案库'), findsOneWidget);
+        expect(find.byType(SchemePage), findsNothing);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       },
@@ -559,6 +651,7 @@ void main() {
           slot.latestVersion = latest;
         }
         await _pumpLibraryPage(tester, c);
+        if (!installed) await _openAddSchemes(tester);
         final addonCards = find.byWidgetPredicate(
           (widget) => const [
             ValueKey('addon-wanxiang'),
@@ -632,15 +725,19 @@ void main() {
             ),
           ),
         );
+        // Wanxiang variant switcher is nested inside its overflow menu and disabled while busy.
+        final variants = find.descendant(
+          of: find.byKey(const ValueKey('addon-wanxiang')),
+          matching: find.byIcon(FLucideIcons.ellipsis),
+        );
+        await Scrollable.ensureVisible(tester.element(variants), alignment: .5);
+        await tester.pumpAndSettle();
+        await tester.tap(variants.hitTestable());
+        await tester.pumpAndSettle();
         expect(
           tester
-              .widget<FSelect<String>>(
-                find.descendant(
-                  of: find.byKey(const ValueKey('addon-wanxiang')),
-                  matching: find.byWidgetPredicate(
-                    (widget) => widget is FSelect<String>,
-                  ),
-                ),
+              .widget<FSubmenuItem>(
+                find.byKey(const ValueKey('wanxiang-variant-submenu')),
               )
               .enabled,
           isFalse,
@@ -658,9 +755,19 @@ void main() {
     final c = _PackageController();
     addTearDown(c.dispose);
     _size(tester, const Size(1000, 1200));
+    const installed = AddonStatusDto(
+      installed: true,
+      deployed: true,
+      version: '1',
+      englishAvailable: false,
+    );
+    c.wanxiang = installed;
+    for (final slot in c.rimeAddons.values) {
+      slot.status = installed;
+    }
     for (final busy in [false, true]) {
       c.busy = busy;
-      await _pumpLibraryPage(tester, c);
+      await _pumpInputPage(tester, c);
       for (final (key, title, url) in const [
         ('addon-wanxiang', '万象拼音', 'https://github.com/amzxyz/rime-wanxiang'),
         ('addon-rime-mint', '薄荷拼音', 'https://github.com/Mintimate/oh-my-rime'),
@@ -928,7 +1035,7 @@ void main() {
     tester,
   ) async {
     final c = _PackageController(BridgePlatform.ios)
-      ..activePage = AppPage.scheme;
+      ..activePage = AppPage.input;
     addTearDown(c.dispose);
     _size(tester, const Size(667, 375));
     addTearDown(tester.view.resetViewInsets);
@@ -940,7 +1047,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byIcon(FLucideIcons.user), findsOneWidget);
-    final input = find.byType(EditableText).last;
+    final input = find.descendant(
+      of: find.byKey(const ValueKey('workbench-trial-input')),
+      matching: find.byType(EditableText),
+    );
     await tester.ensureVisible(input);
     await tester.showKeyboard(input);
     tester.view.viewInsets = const FakeViewPadding(bottom: 320);
@@ -948,7 +1058,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byIcon(FLucideIcons.user), findsNothing);
     expect(tester.widget<EditableText>(input).focusNode.hasFocus, isTrue);
-    final viewport = tester.getRect(find.byKey(const PageStorageKey('scheme')));
+    final viewport = tester.getRect(find.byKey(const PageStorageKey('ime')));
     expect(viewport.height, greaterThan(0));
     expect(viewport.bottom, lessThanOrEqualTo(55));
     tester.view.resetViewInsets();
@@ -969,7 +1079,7 @@ void main() {
         home: FScaffold(
           child: ListenableBuilder(
             listenable: c,
-            builder: (_, _) => SchemePage(controller: c),
+            builder: (_, _) => InputPage(controller: c),
           ),
         ),
       ),
@@ -977,16 +1087,12 @@ void main() {
     await tester.pumpAndSettle();
     final scrollable = find
         .descendant(
-          of: find.byKey(const PageStorageKey('scheme')),
+          of: find.byKey(const PageStorageKey('ime')),
           matching: find.byType(Scrollable),
         )
         .first;
     final position = tester.state<ScrollableState>(scrollable).position;
-    final source = find.byKey(const ValueKey('scheme-source'));
-    final sourceButton = find.descendant(
-      of: source,
-      matching: find.byType(FButton),
-    );
+    final sourceButton = find.byKey(const ValueKey('add-scheme-button'));
     final label = find
         .descendant(of: sourceButton, matching: find.byType(Text))
         .first;
@@ -1001,7 +1107,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(position.pixels, closeTo(60, 0.01));
     }
-    final input = find.byType(EditableText).last;
+    final input = find.descendant(
+      of: find.byKey(const ValueKey('workbench-trial-input')),
+      matching: find.byType(EditableText),
+    );
     final inputFocus = tester.widget<EditableText>(input).focusNode;
     await tester.ensureVisible(input);
     await tester.showKeyboard(input);
@@ -1018,7 +1127,7 @@ void main() {
       expect(position.pixels, closeTo(60, 0.01));
     }
     final transfer = showCloudPackageTransfer(
-      tester.element(find.byType(SchemePage)),
+      tester.element(find.byType(InputPage)),
       c,
       schemeKey: 'keytao',
     );
@@ -1037,7 +1146,7 @@ void main() {
     position.jumpTo(60);
     await tester.pumpAndSettle();
     final account = showAccountDialog(
-      tester.element(find.byType(SchemePage)),
+      tester.element(find.byType(InputPage)),
       c,
     );
     await tester.pumpAndSettle();
@@ -1070,10 +1179,14 @@ void main() {
     await tester.pumpAndSettle();
     position.jumpTo(60);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ActionButton, '使用').first);
+    final activate = find.widgetWithText(ActionButton, '使用').first;
+    await Scrollable.ensureVisible(tester.element(activate), alignment: .5);
+    await tester.pumpAndSettle();
+    final beforeActivation = position.pixels;
+    await tester.tap(activate.hitTestable());
     await tester.pumpAndSettle();
     expect(inputFocus.hasFocus, isFalse);
-    expect(position.pixels, closeTo(60, 0.01));
+    expect(position.pixels, closeTo(beforeActivation, 0.01));
     expect(tester.takeException(), isNull);
   });
 
@@ -1391,38 +1504,56 @@ void main() {
     expect(tester.widget<Image>(logo).gaplessPlayback, isTrue);
   });
 
-  testWidgets('uninstalled scheme shows its latest version beside its status', (
-    tester,
-  ) async {
-    final c = _PackageController();
-    addTearDown(c.dispose);
-    c.availableVersions['txjx'] = 'v2026.11.29';
-    c.availableVersions['snow_jiandao'] = 'v1.0';
-    await tester.pumpWidget(
-      KeyTaoTheme(
-        platform: c.info.platform,
-        home: FScaffold(
-          child: Center(
-            child: SizedBox(
-              width: 260,
-              child: SchemePackageRow(controller: c, schemeKey: 'txjx'),
+  testWidgets(
+    'remote version and installation status wrap together above the title',
+    (tester) async {
+      final c = _PackageController();
+      addTearDown(c.dispose);
+      c.availableVersions['txjx'] = 'v2026.11.29';
+      c.availableVersions['snow_jiandao'] = 'v1.0';
+      for (final width in [260.0, 550.0]) {
+        await tester.pumpWidget(
+          KeyTaoTheme(
+            platform: c.info.platform,
+            home: FScaffold(
+              child: Center(
+                child: SizedBox(
+                  width: width,
+                  child: SchemePackageRow(controller: c, schemeKey: 'txjx'),
+                ),
+              ),
             ),
           ),
-        ),
-      ),
-    );
-    expect(
-      tester.getCenter(find.text('未安装')).dy,
-      closeTo(tester.getCenter(find.text('云端')).dy, 1),
-    );
-    final version = find.text('v2026.11.29');
-    final source = tester.getCenter(find.text('云端'));
-    expect(tester.getCenter(version).dy, closeTo(source.dy, 1));
-    expect(tester.getCenter(version).dx, greaterThan(source.dx));
-    expect(find.text('v1.0'), findsNothing);
-    expect(find.text('下载'), findsOneWidget);
-    expect(find.text('更新'), findsNothing);
-  });
+        );
+        final version = find.text('v2026.11.29');
+        final status = find.text('未安装');
+        if (width == 260) {
+          expect(
+            tester.getBottomLeft(version).dy,
+            lessThan(tester.getTopLeft(status).dy),
+          );
+        } else {
+          expect(
+            tester.getCenter(status).dy,
+            closeTo(tester.getCenter(version).dy, 1),
+          );
+          expect(
+            tester.getCenter(status).dx,
+            greaterThan(tester.getCenter(version).dx),
+          );
+        }
+        final source = tester.getCenter(find.text('云端'));
+        expect(
+          tester.getBottomLeft(version).dy,
+          lessThan(tester.getTopLeft(find.text(schemeDisplayName('txjx'))).dy),
+        );
+        expect(tester.getCenter(version).dy, lessThan(source.dy));
+        expect(find.text('v1.0'), findsNothing);
+        expect(find.text('下载'), findsOneWidget);
+        expect(find.text('更新'), findsNothing);
+      }
+    },
+  );
 
   testWidgets('package rows expose only applicable actions', (tester) async {
     final c = _PackageController();
@@ -1748,892 +1879,126 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-  for (final (width, platform, columns) in [
-    (1200.0, BridgePlatform.macOs, 4),
-    (760.0, BridgePlatform.macOs, 3),
-    (360.0, BridgePlatform.macOs, 1),
-    (360.0, BridgePlatform.android, 2),
-  ]) {
-    testWidgets('remote catalogue and add menu at $width on ${platform.name}', (
-      tester,
-    ) async {
-      final c = _PackageController(platform);
-      c.addon = c.rimeAddons['rime_ice']!.status;
-      addTearDown(c.dispose);
-      _size(tester, Size(width, 1200));
-      await _pumpLibraryPage(tester, c);
-      final source = find.byKey(const ValueKey('scheme-source'));
-      final refresh = find.byWidgetPredicate(
-        (widget) =>
-            widget is Icon && widget.semanticLabel == AppStrings.checkUpdate,
-      );
-      expect(
-        tester.getRect(source).right,
-        lessThanOrEqualTo(tester.getRect(refresh).left),
-      );
-      expect(tester.getCenter(source).dy, tester.getCenter(refresh).dy);
-      expect(find.byKey(const ValueKey('addon-schemes-button')), findsNothing);
-      final grid = find.byKey(const ValueKey('cloud-schemes'));
-      expect(tester.widget<HairlineGridSection>(grid).children, hasLength(11));
-      final cells = find.descendant(
-        of: grid,
-        matching: find.byType(HairlineGridCell),
-      );
-      expect({
-        for (final cell in tester.widgetList<HairlineGridCell>(cells))
-          tester.getTopLeft(find.byWidget(cell)).dx,
-      }, hasLength(columns));
-      for (final key in [
-        'rime-ice',
-        'easy-en',
-        'wanxiang',
-        'rime-mint',
-        'rime-frost',
-        'rime-lssp',
-      ]) {
-        final card = find.descendant(
-          of: grid,
-          matching: find.byKey(ValueKey('addon-$key')),
-        );
-        expect(card, findsOneWidget);
-        expect(
-          find.descendant(
-            of: card,
-            matching: find.widgetWithText(ActionButton, '下载'),
-          ),
-          findsOneWidget,
-        );
-      }
-      final add = find.byKey(const ValueKey('add-scheme-button'));
-      expect(
-        tester.getBottomLeft(add).dy,
-        lessThanOrEqualTo(tester.getTopLeft(grid).dy),
-      );
-      expect(tester.widget<ActionButton>(add).label, '增加方案');
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-  }
-
-  for (final (key, action, operation) in [
-    ('rime-ice', 'rime_ice', OperationKind.rimeIce),
-    ('easy-en', 'easy', OperationKind.addon),
-  ]) {
-    testWidgets('home $key card uses package badges and retains operations', (
-      tester,
-    ) async {
-      final c = _PackageController();
-      addTearDown(c.dispose);
-      _size(tester, const Size(1400, 1000));
-      final card = find.byKey(ValueKey('addon-$key'));
-      final scheme = key == 'easy-en' ? 'easy_en' : 'rime_ice';
-      for (final (installed, deployed, active, latest, status) in [
-        (false, false, false, '20261128', '未安装'),
-        (true, true, false, '1', null),
-        (true, false, false, '1', AppStrings.pendingDeploy),
-        (true, true, false, '2', '可更新'),
-        (true, false, true, '2', '可更新'),
-        (true, true, true, '2', '使用中'),
-      ]) {
-        final info = AddonStatusDto(
-          installed: installed,
-          deployed: deployed,
-          version: installed ? '1' : '',
-          englishAvailable: false,
-        );
-        if (key == 'easy-en') {
-          c.addon = info;
-          c.addonLatestVersion = latest;
-        } else {
-          c.rimeAddons['rime_ice']!
-            ..status = info
-            ..latestVersion = latest;
-        }
-        final overlay = key == 'easy-en';
-        c.isolatedPackages = [
-          if (installed && !overlay)
-            IsolatedPackageDto(
-              packageKey: scheme,
-              displayName: scheme,
-              active: active,
-              ready: deployed,
+  for (final platform in [BridgePlatform.macOs, BridgePlatform.android]) {
+    testWidgets(
+      '${platform.name} workspace shelves scroll independently and list each installed scheme once',
+      (tester) async {
+        final c = _PackageController(platform)
+          ..installedPackages = const [
+            InstalledPackageDto(
+              schemeKey: 'local-custom',
+              active: false,
+              source: 'local',
+              displayName: 'Custom scheme',
+              hasPackageZip: true,
             ),
-        ];
-        c.local = LocalSchemaDto(
-          installed: true,
-          deployed: true,
-          schemas: [active ? scheme : 'keytao'],
-          installedScheme: overlay ? 'keytao' : null,
-          easyEnglishEnabled: overlay ? active : null,
-        );
-        await _pumpLibraryPage(tester, c);
-        expect(
-          find.descendant(
-            of: card,
-            matching: find.text(!overlay && active && deployed ? '在用' : '云端'),
-          ),
-          findsOneWidget,
-        );
-        final inUse = !overlay && active && deployed;
-        if (!installed) {
-          final source = find.descendant(of: card, matching: find.text('云端'));
-          final status = find.descendant(of: card, matching: find.text('未安装'));
-          final version = find.descendant(
-            of: card,
-            matching: find.text(latest),
+            InstalledPackageDto(
+              schemeKey: 'local-git',
+              active: false,
+              source: 'local',
+              displayName: 'Git demo',
+              hasPackageZip: true,
+              git: GitSchemeConfigDto(
+                repoUrl: 'https://github.com/acme/demo',
+                mode: 'release',
+              ),
+            ),
+          ]
+          ..wanxiangGrammar = WanxiangGrammarStatusDto(
+            available: true,
+            installed: false,
+            version: '',
+            size: BigInt.zero,
+            enabledPackages: const [],
           );
-          expect(
-            tester.getCenter(version).dy,
-            closeTo(tester.getCenter(status).dy, 1),
-          );
-          expect(
-            tester.getCenter(status).dy,
-            closeTo(tester.getCenter(source).dy, 1),
-          );
-        }
-        expect(
-          find.descendant(of: card, matching: find.byType(AppBadge)),
-          findsNothing,
-        );
-        final badge = find.descendant(
-          of: card,
-          matching: find.byType(StatusPill),
-        );
-        if (inUse || status == null) {
-          expect(badge, findsNothing);
-        } else {
+        c.rimeAddons['rime_mint']!.status = c.addon;
+        addTearDown(c.dispose);
+        _size(tester, const Size(390, 844));
+        await _pumpInputPage(tester, c);
+        final schemeShelf = find.byKey(const ValueKey('scheme-shelf'));
+        final modelShelf = find.byKey(const ValueKey('model-shelf'));
+        for (final key in [
+          ...schemes.keys,
+          'local-custom',
+          'local-git',
+          'rime_mint',
+          'easy_en',
+        ]) {
           expect(
             find.descendant(
-              of: badge,
-              matching: find.text(overlay && status == '使用中' ? '可更新' : status),
+              of: schemeShelf,
+              matching: find.byKey(ValueKey('shelf-scheme-$key')),
             ),
             findsOneWidget,
+            reason: key,
           );
-        }
-        if (!installed) {
-          final button = tester.widget<ActionButton>(
-            find.descendant(
-              of: card,
-              matching: find.widgetWithText(ActionButton, AppStrings.download),
-            ),
-          );
-          expect(button.primary, isFalse);
-          expect(button.icon, FLucideIcons.download);
-          button.onPress!();
-          expect(c.actions.last, '$action:true');
-        } else if (overlay) {
-          final button = tester.widget<ActionButton>(
-            find.descendant(
-              of: card,
-              matching: find.widgetWithText(
-                ActionButton,
-                active ? '从当前方案移除' : '加入当前方案',
-              ),
-            ),
-          );
-          button.onPress!();
-          expect(c.actions.last, 'overlay:keytao:${!active}');
-        } else {
-          final button = tester.widget<ActionButton>(
-            find.descendant(
-              of: card,
-              matching: find.widgetWithText(ActionButton, inUse ? '使用中' : '使用'),
-            ),
-          );
-          expect(button.success, inUse);
-          expect(button.onPress == null, inUse);
-          if (!inUse) {
-            button.onPress!();
-            expect(c.actions.last, 'activate:$scheme');
-          }
         }
         expect(
           find.descendant(
-            of: card,
-            matching: find.widgetWithText(ActionButton, '部署'),
+            of: schemeShelf,
+            matching: find.byKey(const ValueKey('addon-wanxiang')),
           ),
           findsNothing,
         );
-        if (status != null) {
-          expect(
-            find.descendant(of: card, matching: find.text('$status · 1')),
-            findsNothing,
-          );
-        }
         expect(
-          find.descendant(of: card, matching: find.text('1')),
-          installed ? findsOneWidget : findsNothing,
+          tester.getTopLeft(modelShelf).dy,
+          greaterThan(tester.getBottomLeft(schemeShelf).dy),
         );
-      }
-      c.actions.clear();
-      await tester.ensureVisible(card);
-      await tester.tap(
-        find.descendant(
-          of: card,
-          matching: find.widgetWithText(ActionButton, '更新'),
-        ),
-      );
-      if (key == 'easy-en') {
-        await tester.tap(
-          find.descendant(
-            of: card,
-            matching: find.widgetWithText(ActionButton, '从当前方案移除'),
+        final schemesScroll = tester
+            .widget<SingleChildScrollView>(schemeShelf)
+            .controller!;
+        final modelsScroll = tester
+            .widget<SingleChildScrollView>(modelShelf)
+            .controller!;
+        final next = find.byKey(const ValueKey('scheme-next'));
+        await tester.ensureVisible(next);
+        await tester.tap(next);
+        await tester.pumpAndSettle();
+        expect(schemesScroll.offset, greaterThan(0));
+        expect(modelsScroll.offset, 0);
+        final previousOffset = schemesScroll.offset;
+        final nextModel = find.byKey(const ValueKey('model-next'));
+        await tester.ensureVisible(nextModel);
+        await tester.tap(nextModel);
+        await tester.pumpAndSettle();
+        expect(modelsScroll.offset, greaterThan(0));
+        expect(schemesScroll.offset, previousOffset);
+        final add = find.byKey(const ValueKey('add-scheme-button'));
+        expect(
+          tester.getCenter(add).dx,
+          lessThan(
+            tester.getCenter(find.byKey(const ValueKey('scheme-previous'))).dx,
           ),
         );
-      } else {
-        expect(find.text(AppStrings.uninstall), findsNothing);
-        await tester.tap(
-          find.descendant(
-            of: card,
-            matching: find.byIcon(FLucideIcons.ellipsis),
-          ),
+        await _openAddSchemes(tester);
+        expect(find.byKey(const ValueKey('add-local-scheme')), findsOneWidget);
+        expect(find.byKey(const ValueKey('add-custom-scheme')), findsOneWidget);
+        final optional = find.descendant(
+          of: find.byKey(const ValueKey('addon-schemes')),
+          matching: find.byKey(const ValueKey('addon-wanxiang')),
         );
+        final install = find.descendant(
+          of: optional,
+          matching: find.widgetWithText(ActionButton, '下载'),
+        );
+        await tester.ensureVisible(install);
+        await tester.tap(install);
+        expect(c.actions.last, 'wanxiang:true');
+        await tester.tap(find.widgetWithText(ActionButton, AppStrings.close));
         await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(FItem, AppStrings.uninstall));
+        final gitMenu = find.descendant(
+          of: find.byKey(const ValueKey('scheme-package-local-git')),
+          matching: find.byIcon(FLucideIcons.ellipsis),
+        );
+        await tester.ensureVisible(gitMenu);
+        await tester.tap(gitMenu);
         await tester.pumpAndSettle();
-      }
-      expect(c.actions, [
-        '$action:true',
-        key == 'easy-en' ? 'overlay:keytao:false' : '$action:false',
-      ]);
-      c
-        ..busy = true
-        ..operation = operation;
-      const progress = InstallProgressDto(
-        stage: 'download',
-        percent: 40,
-        message: 'Downloading 40%',
-      );
-      if (key == 'easy-en') {
-        c.addonProgress = progress;
-        c.addonError = 'Download failed';
-      } else {
-        c.rimeAddons['rime_ice']!
-          ..progress = progress
-          ..error = 'Download failed';
-      }
-      c.rebuild();
-      await tester.pumpAndSettle();
-      expect(
-        find.descendant(of: card, matching: find.text('下载中 40%')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: card, matching: find.text('Download failed')),
-        findsOneWidget,
-      );
-      expect(tester.takeException(), isNull);
-    });
+        expect(find.widgetWithText(FItem, '配置 Git 来源'), findsOneWidget);
+        expect(find.widgetWithText(FItem, '同步更新'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
-
-  testWidgets('future cloud add-ons appear in the remote catalogue', (
-    tester,
-  ) async {
-    final c = _PackageController()
-      ..installedPackages = const [
-        InstalledPackageDto(
-          schemeKey: 'future-addon',
-          source: 'cloud',
-          displayName: 'Future add-on',
-          active: false,
-          hasPackageZip: true,
-        ),
-        InstalledPackageDto(
-          schemeKey: 'future-addon-2',
-          source: 'cloud',
-          displayName: 'Future add-on 2',
-          active: false,
-          hasPackageZip: true,
-        ),
-      ];
-    addTearDown(c.dispose);
-    _size(tester, const Size(1200, 1000));
-    await _pumpInputPage(tester, c);
-    expect(
-      find.byKey(const ValueKey('scheme-package-future-addon')),
-      findsOneWidget,
-    );
-    expect(
-      tester
-          .widget<HairlineGridSection>(
-            find.byKey(const ValueKey('cloud-schemes')),
-          )
-          .children,
-      hasLength(13),
-    );
-    final cells = find.descendant(
-      of: find.byKey(const ValueKey('cloud-schemes')),
-      matching: find.byType(HairlineGridCell),
-    );
-    final tops = [
-      for (final cell in tester.widgetList<HairlineGridCell>(cells))
-        tester.getTopLeft(find.byWidget(cell)),
-    ];
-    final columns = tops.map((top) => top.dx).toSet();
-    final rows = tops.map((top) => top.dy).toSet();
-    expect(rows.length, greaterThanOrEqualTo(4));
-    expect(columns, hasLength(4));
-    expect(
-      find.byKey(const ValueKey('scheme-package-future-addon-2')),
-      findsOneWidget,
-    );
-    final card = find.byKey(const ValueKey('scheme-package-future-addon'));
-    expect(card, findsOneWidget);
-    await tester.ensureVisible(card);
-    await tester.tap(find.descendant(of: card, matching: find.text('使用')));
-    await tester.pumpAndSettle();
-    expect(c.actions, ['activate:future-addon']);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets(
-    'remote catalogue retains variants, grammar, progress and errors',
-    (tester) async {
-      final c = _PackageController()
-        ..wanxiang = const AddonStatusDto(
-          installed: true,
-          deployed: true,
-          version: '1',
-          variant: 'base',
-          englishAvailable: false,
-        )
-        ..wanxiangGrammar = WanxiangGrammarStatusDto(
-          available: true,
-          installed: false,
-          version: '',
-          size: BigInt.from(1024),
-          enabledPackages: const [],
-        );
-      addTearDown(c.dispose);
-      _size(tester, const Size(1200, 1000));
-      await _pumpLibraryPage(tester, c);
-      final variant = find.descendant(
-        of: find.byKey(const ValueKey('addon-wanxiang')),
-        matching: find.byWidgetPredicate((widget) => widget is FSelect<String>),
-      );
-      await tester.ensureVisible(variant);
-      expect(find.text('基础版'), findsOneWidget);
-      await tester.tap(variant);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('纯净').last);
-      await tester.pumpAndSettle();
-      expect(c.selectedWanxiangVariant, 'pure');
-      final grammar = find.byKey(const ValueKey('wanxiang-grammar'));
-      final grammarDownload = find.descendant(
-        of: grammar,
-        matching: find.text('下载'),
-      );
-      await tester.ensureVisible(grammarDownload);
-      await tester.tap(grammarDownload);
-      await tester.pumpAndSettle();
-      expect(c.actions, ['grammar:true']);
-      const progress = InstallProgressDto(
-        stage: 'download',
-        percent: 40,
-        message: 'Downloading 40%',
-      );
-      c
-        ..busy = true
-        ..wanxiangProgress = progress
-        ..wanxiangError = 'Download failed';
-      for (final id in ['rime_mint', 'rime_frost', 'triple_pinyin_lssp']) {
-        c.rimeAddons[id]!
-          ..progress = progress
-          ..error = 'Download failed';
-      }
-      for (final (operation, key) in [
-        (OperationKind.wanxiang, 'wanxiang'),
-        (OperationKind.rimeMint, 'rime-mint'),
-        (OperationKind.rimeFrost, 'rime-frost'),
-        (OperationKind.rimeLssp, 'rime-lssp'),
-      ]) {
-        c.operation = operation;
-        c.rebuild();
-        await tester.pumpAndSettle();
-        final card = find.byKey(ValueKey('addon-$key'));
-        expect(
-          find.descendant(of: card, matching: find.text('下载中 40%')),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: card, matching: find.text('Download failed')),
-          findsOneWidget,
-        );
-      }
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  for (final layout in [
-    (width: 1400.0, columns: 5),
-    (width: 1200.0, columns: 4),
-    (width: 900.0, columns: 3),
-    (width: 360.0, columns: 1),
-  ]) {
-    testWidgets('all remote schemes stay visible at ${layout.width}', (
-      tester,
-    ) async {
-      final c = _PackageController();
-      addTearDown(c.dispose);
-      _size(tester, Size(layout.width, 1000));
-      await _pumpInputPage(tester, c);
-      final catalogue = find.byKey(const ValueKey('cloud-schemes'));
-      final cells = find.descendant(
-        of: catalogue,
-        matching: find.byType(HairlineGridCell),
-      );
-      final tops = [
-        for (final cell in tester.widgetList<HairlineGridCell>(cells))
-          tester.getTopLeft(find.byWidget(cell)),
-      ];
-      expect(
-        tester.widget<HairlineGridSection>(catalogue).children,
-        hasLength(11),
-      );
-      expect(tops.map((top) => top.dx).toSet(), hasLength(layout.columns));
-      expect(
-        tops.map((top) => top.dy).toSet(),
-        hasLength((11 / layout.columns).ceil()),
-      );
-      expect(find.bySemanticsLabel('展开全部方案'), findsNothing);
-      expect(find.bySemanticsLabel('收起'), findsNothing);
-      expect(
-        tester
-            .widgetList<SchemePackageRow>(
-              find.descendant(
-                of: catalogue,
-                matching: find.byType(SchemePackageRow),
-              ),
-            )
-            .map((row) => row.schemeKey),
-        ['keytao', 'xmjd', 'txjx', 'keydo', 'snow_jiandao'],
-      );
-      for (final key in [
-        'rime-ice',
-        'easy-en',
-        'wanxiang',
-        'rime-mint',
-        'rime-frost',
-        'rime-lssp',
-      ]) {
-        expect(
-          find.descendant(
-            of: catalogue,
-            matching: find.byKey(ValueKey('addon-$key')),
-          ),
-          findsOneWidget,
-        );
-      }
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-  }
-
-  testWidgets(
-    'active packages keep their normal order in the full remote list',
-    (tester) async {
-      final c = _PackageController()
-        ..installedPackages = const [
-          InstalledPackageDto(
-            schemeKey: 'snow_jiandao',
-            active: true,
-            hasPackageZip: true,
-          ),
-        ];
-      addTearDown(c.dispose);
-      _size(tester, const Size(720, 1000));
-      await _pumpInputPage(tester, c);
-      final catalogue = find.byKey(const ValueKey('cloud-schemes'));
-      expect(
-        tester
-            .widgetList<SchemePackageRow>(
-              find.descendant(
-                of: catalogue,
-                matching: find.byType(SchemePackageRow),
-              ),
-            )
-            .map((row) => row.schemeKey),
-        ['keytao', 'xmjd', 'txjx', 'keydo', 'snow_jiandao'],
-      );
-      expect(find.byKey(const ValueKey('scheme-package-txjx')), findsOneWidget);
-      expect(find.bySemanticsLabel('展开全部方案'), findsNothing);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
-
-  testWidgets('every active addon stays in the unified remote grid', (
-    tester,
-  ) async {
-    final c = _PackageController();
-    addTearDown(c.dispose);
-    _size(tester, const Size(1400, 1000));
-    for (final (schema, addon) in [
-      ('easy_en', 'easy-en'),
-      ('wanxiang', 'wanxiang'),
-      ('rime_ice', 'rime-ice'),
-      ('rime_mint', 'rime-mint'),
-      ('rime_frost', 'rime-frost'),
-      ('triple_pinyin_lssp', 'rime-lssp'),
-    ]) {
-      c.local = LocalSchemaDto(
-        installed: true,
-        deployed: true,
-        schemas: [schema],
-      );
-      await _pumpInputPage(tester, c);
-      expect(c.activeSchemeKey, schema);
-      final catalogue = find.byKey(const ValueKey('cloud-schemes'));
-      expect(
-        tester.widget<HairlineGridSection>(catalogue).children,
-        hasLength(11),
-      );
-      expect(
-        find.descendant(
-          of: catalogue,
-          matching: find.byKey(ValueKey('addon-$addon')),
-        ),
-        findsOneWidget,
-      );
-      expect(find.bySemanticsLabel('展开全部方案'), findsNothing);
-      expect(tester.takeException(), isNull);
-    }
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('mobile scheme cards and switches fit two narrow columns', (
-    tester,
-  ) async {
-    final c = _PackageController(BridgePlatform.android)
-      ..addon = const AddonStatusDto(
-        installed: false,
-        deployed: false,
-        version: '',
-        englishAvailable: false,
-      )
-      ..installedPackages = const [
-        InstalledPackageDto(
-          schemeKey: 'keytao',
-          source: 'cloud',
-          active: true,
-          inUse: true,
-          hasPackageZip: true,
-        ),
-        InstalledPackageDto(
-          schemeKey: 'local-custom',
-          source: 'local',
-          displayName: 'Very long local scheme display name',
-          active: false,
-          hasPackageZip: true,
-        ),
-        InstalledPackageDto(
-          schemeKey: 'local-second',
-          source: 'local',
-          displayName: 'Second local scheme',
-          active: false,
-          hasPackageZip: true,
-        ),
-      ]
-      ..schemaSwitches = const [
-        SchemaSwitchDto(
-          schemaId: 'keytao',
-          name: 'example',
-          states: ['关闭', '较长的方案开关名字'],
-          value: 0,
-          options: [],
-        ),
-        SchemaSwitchDto(
-          schemaId: 'keytao',
-          name: 'choice',
-          states: ['较长的第一项选择', '较长的第二项选择'],
-          value: 0,
-          options: ['first', 'second'],
-        ),
-      ];
-    c.rimeAddons['rime_ice']!.status = c.addon;
-    addTearDown(c.dispose);
-    _size(tester, const Size(320, 850));
-    await _pumpLibraryPage(tester, c);
-
-    Finder card(String key) => find.byKey(ValueKey('scheme-package-$key'));
-    Finder cellFor(String key) => find
-        .ancestor(of: card(key), matching: find.byType(HairlineGridCell))
-        .first;
-    double titleOffset(Finder cell, String name) =>
-        tester
-            .getCenter(find.descendant(of: cell, matching: find.text(name)))
-            .dy -
-        tester.getTopLeft(cell).dy;
-    double actionOffset(Finder cell) =>
-        tester
-            .getTopLeft(
-              find.descendant(of: cell, matching: find.byType(ActionRow)),
-            )
-            .dy -
-        tester.getTopLeft(cell).dy;
-    void expectSameRow(Finder left, Finder right) {
-      final first = tester.getRect(left);
-      final second = tester.getRect(right);
-      expect(first.top, closeTo(second.top, .1));
-      expect(first.right, lessThanOrEqualTo(second.left));
-    }
-
-    final active = card('keytao');
-    expectSameRow(active, card('xmjd'));
-    expectSameRow(card('local-custom'), card('local-second'));
-    final ice = find.byKey(const ValueKey('addon-rime-ice'));
-    expectSameRow(cellFor('snow_jiandao'), ice);
-    expectSameRow(find.byType(SwitchSetting), find.byType(ChoiceSetting<int>));
-    final activeCell = cellFor('keytao');
-    final expectedTitleOffset = titleOffset(activeCell, '键道6');
-    final expectedActionOffset = actionOffset(activeCell);
-    for (final (cell, name) in [
-      (cellFor('xmjd'), '星猫键道'),
-      (cellFor('local-custom'), 'Very long local scheme display name'),
-      (cellFor('local-second'), 'Second local scheme'),
-      (cellFor('snow_jiandao'), AppStrings.rimeSnow),
-      (ice, AppStrings.rimeIce),
-      (find.byKey(const ValueKey('addon-easy-en')), 'Easy English'),
-    ]) {
-      expect(
-        titleOffset(cell, name),
-        closeTo(expectedTitleOffset, .5),
-        reason: name,
-      );
-      expect(
-        actionOffset(cell),
-        closeTo(expectedActionOffset, .5),
-        reason: name,
-      );
-      expect(
-        tester.getSize(cell).height,
-        closeTo(tester.getSize(activeCell).height, .5),
-        reason: name,
-      );
-    }
-    expect(tester.widget<HairlineGridCell>(activeCell).color, isNull);
-    final activeLabel = find.descendant(of: active, matching: find.text('使用中'));
-    expect(activeLabel, findsOneWidget);
-    expect(tester.getSize(activeLabel).width, lessThan(60));
-    expect(find.widgetWithText(ActionButton, '使用中'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('scheme sections separate local packages and deployment', (
-    tester,
-  ) async {
-    final c = _PackageController()
-      ..installedPackages = const [
-        InstalledPackageDto(
-          schemeKey: 'keytao',
-          source: 'cloud',
-          active: false,
-          hasPackageZip: true,
-        ),
-        InstalledPackageDto(
-          schemeKey: 'local-custom',
-          source: 'local',
-          displayName: 'Custom scheme',
-          active: true,
-          hasPackageZip: true,
-        ),
-      ];
-    addTearDown(c.dispose);
-    _size(tester, const Size(360, 800));
-    await _pumpInputPage(tester, c);
-    final catalogue = find.byKey(const ValueKey('cloud-schemes'));
-    final local = find.byKey(const ValueKey('local-schemes'));
-    final cleanup = find.widgetWithText(ActionButton, '清理残留文件');
-    final active = find.byKey(const ValueKey('scheme-package-local-custom'));
-    final deployment = find.byWidgetPredicate(
-      (widget) => widget is Section && widget.title == '部署',
-    );
-    expect(find.text('远程方案'), findsOneWidget);
-    expect(find.text('键道方案'), findsNothing);
-    expect(find.byKey(const ValueKey('add-scheme-button')), findsOneWidget);
-    expect(find.text('云端方案'), findsNothing);
-    expect(
-      find.descendant(of: catalogue, matching: find.byType(SchemePackageRow)),
-      findsNWidgets(5),
-    );
-    expect(
-      tester
-          .widgetList<SchemePackageRow>(
-            find.descendant(
-              of: catalogue,
-              matching: find.byType(SchemePackageRow),
-            ),
-          )
-          .map((row) => row.schemeKey),
-      ['keytao', 'xmjd', 'txjx', 'keydo', 'snow_jiandao'],
-    );
-    expect(find.byKey(const ValueKey('addon-rime-snow')), findsNothing);
-    expect(
-      tester.widget<HairlineGridSection>(catalogue).children,
-      hasLength(11),
-    );
-    for (final key in [
-      'addon-wanxiang',
-      'addon-rime-mint',
-      'addon-rime-frost',
-      'addon-rime-lssp',
-    ]) {
-      expect(
-        find.descendant(of: catalogue, matching: find.byKey(ValueKey(key))),
-        findsOneWidget,
-      );
-    }
-    expect(
-      find.descendant(
-        of: catalogue,
-        matching: find.byKey(const ValueKey('addon-rime-ice')),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: catalogue,
-        matching: find.byKey(const ValueKey('addon-easy-en')),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: active, matching: find.text('Custom scheme')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: active, matching: find.text('使用中')),
-      findsOneWidget,
-    );
-    expect(deployment, findsNothing);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('current-schema-selector')),
-        matching: find.text('Custom scheme'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.descendant(of: local, matching: active), findsOneWidget);
-    expect(find.descendant(of: local, matching: cleanup), findsOneWidget);
-    expect(tester.widget<ActionButton>(cleanup).onPress, isNotNull);
-    expect(
-      find.descendant(of: active, matching: find.text('在用')),
-      findsOneWidget,
-    );
-    tester.view.physicalSize = const Size(1440, 1000);
-    await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<SchemePackageRow>(
-            find.ancestor(of: active, matching: find.byType(SchemePackageRow)),
-          )
-          .compact,
-      isFalse,
-    );
-    expect(
-      find.descendant(of: active, matching: find.byType(SchemaLogo)),
-      findsNothing,
-    );
-    expect(tester.takeException(), isNull);
-    final add = find.widgetWithText(ActionButton, '从目录导入');
-    expect(find.descendant(of: local, matching: add), findsOneWidget);
-    expect(
-      find.descendant(
-        of: local,
-        matching: find.textContaining('请导入纯 Rime 文件夹或 Rime 方案 .zip 压缩包'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: local, matching: find.textContaining('512 MB')),
-      findsOneWidget,
-    );
-    await tester.ensureVisible(add);
-    await tester.tap(add);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('自动过滤 build'), findsAtLeastNWidgets(1));
-    expect(find.textContaining('512 MB'), findsAtLeastNWidgets(1));
-    expect(
-      find.byKey(const ValueKey('import-local-source-button')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('import-local-folder-button')),
-      findsNothing,
-    );
-    expect(find.byKey(const ValueKey('import-local-zip-button')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('import-local-source-button')));
-    await tester.pumpAndSettle();
-    expect(c.actions, ['import:null:either']);
-    c.installedPackages = [];
-    c.rebuild();
-    await tester.pumpAndSettle();
-    expect(
-      find.descendant(of: local, matching: find.byType(SchemePackageRow)),
-      findsNothing,
-    );
-    expect(find.descendant(of: local, matching: add), findsOneWidget);
-    expect(find.descendant(of: local, matching: cleanup), findsOneWidget);
-    c.busy = true;
-    c.rebuild();
-    await tester.pumpAndSettle();
-    expect(tester.widget<ActionButton>(cleanup).onPress, isNull);
-    expect(tester.takeException(), isNull);
-
-    await _pumpSchemePage(tester, c);
-    expect(find.byKey(const ValueKey('cloud-schemes')), findsNothing);
-    expect(find.byKey(const ValueKey('local-schemes')), findsNothing);
-    expect(deployment, findsOneWidget);
-    expect(
-      find.descendant(of: deployment, matching: find.text('检查本地')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: deployment, matching: find.byType(VersionPicker)),
-      findsNothing,
-    );
-  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-  testWidgets('Git-imported local-key packages belong to remote schemes', (
-    tester,
-  ) async {
-    final c = _PackageController()
-      ..installedPackages = const [
-        InstalledPackageDto(
-          schemeKey: 'local-git-demo',
-          source: 'local',
-          active: false,
-          displayName: 'Git imported scheme',
-          hasPackageZip: true,
-          git: GitSchemeConfigDto(
-            repoUrl: 'https://github.com/acme/demo',
-            mode: 'release',
-          ),
-        ),
-      ];
-    addTearDown(c.dispose);
-    _size(tester, const Size(390, 844));
-    await _pumpLibraryPage(tester, c);
-
-    final remote = find.byKey(const ValueKey('cloud-schemes'));
-    final local = find.byKey(const ValueKey('local-schemes'));
-    final gitScheme = find.byKey(
-      const ValueKey('scheme-package-local-git-demo'),
-    );
-    expect(find.descendant(of: remote, matching: gitScheme), findsOneWidget);
-    expect(find.descendant(of: local, matching: gitScheme), findsNothing);
-    expect(c.isLocalScheme('local-git-demo'), isFalse);
-    final more = find.descendant(
-      of: gitScheme,
-      matching: find.byIcon(FLucideIcons.ellipsis),
-    );
-    await tester.ensureVisible(more);
-    await tester.tap(more);
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(FItem, '同步更新'), findsOneWidget);
-    expect(find.widgetWithText(FItem, '配置 Git 来源'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
 
   testWidgets('local package menu allows deleting active packages', (
     tester,
@@ -2704,11 +2069,12 @@ void main() {
       await tester.pumpWidget(
         KeyTaoTheme(
           platform: BridgePlatform.windows,
-          home: FScaffold(child: SchemePage(controller: c)),
+          home: FScaffold(child: InputPage(controller: c)),
         ),
       );
       await tester.pumpAndSettle();
-      final add = find.widgetWithText(ActionButton, '从目录导入');
+      await _openAddSchemes(tester);
+      final add = find.byKey(const ValueKey('add-local-scheme'));
       await tester.ensureVisible(add);
       await tester.tap(add);
       await tester.pumpAndSettle();
@@ -2724,6 +2090,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.actions, ['import:null:folder']);
 
+      await _openAddSchemes(tester);
       await tester.tap(add);
       await tester.pumpAndSettle();
       await tester.tap(
@@ -2759,7 +2126,7 @@ void main() {
     addTearDown(c.dispose);
     _size(tester, const Size(1200, 900));
     await _pumpInputPage(tester, c);
-    final catalogue = find.byKey(const ValueKey('cloud-schemes'));
+    final catalogue = find.byKey(const ValueKey('scheme-shelf'));
     expect(
       find.descendant(
         of: catalogue,
@@ -2933,35 +2300,42 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
-  testWidgets(
-    'scheme page displays active isolated scheme directory instead of flat root',
-    (tester) async {
-      final c = _PackageController()
-        ..installedPackages = const [
-          InstalledPackageDto(
-            schemeKey: 'rime_ice',
-            version: '2026.06.30',
-            active: true,
-            inUse: true,
-            hasPackageZip: true,
-          ),
-        ]
-        ..local = const LocalSchemaDto(
-          installed: true,
-          deployed: true,
-          schemas: ['rime_ice'],
-          installedScheme: 'rime_ice',
-        );
-      addTearDown(c.dispose);
-      _size(tester, const Size(1000, 760));
-      await _pumpSchemePage(tester, c);
+  testWidgets('input page opens the active isolated scheme directory', (
+    tester,
+  ) async {
+    final c = _PackageController()
+      ..installedPackages = const [
+        InstalledPackageDto(
+          schemeKey: 'rime_ice',
+          version: '2026.06.30',
+          active: true,
+          inUse: true,
+          hasPackageZip: true,
+        ),
+      ]
+      ..local = const LocalSchemaDto(
+        installed: true,
+        deployed: true,
+        schemas: ['rime_ice'],
+        installedScheme: 'rime_ice',
+      );
+    addTearDown(c.dispose);
+    _size(tester, const Size(1000, 760));
+    await _pumpInputPage(tester, c);
 
-      expect(c.activeSchemeDir, '${c.defaultDir}/runtime/rime_ice');
-      expect(find.text('${c.defaultDir}/runtime/rime_ice'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
-  );
+    expect(c.activeSchemeDir, '${c.defaultDir}/runtime/rime_ice');
+    final fixture = Directory.systemTemp.createTempSync('keytao-scheme-open-');
+    addTearDown(() => fixture.deleteSync(recursive: true));
+    c.temporaryRoot = fixture.path;
+    final target = Directory('${fixture.path}/runtime/rime_ice')
+      ..createSync(recursive: true);
+    final open = find.byKey(const ValueKey('input-open-directory-button'));
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(c.actions, ['open:${target.path}']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets(
     'local import selection dialog groups same-family schemas and returns selected IDs',

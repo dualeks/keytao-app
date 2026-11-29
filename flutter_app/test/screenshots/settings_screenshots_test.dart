@@ -288,14 +288,12 @@ void main() {
     ),
   ]) {
     for (final page in AppPage.values) {
-      if (device.platform == BridgePlatform.macOs && page == AppPage.scheme) {
+      if (page == AppPage.scheme) {
         continue;
       }
       for (final brightness in Brightness.values) {
         final name = '${device.name}-${page.id}-${brightness.name}';
-        final libraryPage = device.platform == BridgePlatform.macOs
-            ? AppPage.input
-            : AppPage.scheme;
+        const libraryPage = AppPage.input;
         testWidgets(
           'capture settings $name',
           (tester) async {
@@ -325,7 +323,7 @@ void main() {
                 message: settings.message,
               );
             }
-            if (page == AppPage.scheme) {
+            if (page == AppPage.input) {
               controller.userWordsReportScheme = 'keytao';
               controller.userWordsReport = const UserWordsReportDto(
                 removed: [],
@@ -381,11 +379,14 @@ void main() {
                 ),
               );
             }
+            final skin = await controller.getThemeEditor();
             await tester.pumpWidget(
               RepaintBoundary(
                 key: _captureKey,
                 child: KeyTaoTheme(
                   platform: device.platform,
+                  skin: skin,
+                  scheme: controller.uiSettings!.colorScheme,
                   home: Builder(
                     builder: (context) {
                       final theme = context.theme;
@@ -434,7 +435,7 @@ void main() {
               );
             }
             await tester.pumpAndSettle();
-            if (page == AppPage.input || page == libraryPage) {
+            if (page == AppPage.input) {
               final logos = find.byType(SchemaLogo);
               expect(logos, findsWidgets);
               final logo = logos.first;
@@ -462,17 +463,14 @@ void main() {
                 expect((image.image as FileImage).file.path, path);
               }
             }
-            if (page == AppPage.scheme) {
+            if (page == AppPage.input) {
               final notice = find.text('键道6 · 自造词');
               expect(
                 tester.getTopLeft(notice).dx,
-                greaterThanOrEqualTo(controller.isMobile ? 16 : 24),
+                greaterThanOrEqualTo(device.size.width < 720 ? 16 : 24),
               );
             }
-            final switchesPage = device.platform == BridgePlatform.macOs
-                ? AppPage.input
-                : AppPage.scheme;
-            if (page == switchesPage) {
+            if (page == AppPage.input) {
               expect(find.text('方案开关'), findsOneWidget);
               for (final label in ['西文', '全角', '繁體']) {
                 final title = tester.getRect(find.text(label));
@@ -490,7 +488,7 @@ void main() {
                 );
                 expect(
                   title.left,
-                  greaterThanOrEqualTo(controller.isMobile ? 16 : 24),
+                  greaterThanOrEqualTo(device.size.width < 720 ? 16 : 24),
                 );
                 final setting = find.ancestor(
                   of: find.text(label),
@@ -528,73 +526,13 @@ void main() {
               expect(syncSettings.center.dy, closeTo(actions[1].center.dy, .1));
               expect(actions[1].top, greaterThanOrEqualTo(actions[0].top));
               expect(actions[2].top, greaterThanOrEqualTo(actions[1].top));
-              if (device.size.width >= 720) {
-                expect(actions[0].top, closeTo(actions[1].top, .1));
-                expect(actions[1].top, closeTo(actions[2].top, .1));
-                expect(actions[1].left, greaterThan(actions[0].right));
-                expect(actions[2].left, greaterThan(actions[1].right));
-              }
-              final cleanup = tester.getRect(
-                find.widgetWithText(ActionButton, '清理残留文件'),
-              );
-              final checkLocal = tester.getRect(
-                find.byKey(const ValueKey('input-check-local-button')),
-              );
-              expect(checkLocal.top, closeTo(cleanup.top, .1));
-              expect(checkLocal.left, greaterThan(cleanup.right));
-              final schemeLogo = tester.getRect(find.byType(SchemaLogo).first);
-              final switchesHeading = tester.getRect(find.text('方案开关'));
-              expect(switchesHeading.left, greaterThan(schemeLogo.right));
-              expect(switchesHeading.top, lessThan(schemeLogo.bottom));
-              final library = tester.getRect(
-                find.byKey(const ValueKey('cloud-schemes')),
-              );
-              final local = tester.getRect(
-                find
-                    .ancestor(
-                      of: find.byKey(const ValueKey('local-schemes')),
-                      matching: find.byType(HairlineGridCell),
-                    )
-                    .first,
-              );
-              final pageInset = device.size.width >= 720 ? 0.0 : 16.0;
-              expect(library.left, closeTo(pageInset, .1));
-              expect(
-                library.width,
-                closeTo(device.size.width - pageInset * 2, .1),
-              );
-              expect(local.left, closeTo(library.left, .1));
-              expect(local.width, closeTo(library.width, .1));
-              expect(library.top, greaterThan(schemeLogo.bottom));
-              expect(library.top, greaterThan(switchesHeading.bottom));
-              final addScheme = tester.getRect(
-                find.byKey(const ValueKey('add-scheme-button')),
-              );
-              final toolbar = tester.getRect(
-                find.byKey(const ValueKey('scheme-toolbar')),
-              );
-              final remoteTitle = tester.getRect(find.text('远程方案'));
-              final source = tester.getRect(
-                find.byKey(const ValueKey('scheme-source')),
-              );
-              final update = tester.getRect(
-                find.byKey(const ValueKey('scheme-update-button')),
-              );
-              expect(source.left, greaterThan(remoteTitle.right));
-              expect(update.left, greaterThanOrEqualTo(source.right));
-              expect(addScheme.left, greaterThan(update.right));
-              expect(addScheme.right, closeTo(toolbar.right, .1));
-              expect(addScheme.center.dy, closeTo(remoteTitle.center.dy, .1));
-              expect(library.top, greaterThanOrEqualTo(toolbar.bottom));
-              expect(local.top, greaterThanOrEqualTo(library.bottom));
-              expect(find.text('小鹤双拼'), findsOneWidget);
-              expect(
-                find.byType(BigTextRadioGroup<PanelOrientationDto?>),
-                findsNothing,
-              );
-              expect(find.text('候选个数'), findsNothing);
-              expect(find.text(AppStrings.embedded), findsNothing);
-              expect(find.byType(CandidatePanelPreview), findsNothing);
+              final trial = tester.getRect(find.byKey(const ValueKey('workbench-trial-input')));
+              final shelf = tester.getRect(find.byKey(const ValueKey('scheme-shelf')));
+              expect(shelf.top, greaterThan(trial.bottom));
+              expect(find.text('方案库'), findsOneWidget);
+              expect(find.byKey(const ValueKey('add-scheme-button')), findsOneWidget);
+              expect(find.byType(CandidatePanelPreview), findsOneWidget);
+              expect(find.byKey(const ValueKey('nav-settings')), findsOneWidget);
             }
             if (page == AppPage.skin &&
                 device.platform == BridgePlatform.macOs) {
@@ -627,10 +565,15 @@ void main() {
               }
               final preview = tester.getRect(previewFinder);
               final colors = tester.getRect(find.text('配色'));
-              expect(mode.left, lessThan(preview.left));
-              expect(mode.top, lessThan(preview.bottom));
-              expect(pageSize.right, lessThanOrEqualTo(preview.left));
-              expect(embedded.right, lessThanOrEqualTo(preview.left));
+              final bodyWidth = tester.getSize(find.byKey(PageStorageKey(page.id))).width;
+              if (bodyWidth >= 660) {
+                expect(mode.left, lessThan(preview.left));
+                expect(mode.top, lessThan(preview.bottom));
+                expect(pageSize.right, lessThanOrEqualTo(preview.left));
+                expect(embedded.right, lessThanOrEqualTo(preview.left));
+              } else {
+                expect(mode.top, greaterThanOrEqualTo(preview.bottom));
+              }
               expect(colors.top, greaterThanOrEqualTo(embedded.bottom));
               expect(colors.top, greaterThanOrEqualTo(preview.bottom));
               final themePath = tester.getRect(
@@ -644,8 +587,8 @@ void main() {
             }
             if (page == AppPage.library &&
                 device.platform == BridgePlatform.macOs) {
-              expect(find.text('账号与同步'), findsNothing);
-              expect(find.byIcon(FLucideIcons.user), findsOneWidget);
+              expect(find.text('账号与同步'), findsOneWidget);
+              expect(find.text('Rime 词库'), findsOneWidget);
             }
 
             expect(tester.takeException(), isNull);
@@ -680,14 +623,15 @@ void main() {
             }
             if (page == libraryPage) {
               for (final (key, title) in [
-                ('rime-ice', AppStrings.rimeIce),
-                ('easy-en', schemeDisplayName('easy_en')),
+                ('xmjd', schemes['xmjd']!),
+                ('txjx', schemeDisplayName('txjx')),
               ]) {
+                final name = find.descendant(
+                  of: find.byKey(ValueKey('shelf-scheme-$key')),
+                  matching: find.text(title),
+                );
                 final paragraph = tester.renderObject<RenderParagraph>(
-                  find.descendant(
-                    of: find.byKey(ValueKey('addon-$key')),
-                    matching: find.text(title),
-                  ),
+                  find.descendant(of: name, matching: find.byType(RichText)),
                 );
                 expect(paragraph.didExceedMaxLines, isFalse, reason: title);
               }
@@ -724,7 +668,7 @@ void main() {
                 find.byKey(const ValueKey('add-custom-scheme')),
                 findsOneWidget,
               );
-              expect(find.text('从 Git 添加'), findsNothing);
+              expect(find.text('从 Git 添加'), findsOneWidget);
               expect(tester.takeException(), isNull);
               await _capture(
                 tester,
@@ -735,10 +679,12 @@ void main() {
               );
               await tester.pumpAndSettle();
               expect(controller.isSchemeHidden('keydo'), isFalse);
+              await tester.tap(find.widgetWithText(ActionButton, AppStrings.close));
+              await tester.pumpAndSettle();
               tester.view.physicalSize = device.size;
               await tester.pumpAndSettle();
             }
-            if (page == AppPage.scheme) {
+            if (page == AppPage.input) {
               final conflicts = find.text('查看冲突');
               await tester.ensureVisible(conflicts);
               await tester.tap(conflicts);

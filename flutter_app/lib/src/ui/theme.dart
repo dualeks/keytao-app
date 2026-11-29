@@ -68,7 +68,95 @@ class AppPalette {
   );
 
   static AppPalette of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ChromeAccent>()?.palette ??
       forAccent(Theme.of(context).brightness, ChromeAccent.of(context));
+
+  static ({Color accent, AppPalette palette}) fromSkin(
+    Map<String, dynamic> skin,
+    Brightness brightness, {
+    required bool mobile,
+  }) {
+    Color color(dynamic rgba) => Color.fromARGB(
+      rgba['alpha'] as int,
+      rgba['red'] as int,
+      rgba['green'] as int,
+      rgba['blue'] as int,
+    );
+    final base = brightness == Brightness.dark ? dark : light;
+    final panel = skin['panel'];
+    final candidate = skin['candidate'];
+    final keyboard = skin['mobile']['keyboard'];
+    final key = keyboard['key'];
+    final background = Color.alphaBlend(
+      color(mobile ? keyboard['background'] : panel['background']),
+      base.ground,
+    );
+    final accent = Color.alphaBlend(
+      color(skin['ui']['accentColor'] ?? candidate['selectedLabelColor']),
+      background,
+    );
+    final ground = Color.lerp(background, accent, .04)!;
+    final inkFallback = ChromeAccent.foreground(ground);
+    double contrast(Color a, Color b) {
+      final x = a.computeLuminance() + .05;
+      final y = b.computeLuminance() + .05;
+      return x >= y ? x / y : y / x;
+    }
+
+    Color layer(Color overlay, double strength) {
+      final mixed = Color.lerp(
+        ground,
+        Color.alphaBlend(overlay, ground),
+        strength,
+      )!;
+      return contrast(inkFallback, mixed) >= 4.5 ? mixed : ground;
+    }
+
+    final surface = layer(
+      Color.alphaBlend(
+        color(mobile ? key['background'] : candidate['background']),
+        base.surface,
+      ),
+      .55,
+    );
+    final control = layer(color(candidate['selectedBackground']), .55);
+    Color readable(Color text) {
+      final opaque = Color.alphaBlend(text, ground);
+      return [
+            ground,
+            surface,
+            control,
+          ].every((bg) => contrast(opaque, bg) >= 4.5)
+          ? opaque
+          : inkFallback;
+    }
+
+    final muted = readable(
+      color(mobile ? key['hintForeground'] : candidate['commentColor']),
+    );
+    return (
+      accent: accent,
+      palette: AppPalette._(
+        ground: ground,
+        surface: surface,
+        controlSurface: control,
+        hairline: Color.alphaBlend(
+          color(mobile ? key['borderColor'] : panel['borderColor']),
+          ground,
+        ),
+        ink: readable(
+          color(mobile ? key['foreground'] : candidate['foreground']),
+        ),
+        muted: muted,
+        mutedSecondary: readable(color(candidate['labelColor'])),
+        unselected: muted,
+        success: readable(base.success),
+        successBackground: base.successBackground,
+        successForeground: base.successForeground,
+        error: readable(base.error),
+      ),
+    );
+  }
 
   static AppPalette forAccent(Brightness brightness, Color accent) {
     final night = brightness == Brightness.dark;
@@ -94,9 +182,15 @@ class AppPalette {
 }
 
 class ChromeAccent extends InheritedTheme {
-  const ChromeAccent({super.key, required this.color, required super.child});
+  const ChromeAccent({
+    super.key,
+    required this.color,
+    this.palette,
+    required super.child,
+  });
 
   final Color color;
+  final AppPalette? palette;
 
   static const defaultColor = Color(0xFF3B73D9);
 
@@ -110,11 +204,12 @@ class ChromeAccent extends InheritedTheme {
       defaultColor;
 
   @override
-  bool updateShouldNotify(ChromeAccent oldWidget) => color != oldWidget.color;
+  bool updateShouldNotify(ChromeAccent oldWidget) =>
+      color != oldWidget.color || palette != oldWidget.palette;
 
   @override
   Widget wrap(BuildContext context, Widget child) =>
-      ChromeAccent(color: color, child: child);
+      ChromeAccent(color: color, palette: palette, child: child);
 }
 
 class KeyTaoTheme extends StatelessWidget {
@@ -123,10 +218,14 @@ class KeyTaoTheme extends StatelessWidget {
     required this.platform,
     required this.home,
     this.accent = ChromeAccent.defaultColor,
+    this.skin,
+    this.scheme = UiColorSchemeDto.auto,
   });
   final BridgePlatform platform;
   final Widget home;
   final Color accent;
+  final Map<String, dynamic>? skin;
+  final UiColorSchemeDto scheme;
 
   static const _windowsFontFamily = 'Microsoft YaHei UI';
   static const _windowsFontFallback = [
@@ -138,6 +237,7 @@ class KeyTaoTheme extends StatelessWidget {
 
   FThemeData _platformTheme(
     AppPalette palette, {
+    required Color primary,
     required Brightness brightness,
     required bool touch,
   }) {
@@ -148,14 +248,16 @@ class KeyTaoTheme extends StatelessWidget {
             .copyWith(
               background: palette.ground,
               foreground: palette.ink,
-              primary: palette.ink,
-              primaryForeground: palette.ground,
+              primary: primary,
+              primaryForeground: ChromeAccent.foreground(primary),
               secondary: palette.controlSurface,
               secondaryForeground: palette.ink,
               muted: palette.controlSurface,
               mutedForeground: palette.muted,
               destructive: palette.error,
+              destructiveForeground: ChromeAccent.foreground(palette.error),
               error: palette.error,
+              errorForeground: ChromeAccent.foreground(palette.error),
               card: palette.surface,
               border: palette.hairline,
             );
@@ -195,7 +297,11 @@ class KeyTaoTheme extends StatelessWidget {
     );
   }
 
-  ThemeData _materialTheme(AppPalette palette, Brightness brightness) {
+  ThemeData _materialTheme(
+    AppPalette palette,
+    Brightness brightness,
+    Color primary,
+  ) {
     final touch =
         platform == BridgePlatform.android || platform == BridgePlatform.ios;
     final buttonStyle = ButtonStyle(
@@ -218,11 +324,11 @@ class KeyTaoTheme extends StatelessWidget {
       disabledColor: palette.unselected,
       colorScheme:
           ColorScheme.fromSeed(
-            seedColor: palette.ink,
+            seedColor: primary,
             brightness: brightness,
           ).copyWith(
-            primary: palette.ink,
-            onPrimary: palette.ground,
+            primary: primary,
+            onPrimary: ChromeAccent.foreground(primary),
             secondary: palette.controlSurface,
             onSecondary: palette.ink,
             surface: palette.surface,
@@ -236,6 +342,7 @@ class KeyTaoTheme extends StatelessWidget {
             outline: palette.hairline,
             outlineVariant: palette.hairline,
             error: palette.error,
+            onError: ChromeAccent.foreground(palette.error),
           ),
     );
     final textTheme = theme.typography.englishLike.merge(theme.textTheme);
@@ -297,20 +404,34 @@ class KeyTaoTheme extends StatelessWidget {
   Widget build(BuildContext context) {
     final touch =
         platform == BridgePlatform.android || platform == BridgePlatform.ios;
-    final lightPalette = AppPalette.forAccent(Brightness.light, accent);
-    final darkPalette = AppPalette.forAccent(Brightness.dark, accent);
-    final light = _platformTheme(
-      lightPalette,
-      brightness: Brightness.light,
-      touch: touch,
-    );
-    final dark = _platformTheme(
-      darkPalette,
-      brightness: Brightness.dark,
+    final requested = switch (scheme) {
+      UiColorSchemeDto.auto => MediaQuery.platformBrightnessOf(context),
+      UiColorSchemeDto.light => Brightness.light,
+      UiColorSchemeDto.dark => Brightness.dark,
+    };
+    final variant =
+        skin?[requested == Brightness.dark ? 'resolvedDark' : 'resolvedLight']
+            as Map<String, dynamic>?;
+    final brightness = switch (variant?['ui']['effectiveColorScheme']) {
+      'light' => Brightness.light,
+      'dark' => Brightness.dark,
+      _ => requested,
+    };
+    final resolved = variant == null
+        ? null
+        : AppPalette.fromSkin(variant, brightness, mobile: touch);
+    final palette =
+        resolved?.palette ?? AppPalette.forAccent(brightness, accent);
+    final primary = resolved?.accent ?? accent;
+    final themed = _platformTheme(
+      palette,
+      primary: primary,
+      brightness: brightness,
       touch: touch,
     );
     return ChromeAccent(
-      color: accent,
+      color: primary,
+      palette: palette,
       child: MaterialApp(
         title: 'KeyTao',
         debugShowCheckedModeBanner: false,
@@ -321,11 +442,9 @@ class KeyTaoTheme extends StatelessWidget {
           GlobalCupertinoLocalizations.delegate,
         ],
         supportedLocales: FLocalizations.supportedLocales,
-        theme: _materialTheme(lightPalette, Brightness.light),
-        darkTheme: _materialTheme(darkPalette, Brightness.dark),
-        themeMode: ThemeMode.system,
+        theme: _materialTheme(palette, brightness, primary),
         builder: (context, child) => FTheme(
-          data: Theme.of(context).brightness == Brightness.dark ? dark : light,
+          data: themed,
           platform: switch (platform) {
             BridgePlatform.macOs => FPlatformVariant.macOS,
             BridgePlatform.android => FPlatformVariant.android,
