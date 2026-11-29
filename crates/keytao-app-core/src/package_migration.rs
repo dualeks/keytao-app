@@ -4,6 +4,7 @@ use crate::{
 use keytao_core::{ReloadStamp, RuntimeDirs, isolated_deploy, runtime_log::AppOperation};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -151,22 +152,35 @@ pub fn dismiss_backup_notice(root: &Path) -> Result<(), CoreError> {
 
 fn backup_and_reset_to_isolated(core: &Core, root: &Path) -> Result<(), CoreError> {
     let _ = package_activation::recover(core);
-    let mut sync_paths = Vec::new();
+    let marker_file = marker_path(root)?;
+    let version_dir = fs::read(&marker_file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<MigrationMarker>(&bytes).ok())
+        .filter(|marker| marker.version == 0)
+        .and_then(|marker| marker.backup_dir.map(PathBuf::from))
+        .filter(|path| path.parent() == Some(root.join(MIGRATIONS_DIR).as_path()))
+        .and_then(|path| path.file_name()?.to_str().map(str::to_owned))
+        .unwrap_or_else(|| sanitize_version(&core.env().app_version));
+    let backup_dir =
+        safe_path(root, &format!("{MIGRATIONS_DIR}/{version_dir}")).map_err(CoreError::Other)?;
+    fs::create_dir_all(&backup_dir)?;
+    // Both startup paths must retry even after the last flat file has been archived.
+    let mut marker = MigrationMarker {
+        version: 0,
+        backup_dir: Some(backup_dir.to_string_lossy().into_owned()),
+        notified: false,
+    };
+    crate::scheme_files::write_file_atomic(&marker_file, &serde_json::to_vec(&marker)?)?;
+    let mut retained = vec![marker_file.clone()];
     if let Ok(sync_dir) = crate::runtime_materialize::legacy_sync_dir(root) {
-        sync_paths.push(sync_dir);
+        retained.push(sync_dir);
     }
     if let Ok(lexical) = lexical_sync_path(root) {
-        sync_paths.push(lexical);
+        retained.push(lexical);
     }
-    sync_paths.sort();
-    sync_paths.dedup();
+    preserve_dictionary_data(core, root, &mut retained)?;
 
-    let version_dir = sanitize_version(&core.env().app_version);
-    let backup_dir = safe_path(root, &format!("{MIGRATIONS_DIR}/{version_dir}"))
-        .map_err(CoreError::Other)?;
-    fs::create_dir_all(&backup_dir)?;
-
-    move_root_entries(root, root, &backup_dir, &sync_paths)?;
+    move_root_entries(root, root, &backup_dir, &retained)?;
 
     let store_root = PackageStore::new(core).root();
     let root_store = root.join("scheme-packages");
@@ -179,7 +193,7 @@ fn backup_and_reset_to_isolated(core: &Core, root: &Path) -> Result<(), CoreErro
         } else {
             "scheme-packages"
         };
-        move_store_entries(&store_root, &backup_dir.join(target_name))?;
+        move_store_entries(&store_root, &backup_subdirectory(&backup_dir.join(target_name))?)?;
     }
 
     core.update_state(|state| {
@@ -210,15 +224,7 @@ fn backup_and_reset_to_isolated(core: &Core, root: &Path) -> Result<(), CoreErro
     safe_path(root, keytao_core::RELOAD_STAMP_FILE_NAME).map_err(CoreError::Other)?;
     ReloadStamp::write(root).map_err(CoreError::Other)?;
 
-    let marker = MigrationMarker {
-        version: RuntimeDirs::MIGRATION_VERSION,
-        backup_dir: Some(backup_dir.to_string_lossy().into_owned()),
-        notified: false,
-    };
-    let marker_file = marker_path(root)?;
-    if let Some(parent) = marker_file.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    marker.version = RuntimeDirs::MIGRATION_VERSION;
     crate::scheme_files::write_file_atomic(&marker_file, &serde_json::to_vec(&marker)?)?;
     Ok(())
 }
@@ -252,29 +258,23 @@ fn move_root_entries(
     root: &Path,
     source: &Path,
     destination: &Path,
-    sync_dirs: &[PathBuf],
+    retained: &[PathBuf],
 ) -> Result<(), CoreError> {
     for entry in fs::read_dir(source)? {
         let entry = entry?;
         let from = entry.path();
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if sync_dirs.iter().any(|dir| from.starts_with(dir)) {
+        if retained.iter().any(|path| from.starts_with(path)) {
             continue;
         }
-        if root == source {
-            if preserved_during_migration(&name_str) {
-                continue;
-            }
-            if name_str == "runtime" && entry.file_type()?.is_dir() {
-                move_runtime_entries(&from, &destination.join("runtime"))?;
-                continue;
-            }
+        if root == source && preserved_during_migration(&name_str) {
+            continue;
         }
-        if sync_dirs.iter().any(|dir| dir.starts_with(&from)) && entry.file_type()?.is_dir() {
-            let to = destination.join(&name);
+        if retained.iter().any(|path| path.starts_with(&from)) && entry.file_type()?.is_dir() {
+            let to = backup_subdirectory(&destination.join(&name))?;
             fs::create_dir_all(&to)?;
-            move_root_entries(root, &from, &to, sync_dirs)?;
+            move_root_entries(root, &from, &to, retained)?;
             continue;
         }
         let to = non_colliding_destination(&destination.join(&name))?;
@@ -286,18 +286,263 @@ fn move_root_entries(
     Ok(())
 }
 
-fn move_runtime_entries(runtime_dir: &Path, destination: &Path) -> Result<(), CoreError> {
-    for entry in fs::read_dir(runtime_dir)? {
+fn dictionary_data(name: &str) -> bool {
+    name == crate::dictionary_editor::DIRECTORY
+        || name == "custom_phrase.txt"
+        || name == "user_dict.txt"
+        || name == crate::account::USER_WORD_REMOVALS
+        || name.ends_with("_user.txt")
+        || name.ends_with(".user.dict.yaml")
+        || name.ends_with(".userdb")
+        || name.ends_with(".userdb.txt")
+        || name.ends_with(".leveldb")
+}
+
+fn binds_user_dictionary(path: &Path) -> Result<bool, CoreError> {
+    let config: serde_yaml::Value = match serde_yaml::from_reader(fs::File::open(path)?) {
+        Ok(config) => config,
+        Err(_) => return Ok(false),
+    };
+    Ok(config["patch"].as_mapping().is_some_and(|patch| {
+        patch.iter().any(|(key, value)| {
+            let field = key.as_str().and_then(|name| name.rsplit('/').next());
+            matches!(field, Some("dictionary" | "user_dict"))
+                || value.get("dictionary").is_some()
+                || value.get("user_dict").is_some()
+        })
+    }))
+}
+
+fn preserve_dictionary_data(
+    core: &Core,
+    root: &Path,
+    retained: &mut Vec<PathBuf>,
+) -> Result<(), CoreError> {
+    let runtime = safe_path(root, "runtime").map_err(CoreError::Other)?;
+    retained.push(runtime.join(".keytao-migration.lock"));
+    retain_flat_dictionary_data(core, root, retained)?;
+    for entry in fs::read_dir(root)? {
         let entry = entry?;
-        let name = entry.file_name();
-        if name.to_string_lossy() == ".keytao-migration.lock" {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".user.dict.yaml")
+        {
+            retained.push(entry.path());
+        }
+    }
+    for (prefix, parent) in [("", runtime.clone()), ("builtin/", runtime.join("builtin"))] {
+        if !fs::symlink_metadata(&parent)
+            .is_ok_and(|meta| meta.is_dir() && !crate::package_fs::is_link(&meta))
+        {
             continue;
         }
-        fs::create_dir_all(destination)?;
-        let to = non_colliding_destination(&destination.join(&name))?;
-        move_path(&entry.path(), &to)?;
+        for entry in fs::read_dir(parent)? {
+            let entry = entry?;
+            let key = format!("{prefix}{}", entry.file_name().to_string_lossy());
+            let run = entry.path();
+            if key == "builtin"
+                || !entry.file_type()?.is_dir()
+                || RuntimeDirs::isolated_user_data_dir(root, &key).as_ref() != Some(&run)
+            {
+                continue;
+            }
+            let manifest = crate::runtime_materialize::current_manifest(&run, &key).unwrap_or_default();
+            // Subsequent retries and redeploys need the same ownership evidence.
+            if !manifest.user_owned.is_empty() {
+                retained.push(run.join(RuntimeDirs::MANIFEST_FILE));
+                retained.push(run.join(".keytao-runtime.pending.json"));
+            }
+            for entry in fs::read_dir(&run)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if dictionary_data(&name) {
+                    retained.push(entry.path());
+                }
+            }
+            crate::runtime_materialize::walk_files(
+                &run,
+                "",
+                crate::runtime_materialize::private_path,
+                &mut |file, name| {
+                    let keep = manifest.user_owned.contains_key(name)
+                        || isolated_deploy::LUA_RUNTIME_STATE.contains(&name)
+                        || (name.ends_with(".custom.yaml") && binds_user_dictionary(file)?)
+                        || (name.ends_with(".dict.yaml")
+                            && match manifest.fingerprint(name) {
+                                Some(expected) => {
+                                    crate::packages::sha256_reader(fs::File::open(file)?)?
+                                        != *expected
+                                }
+                                None => true,
+                            });
+                    if keep {
+                        retained.push(file.to_owned());
+                    }
+                    Ok(())
+                },
+            )?;
+        }
     }
     Ok(())
+}
+
+fn retain_flat_dictionary_data(
+    core: &Core,
+    root: &Path,
+    retained: &mut Vec<PathBuf>,
+) -> Result<(), CoreError> {
+    let records = package_activation::read_all(core, root).unwrap_or_default();
+    let active = RuntimeDirs::active_package_key(root)
+        .or_else(|| {
+            package_activation::read(core, root)
+                .ok()
+                .flatten()
+                .map(|record| record.key)
+        })
+        .or_else(|| core.state().active_scheme)
+        .or_else(|| (records.len() == 1).then(|| records.keys().next().unwrap().clone()));
+    let mut owners = BTreeMap::<String, BTreeSet<&str>>::new();
+    let mut stock_dictionaries = BTreeMap::<&str, Vec<(&str, &str)>>::new();
+    let packages: BTreeSet<_> = records.keys().chain(&active).map(String::as_str).collect();
+    for key in packages {
+        if RuntimeDirs::isolated_user_data_dir(root, key).is_none() {
+            continue;
+        }
+        let activation = records.get(key);
+        let mut claim = |name: String| {
+            owners.entry(name).or_default().insert(key);
+        };
+        let mut schemas = BTreeSet::new();
+        schemas.insert(
+            match key {
+                "xmjd" | "xmjd-feiding" => "xmjd6",
+                other => other.strip_prefix("builtin/").unwrap_or(other),
+            }
+            .to_owned(),
+        );
+        if let Some(active) = activation {
+            schemas.extend(
+                active
+                    .owned
+                    .iter()
+                    .filter_map(|file| file.path.strip_suffix(".schema.yaml").map(str::to_owned)),
+            );
+        }
+        let mut dictionaries = schemas.clone();
+        for schema in &schemas {
+            let custom_name = format!("{schema}.custom.yaml");
+            let custom = safe_path(root, &custom_name)
+                .ok()
+                .and_then(|path| fs::read_to_string(path).ok())
+                .unwrap_or_default();
+            if let Ok(path) = safe_path(root, &format!("{schema}.schema.yaml"))
+                && let Ok(bytes) = fs::read(path)
+                && let Ok((_, dictionary, user)) =
+                    crate::dictionary_editor::schema_dictionary(&bytes, &custom, |relative| {
+                        Ok(fs::read(
+                            safe_path(root, relative).map_err(CoreError::Other)?,
+                        )?)
+                    })
+            {
+                dictionaries.insert(dictionary);
+                dictionaries.extend(user);
+                if !custom.is_empty() {
+                    claim(custom_name);
+                }
+            }
+        }
+        if Some(key) == active.as_deref() {
+            for name in ["custom_phrase.txt", "user_dict.txt"] {
+                claim(name.into());
+            }
+            if matches!(key, "xmjd" | "xmjd-feiding" | "keytao" | "builtin/keytao") {
+                for name in isolated_deploy::LUA_RUNTIME_STATE {
+                    claim((*name).into());
+                }
+            }
+        }
+        for schema in schemas {
+            claim(format!("{}/{schema}", crate::dictionary_editor::DIRECTORY));
+        }
+        for schema in dictionaries {
+            if crate::packages::validate_relative(&schema).is_err() {
+                continue;
+            }
+            for name in [
+                format!("{schema}.user.dict.yaml"),
+                format!("{schema}_user.txt"),
+                format!("{schema}.userdb"),
+                format!("{schema}.userdb.txt"),
+                format!("{schema}.leveldb"),
+            ] {
+                claim(name);
+            }
+        }
+        for file in activation.into_iter().flat_map(|active| &active.owned) {
+            if isolated_deploy::LUA_RUNTIME_STATE.contains(&file.path.as_str()) {
+                claim(file.path.clone());
+            } else if file.path.ends_with(".dict.yaml") {
+                stock_dictionaries
+                    .entry(&file.path)
+                    .or_default()
+                    .push((key, &file.sha256));
+            }
+        }
+    }
+    for (name, records) in stock_dictionaries {
+        if let [(key, checksum)] = records.as_slice()
+            && let Ok(source) = safe_path(root, name)
+            && source.is_file()
+            && crate::packages::sha256_reader(fs::File::open(source)?)? != *checksum
+        {
+            owners.entry(name.to_owned()).or_default().insert(key);
+        }
+    }
+    for (name, keys) in owners {
+        let source = root.join(&name);
+        if !retained
+            .iter()
+            .any(|path| source.starts_with(path) || path.starts_with(&source))
+            && keys.len() == 1
+            && let Some(target) = RuntimeDirs::isolated_user_data_dir(root, keys.first().unwrap())
+            && let Some(path) = adopt_flat_entry(root, &target, &name)?
+        {
+            retained.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn adopt_flat_entry(root: &Path, target: &Path, name: &str) -> Result<Option<PathBuf>, CoreError> {
+    let (Ok(source), Ok(destination)) = (safe_path(root, name), safe_path(target, name)) else {
+        return Ok(None);
+    };
+    let metadata = match fs::symlink_metadata(&source) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if destination.try_exists()? {
+        return Ok(Some(destination));
+    }
+    let parent = destination.parent().unwrap();
+    fs::create_dir_all(parent)?;
+    if metadata.is_file() {
+        let mut copy = tempfile::NamedTempFile::new_in(parent)?;
+        std::io::copy(&mut fs::File::open(source)?, &mut copy)?;
+        copy.as_file().sync_all()?;
+        match copy.persist_noclobber(&destination) {
+            Ok(_) => {}
+            Err(e) if e.error.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.error.into()),
+        }
+    } else if metadata.is_dir() {
+        // Keep a live LevelDB directory together, including any open file handles.
+        crate::package_fs::rename(&source, &destination)?;
+    }
+    Ok(Some(destination))
 }
 
 fn move_store_entries(store_root: &Path, destination: &Path) -> Result<(), CoreError> {
@@ -313,10 +558,14 @@ fn move_store_entries(store_root: &Path, destination: &Path) -> Result<(), CoreE
     Ok(())
 }
 
-fn non_colliding_destination(preferred: &Path) -> Result<PathBuf, CoreError> {
-    if !preferred.try_exists()? {
+fn backup_subdirectory(preferred: &Path) -> Result<PathBuf, CoreError> {
+    if fs::symlink_metadata(preferred).is_ok_and(|meta| meta.is_dir() && !crate::package_fs::is_link(&meta)) {
         return Ok(preferred.to_owned());
     }
+    non_colliding_destination(preferred)
+}
+
+fn non_colliding_destination(preferred: &Path) -> Result<PathBuf, CoreError> {
     let parent = preferred
         .parent()
         .ok_or_else(|| CoreError::Other("Invalid backup destination".into()))?;
@@ -324,54 +573,60 @@ fn non_colliding_destination(preferred: &Path) -> Result<PathBuf, CoreError> {
         .file_name()
         .ok_or_else(|| CoreError::Other("Invalid backup filename".into()))?
         .to_string_lossy();
+    let mut candidate = preferred.to_owned();
     let mut index = 1usize;
     loop {
-        let candidate = parent.join(format!("{name}.{index}"));
-        if !candidate.try_exists()? {
-            return Ok(candidate);
+        match fs::symlink_metadata(&candidate) {
+            Ok(_) => {
+                candidate = parent.join(format!("{name}.{index}"));
+                index += 1;
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(candidate),
+            Err(error) => return Err(error.into()),
         }
-        index += 1;
     }
 }
 
 pub(crate) fn move_path(from: &Path, to: &Path) -> Result<(), CoreError> {
     match crate::package_fs::rename(from, to) {
         Ok(()) => Ok(()),
-        Err(_) => {
-            copy_recursive(from, to, false)?;
-            let meta = fs::symlink_metadata(from)?;
-            if meta.is_dir() && !meta.file_type().is_symlink() {
-                crate::package_fs::remove_dir_all(from)?;
-            } else {
-                fs::remove_file(from)?;
-            }
-            Ok(())
-        }
+        Err(error) if error.kind() == ErrorKind::CrossesDevices => move_across_devices(from, to),
+        Err(error) => Err(error.into()),
     }
 }
 
-pub(crate) fn copy_repair_backup(from: &Path, to: &Path) -> Result<(), CoreError> {
-    copy_recursive(from, to, true)
+fn move_across_devices(from: &Path, to: &Path) -> Result<(), CoreError> {
+    let stage = tempfile::tempdir_in(to.parent().unwrap())?;
+    let copy = stage.path().join("backup");
+    copy_repair_backup(from, &copy)?;
+    crate::package_fs::rename(&copy, to)?;
+    if fs::symlink_metadata(from)?.is_dir() {
+        crate::package_fs::remove_dir_all(from)?;
+    } else {
+        fs::remove_file(from)?;
+    }
+    Ok(())
 }
 
-fn copy_recursive(from: &Path, to: &Path, reject_special_files: bool) -> Result<(), CoreError> {
+pub(crate) fn copy_repair_backup(from: &Path, to: &Path) -> Result<(), CoreError> {
     let meta = fs::symlink_metadata(from)?;
-    if meta.is_dir() {
-        fs::create_dir_all(to)?;
-        for entry in fs::read_dir(from)? {
-            let entry = entry?;
-            copy_recursive(&entry.path(), &to.join(entry.file_name()), reject_special_files)?;
-        }
-    } else if meta.is_file() {
-        if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::copy(from, to)?;
-    } else if reject_special_files {
+    if crate::package_fs::is_link(&meta) || !(meta.is_file() || meta.is_dir()) {
         return Err(CoreError::Other(format!(
             "无法跨文件系统备份符号链接或特殊文件：{}",
             from.display()
         )));
+    }
+    if meta.is_dir() {
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            copy_repair_backup(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else {
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(from, to)?;
     }
     Ok(())
 }
@@ -718,5 +973,266 @@ mod tests {
         assert!(backup.join("runtime/keytao/keytao.custom.yaml").is_file());
         assert!(backup.join("scheme-packages/local/demo/files/demo.schema.yaml").is_file());
         assert!(pending_backup_notice(&root).unwrap().is_some());
+    }
+
+    #[test]
+    fn legacy_migration_keeps_dictionary_edits_and_learning_in_their_package() {
+        let temp = tempfile::tempdir().unwrap();
+        let core = fixture(&temp.path().join("data"), "2.0.0");
+        let root = temp.path().join("rime");
+        put(&root, RuntimeDirs::MIGRATION_MARKER, br#"{"version":0}"#);
+        let schema = b"schema: {schema_id: xmjd6, name: Example}\ntranslator: {dictionary: base}\n";
+        let user_words = b"name: xmjd6.user\n...\npersonal\tcc\n";
+        let manual = b"name: dicts/base\n...\nmanual\tbb\n";
+        let package_base = b"name: dicts/base\n...\nstock\tbb\n";
+        let marker = serde_json::json!({
+            "root": root.canonicalize().unwrap(), "scheme_key": "xmjd",
+            "manifest": { "xmjd6.schema.yaml": crate::packages::sha256_reader(schema.as_slice()).unwrap(),
+                "dicts/base.dict.yaml": crate::packages::sha256_reader(package_base.as_slice()).unwrap() }
+        });
+        put(
+            &root,
+            keytao_core::ACTIVE_SCHEME_MANIFEST,
+            &serde_json::to_vec(&marker).unwrap(),
+        );
+        put(&root, "xmjd6.user.dict.yaml", user_words);
+        put(&root, "dicts/base.dict.yaml", manual);
+        put(&root, "custom_phrase.txt", b"flat phrases");
+        put(&root, "JD6_userdata/JD6_overrides.tsv", b"flat reorder");
+        put(&root, "white_replace/whitkey_pinned.txt", b"flat pin");
+        put(&root, "xmjd6.schema.yaml", schema);
+        put(
+            &root,
+            "xmjd6.custom.yaml",
+            b"patch: {translator/user_dict: older}",
+        );
+        put(&root, "older.userdb/CURRENT", b"learned in the flat layout");
+        put(&root, "runtime/xmjd/custom_phrase.txt", b"newer phrases");
+        let edits = [
+            (
+                "runtime/xmjd/.keytao-dictionary/xmjd6/override.dict.yaml",
+                "name: override\nsort: original\n...\nsecond\taa\t10\nfirst\taa\t9\n",
+            ),
+            (
+                "runtime/xmjd/.keytao-dictionary/xmjd6/remove.txt",
+                "hidden\taa\n",
+            ),
+            ("runtime/xmjd/keytao.user.remove.txt", "hidden\tzz\n"),
+            (
+                "runtime/xmjd/dicts/custom.dict.yaml",
+                "name: dicts/custom\n...\nextra\tdd\n",
+            ),
+            ("runtime/xmjd/xmjd6.userdb/CURRENT", "isolated learning"),
+            (
+                "runtime/builtin/keytao/.keytao-dictionary/keytao/remove.txt",
+                "other package",
+            ),
+        ];
+        for (name, bytes) in edits {
+            put(&root, name, bytes.as_bytes());
+        }
+        start_app(&core, &root).unwrap();
+        for (name, bytes) in edits {
+            assert_eq!(
+                fs::read(root.join(name)).unwrap(),
+                bytes.as_bytes(),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            fs::read(root.join("xmjd6.user.dict.yaml")).unwrap(),
+            user_words
+        );
+        assert_eq!(
+            fs::read(root.join("runtime/xmjd/xmjd6.user.dict.yaml")).unwrap(),
+            user_words
+        );
+        assert_eq!(
+            fs::read(root.join("runtime/xmjd/dicts/base.dict.yaml")).unwrap(),
+            manual
+        );
+        assert_eq!(
+            fs::read(root.join("runtime/xmjd/JD6_userdata/JD6_overrides.tsv")).unwrap(),
+            b"flat reorder"
+        );
+        assert_eq!(
+            fs::read(root.join("runtime/xmjd/white_replace/whitkey_pinned.txt")).unwrap(),
+            b"flat pin"
+        );
+        assert_eq!(
+            fs::read(root.join("runtime/xmjd/older.userdb/CURRENT")).unwrap(),
+            b"learned in the flat layout"
+        );
+        assert_eq!(
+            fs::read(root.join("runtime/xmjd/custom_phrase.txt")).unwrap(),
+            b"newer phrases"
+        );
+        assert_eq!(
+            fs::read(root.join("migrations/2.0.0/custom_phrase.txt")).unwrap(),
+            b"flat phrases"
+        );
+        assert!(!root.join("runtime/builtin/keytao/older.userdb").exists());
+        assert!(!migrate_if_needed(&core, &root, temp.path()).unwrap());
+
+        let archive = crate::packages::archive_from_files(&[
+            ("xmjd6.schema.yaml".into(), schema.to_vec()),
+            ("base.dict.yaml".into(), b"name: base\nsort: original\nimport_tables: [dicts/base, dicts/custom, xmjd6.user]\n...\nhidden\taa\n".to_vec()),
+            ("dicts/base.dict.yaml".into(), package_base.to_vec()),
+            ("xmjd6.user.dict.yaml".into(), b"name: xmjd6.user\n...\n".to_vec()),
+        ]).unwrap();
+        crate::packages::store_cloud_archive(
+            &core,
+            "xmjd",
+            Some("v2"),
+            "official",
+            None,
+            &archive,
+            &root,
+        )
+        .unwrap();
+        let bundled = temp.path().join("shared");
+        fs::create_dir(&bundled).unwrap();
+        crate::runtime_materialize::materialize_installed_package(&core, &root, &bundled, "xmjd")
+            .unwrap();
+        let run = root.join("runtime/xmjd");
+        let (_, _, user_dictionary) = crate::dictionary_editor::schema_dictionary(
+            &fs::read(run.join("xmjd6.schema.yaml")).unwrap(),
+            &fs::read_to_string(run.join("xmjd6.custom.yaml")).unwrap(),
+            |name| Ok(fs::read(run.join(name))?),
+        )
+        .unwrap();
+        assert_eq!(user_dictionary.as_deref(), Some("older"));
+        for (code, expected) in [
+            ("aa", vec!["second", "first"]),
+            ("bb", vec!["manual"]),
+            ("cc", vec!["personal"]),
+            ("dd", vec!["extra"]),
+        ] {
+            let page = crate::dictionary_editor::browse(&root, "xmjd", "xmjd6", code, true, 0, 10)
+                .unwrap();
+            assert_eq!(
+                page.rows
+                    .iter()
+                    .map(|row| row.word.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn migration_retries_after_archiving_the_last_flat_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let core = fixture(&data, "2.0.0");
+        let root = temp.path().join("rime");
+        core.lock_state().active_scheme = Some("xmjd".into());
+        put(&root, "default.yaml", b"original");
+        put(&root, "xmjd6.schema.yaml", b"translator: {dictionary: base}");
+        put(&root, "xmjd6.custom.yaml", b"patch: {translator/user_dict: mine}");
+        put(&root, "mine.userdb/CURRENT", b"userdb");
+        put(&root, "runtime/xmjd/custom/learned.txt", b"owned data");
+        put(&root, "runtime/xmjd/.keytao-runtime.json", br#"{"package":"xmjd","owned":{},"generated":{},"user_owned":{"custom/learned.txt":"prior hash"}}"#);
+        let blocked = data.join("app-state.json");
+        fs::create_dir_all(&blocked).unwrap();
+        assert!(start_app(&core, &root).is_err());
+        assert!(RuntimeDirs::needs_migration(&root));
+        assert!(!root.join("default.yaml").exists());
+        fs::remove_dir(blocked).unwrap();
+        start_app(&core, &root).unwrap();
+        assert!(core.state().active_scheme.is_none());
+        assert!(RuntimeDirs::migration_complete(&root));
+        let backup = PathBuf::from(pending_backup_notice(&root).unwrap().unwrap());
+        assert_eq!(fs::read(backup.join("default.yaml")).unwrap(), b"original");
+        assert_eq!(fs::read(root.join("runtime/xmjd/xmjd6.custom.yaml")).unwrap(), b"patch: {translator/user_dict: mine}");
+        assert_eq!(fs::read(root.join("runtime/xmjd/mine.userdb/CURRENT")).unwrap(), b"userdb");
+        assert_eq!(fs::read(root.join("runtime/xmjd/custom/learned.txt")).unwrap(), b"owned data");
+    }
+
+    #[test]
+    fn flat_files_with_multiple_package_owners_are_only_archived() {
+        let temp = tempfile::tempdir().unwrap();
+        let core = fixture(&temp.path().join("data"), "2.0.0");
+        let root = temp.path().join("rime");
+        put(&root, "default.yaml", b"old config");
+        put(&root, "shared.dict.yaml", b"belongs to the other package");
+        put(&root, "private.dict.yaml", b"edited single owner");
+        let record = |key: &str, files: &[&str]| package_activation::Activation {
+            key: key.into(),
+            scheme_key: key.into(),
+            root: root.canonicalize().unwrap().to_string_lossy().into_owned(),
+            owned: files
+                .iter()
+                .map(|name| package_activation::OwnedFile {
+                    path: (*name).into(),
+                    sha256: "old hash".into(),
+                    move_file: false,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        package_activation::write(&core, &record("txjx", &["shared.dict.yaml", "private.dict.yaml"])).unwrap();
+        package_activation::write(&core, &record("xmjd", &["shared.dict.yaml"])).unwrap();
+        start_app(&core, &root).unwrap();
+        assert_eq!(
+            fs::read(root.join("runtime/txjx/private.dict.yaml")).unwrap(),
+            b"edited single owner"
+        );
+        for key in ["xmjd", "txjx"] {
+            assert!(
+                !root
+                    .join("runtime")
+                    .join(key)
+                    .join("shared.dict.yaml")
+                    .exists()
+            );
+        }
+        assert_eq!(
+            fs::read(root.join("migrations/2.0.0/shared.dict.yaml")).unwrap(),
+            b"belongs to the other package"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cross_device_move_keeps_source_when_a_link_cannot_be_copied() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("old");
+        let destination = temp.path().join("backup");
+        put(&source, "original.txt", b"source");
+        std::os::unix::fs::symlink("original.txt", source.join("link")).unwrap();
+        assert!(move_across_devices(&source, &destination).is_err());
+        assert_eq!(fs::read(source.join("original.txt")).unwrap(), b"source");
+        assert!(source.join("link").is_symlink());
+        assert!(!destination.exists());
+        fs::remove_file(source.join("link")).unwrap();
+        move_across_devices(&source, &destination).unwrap();
+        assert!(!source.exists());
+        assert_eq!(
+            fs::read(destination.join("original.txt")).unwrap(),
+            b"source"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn previous_backup_links_are_not_overwritten_or_followed() {
+        let temp = tempfile::tempdir().unwrap();
+        let core = fixture(&temp.path().join("data"), "2.0.0");
+        let root = temp.path().join("rime");
+        let backup = root.join("migrations/2.0.0");
+        let external = temp.path().join("outside");
+        fs::create_dir_all(&external).unwrap();
+        fs::create_dir_all(&backup).unwrap();
+        std::os::unix::fs::symlink(&external, backup.join("runtime")).unwrap();
+        std::os::unix::fs::symlink(external.join("missing"), backup.join("default.yaml")).unwrap();
+        put(&root, "default.yaml", b"original");
+        put(&root, "runtime/xmjd/example.schema.yaml", b"old schema");
+        put(&root, "runtime/xmjd/example.userdb/CURRENT", b"userdb");
+        start_app(&core, &root).unwrap();
+        assert!(backup.join("runtime").is_symlink() && backup.join("default.yaml").is_symlink());
+        assert!(fs::read_dir(&external).unwrap().next().is_none());
+        assert_eq!(fs::read(backup.join("runtime.1/xmjd/example.schema.yaml")).unwrap(), b"old schema");
+        assert_eq!(fs::read(backup.join("default.yaml.1")).unwrap(), b"original");
     }
 }

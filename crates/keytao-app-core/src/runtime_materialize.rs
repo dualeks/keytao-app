@@ -771,7 +771,7 @@ pub(crate) fn legacy_sync_dir(root: &Path) -> Result<PathBuf, CoreError> {
     }
 }
 
-fn private_path(path: &str) -> bool {
+pub(crate) fn private_path(path: &str) -> bool {
     path.split('/').any(|part| {
         part.starts_with('.')
             || part.contains(".userdb")
@@ -892,7 +892,7 @@ fn is_schema_list_key(key: &serde_yaml::Value) -> bool {
         .is_some_and(|key| key == "schema_list" || key.starts_with("schema_list/"))
 }
 
-fn walk_files(
+pub(crate) fn walk_files(
     root: &Path,
     prefix: &str,
     skip: impl Fn(&str) -> bool + Copy,
