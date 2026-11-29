@@ -38,7 +38,7 @@ PC 列：M = macOS，W = Windows，Lp = Linux 自绘面板（`UiCapabilities::fu
 |---|---|---|---|---|---|---|
 | 排列方向 | `pc.panel.orientation` | vertical\|horizontal | horizontal | M W Lp ✓ | 已有 | P0 |
 | 面板背景 | `pc.panel.background` | color | `#F8FAFFF2` / dark `#171A20F2` | M W Lp ✓ | 已有 | P0 |
-| 候选框背景图 | `pc.panel.backgroundImage` | 本地图片 ID | 无 | M W Lp ✓ | 居中裁切，覆盖整个面板 | P1 |
+| 候选框与模式提示背景图 | `pc.panel.backgroundImage` | 本地图片 ID | 无 | M W Lp ✓ | 各自居中裁切，填满对应面板 | P1 |
 | 面板边框色、宽 | `pc.panel.borderColor`、`borderWidth` | color、0–4 | `#B8C3D0`、1 | M W Lp ✓ | 已有 | P0 |
 | 面板圆角 | `pc.panel.cornerRadius` | 0–28 | 16 | M W Lp ✓ | 已有 | P0 |
 | 内边距 | `pc.panel.paddingX`、`paddingY` | 0–32、0–28 | 10、10 | M W Lp ✓ | 已有 | P0 |
@@ -276,7 +276,7 @@ dark:  { common?, pc?, mobile? }
 - **字体族**：规范形式是逗号分隔字符串，例如 `"PingFang SC, Microsoft YaHei UI"`。解析时也接受字符串数组，拼接成逗号分隔字符串。resolved JSON 永远输出字符串。最多 8 项，每项最多 64 字符。
 - **字重**：9 档全部保留，平台不支持时向下取最近一档。
 
-桌面候选框用 `pc.panel.backgroundImage` 指定背景图，移动键盘用 `mobile.keyboard.backgroundImage`。可选内置图为 `ink-mist`（雾山）、`tidal-blue`（潮汐）和 `dune-light`（沙丘）。两个字段都可在 `light`、`dark` 中分别覆盖，空字符串清除该外观继承的图。
+桌面候选框和中英文模式提示共用 `pc.panel.backgroundImage`。候选框的图片透明度取自 `pc.panel.background` 的 alpha，模式提示取自 `pc.modeHint.background` 的 alpha。移动键盘用 `mobile.keyboard.backgroundImage`。七张内置背景均以 PNG 随 App 提供，图片 ID 是原图去掉 `.png` 后的文件名，例如雾山的 `ink-mist`。两个图片字段都可在 `light`、`dark` 中分别覆盖，空字符串清除该外观继承的图。[七款配方与 PNG 原图](themes/recipes/)
 
 编辑器的「导入图片」接受 PNG、JPEG 和 WebP，最大 24 MiB、6400 万像素。导入会按比例缩至最长边 1600 像素以内，保存为用户数据目录下的 `theme-backgrounds/custom-<SHA-256>.png`。哈希取自转换后的 PNG。分享串和导出的主题 JSON 携带图片 ID；跨设备使用自选图片时，还需带上该 PNG，或在目标设备的编辑器里重新选择照片。
 

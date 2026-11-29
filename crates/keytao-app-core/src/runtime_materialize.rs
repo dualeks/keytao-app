@@ -299,56 +299,20 @@ impl Manifest {
     }
 }
 
-#[derive(Default, Deserialize)]
-struct Settings {
-    #[serde(default)]
-    easy_english_packages: BTreeSet<String>,
-    #[serde(default)]
-    wanxiang_grammar_packages: BTreeSet<String>,
-    #[serde(default)]
-    package_grammar_models: BTreeMap<String, String>,
-}
-
-fn read_settings(root: &Path) -> Result<Settings, CoreError> {
-    Ok(read_optional(&safe(root, RuntimeDirs::SETTINGS_FILE)?)?
-        .map(|bytes| serde_json::from_slice(&bytes))
-        .transpose()?
-        .unwrap_or_default())
-}
+mod model_settings;
+mod filter_list;
+pub(crate) use model_settings::{
+    ModelChoices, choices_for, preferred_schema, resolve_model_settings, set_choices,
+    available_schema_ids, pending_model_deployments, finish_model_migration, forget_uninstalled_model,
+};
+pub use model_settings::{all_package_grammar_models, package_grammar_model, wanxiang_grammar_enabled, wanxiang_grammar_packages};
+use model_settings::{read_settings, edit_settings, packages_with_model};
+pub(crate) use model_settings::reranker_packages;
+#[cfg(test)]
+pub(crate) use model_settings::{update_package_grammar_model, update_reranker};
 
 pub fn easy_english_enabled(root: &Path, key: &str) -> Result<bool, CoreError> {
     Ok(read_settings(root)?.easy_english_packages.contains(key))
-}
-
-pub fn all_package_grammar_models(root: &Path) -> Result<BTreeMap<String, String>, CoreError> {
-    let settings = read_settings(root)?;
-    let mut models = BTreeMap::new();
-    for key in settings.wanxiang_grammar_packages {
-        models.insert(key, crate::grammar_models::WANXIANG_HANS_ID.into());
-    }
-    for (key, model) in settings.package_grammar_models {
-        if crate::grammar_models::find_spec(&model).is_some() {
-            models.insert(key, model);
-        }
-    }
-    Ok(models)
-}
-
-pub fn package_grammar_model(root: &Path, key: &str) -> Result<Option<String>, CoreError> {
-    Ok(all_package_grammar_models(root)?.remove(key))
-}
-
-pub fn wanxiang_grammar_enabled(root: &Path, key: &str) -> Result<bool, CoreError> {
-    Ok(package_grammar_model(root, key)?.as_deref() == Some(crate::grammar_models::WANXIANG_HANS_ID))
-}
-
-pub fn wanxiang_grammar_packages(root: &Path) -> Result<BTreeSet<String>, CoreError> {
-    Ok(all_package_grammar_models(root)?
-        .into_iter()
-        .filter_map(|(key, model)| {
-            (model == crate::grammar_models::WANXIANG_HANS_ID).then_some(key)
-        })
-        .collect())
 }
 
 pub(crate) fn package_installed(core: &Core, root: &Path, key: &str) -> Result<bool, CoreError> {
@@ -366,82 +330,28 @@ pub(crate) fn installed_packages_using_grammar_model(
     root: &Path,
     model_id: &str,
 ) -> Result<Vec<String>, CoreError> {
-    let models = all_package_grammar_models(root)?;
-    if models.is_empty() {
+    let keys = if model_id == crate::grammar_models::RERANKER_ID {
+        reranker_packages(root)?
+    } else {
+        packages_with_model(root, model_id)?
+    };
+    if keys.is_empty() {
         return Ok(Vec::new());
     }
     let shared = crate::deploy::deploy_shared_data_dir(core, root);
     let installed = isolated_package_keys(core, root, &shared)?;
-    Ok(models
+    Ok(keys
         .into_iter()
-        .filter(|(key, id)| {
-            id == model_id
-                && key != EASY_EN_ADDON_ID
+        .filter(|key| {
+            key != EASY_EN_ADDON_ID
                 && (installed.contains(key)
                     || (key == "builtin/keytao"
                         && shared.join("default.yaml").is_file()
                         && RuntimeDirs::isolated_user_data_dir(root, key)
                             .is_some_and(|path| path.is_dir())))
         })
-        .map(|(key, _)| key)
         .collect())
 }
-
-pub(crate) fn update_package_grammar_model(
-    root: &Path,
-    key: &str,
-    model_id: Option<&str>,
-) -> Result<bool, CoreError> {
-    let path = safe(root, RuntimeDirs::SETTINGS_FILE)?;
-    let mut settings: serde_json::Map<String, serde_json::Value> = read_optional(&path)?
-        .as_deref()
-        .map(serde_json::from_slice)
-        .transpose()?
-        .unwrap_or_default();
-    let mut packages: BTreeSet<String> = settings
-        .get("wanxiang_grammar_packages")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()?
-        .unwrap_or_default();
-    let mut models: BTreeMap<String, String> = settings
-        .get("package_grammar_models")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()?
-        .unwrap_or_default();
-    let mut changed = false;
-    match model_id {
-        Some(id) => {
-            if models.get(key).map(String::as_str) != Some(id) {
-                models.insert(key.into(), id.into());
-                changed = true;
-            }
-            if id == crate::grammar_models::WANXIANG_HANS_ID {
-                changed |= packages.insert(key.into());
-            } else {
-                changed |= packages.remove(key);
-            }
-        }
-        None => {
-            changed |= models.remove(key).is_some();
-            changed |= packages.remove(key);
-        }
-    }
-    if changed {
-        settings.insert(
-            "wanxiang_grammar_packages".into(),
-            serde_json::to_value(packages)?,
-        );
-        settings.insert(
-            "package_grammar_models".into(),
-            serde_json::to_value(models)?,
-        );
-        write_file(&path, &serde_json::to_vec(&settings)?)?;
-    }
-    Ok(changed)
-}
-
 pub(crate) fn installed_easy_english_packages(
     core: &Core,
     root: &Path,
@@ -465,28 +375,13 @@ pub(crate) fn installed_easy_english_packages(
 }
 
 pub(crate) fn update_easy_english(root: &Path, key: &str, enabled: bool) -> Result<bool, CoreError> {
-    let path = safe(root, RuntimeDirs::SETTINGS_FILE)?;
-    let mut settings: serde_json::Map<String, serde_json::Value> = read_optional(&path)?
-        .as_deref()
-        .map(serde_json::from_slice)
-        .transpose()?
-        .unwrap_or_default();
-    let mut packages: BTreeSet<String> = settings
-        .get("easy_english_packages")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()?
-        .unwrap_or_default();
-    let changed = if enabled {
-        packages.insert(key.into())
-    } else {
-        packages.remove(key)
-    };
-    if changed {
-        settings.insert("easy_english_packages".into(), serde_json::to_value(packages)?);
-        write_file(&path, &serde_json::to_vec(&settings)?)?;
-    }
-    Ok(changed)
+    edit_settings(root, |settings| {
+        if enabled {
+            settings.easy_english_packages.insert(key.to_owned())
+        } else {
+            settings.easy_english_packages.remove(key)
+        }
+    })
 }
 
 pub fn isolated_packages(
@@ -729,22 +624,13 @@ fn prepare_targets(
                         publish_package_sources(control_root, namespace, &key, &name, &files)?;
                     }
                 }
-                let grammar_model = settings
-                    .package_grammar_models
-                    .get(&key)
-                    .cloned()
-                    .or_else(|| {
-                        settings.wanxiang_grammar_packages.contains(&key)
-                            .then(|| crate::grammar_models::WANXIANG_HANS_ID.into())
-                    });
                 let hans = crate::grammar_models::WANXIANG_HANS_ID;
                 if key == crate::wanxiang::SCHEMA_ID
-                    || (grammar_model.as_deref() == Some(hans)
+                    || (wanxiang_grammar_enabled(control_root, &key)?
                         && crate::grammar_models::model_path(control_root, hans).is_none())
                 {
                     crate::wanxiang::migrate_isolated_grammar(core, control_root).map_err(CoreError::Other)?;
                 }
-                let grammar_model = grammar_model.filter(|id| crate::grammar_models::model_path(control_root, id).is_some());
                 let prepared = prepare_runtime(
                     control_root,
                     bundled,
@@ -752,7 +638,6 @@ fn prepare_targets(
                     files,
                     selection.as_deref(),
                     overlay_for(&key)?,
-                    grammar_model.as_deref(),
                     stage,
                     core.env().platform == crate::Platform::Windows,
                 )?;
@@ -1099,7 +984,6 @@ fn prepare_runtime(
     sources: RuntimeFiles,
     selection: Option<&[String]>,
     overlay: Option<&RuntimeFiles>,
-    grammar_model: Option<&str>,
     stage: bool,
     windows_lua: bool,
 ) -> Result<Option<tempfile::TempDir>, CoreError> {
@@ -1116,6 +1000,9 @@ fn prepare_runtime(
     let previous = current_manifest(&runtime, key)?;
 
     let mut selected = selected_schemas(key, &sources, selection)?;
+    let mut choices = choices_for(control_root, key, &selected)?;
+    choices.models.retain(|id, model| selected.contains(id) && crate::grammar_models::model_path(control_root, model).is_some());
+    choices.rerankers.retain(|id| selected.contains(id));
     let mut generated = Files::new();
     let mut owned = RuntimeFiles::new();
     let mut schema_sources = Files::new();
@@ -1248,24 +1135,43 @@ fn prepare_runtime(
         }
     }
 
+    if !choices.rerankers.is_empty() && crate::grammar_models::model_path(control_root, crate::grammar_models::RERANKER_ID).is_none() {
+        choices.rerankers.clear();
+    }
+    let prune = |spec: &crate::grammar_models::GrammarModelSpec, name: &str| {
+        if !owned.contains_key(name) && !user.contains_key(name) && !bundled_files.contains_key(name) {
+            crate::grammar_models::prune_runtime_link(control_root, &runtime, spec, name);
+        }
+    };
+    let reranker = &crate::grammar_models::RERANKER;
+    prune(reranker, reranker.file_name);
+    if choices.rerankers.is_empty() { prune(reranker, crate::grammar_models::RERANKER_RUNTIME_FILE); }
+    for model in crate::grammar_models::CATALOG {
+        if !choices.models.values().any(|selected| selected == model.id) {
+            prune(model, model.file_name);
+        }
+    }
+    if !choices.rerankers.is_empty() {
+        let spec = &crate::grammar_models::RERANKER;
+        let target = safe(&runtime, crate::grammar_models::RERANKER_RUNTIME_FILE)?;
+        if target.exists() && !crate::grammar_models::verified_reranker(&target) {
+            return Err(CoreError::Other("方案目录存在同名水杉模型，已保留原文件".into()));
+        }
+        link_shared_grammar_models(control_root, &runtime, Some(spec.id), &owned, &user, &bundled_files)?;
+    }
     regenerate_custom(
         &runtime,
         key,
         &selected,
         crate::ime_settings::read_candidate_page_size(control_root),
-        grammar_model,
+        &choices,
         &mut owned,
         &mut generated,
         &user,
     )?;
-    link_shared_grammar_models(
-        control_root,
-        &runtime,
-        grammar_model,
-        &owned,
-        &user,
-        &bundled_files,
-    )?;
+    for model in choices.models.values().collect::<BTreeSet<_>>() {
+        link_shared_grammar_models(control_root, &runtime, Some(model), &owned, &user, &bundled_files)?;
+    }
     let schema_custom = |path: &str| {
         path.strip_suffix(".custom.yaml")
             .is_some_and(|schema| schema_sources.contains_key(&format!("{schema}.schema.yaml")))
@@ -1788,16 +1694,20 @@ fn link_shared_grammar_models(
     user: &Files,
     bundled: &RuntimeFiles,
 ) -> Result<(), CoreError> {
-    if cfg!(target_os = "ios") {
-        return Ok(());
-    }
     let Some(model_id) = selected_model else {
         return Ok(());
     };
-    let Some(spec) = crate::grammar_models::find_spec(model_id) else {
+    if cfg!(target_os = "ios") && model_id != crate::grammar_models::RERANKER_ID {
+        return Ok(());
+    }
+    let Some(spec) = crate::grammar_models::downloadable_spec(model_id) else {
         return Ok(());
     };
-    let file_name = spec.file_name;
+    let file_name = if model_id == crate::grammar_models::RERANKER_ID {
+        crate::grammar_models::RERANKER_RUNTIME_FILE
+    } else {
+        spec.file_name
+    };
     if owned.contains_key(file_name)
         || user.contains_key(file_name)
         || bundled.contains_key(file_name)
@@ -1837,7 +1747,7 @@ fn regenerate_custom(
     key: &str,
     schemas: &[String],
     page_size: Option<u8>,
-    grammar_model: Option<&str>,
+    choices: &ModelChoices,
     owned: &mut RuntimeFiles,
     generated: &mut Files,
     user: &Files,
@@ -1855,8 +1765,10 @@ fn regenerate_custom(
         source.copy_to(&mut fs::File::create(destination)?)?;
     }
     let active: BTreeSet<String> = schemas.iter().cloned().collect();
-    let addon_defaults = crate::addon_store::IDS.contains(&key)
-        .then(|| crate::grammar_hint::shipped_grammar_languages(stage, &active));
+    let mut shipped = crate::grammar_hint::shipped_grammar_languages(stage, &active);
+    if !crate::addon_store::IDS.contains(&key) {
+        shipped.retain(|_, language| crate::grammar_models::find_spec(language).is_some());
+    }
     for path in user.keys() {
         owned.remove(path);
     }
@@ -1874,8 +1786,35 @@ fn regenerate_custom(
             serde_json::to_vec(&serde_json::json!({ "candidatePageSize": page_size }))?,
         )?;
     }
-    managed_custom::regenerate_with_options(stage, &active, addon_defaults.as_ref(), grammar_model)
+    managed_custom::regenerate_with_options(stage, &active, Some(&shipped), &choices.models)
         .map_err(CoreError::Other)?;
+    {
+        for id in &choices.rerankers {
+            if id == EASY_EN_ADDON_ID { continue; }
+            let relative = format!("{id}.custom.yaml");
+            let path = safe(stage, &relative)?;
+            let content = String::from_utf8(read_optional(&path)?.unwrap_or_default())
+                .map_err(|error| CoreError::Other(error.to_string()))?;
+            let schema_path = safe(stage, &format!("{id}.schema.yaml"))?;
+            let schema = crate::upload_bundle::read_rime_yaml(&fs::read(schema_path)?)
+                .map_err(|error| CoreError::Other(error.to_string()))?;
+            let custom = crate::upload_bundle::read_rime_yaml(content.as_bytes())
+                .map_err(|error| CoreError::Other(error.to_string()))?;
+            let use_multiple_sentences = schema["engine"]["translators"].as_sequence()
+                .is_some_and(|list| list.iter().any(|translator| translator.as_str() == Some("script_translator")))
+                && schema["translator"]["max_sentences"].is_null()
+                && custom["patch"]["translator/max_sentences"].is_null()
+                && custom["patch"]["translator"]["max_sentences"].is_null();
+            let mut settings = filter_list::reranker_patch(stage, &schema, &custom);
+            if use_multiple_sentences {
+                settings.push("translator/max_sentences: 5".into());
+            }
+            let patch = format!("{{{}}}", settings.join(", "));
+            let updated = managed_custom::set_patch(&content, "sentence-reranker", Some(&patch))
+                .map_err(CoreError::Other)?;
+            managed_custom::write_custom(stage, &relative, &content, &updated).map_err(CoreError::Other)?;
+        }
+    }
     for path in managed_custom::generated_paths(stage).map_err(CoreError::Other)? {
         if is_managed_lua_script(&path) && user.contains_key(&path) {
             continue;
@@ -2193,8 +2132,6 @@ mod tests {
         overlay: Option<&Files>,
     ) -> Result<(), CoreError> {
         let overlay = overlay.cloned().map(runtime_files);
-        let grammar_model = package_grammar_model(control_root, key)?
-            .filter(|id| crate::grammar_models::model_path(control_root, id).is_some());
         prepare_runtime(
             control_root,
             bundled,
@@ -2202,7 +2139,6 @@ mod tests {
             runtime_files(sources),
             selection,
             overlay.as_ref(),
-            grammar_model.as_deref(),
             false,
             cfg!(windows),
         )
@@ -2394,7 +2330,7 @@ mod tests {
         sources.remove("lua/TJ/stats.txt");
 
         let stage = prepare_runtime(
-            root, &bundled, key, runtime_files(sources.clone()), None, None, None, true, false,
+            root, &bundled, key, runtime_files(sources.clone()), None, None, true, false,
         )
         .unwrap()
         .unwrap();
@@ -2957,7 +2893,6 @@ mod tests {
             &bundled,
             "keytao",
             runtime_files(sources.clone()),
-            None,
             None,
             None,
             true,

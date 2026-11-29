@@ -3,6 +3,7 @@ param(
     [string]$DllPath,
     [ValidateRange(5, 120)]
     [int]$TimeoutSeconds = 20,
+    [switch]$CheckImeLm,
     [Parameter(DontShow = $true)]
     [switch]$Probe
 )
@@ -38,6 +39,28 @@ public static class KeyTaoImeLoadProbe {
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int GetClassObject(ref Guid clsid, ref Guid iid, out IntPtr factory);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate IntPtr FindModule([MarshalAs(UnmanagedType.LPStr)] string name);
+
+    public static void CheckImeLm(string path) {
+        IntPtr module = LoadLibraryExW(path, IntPtr.Zero, 0x0100 | 0x0800);
+        if (module == IntPtr.Zero) {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Load packaged librime");
+        }
+        try {
+            IntPtr address = GetProcAddress(module, "RimeFindModule");
+            if (address == IntPtr.Zero) { address = GetProcAddress(module, "_RimeFindModule"); }
+            if (address == IntPtr.Zero) { throw new MissingMethodException("RimeFindModule"); }
+            FindModule find = (FindModule)Marshal.GetDelegateForFunctionPointer(address, typeof(FindModule));
+            if (find("ime_lm") == IntPtr.Zero) {
+                throw new InvalidOperationException(path + " did not register ime_lm");
+            }
+            Console.WriteLine("PASS: packaged librime registered ime_lm.");
+        } finally {
+            FreeLibrary(module);
+        }
+    }
 
     private static void AssertRimeNotLoaded() {
         foreach (string name in new[] { "rime.dll", "rime-arm64.dll" }) {
@@ -96,6 +119,9 @@ public static class KeyTaoImeLoadProbe {
 '@
     try {
         [KeyTaoImeLoadProbe]::Run($DllPath)
+        if ($CheckImeLm) {
+            [KeyTaoImeLoadProbe]::CheckImeLm((Join-Path (Split-Path -Parent $DllPath) "rime.dll"))
+        }
         exit 0
     } catch {
         [Console]::Error.WriteLine($_.Exception.ToString())
@@ -148,6 +174,7 @@ try {
         "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
         "-File", ('"' + $PSCommandPath + '"'), "-DllPath", ('"' + $DllPath + '"'), "-Probe"
     )
+    if ($CheckImeLm) { $arguments += "-CheckImeLm" }
     $process = Start-Process -FilePath $powershell -ArgumentList $arguments -WindowStyle Hidden `
         -WorkingDirectory $env:SystemRoot -PassThru -RedirectStandardOutput $stdoutPath `
         -RedirectStandardError $stderrPath

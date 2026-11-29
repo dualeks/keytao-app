@@ -151,11 +151,11 @@ $release = if ($Version -eq "latest") {
 }
 
 if ($Arch -eq "arm64") {
-    & (Join-Path $repoRoot "scripts\build-librime-windows-arm64.ps1") `
+    & (Join-Path $repoRoot "scripts\build-librime-windows.ps1") -Arch $Arch `
         -Version $release.tag_name `
         -Destination $Destination
     if ($LASTEXITCODE -ne 0) {
-        throw "build-librime-windows-arm64.ps1 failed with exit code $LASTEXITCODE"
+        throw "build-librime-windows.ps1 failed with exit code $LASTEXITCODE"
     }
 
     $includeDest = Join-Path $Destination "include"
@@ -306,13 +306,15 @@ foreach ($marker in @("lua_translator", "lua_filter", "lua_processor")) {
 if (-not $rimeDllText.Contains("grammar/language")) {
     throw "Official librime SDK $($release.tag_name) is missing the merged librime-octagram grammar component."
 }
-@(
-    "librime=$($release.tag_name)",
-    "librime-lua=merged",
-    "librime-lua-ref=$luaPluginRef",
-    "librime-octagram=merged",
-    "librime-octagram-ref=$octagramPluginRef"
-) | Set-Content -LiteralPath (Join-Path $Destination "librime-features.txt") -Encoding ASCII
+# Keep the release SDK's companion tools and data. Replace its import library
+# and DLL as a pair with our build, which also registers ime_lm.
+$mergedSdk = Join-Path $cacheDir "merged-sdk"
+& (Join-Path $repoRoot "scripts\build-librime-windows.ps1") -Arch $Arch `
+    -Version $release.tag_name -LuaPluginRef $luaPluginRef -Destination $mergedSdk
+Copy-Item -Force -LiteralPath (Join-Path $mergedSdk "lib\rime.lib") -Destination $libDest
+Copy-Item -Force -LiteralPath (Join-Path $mergedSdk "bin\rime.dll") -Destination $binDest
+Copy-Item -Force -Path (Join-Path $mergedSdk "include\rime*.h") -Destination $includeDest
+Copy-Item -Force -LiteralPath (Join-Path $mergedSdk "librime-features.txt") -Destination $Destination
 
 $rimeData = Get-ChildItem -Recurse -File -Path $extractDir -Filter "default.yaml" |
     Where-Object { $_.FullName -match "rime-data|share" } |

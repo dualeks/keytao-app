@@ -198,14 +198,46 @@ async fn git_release_auto_picks_targz_unwraps_folder_and_detects_updates() {
             .unwrap(),
         },
     );
-    let updates = crate::packages::check_scheme_updates_with(&core, |_| {
-        std::future::ready(Err(CoreError::Other("Offline catalogue".into())))
+    let updates = crate::packages::check_scheme_updates_with(&core, Some(&key), |_| async {
+        panic!("Checking a Git card must not contact the built-in catalogue")
     })
-    .await;
+    .await
+    .unwrap();
+    assert_eq!(updates.len(), 1);
     let update = updates.iter().find(|u| u.scheme_key == key).unwrap();
     assert!(update.has_update);
     assert_eq!(update.installed_version, "v1.2.0");
     assert_eq!(update.latest_version, "v1.3.0");
+}
+
+#[tokio::test]
+async fn custom_archive_checks_http_revision_without_reimporting() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_core(dir.path());
+    let root = dir.path().join("rime");
+    fs::create_dir_all(&root).unwrap();
+    let archive = zip_bytes(&[("demo.schema.yaml", b"schema:\n  schema_id: demo\n  name: Demo\n")]);
+    let routes = Arc::new(Mutex::new(HashMap::from([(
+        "/demo.zip".into(),
+        MockRoute { status: "200 OK", headers: "ETag: \"first\"\r\n", body: archive },
+    )])));
+    let origin = spawn_mock_github(routes.clone()).await;
+    let key = import_git_scheme(&core, &root, GitSchemeConfig {
+        repo_url: format!("{origin}/demo.zip"), mode: GitSchemeMode::Release,
+        branch: None, asset_name: None, schema_id: None,
+    }, "Demo", None).await.unwrap();
+    let check = crate::packages::check_scheme_updates(&core, Some(&key)).await.unwrap();
+    assert!(!check[0].has_update);
+    let initial = check[0].installed_version.clone();
+    assert!(initial.starts_with("archive-"));
+    routes.lock().unwrap().insert("/demo.zip".into(), MockRoute {
+        status: "200 OK", headers: "ETag: \"second\"\r\n", body: Vec::new(),
+    });
+    let check = crate::packages::check_scheme_updates(&core, Some(&key)).await.unwrap();
+    assert!(check[0].has_update);
+    assert_eq!(check[0].installed_version, initial);
+    routes.lock().unwrap().get_mut("/demo.zip").unwrap().headers = "";
+    assert!(crate::packages::check_scheme_updates(&core, Some(&key)).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -329,6 +361,10 @@ async fn git_fixed_latest_asset_survives_rate_limit_and_branch_tree_url_syncs_in
         },
     );
 
+    let check = crate::packages::check_scheme_updates(&core, Some(&branch_key)).await.unwrap();
+    assert_eq!(check.len(), 1);
+    assert!(check[0].has_update);
+    assert_eq!(check[0].latest_version, "aaaaaaa99999");
     crate::packages::download_scheme_package(&core, &branch_key, "github", &user_root)
         .await
         .unwrap();
@@ -336,6 +372,8 @@ async fn git_fixed_latest_asset_survives_rate_limit_and_branch_tree_url_syncs_in
     assert_eq!(updated.version.as_deref(), Some("aaaaaaa99999"));
     assert_eq!(updated.display_name.as_deref(), Some("自定义分支方案"));
     assert!(updated.manifest.contains_key("lua/helper.lua"));
+    let check = crate::packages::check_scheme_updates(&core, Some(&branch_key)).await.unwrap();
+    assert!(!check[0].has_update);
 }
 
 #[tokio::test]

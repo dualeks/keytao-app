@@ -29,10 +29,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && command -v dpkg-deb dpkg-query rpmbuild rpm2cpio cpio patchelf readelf
 
-COPY scripts/build-linux-librime.sh scripts/librime-versions.env /tmp/keytao-librime/
-RUN bash /tmp/keytao-librime/build-linux-librime.sh \
-    && rm -rf /tmp/keytao-librime
-
 # A source checkout lets Flutter select the native x64/arm64 engine artifacts.
 ARG FLUTTER_VERSION=3.47.5
 RUN git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git /opt/flutter \
@@ -47,3 +43,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends rustup \
     && rm -rf /var/lib/apt/lists/* \
     && rustup default "$(sed -n 's/^channel = "\(.*\)"/\1/p' /tmp/keytao-rust-toolchain.toml)" \
     && rustup show
+
+COPY scripts/build-linux-librime.sh scripts/librime-versions.env scripts/prepare-ime-lm.sh /tmp/keytao-librime/
+RUN bash /tmp/keytao-librime/build-linux-librime.sh \
+    && rm -rf /tmp/keytao-librime

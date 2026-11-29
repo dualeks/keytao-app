@@ -426,6 +426,8 @@ fn preserved_during_migration(name: &str) -> bool {
             | "installation.yaml"
             | "theme.yaml"
             | "themes"
+            | "theme-backgrounds"
+            | crate::grammar_models::MODELS_DIR
             | "keyboard.yaml"
             | "keyboards"
             | "keyboard-layout.yaml"
@@ -448,6 +450,10 @@ fn preserved_during_migration(name: &str) -> bool {
             | ".keytao-package-deploy.lock"
             | crate::rime_sync::INSTALLATION_LOCK
     ) || lower.starts_with("app-state.json")
+        || lower.ends_with(".gram")
+        || crate::grammar_models::CATALOG
+            .iter()
+            .any(|model| lower == model.manifest_file)
 }
 
 pub(crate) fn control_entry(name: &str) -> bool {
@@ -589,6 +595,16 @@ mod tests {
         put(&root, "rime.lua", b"-- user lua");
         put(&root, "build/xmjd6.table.bin", b"compiled");
         put(&root, "theme.yaml", b"ui: {}");
+        let assets = [
+            "models/wanxiang-lts-zh-hans.gram",
+            "theme-backgrounds/ink-mist.png",
+            "zh-hant-t-essay-bgw.gram",
+            "my-custom-language.gram",
+            ".keytao-grammar-zh-hant-t-essay-bgw.json",
+        ];
+        for asset in assets {
+            put(&root, asset, b"original");
+        }
         let installation =
             b"# Keep settings\ninstallation_id: legacy-device\nsync_dir: /rime-sync\n";
         put(&root, "installation.yaml", installation);
@@ -605,6 +621,9 @@ mod tests {
 
         // Global files remain untouched in root.
         assert_eq!(fs::read(root.join("theme.yaml")).unwrap(), b"ui: {}");
+        for asset in assets {
+            assert_eq!(fs::read(root.join(asset)).unwrap(), b"original");
+        }
         assert_eq!(
             fs::read(root.join("installation.yaml")).unwrap(),
             installation

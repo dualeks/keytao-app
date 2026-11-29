@@ -5,21 +5,34 @@ use keytao_theme::theme_store::{
 };
 use std::path::{Path, PathBuf};
 
+macro_rules! recipe_image {
+    ($id:literal) => {
+        (
+            $id,
+            include_bytes!(concat!(
+                "../../../docs/themes/recipes/theme-backgrounds/",
+                $id,
+                ".png"
+            )),
+        )
+    };
+}
+
+const IMAGES: &[(&str, &[u8])] = &[
+    recipe_image!("ink-mist"),
+    recipe_image!("tidal-blue"),
+    recipe_image!("dune-light"),
+    recipe_image!("custom-f80ae9090305f6bd85369eb7bc27d3043777686b797c73c12c6bc2bad96c913d"),
+    recipe_image!("custom-61a9f343dfbf3ec5b7497b2852f82aaffc86e4572105f0f95c03deec0e6b756c"),
+    recipe_image!("custom-8f75a438425e92b4c4ab56b7e1de1e8bf09664f4360ecdd7670dae871809d665"),
+    recipe_image!("custom-8c35907987edab6f94e4a850c1a860af159914ef5e3f7cc242f7ce0511bc6f65"),
+];
+
+pub(crate) fn is_bundled_background(id: &str) -> bool {
+    IMAGES.iter().any(|(name, _)| *name == id)
+}
+
 pub(crate) fn install_theme_backgrounds(theme_path: &Path) -> Result<(), String> {
-    const IMAGES: &[(&str, &[u8])] = &[
-        (
-            "ink-mist",
-            include_bytes!("../../keytao-theme/resources/backgrounds/ink-mist.png"),
-        ),
-        (
-            "tidal-blue",
-            include_bytes!("../../keytao-theme/resources/backgrounds/tidal-blue.png"),
-        ),
-        (
-            "dune-light",
-            include_bytes!("../../keytao-theme/resources/backgrounds/dune-light.png"),
-        ),
-    ];
     let directory = theme_path.with_file_name("theme-backgrounds");
     std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     if !std::fs::symlink_metadata(&directory).is_ok_and(|metadata| metadata.is_dir()) {
@@ -130,7 +143,7 @@ pub fn update_theme_editor(
         && value
             .as_ref()
             .and_then(serde_json::Value::as_str)
-            .is_some_and(keytao_theme::is_builtin_theme_background)
+            .is_some_and(is_bundled_background)
     {
         install_theme_backgrounds(&theme_path)?;
     }
@@ -206,10 +219,28 @@ mod tests {
         let theme = root.path().join("theme.yaml");
         install_theme_backgrounds(&theme).unwrap();
         let images = root.path().join("theme-backgrounds");
-        for id in ["ink-mist", "tidal-blue", "dune-light"] {
+        for &(id, embedded) in IMAGES {
             let bytes = std::fs::read(images.join(format!("{id}.png"))).unwrap();
             assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+            assert_eq!(bytes.as_slice(), embedded);
+            if let Some(hash) = id.strip_prefix("custom-") {
+                use sha2::{Digest, Sha256};
+                assert_eq!(format!("{:x}", Sha256::digest(&bytes)), hash);
+            }
         }
+        let mut preset_images = std::collections::BTreeSet::new();
+        for preset in theme_store::list_themes(&theme).unwrap() {
+            if !preset.built_in || !preset.id.starts_with("keytao.art-") {
+                continue;
+            }
+            let exported = theme_store::export_theme(&theme, &preset.id).unwrap();
+            let source: serde_json::Value = serde_json::from_str(&exported.json).unwrap();
+            let id = source["pc"]["panel"]["backgroundImage"].as_str().unwrap();
+            assert_eq!(source["mobile"]["keyboard"]["backgroundImage"], id);
+            assert!(images.join(format!("{id}.png")).is_file());
+            assert!(preset_images.insert(id.to_owned()));
+        }
+        assert_eq!(preset_images.len(), 7);
         let custom = images.join("custom-image.png");
         std::fs::write(&custom, b"personal").unwrap();
         std::fs::remove_file(images.join("tidal-blue.png")).unwrap();

@@ -99,6 +99,20 @@ struct ResolvedDownload {
     version_hint: Option<String>,
 }
 
+impl ResolvedDownload {
+    fn stable_version(&self) -> Option<&str> {
+        self.version_hint.as_deref().filter(|tag| !matches!(*tag, "latest" | "nightly"))
+    }
+
+    fn archive_version(headers: &reqwest::header::HeaderMap) -> Option<String> {
+        use reqwest::header::{ETAG, LAST_MODIFIED};
+        use sha2::{Digest, Sha256};
+        let validator = headers.get(ETAG).or_else(|| headers.get(LAST_MODIFIED))?;
+        let digest = format!("{:x}", Sha256::digest(validator.as_bytes()));
+        Some(format!("archive-{}", &digest[..12]))
+    }
+}
+
 fn clean_optional(value: Option<String>) -> Option<String> {
     value
         .map(|text| text.trim().to_owned())
@@ -879,7 +893,7 @@ pub async fn import_git_scheme(
     };
 
     let client = build_client(core).map_err(CoreError::Other)?;
-    let downloaded = download_to_temp_with(
+    let (downloaded, headers) = download_to_temp_with(
         core,
         client.get(&resolved.download_url),
         &mut cancel,
@@ -888,6 +902,9 @@ pub async fn import_git_scheme(
     )
     .await
     .map_err(CoreError::Other)?;
+    let version = resolved.stable_version().map(str::to_owned)
+        .or_else(|| ResolvedDownload::archive_version(&headers))
+        .or(resolved.version_hint);
 
     emit_progress(core, "extracting", 65, "正在解压并校验方案文件...");
     let cache_dir = core.env().cache_dir.clone();
@@ -916,7 +933,7 @@ pub async fn import_git_scheme(
             scheme_key.as_deref(),
             LocalImportOptions {
                 slug_hint: Some(&slug_hint),
-                version_override: resolved.version_hint.as_deref(),
+                version_override: version.as_deref(),
                 origin: Some(&origin),
                 git: Some(normalized),
                 selected_schemas: None,
@@ -959,9 +976,19 @@ pub(super) async fn check_git_scheme_latest_version(
 ) -> Result<Option<String>, CoreError> {
     let (normalized, host) = normalize_config(config.clone())?;
     let resolved = resolve_download(core, &normalized, &host).await?;
-    Ok(resolved
-        .version_hint
-        .filter(|v| !matches!(v.as_str(), "latest" | "nightly")))
+    if let Some(version) = resolved.stable_version() {
+        return Ok(Some(version.to_owned()));
+    }
+    let response = build_client(core).map_err(CoreError::Other)?
+        .head(resolved.download_url)
+        .timeout(std::time::Duration::from_secs(12))
+        .send().await.map_err(|error| CoreError::Other(error.without_url().to_string()))?;
+    if response.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+        return Ok(None);
+    }
+    let response = response.error_for_status()
+        .map_err(|error| CoreError::Other(error.without_url().to_string()))?;
+    Ok(ResolvedDownload::archive_version(response.headers()))
 }
 
 #[cfg(test)]

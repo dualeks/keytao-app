@@ -88,13 +88,17 @@ class DeploySteps extends StatelessWidget {
 }
 
 class OperationLogButton extends StatelessWidget {
-  const OperationLogButton({super.key, required this.controller});
+  const OperationLogButton({
+    super.key,
+    required this.controller,
+    this.sidebar = false,
+  });
   final AppController controller;
+  final bool sidebar;
   @override
-  Widget build(BuildContext context) => ActionButton(
-    AppStrings.operationLogCount(controller.operationLogCount),
-    icon: FLucideIcons.scrollText,
-    onPress: () => showFDialog<void>(
+  Widget build(BuildContext context) {
+    final label = AppStrings.operationLogCount(controller.operationLogCount);
+    void openLogs() => showFDialog<void>(
       context: context,
       builder: (context, _, animation) => ListenableBuilder(
         listenable: controller,
@@ -126,6 +130,22 @@ class OperationLogButton extends StatelessWidget {
           ),
         ),
       ),
-    ),
-  );
+    );
+    if (sidebar) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: FButton(
+          variant: FButtonVariant.ghost,
+          onPress: openLogs,
+          prefix: const Icon(FLucideIcons.scrollText, size: 18),
+          child: Text(label),
+        ),
+      );
+    }
+    return ActionButton(
+      label,
+      icon: FLucideIcons.scrollText,
+      onPress: openLogs,
+    );
+  }
 }

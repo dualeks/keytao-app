@@ -138,8 +138,10 @@ class PackageCore extends FakeCore {
       List.of(packages);
 
   @override
-  Future<List<SchemeUpdateDto>> crateApiCoreCheckSchemeUpdates() async =>
-      updateGate == null ? List.of(updates) : await updateGate!.future;
+  Future<List<SchemeUpdateDto>> crateApiCoreCheckSchemeUpdates({String? schemeKey}) async {
+    final result = updateGate == null ? List.of(updates) : await updateGate!.future;
+    return schemeKey == null ? result : result.where((row) => row.schemeKey == schemeKey).toList();
+  }
 
   @override
   Future<ReleaseInfoDto> crateApiCoreFetchLatestRelease() {
@@ -299,6 +301,27 @@ void main() {
     await core.events.close();
     await android.progress.close();
     RustLib.dispose();
+  });
+
+  test('checking one package keeps other cards and reports unknown versions', () async {
+    controller.installedPackages = List.of(core.packages);
+    controller.schemeUpdates = [xmjdUpdate];
+    core.updates = [
+      const SchemeUpdateDto(
+        schemeKey: 'keytao',
+        installedVersion: 'old',
+        latestVersion: 'new',
+        hasUpdate: true,
+      ),
+    ];
+    await controller.checkSchemePackageUpdate('keytao');
+    expect(controller.takePendingToast(), contains('发现新版本 new'));
+    expect(controller.schemeUpdateFor('xmjd'), xmjdUpdate);
+    expect(controller.schemeUpdateFor('keytao')?.latestVersion, 'new');
+    core.updates = [];
+    await controller.checkSchemePackageUpdate('keytao');
+    expect(controller.takePendingToast(), contains('无法确认'));
+    expect(controller.checkingSchemePackages, isEmpty);
   });
 
   test(

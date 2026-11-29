@@ -14,7 +14,11 @@ import 'package:keytao/src/app/controller.dart'
 import 'package:keytao/src/app/options.dart';
 import 'package:keytao/src/platform/android_host.dart';
 import 'package:keytao/src/rust/api/core.dart'
-    show AddonStatusDto, WanxiangGrammarStatusDto;
+    show
+        AddonStatusDto,
+        GrammarModelItemDto,
+        GrammarModelsOverviewDto,
+        WanxiangGrammarStatusDto;
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
 import 'package:keytao/src/ui/input_page.dart';
@@ -1504,56 +1508,39 @@ void main() {
     expect(tester.widget<Image>(logo).gaplessPlayback, isTrue);
   });
 
-  testWidgets(
-    'remote version and installation status wrap together above the title',
-    (tester) async {
-      final c = _PackageController();
-      addTearDown(c.dispose);
-      c.availableVersions['txjx'] = 'v2026.11.29';
-      c.availableVersions['snow_jiandao'] = 'v1.0';
-      for (final width in [260.0, 550.0]) {
-        await tester.pumpWidget(
-          KeyTaoTheme(
-            platform: c.info.platform,
-            home: FScaffold(
-              child: Center(
-                child: SizedBox(
-                  width: width,
-                  child: SchemePackageRow(controller: c, schemeKey: 'txjx'),
-                ),
+  testWidgets('uninstalled cards keep the remote version and download action', (
+    tester,
+  ) async {
+    final c = _PackageController();
+    addTearDown(c.dispose);
+    c.availableVersions['txjx'] = 'v2026.11.29';
+    c.availableVersions['snow_jiandao'] = 'v1.0';
+    for (final width in [260.0, 550.0]) {
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: c.info.platform,
+          home: FScaffold(
+            child: Center(
+              child: SizedBox(
+                width: width,
+                child: SchemePackageRow(controller: c, schemeKey: 'txjx'),
               ),
             ),
           ),
-        );
-        final version = find.text('v2026.11.29');
-        final status = find.text('未安装');
-        if (width == 260) {
-          expect(
-            tester.getBottomLeft(version).dy,
-            lessThan(tester.getTopLeft(status).dy),
-          );
-        } else {
-          expect(
-            tester.getCenter(status).dy,
-            closeTo(tester.getCenter(version).dy, 1),
-          );
-          expect(
-            tester.getCenter(status).dx,
-            greaterThan(tester.getCenter(version).dx),
-          );
-        }
-        final source = tester.getCenter(find.text('云端'));
-        expect(
-          tester.getBottomLeft(version).dy,
-          lessThan(tester.getTopLeft(find.text(schemeDisplayName('txjx'))).dy),
-        );
-        expect(tester.getCenter(version).dy, lessThan(source.dy));
-        expect(find.text('v1.0'), findsNothing);
-        expect(find.text('下载'), findsOneWidget);
-        expect(find.text('更新'), findsNothing);
-      }
-    },
-  );
+        ),
+      );
+      final version = find.text('v2026.11.29');
+      expect(find.text('未安装'), findsNothing);
+      expect(find.text('云端'), findsNothing);
+      expect(
+        tester.getBottomLeft(version).dy,
+        lessThan(tester.getTopLeft(find.text(schemeDisplayName('txjx'))).dy),
+      );
+      expect(find.text('v1.0'), findsNothing);
+      expect(find.text('下载'), findsOneWidget);
+      expect(find.text('更新'), findsNothing);
+    }
+  });
 
   testWidgets('package rows expose only applicable actions', (tester) async {
     final c = _PackageController();
@@ -1917,6 +1904,52 @@ void main() {
         await _pumpInputPage(tester, c);
         final schemeShelf = find.byKey(const ValueKey('scheme-shelf'));
         final modelShelf = find.byKey(const ValueKey('model-shelf'));
+        double left(String key) =>
+            tester.getTopLeft(find.byKey(ValueKey(key))).dx;
+        expect(
+          left('shelf-scheme-keytao'),
+          lessThan(left('shelf-scheme-local-custom')),
+        );
+        expect(
+          left('shelf-scheme-local-git'),
+          lessThan(left('shelf-scheme-txjx')),
+        );
+        expect(
+          left('shelf-scheme-rime_mint'),
+          lessThan(left('shelf-scheme-txjx')),
+        );
+        final models = c.effectiveGrammarModels;
+        final installed = models.last;
+        c.grammarModels = GrammarModelsOverviewDto(
+          available: true,
+          models: [
+            ...models.take(models.length - 1),
+            GrammarModelItemDto(
+              id: installed.id,
+              name: installed.name,
+              shortName: installed.shortName,
+              description: installed.description,
+              repoUrl: installed.repoUrl,
+              installed: true,
+              version: '1',
+              size: installed.size,
+            ),
+          ],
+          packageModels: const {},
+        );
+        c.rebuild();
+        await tester.pumpAndSettle();
+        expect(
+          left('shelf-model-${installed.id}'),
+          lessThan(left('shelf-model-${models.first.id}')),
+        );
+        c.grammarModels = null;
+        c.rebuild();
+        await tester.pumpAndSettle();
+        expect(
+          left('shelf-model-${models.first.id}'),
+          lessThan(left('shelf-model-${installed.id}')),
+        );
         for (final key in [
           ...schemes.keys,
           'local-custom',
@@ -1994,7 +2027,10 @@ void main() {
         await tester.tap(gitMenu);
         await tester.pumpAndSettle();
         expect(find.widgetWithText(FItem, '配置 Git 来源'), findsOneWidget);
-        expect(find.widgetWithText(FItem, '同步更新'), findsOneWidget);
+        expect(
+          find.widgetWithText(FItem, AppStrings.checkUpdate),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
       },
     );

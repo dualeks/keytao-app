@@ -265,6 +265,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
           children: [
             for (final page in c.visiblePages.where(
               (page) => !_primaryPages.contains(page),
@@ -814,93 +815,113 @@ class _DesktopNavigation extends StatelessWidget {
         border: Border(right: BorderSide(color: palette.hairline)),
       ),
       child: SafeArea(
-        child: ListView(
-          primary: false,
-          padding: const EdgeInsets.fromLTRB(12, 16, 12, 12),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 0, 24),
-              child: Row(
-                spacing: 10,
-                children: [
-                  Image.asset(logoAsset, width: 32, height: 32),
-                  Flexible(
-                    child: Text(
-                      'KeyTao',
-                      maxLines: 1,
-                      style: context.theme.typography.body.md.copyWith(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: ListView(
+                  primary: false,
+                  padding: const EdgeInsets.only(top: 16),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 4, 0, 24),
+                      child: Row(
+                        spacing: 10,
+                        children: [
+                          Image.asset(logoAsset, width: 32, height: 32),
+                          Flexible(
+                            child: Text(
+                              'KeyTao',
+                              maxLines: 1,
+                              style: context.theme.typography.body.md.copyWith(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            Semantics(
-              key: const ValueKey('desktop-navigation'),
-              container: true,
-              role: SemanticsRole.tabBar,
-              label: '主导航',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 4,
-                children: [
-                  for (final page in controller.visiblePages)
-                    FTappable(
-                      key: ValueKey('nav-${page.id}'),
-                      semanticsButton: false,
-                      semanticsRole: SemanticsRole.tab,
-                      selected: controller.activePage == page,
-                      onPress: () => onSelect(page),
-                      builder: (context, variants, _) {
-                        final selected = controller.activePage == page;
-                        return Container(
-                          constraints: const BoxConstraints(minHeight: 44),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(10),
-                            color: selected
-                                ? accent.withValues(alpha: .12)
-                                : variants.contains(FTappableVariant.hovered)
-                                ? palette.controlSurface
-                                : null,
-                          ),
-                          child: IconTheme.merge(
-                            data: IconThemeData(
-                              color: selected ? accent : palette.muted,
-                            ),
-                            child: Row(
-                              spacing: 10,
-                              children: [
-                                _navigationIcon(page, controller, 18),
-                                Flexible(
-                                  child: Text(
-                                    page.heading,
-                                    style: context.theme.typography.body.sm
-                                        .copyWith(
-                                          color: selected
-                                              ? palette.ink
-                                              : palette.muted,
-                                          fontWeight: selected
-                                              ? FontWeight.w700
-                                              : FontWeight.w500,
-                                        ),
+                    Semantics(
+                      key: const ValueKey('desktop-navigation'),
+                      container: true,
+                      role: SemanticsRole.tabBar,
+                      label: '主导航',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 4,
+                        children: [
+                          for (final page in controller.visiblePages)
+                            FTappable(
+                              key: ValueKey('nav-${page.id}'),
+                              semanticsButton: false,
+                              semanticsRole: SemanticsRole.tab,
+                              selected: controller.activePage == page,
+                              onPress: () => onSelect(page),
+                              builder: (context, variants, _) {
+                                final selected = controller.activePage == page;
+                                return Container(
+                                  constraints: const BoxConstraints(
+                                    minHeight: 44,
                                   ),
-                                ),
-                              ],
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(10),
+                                    color: selected
+                                        ? accent.withValues(alpha: .12)
+                                        : variants.contains(
+                                            FTappableVariant.hovered,
+                                          )
+                                        ? palette.controlSurface
+                                        : null,
+                                  ),
+                                  child: IconTheme.merge(
+                                    data: IconThemeData(
+                                      color: selected ? accent : palette.muted,
+                                    ),
+                                    child: Row(
+                                      spacing: 10,
+                                      children: [
+                                        _navigationIcon(page, controller, 18),
+                                        Flexible(
+                                          child: Text(
+                                            page.heading,
+                                            style: context
+                                                .theme
+                                                .typography
+                                                .body
+                                                .sm
+                                                .copyWith(
+                                                  color: selected
+                                                      ? palette.ink
+                                                      : palette.muted,
+                                                  fontWeight: selected
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w500,
+                                                ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
-                          ),
-                        );
-                      },
+                        ],
+                      ),
                     ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 24),
-            OperationLogButton(controller: controller),
-            _AccountButton(controller: controller, showName: true),
-          ],
+              const SizedBox(height: 8),
+              OperationLogButton(controller: controller, sidebar: true),
+              _AccountButton(controller: controller, showName: true),
+            ],
+          ),
         ),
       ),
     );

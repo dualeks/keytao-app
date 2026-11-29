@@ -173,7 +173,7 @@ function Get-WindowsLuaPluginFiles([string]$Root) {
     )
 }
 
-function Assert-MergedLibrimeLua([string]$Root, [string]$DllName) {
+function Assert-MergedLibrimePlugins([string]$Root, [string]$DllName) {
     $featureFile = Join-Path $Root "librime-features.txt"
     if (-not (Test-Path -LiteralPath $featureFile -PathType Leaf)) {
         throw "Missing librime feature manifest: $featureFile"
@@ -187,9 +187,9 @@ function Assert-MergedLibrimeLua([string]$Root, [string]$DllName) {
     $rimeDllText = [System.Text.Encoding]::ASCII.GetString(
         [System.IO.File]::ReadAllBytes($rimeDll)
     )
-    foreach ($marker in @("lua_translator", "lua_filter", "lua_processor")) {
+    foreach ($marker in @("lua_translator", "lua_filter", "lua_processor", "ime_lm_filter")) {
         if (-not $rimeDllText.Contains($marker)) {
-            throw "Windows librime runtime $rimeDll is missing merged librime-lua marker '$marker'."
+            throw "Windows librime runtime $rimeDll is missing merged component '$marker'."
         }
     }
 }
@@ -207,14 +207,15 @@ if (-not $needsFetch) {
     $features = Get-Content -LiteralPath (Join-Path $vendorDir "librime-features.txt") -Raw
     $cachedVersion = if ($features -match '(?m)^librime=([^\r\n]+)\r?$') { $Matches[1] } else { "" }
     $needsFetch = $Version -eq "latest" -or
-        ($cachedVersion -replace '^v', '') -ne ($Version -replace '^v', '')
+        ($cachedVersion -replace '^v', '') -ne ($Version -replace '^v', '') -or
+        (ConvertFrom-StringData $features).'librime-ime-lm-ref' -ne $librimeVersions.CHINESE_IME_LM_REF
 }
 
 if ($needsFetch) {
     & (Join-Path $repoRoot "scripts\fetch-librime-windows.ps1") -Arch $Arch -Version $Version -Destination $vendorDir
 }
 
-Assert-MergedLibrimeLua $vendorDir $rimeDllName
+Assert-MergedLibrimePlugins $vendorDir $rimeDllName
 $luaPlugins = Get-WindowsLuaPluginFiles $vendorDir
 
 $oldErrorActionPreference = $ErrorActionPreference

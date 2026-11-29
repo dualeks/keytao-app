@@ -81,6 +81,10 @@ for executable in "$KEYBOARD/KeyTaoKeyboard" "$APP/Frameworks/keytao_app_bridge.
     strings="$(strings "$executable")"
     grep -Fq 'unrecognized bundled iOS libjd ABI' <<<"$strings" || \
         die "libjd-engine is not linked in $executable"
+    if [[ -f "$PROJECT_DIR/vendor/librime/ios/iphoneos-arm64/lib/libchinese_ime_lm_ffi.a" ]]; then
+        grep -Fq 'ime_lm: cannot open model file' <<<"$strings" || \
+            die "Rime candidate filter is not linked in $executable"
+    fi
 done
 
 mkdir -p "$OUTPUT_DIR"

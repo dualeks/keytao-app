@@ -7,6 +7,7 @@ requested_version="${LIBRIME_VERSION:-}"
 source "$PROJECT_DIR/scripts/librime-versions.env"
 export LIBRIME_VERSION="${requested_version:-$LIBRIME_VERSION}"
 source "$PROJECT_DIR/scripts/android-librime-runtime.sh"
+source "$PROJECT_DIR/scripts/prepare-ime-lm.sh"
 
 NDK_VERSION=27.0.12077973
 BOOST_VERSION=1.84.0
@@ -59,6 +60,7 @@ prepare_source() {
     checkout_repo https://github.com/hchunhui/librime-lua.git "$LIBRIME_LUA_THIRDPARTY_REF" "$source_dir/plugins/lua/thirdparty"
     checkout_repo https://github.com/lotem/librime-octagram.git "$LIBRIME_OCTAGRAM_REF" "$source_dir/plugins/octagram"
     checkout_repo https://github.com/rime/librime-predict.git "$LIBRIME_PREDICT_REF" "$source_dir/plugins/predict"
+    prepare_ime_lm "$CACHE_ROOT/src/chinese-ime-lm" "$source_dir"
 
     # Cross builds must never run OpenCC tools, data generators or tests on the host.
     perl -0pi -e 's/^[ \t]*add_subdirectory\((tools|data|test)\)[ \t]*\r?\n//mg' \
@@ -120,7 +122,17 @@ build_abi() {
         -DBUILD_DOCUMENTATION=OFF -DBUILD_PYTHON=OFF -DENABLE_GTEST=OFF -DENABLE_BENCHMARK=OFF
 
     note "Building librime $LIBRIME_VERSION for $abi"
+    local rust_target
+    case "$abi" in
+        arm64-v8a) rust_target=aarch64-linux-android ;;
+        armeabi-v7a) rust_target=armv7-linux-androideabi ;;
+        x86_64) rust_target=x86_64-linux-android ;;
+    esac
+    rustup target add "$rust_target"
+    build_ime_lm_ffi "$CACHE_ROOT/src/chinese-ime-lm" "$rust_target" "$BUILD_ROOT/ime-lm-cargo"
     build_project librime "$source_dir" \
+        -DCIMELM_FFI_LIBRARY="$BUILD_ROOT/ime-lm-cargo/$rust_target/release/libchinese_ime_lm_ffi.a" \
+        -DCIMELM_FFI_INCLUDE_DIR="$CACHE_ROOT/src/chinese-ime-lm/reference/ffi/include" \
         -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC=OFF -DBUILD_MERGED_PLUGINS=ON \
         -DENABLE_EXTERNAL_PLUGINS=OFF -DBUILD_TEST=OFF -DBUILD_DATA=OFF -DBUILD_SAMPLE=OFF -DBUILD_TOOLS=OFF \
         -DCMAKE_CXX_STANDARD_LIBRARIES=-llog \
@@ -135,6 +147,8 @@ build_abi() {
     [ -f "$prefix/lib/librime.so" ] || die "missing built librime.so for $abi"
     "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$(host_tag)/bin/llvm-nm" -D "$prefix/lib/librime.so" \
         | grep '_Z28rime_require_module_octagramv' >/dev/null || die "missing merged Octagram module for $abi"
+    "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$(host_tag)/bin/llvm-nm" -D "$prefix/lib/librime.so" \
+        | grep '_Z26rime_require_module_ime_lmv' >/dev/null || die "missing merged ime_lm module for $abi"
     cp "$prefix/include"/rime*.h "$sdk_dir/include/"
     cp -L "$prefix/lib/librime.so" "$sdk_dir/lib/librime.so"
     "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$(host_tag)/bin/llvm-strip" --strip-unneeded "$sdk_dir/lib/librime.so"

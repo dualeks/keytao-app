@@ -619,6 +619,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         case KeyTaoCommandType.nextInputMethod:
             KeyTaoLog.event("ui", "input_mode_switch")
             advanceToNextInputMode()
+        case KeyTaoCommandType.dismissKeyboard:
+            dismissKeyboard()
         case KeyTaoCommandType.keyboardMode:
             keyboardView?.setLayer(command.value)
         case KeyTaoCommandType.nextCandidatePage:
@@ -3106,6 +3108,7 @@ private extension KeyTaoKeyCommand {
             KeyTaoCommandType.backspaceGesture,
             KeyTaoCommandType.keyboardPicker,
             KeyTaoCommandType.nextInputMethod,
+            KeyTaoCommandType.dismissKeyboard,
             KeyTaoCommandType.keyboardMode,
             KeyTaoCommandType.shift,
             KeyTaoCommandType.directInput,

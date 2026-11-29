@@ -97,7 +97,7 @@ fn ime_ui_settings_from_paths(
     ]
     .into_iter()
     .flatten()
-    .any(keytao_theme::is_builtin_theme_background)
+    .any(crate::theme_library::is_bundled_background)
     {
         if let Err(error) = crate::theme_library::install_theme_backgrounds(&theme_path) {
             tracing::warn!(%error, "Could not install theme backgrounds");
@@ -1296,6 +1296,37 @@ mod tests {
             assert_eq!(settings.accent_color, defaults.accent_color);
             assert_eq!(settings.hide_candidate_panel, defaults.hide_candidate_panel);
             assert_eq!(std::fs::read_to_string(&path).unwrap(), yaml);
+        }
+    }
+
+    #[test]
+    fn startup_recovers_only_bundled_images_for_existing_custom_themes() {
+        use keytao_theme::theme_store;
+        for name in ["moss", "pearl", "amethyst", "cyanotype", "personal"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("theme.yaml");
+            let bundled = name != "personal";
+            let base = if bundled { name } else { "moss" };
+            let source = theme_store::export_theme(&path, &format!("keytao.art-{base}")).unwrap();
+            let mut recipe: serde_json::Value = serde_json::from_str(&source.json).unwrap();
+            recipe["meta"]["id"] = format!("preview.{name}").into();
+            if !bundled {
+                let id = format!("custom-{}", "a".repeat(64));
+                recipe["pc"]["panel"]["backgroundImage"] = id.clone().into();
+                recipe["mobile"]["keyboard"]["backgroundImage"] = id.into();
+            }
+            let id = recipe["pc"]["panel"]["backgroundImage"].as_str().unwrap();
+            let imported = theme_store::import_theme(&path, &recipe.to_string(), false).unwrap();
+            theme_store::apply_theme(&path, &imported.id).unwrap();
+            let images = dir.path().join("theme-backgrounds");
+            assert!(!images.exists());
+            ime_ui_settings_from_paths(path, None, String::new()).unwrap();
+            assert_eq!(images.is_dir(), bundled, "{name}");
+            assert_eq!(
+                images.join(format!("{id}.png")).is_file(),
+                bundled,
+                "{name}"
+            );
         }
     }
 

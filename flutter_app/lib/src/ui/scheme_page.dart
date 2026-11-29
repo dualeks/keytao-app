@@ -7,7 +7,7 @@ import '../app/builtin_schemes.dart';
 import '../app/controller.dart';
 import '../app/options.dart';
 import '../rust/api/core.dart' show GrammarModelItemDto;
-import '../rust/api/types.dart' show BridgePlatform;
+import '../rust/api/types.dart' show BridgePlatform, PackageSchemaDto;
 import 'git_scheme_dialog.dart';
 import 'progress.dart';
 import 'package_orphans.dart';
@@ -540,10 +540,19 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
       ...accountPackages.keys.map(visibleKey),
     };
     final activeKey = visibleKey(c.activeSchemeKey);
-    final ordered = [
-      if (schemeKeys.contains(activeKey)) activeKey,
-      ...schemeKeys.where((key) => key != activeKey),
-    ].where((key) => !c.isSchemeHidden(key));
+    final downloaded = {
+      for (final package in c.installedPackages)
+        if (package.hasPackageZip) visibleKey(package.schemeKey),
+      for (final package in c.isolatedPackages) visibleKey(package.packageKey),
+      ...addons.keys,
+      if (c.activeSchemeDownloaded || c.isUsingLibjd) activeKey,
+    };
+    final ordered = {
+      if (schemeKeys.contains(activeKey) && downloaded.contains(activeKey))
+        activeKey,
+      ...schemeKeys.where(downloaded.contains),
+      ...schemeKeys,
+    }.where((key) => !c.isSchemeHidden(key));
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: MediaQuery.sizeOf(context).width >= 720 ? 20 : 0,
@@ -607,7 +616,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                   ),
             ],
           ),
-          if (c.showWanxiangGrammar) ...[
+          if (c.showModelLibrary) ...[
             const SizedBox(height: 22),
             _ModelsSection(controller: c),
           ],
@@ -814,7 +823,11 @@ class _CardShelfState extends State<_CardShelf> {
               spacing: gap,
               children: [
                 for (final card in widget.children)
-                  SizedBox(width: cardWidth, child: card),
+                  SizedBox(
+                    key: ValueKey(card.key),
+                    width: cardWidth,
+                    child: card,
+                  ),
               ],
             ),
           ),
@@ -920,6 +933,7 @@ class _SchemeMoreButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => FTooltip(
+    longPress: false,
     tipBuilder: (_, _) => const Text('更多操作'),
     child: FButton.icon(
       variant: FButtonVariant.outline,
@@ -936,8 +950,12 @@ class _SchemeMoreButton extends StatelessWidget {
             ),
           ),
         ),
-        contentStyle: const FButtonContentStyleDelta.delta(
-          constraints: BoxConstraints(minWidth: 44, minHeight: 44),
+        iconContentStyle: FButtonIconContentStyleDelta.delta(
+          constraints: switch (context.platformVariant) {
+            .android ||
+            .iOS => const BoxConstraints(minWidth: 48, minHeight: 48),
+            _ => null,
+          },
         ),
       ),
       child: const Icon(FLucideIcons.ellipsis, semanticLabel: '更多操作'),
@@ -945,48 +963,31 @@ class _SchemeMoreButton extends StatelessWidget {
   );
 }
 
-class _SchemeHideButton extends StatelessWidget {
-  const _SchemeHideButton({required this.controller, required this.schemeKey});
-
-  final AppController controller;
-  final String schemeKey;
-
-  @override
-  Widget build(BuildContext context) => FTooltip(
-    tipBuilder: (_, _) => Text(
-      controller.isSchemeDeployed(schemeKey) ? '已部署的方案不能隐藏' : '隐藏后可从「添加方案」恢复',
-    ),
-    child: FButton(
-      key: ValueKey('hide-scheme-$schemeKey'),
-      variant: FButtonVariant.ghost,
-      mainAxisSize: MainAxisSize.min,
-      onPress: controller.canHideScheme(schemeKey)
-          ? () => controller.setSchemeHidden(schemeKey, true)
-          : null,
-      style: FButtonStyleDelta.delta(
-        contentStyle: FButtonContentStyleDelta.delta(
-          constraints: const BoxConstraints(minWidth: 40, minHeight: 28),
-          padding: const EdgeInsetsGeometryDelta.value(
-            EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-          ),
-          textStyle: FVariants.all(context.theme.typography.body.xs),
-        ),
-      ),
-      child: const Text('隐藏'),
-    ),
-  );
-}
+FItem _hideSchemeMenuItem(
+  AppController controller,
+  String schemeKey,
+  FPopoverController popover,
+) => FItem(
+  key: ValueKey('hide-scheme-$schemeKey'),
+  title: const Text('隐藏方案'),
+  subtitle: Text(
+    controller.isSchemeDeployed(schemeKey) ? '已部署的方案不能隐藏' : '可从「添加方案」恢复',
+  ),
+  prefix: const Icon(FLucideIcons.eyeOff),
+  enabled: controller.canHideScheme(schemeKey),
+  onPress: controller.canHideScheme(schemeKey)
+      ? () {
+          popover.hide();
+          controller.setSchemeHidden(schemeKey, true);
+        }
+      : null,
+);
 
 class _SchemeCardHeader extends StatelessWidget {
-  const _SchemeCardHeader({
-    required this.metadata,
-    required this.heading,
-    this.trailing,
-  });
+  const _SchemeCardHeader({required this.metadata, required this.heading});
 
   final Widget metadata;
   final Widget heading;
-  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -994,13 +995,7 @@ class _SchemeCardHeader extends StatelessWidget {
     children: [
       ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 28),
-        child: Row(
-          spacing: 4,
-          children: [
-            Expanded(child: metadata),
-            ?trailing,
-          ],
-        ),
+        child: metadata,
       ),
       const SizedBox(height: 4),
       ConstrainedBox(
@@ -1194,9 +1189,7 @@ class SchemePackageRow extends StatelessWidget {
             icon: FLucideIcons.download,
             onPress: c.busy ? null : () => c.downloadSchemePackage(schemeKey),
           ),
-        if (changelogBody != null ||
-            schemeRepositoryUrls[schemeKey] != null ||
-            package != null)
+        if (!isLocal || package != null)
           FPopoverMenu(
             control: FPopoverControl.managed(controller: menu),
             menuAnchor: Alignment.topRight,
@@ -1225,6 +1218,9 @@ class SchemePackageRow extends StatelessWidget {
                       },
                     ),
                   if (package != null) ...[
+                    if (package.git != null ||
+                        schemeRepositoryUrls.containsKey(schemeKey))
+                      _checkSchemeUpdateItem(c, schemeKey, popover),
                     if (legacyDownload)
                       FItem(
                         title: const Text('下载'),
@@ -1289,8 +1285,8 @@ class SchemePackageRow extends StatelessWidget {
                           c.openSchemeDirectory(schemeKey);
                         },
                       ),
-                    if (c.canToggleWanxiangGrammarOnPackages)
-                      _wanxiangGrammarMenuItem(context, c, schemeKey, popover),
+                    if (!c.prefersLibjd && c.showModelLibrary)
+                      _schemaModelMenuItem(context, c, schemeKey, popover),
                     if (package.supportsUserWords)
                       FItem(
                         title: const Text('自造词'),
@@ -1321,7 +1317,7 @@ class SchemePackageRow extends StatelessWidget {
                     if (package.git != null) ...[
                       FItem(
                         title: const Text('同步更新'),
-                        prefix: const Icon(FLucideIcons.refreshCw),
+                        prefix: const Icon(FLucideIcons.download),
                         onPress: c.busy
                             ? null
                             : () {
@@ -1408,6 +1404,8 @@ class SchemePackageRow extends StatelessWidget {
                             },
                     ),
                   ],
+                  if (!isLocal && schemeKey != 'keytao')
+                    _hideSchemeMenuItem(c, schemeKey, popover),
                 ],
               ),
             ],
@@ -1499,14 +1497,9 @@ class SchemePackageRow extends StatelessWidget {
               !inUse &&
               update == null
         ? AppBadge(c.usesImportedLibjd(schemeKey) ? '已转换' : '待转换')
-        : inUse || deployLabel != null || (package != null && update == null)
-        ? null
-        : StatusPill(
-            update != null ? '可更新' : '未安装',
-            color: update != null ? ChromeAccent.of(context) : palette.muted,
-          );
-    final uninstalledInHeader =
-        !compact && package == null && update == null && !deployFailed;
+        : !inUse && deployLabel == null && update != null
+        ? StatusPill('可更新', color: ChromeAccent.of(context))
+        : null;
     final metadata = Wrap(
       spacing: 6,
       runSpacing: 4,
@@ -1561,7 +1554,7 @@ class SchemePackageRow extends StatelessWidget {
             spacing: 6,
             children: [
               Flexible(child: title),
-              if (!mobile && !uninstalledInHeader) ?state,
+              if (!mobile) ?state,
             ],
           );
     return Column(
@@ -1573,9 +1566,6 @@ class SchemePackageRow extends StatelessWidget {
         else
           _SchemeCardHeader(
             heading: heading,
-            trailing: !isLocal && schemeKey != 'keytao'
-                ? _SchemeHideButton(controller: c, schemeKey: schemeKey)
-                : null,
             metadata: Row(
               children: [
                 _CardStamp(
@@ -1613,7 +1603,6 @@ class SchemePackageRow extends StatelessWidget {
                                 : FontWeight.w400,
                           ),
                         ),
-                      if (uninstalledInHeader) ?state,
                       if (update != null)
                         Text(
                           '→ ${update.latestVersion}',
@@ -1628,13 +1617,9 @@ class SchemePackageRow extends StatelessWidget {
               ],
             ),
           ),
-        if (!compact)
+        if (!compact && (package?.git != null || isLocal))
           Text(
-            package?.git != null
-                ? 'Git'
-                : isLocal
-                ? '本地'
-                : '云端',
+            package?.git != null ? 'Git' : '本地',
             style: context.theme.typography.body.xs.copyWith(
               color: palette.muted,
             ),
@@ -1653,7 +1638,7 @@ class SchemePackageRow extends StatelessWidget {
           )
         else
           actions,
-        if (mobile && !compact && !uninstalledInHeader && state != null) ...[
+        if (mobile && !compact && state != null) ...[
           const SizedBox(height: 6),
           Align(alignment: Alignment.centerLeft, child: state),
         ],
@@ -1928,7 +1913,7 @@ class AddonCard extends StatelessWidget {
         columnCount: controller.isMobile ? 2 : null,
         children: _addonCells(context, controller).values.toList(),
       ),
-      if (controller.showWanxiangGrammar) ...[
+      if (controller.showModelLibrary) ...[
         const SizedBox(height: 16),
         _ModelsSection(controller: controller),
       ],
@@ -1936,85 +1921,215 @@ class AddonCard extends StatelessWidget {
   );
 }
 
-FItemMixin _wanxiangGrammarMenuItem(
+FItem _checkSchemeUpdateItem(
+  AppController c,
+  String key,
+  FPopoverController menu,
+) {
+  final checking = c.checkingSchemePackages.contains(key);
+  final enabled = !c.busy && !checking;
+  return FItem(
+    title: Text(checking ? AppStrings.checking : AppStrings.checkUpdate),
+    prefix: const Icon(FLucideIcons.refreshCw),
+    enabled: enabled,
+    onPress: enabled
+        ? () {
+            menu.hide();
+            c.checkSchemePackageUpdate(key);
+          }
+        : null,
+  );
+}
+
+FItem _schemaModelMenuItem(
   BuildContext context,
   AppController c,
-  String packageKey,
+  String key,
   FPopoverController popover,
-) {
-  final activeId = c.grammarModelForPackage(packageKey);
-  final activeLabel =
-      c.grammarModelShortName(activeId) ?? AppStrings.grammarModelOff;
-  final models = c.effectiveGrammarModels;
-  return FSubmenuItem(
-    key: ValueKey('enable-wanxiang-grammar-$packageKey'),
-    title: const Text(AppStrings.grammarModelMenu),
-    prefix: const Icon(FLucideIcons.cpu),
-    suffix: Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 4,
+) => FItem(
+  key: ValueKey('schema-model-settings-$key'),
+  title: const Text('输入方案模型设置'),
+  prefix: const Icon(FLucideIcons.cpu),
+  enabled: !c.busy,
+  onPress: c.busy
+      ? null
+      : () {
+          popover.hide();
+          showFDialog<void>(
+            context: context,
+            builder: (_, _, animation) => _SchemaModelDialog(
+              controller: c,
+              packageKey: key,
+              animation: animation,
+            ),
+          );
+        },
+);
+
+class _SchemaModelDialog extends StatefulWidget {
+  const _SchemaModelDialog({
+    required this.controller,
+    required this.packageKey,
+    required this.animation,
+  });
+  final AppController controller;
+  final String packageKey;
+  final Animation<double> animation;
+
+  @override
+  State<_SchemaModelDialog> createState() => _SchemaModelDialogState();
+}
+
+class _SchemaModelDialogState extends State<_SchemaModelDialog> {
+  late Future<List<PackageSchemaDto>> _schemas = widget.controller
+      .packageSchemas(widget.packageKey);
+  String? _editing;
+
+  @override
+  Widget build(BuildContext context) => AppDialog(
+    title: '输入方案模型设置',
+    animation: widget.animation,
+    actions: [
+      ActionButton('完成', primary: true, onPress: () => Navigator.pop(context)),
+    ],
+    child: FutureBuilder<List<PackageSchemaDto>>(
+      future: _schemas,
+      builder: (context, result) {
+        if (result.hasError) {
+          return Column(
+            children: [
+              ErrorMessage(errorText(result.error!)),
+              ActionButton(
+                '重试',
+                onPress: () => setState(() {
+                  _schemas = widget.controller.packageSchemas(
+                    widget.packageKey,
+                  );
+                }),
+              ),
+            ],
+          );
+        }
+        if (!result.hasData) {
+          return const Center(child: CircularProgressIndicator.adaptive());
+        }
+        final schemas = result.requireData
+            .where((s) => s.selected && s.id != 'easy_en')
+            .toList();
+        if (schemas.isEmpty) return const Text('此方案包中没有可配置的输入方案。');
+        return ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) => _settings(context, schemas),
+        );
+      },
+    ),
+  );
+
+  Widget _settings(BuildContext context, List<PackageSchemaDto> schemas) {
+    final c = widget.controller;
+    final key = widget.packageKey;
+    final active = c.activeIsolatedPackageKey == key || c.activeSchemeKey == key
+        ? c.currentSchemaId
+        : null;
+    final schema =
+        schemas.where((s) => s.id == (_editing ?? active)).firstOrNull ??
+        schemas.first;
+    final model = c.grammarModelForSchema(key, schema.id);
+    final reranker = c.rerankerModel;
+    final enabled = c.rerankerEnabledForSchema(key, schema.id);
+    String name(PackageSchemaDto item) =>
+        item.name.isEmpty ? item.id : item.name;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
       children: [
         Text(
-          activeLabel,
-          style: context.theme.typography.body.xs.copyWith(
-            color: activeId != null
-                ? ChromeAccent.of(context)
-                : context.theme.colors.mutedForeground,
+          '方案包 · ${c.packageDisplayName(key)}',
+          style: context.theme.typography.body.sm.copyWith(
+            color: context.theme.colors.mutedForeground,
           ),
         ),
-        const Icon(FLucideIcons.chevronRight, size: 14),
-      ],
-    ),
-    enabled: !c.busy,
-    submenuMaxHeight: 340,
-    submenu: [
-      FItemGroup(
-        enabled: !c.busy,
-        children: [
-          FItem(
-            key: ValueKey('grammar-model-option-$packageKey-off'),
-            title: const Text(AppStrings.grammarModelOff),
-            semanticsChecked: activeId == null,
-            suffix: activeId == null ? const Icon(FLucideIcons.check) : null,
-            onPress: c.busy
-                ? null
-                : () {
-                    popover.hide();
-                    unawaited(c.setPackageGrammarModel(packageKey, null));
-                  },
-          ),
-          for (final model in models)
-            FItem(
-              key: ValueKey('grammar-model-option-$packageKey-${model.id}'),
-              title: Text(model.name),
-              subtitle: Text(
-                model.description,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              semanticsChecked: activeId == model.id,
-              suffix: activeId == model.id
-                  ? const Icon(FLucideIcons.check)
-                  : !model.installed
-                  ? Text(
-                      AppStrings.notInstalled,
-                      style: context.theme.typography.body.xs.copyWith(
-                        color: context.theme.colors.mutedForeground,
-                      ),
-                    )
-                  : null,
-              enabled: !c.busy && model.installed,
-              onPress: c.busy || !model.installed
-                  ? null
-                  : () {
-                      popover.hide();
-                      unawaited(c.setPackageGrammarModel(packageKey, model.id));
-                    },
+        if (schemas.length == 1)
+          Text(name(schema), style: context.theme.typography.body.lg)
+        else
+          FSelect<String>.rich(
+            key: const ValueKey('model-schema-selector'),
+            label: const Text('编辑输入方案'),
+            enabled: !c.busy,
+            control: FSelectControl.lifted(
+              value: schema.id,
+              onChange: (id) {
+                if (id != null) setState(() => _editing = id);
+              },
             ),
+            format: (id) => name(schemas.firstWhere((s) => s.id == id)),
+            children: [
+              for (final item in schemas)
+                FSelectItem(
+                  key: ValueKey('edit-model-schema-${item.id}'),
+                  value: item.id,
+                  title: Text(name(item)),
+                  subtitle: Text(item.id),
+                ),
+            ],
+          ),
+        if (c.canToggleWanxiangGrammarOnPackages) ...[
+          Text('语法模型', style: context.theme.typography.body.sm),
+          FItemGroup(
+            children: [
+              FItem(
+                key: ValueKey('grammar-model-option-$key-off'),
+                title: const Text(AppStrings.grammarModelOff),
+                semanticsChecked: model == null,
+                suffix: model == null ? const Icon(FLucideIcons.check) : null,
+                enabled: !c.busy,
+                onPress: c.busy || model == null
+                    ? null
+                    : () => c.setSchemaGrammarModel(key, schema.id, null),
+              ),
+              for (final option in c.effectiveGrammarModels.where(
+                (m) => m.id != AppController.rerankerModelId,
+              ))
+                FItem(
+                  key: ValueKey('grammar-model-option-$key-${option.id}'),
+                  title: Text(option.name),
+                  subtitle: Text(
+                    option.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  semanticsChecked: model == option.id,
+                  enabled: !c.busy && option.installed,
+                  suffix: model == option.id
+                      ? const Icon(FLucideIcons.check)
+                      : !option.installed
+                      ? const Text('未下载')
+                      : null,
+                  onPress: c.busy || !option.installed || model == option.id
+                      ? null
+                      : () =>
+                            c.setSchemaGrammarModel(key, schema.id, option.id),
+                ),
+            ],
+          ),
         ],
-      ),
-    ],
-  );
+        if (reranker != null)
+          SwitchSetting(
+            '水杉候选重排',
+            key: const ValueKey('schema-reranker'),
+            value: enabled,
+            hint: reranker.installed
+                ? reranker.description
+                : '请先在「语法模型」中下载水杉模型。',
+            onChanged: c.busy || (!reranker.installed && !enabled)
+                ? null
+                : (value) => c.setSchemaReranker(key, schema.id, value),
+          ),
+        if (c.busy) const LinearProgressIndicator(),
+        if (c.wanxiangGrammarError case final failure?) ErrorMessage(failure),
+      ],
+    );
+  }
 }
 
 class _ModelsSection extends StatelessWidget {
@@ -2024,7 +2139,10 @@ class _ModelsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
-    final models = c.effectiveGrammarModels;
+    final models = c.effectiveGrammarModels.where(
+      (model) =>
+          model.id == AppController.rerankerModelId || c.showWanxiangGrammar,
+    );
     return Column(
       key: const ValueKey('addon-models'),
       mainAxisSize: MainAxisSize.min,
@@ -2035,8 +2153,14 @@ class _ModelsSection extends StatelessWidget {
           title: '语法模型',
           noun: '模型',
           children: [
-            for (final model in models)
-              _ShelfCard(child: _modelCard(context, c, model)),
+            for (final model in [
+              ...models.where((model) => model.installed),
+              ...models.where((model) => !model.installed),
+            ])
+              _ShelfCard(
+                key: ValueKey('shelf-model-${model.id}'),
+                child: _modelCard(context, c, model),
+              ),
           ],
         ),
         if (c.wanxiangGrammarError case final error?) ...[
@@ -2300,32 +2424,24 @@ Map<String, Widget> _addonCells(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _SchemeCardHeader(
-              trailing: compact
-                  ? null
-                  : _SchemeHideButton(controller: c, schemeKey: packageKey),
               metadata: Row(
                 children: [
                   _CardStamp(label: title.characters.first),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: uninstalled && (version == null || version.isEmpty)
-                        ? Align(
-                            alignment: Alignment.centerRight,
-                            child: StatusPill('未安装', color: palette.muted),
-                          )
-                        : Text(
-                            version ?? '',
-                            textAlign: TextAlign.end,
-                            style: context.theme.typography.body.sm.copyWith(
-                              color: inUse && !mobile
-                                  ? palette.successForeground
-                                  : palette.muted,
-                              fontSize: mobile ? 12 : 13,
-                              fontWeight: inUse && !mobile
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                            ),
-                          ),
+                    child: Text(
+                      version ?? '',
+                      textAlign: TextAlign.end,
+                      style: context.theme.typography.body.sm.copyWith(
+                        color: inUse && !mobile
+                            ? palette.successForeground
+                            : palette.muted,
+                        fontSize: mobile ? 12 : 13,
+                        fontWeight: inUse && !mobile
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -2505,13 +2621,11 @@ Map<String, Widget> _addonCells(
                           ),
                         if (!overlay &&
                             installed &&
-                            c.canToggleWanxiangGrammarOnPackages)
-                          _wanxiangGrammarMenuItem(
-                            context,
-                            c,
-                            packageKey,
-                            popover,
-                          ),
+                            !c.prefersLibjd &&
+                            c.showModelLibrary)
+                          _schemaModelMenuItem(context, c, packageKey, popover),
+                        if (installed)
+                          _checkSchemeUpdateItem(c, packageKey, popover),
                         FItem(
                           title: const Text('仓库地址'),
                           prefix: const Icon(FLucideIcons.externalLink),
@@ -2533,6 +2647,7 @@ Map<String, Widget> _addonCells(
                                     uninstall();
                                   },
                           ),
+                        _hideSchemeMenuItem(c, packageKey, popover),
                       ],
                     ),
                   ],

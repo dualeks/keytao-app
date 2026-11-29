@@ -45,6 +45,23 @@ class _EditingController extends ViewController {
 class _ThemePresetApi implements RustLibApi {
   String current = 'default';
   final motionChanges = <bool>[];
+  final copied = <String>[];
+
+  @override
+  Future<String> crateApiCoreDuplicateTheme({required String id}) async {
+    copied.add(id);
+    return 'my.copy';
+  }
+
+  @override
+  Future<ThemeExportDto> crateApiCoreExportTheme({required String id}) async =>
+      ThemeExportDto(
+        id: id,
+        fileName: '$id.json',
+        json: '{}',
+        shareString: '',
+        useFile: true,
+      );
 
   @override
   Future<void> crateApiCoreSetReduceMotion({required bool enabled}) async {
@@ -99,6 +116,28 @@ class _ThemePresetApi implements RustLibApi {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _ThemeMenuController extends ViewController {
+  _ThemeMenuController() : super(BridgePlatform.macOs);
+  final hidden = <String>{};
+  final exports = <String>[];
+
+  @override
+  Set<String> hiddenThemePresets() => {...hidden};
+
+  @override
+  Future<void> setThemePresetHidden(String id, {required bool hidden}) async {
+    if (hidden) {
+      this.hidden.add(id);
+    } else {
+      this.hidden.remove(id);
+    }
+  }
+
+  @override
+  Future<void> shareThemeFile(ThemeExportDto theme) async =>
+      exports.add(theme.id);
+}
+
 Future<void> _pump(WidgetTester tester, ViewController c, Size size) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -126,6 +165,52 @@ Future<void> _pump(WidgetTester tester, ViewController c, Size size) async {
 }
 
 void main() {
+  testWidgets('theme card menus act on the selected card without applying it', (tester) async {
+    final api = _ThemePresetApi();
+    RustLib.initMock(api: api);
+    addTearDown(RustLib.dispose);
+    final controller = _ThemeMenuController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      KeyTaoTheme(
+        platform: BridgePlatform.macOs,
+        home: FScaffold(
+          child: ThemeLibrarySection(controller: controller, quickSwitch: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+    Finder action(String label) => find.byWidgetPredicate(
+      (widget) => widget is Icon && widget.semanticLabel == label,
+    );
+    await tap(action('默认 主题操作'));
+    await tap(find.text('复制'));
+    await tap(action('薄荷 主题操作'));
+    await tap(find.text('复制'));
+    expect(api.copied, ['default', 'mint']);
+    await tap(action('薄荷 主题操作'));
+    await tap(find.text('导出'));
+    expect(controller.exports, ['mint']);
+    await tap(action('薄荷 主题操作'));
+    await tap(find.text('移出主题库'));
+    expect(find.byType(FProgress), findsNothing);
+    expect(controller.hidden, isEmpty);
+    await tap(find.text('移出主题库'));
+    expect(controller.hidden, {'mint'});
+    expect(action('薄荷 主题操作'), findsNothing);
+    await tap(action('恢复内置主题'));
+    await tap(find.text('恢复 薄荷'));
+    expect(action('薄荷 主题操作'), findsOneWidget);
+    expect(api.current, 'default');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets(
     'library motion setting keeps the navigator and honors system preference',
     (tester) async {

@@ -39,6 +39,19 @@ void main() {
       expect(local.schemas, isEmpty);
       expect(await Directory(config.userRootOverride!).exists(), isFalse);
 
+      final userRoot = await Directory(config.userRootOverride!).create();
+      await File('${userRoot.path}/keytao-runtime-settings.json').writeAsString(jsonEncode({
+        'schema_models': {
+          'keytao': {'keytao-yjl': 'zh-hans-t-essay-bgw'},
+        },
+        'reranker_schemas': {
+          'keytao': ['keytao-yjl'],
+        },
+      }));
+      final modelSettings = await grammarModelsStatus(androidDeploy: () async => '');
+      expect(modelSettings.schemaModels?['keytao'], {'keytao-yjl': 'zh-hans-t-essay-bgw'});
+      expect(modelSettings.rerankerSchemas?['keytao'], ['keytao-yjl']);
+
       // Ready is a subscription handshake, not the CoreEvent being tested.
       final ready = Completer<void>();
       final progress = Completer<BridgeEvent>();

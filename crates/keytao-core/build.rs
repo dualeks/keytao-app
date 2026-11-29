@@ -1,4 +1,20 @@
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(keytao_ios_ime_lm)");
+    println!("cargo:rerun-if-env-changed=RIME_LIB_DIR");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+        if let Some(dir) = std::env::var_os("RIME_LIB_DIR") {
+            let marker = std::path::Path::new(&dir).join("libchinese_ime_lm_ffi.a");
+            println!("cargo:rerun-if-changed={}", marker.display());
+            if marker.is_file() {
+                println!("cargo:rustc-cfg=keytao_ios_ime_lm");
+                println!(
+                    "cargo:rustc-link-search=native={}",
+                    std::path::Path::new(&dir).display()
+                );
+                println!("cargo:rustc-link-lib=static=chinese_ime_lm_ffi");
+            }
+        }
+    }
     println!("cargo:rustc-check-cfg=cfg(keytao_ios_libjd)");
     println!("cargo:rerun-if-env-changed=KEYTAO_IOS_LIBJD_DIR");
     if std::env::var("TARGET").as_deref() != Ok("aarch64-apple-ios") {

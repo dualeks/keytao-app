@@ -636,6 +636,14 @@ void main() {
                 expect(paragraph.didExceedMaxLines, isFalse, reason: title);
               }
               final hide = find.byKey(const ValueKey('hide-scheme-keydo'));
+              final more = find.descendant(
+                of: find.byKey(const ValueKey('shelf-scheme-keydo')),
+                matching: find.byIcon(FLucideIcons.ellipsis),
+              );
+              await tester.ensureVisible(more);
+              await tester.pumpAndSettle();
+              await tester.tap(more);
+              await tester.pumpAndSettle();
               await tester.ensureVisible(hide);
               await tester.tap(hide);
               await tester.pumpAndSettle();

@@ -891,6 +891,17 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        if candidateBarContent() == .candidates, direction == .left || direction == .right {
+            let delta = direction == .left ? candidateViewportWidth : -candidateViewportWidth
+            let offset = KeyTaoInlineCandidateBarLayout.offset(candidateScrollX + delta,
+                contentWidth: candidateContentWidth, viewportWidth: candidateViewportWidth)
+            if offset != candidateScrollX {
+                candidateScrollX = offset
+                invalidateLayoutAndDisplay()
+                UIAccessibility.post(notification: .pageScrolled, argument: nil)
+                return true
+            }
+        }
         guard candidateBarContent() == .toolbar, !toolbarRects.isEmpty,
               direction == .left || direction == .right else {
             return super.accessibilityScroll(direction)
@@ -1277,11 +1288,11 @@ final class KeyTaoIOSKeyboardView: UIView {
             return
         }
         if let button = pressedToolbar, isCandidatePageCommand(button.action.command) {
-            if !KeyTaoInlineCandidateBarLayout.isTap(from: gestureTouchStart, to: point) {
-                pressedToolbar = nil
-                setNeedsDisplay()
-            }
-            return
+            if KeyTaoInlineCandidateBarLayout.isTap(from: gestureTouchStart, to: point) { return }
+            pressedToolbar = nil
+            setNeedsDisplay()
+            guard button.action.command.type == KeyTaoCommandType.nextCandidatePage else { return }
+            inlineCandidateTouchActive = true
         }
         if toolbarTouchActive {
             let deltaX = point.x - gestureTouchStart.x
@@ -1425,8 +1436,10 @@ final class KeyTaoIOSKeyboardView: UIView {
             return
         }
         if let toolbar = pressedToolbar, toolbar.rect.contains(point) {
+            let shouldActivate = !isCandidatePageCommand(toolbar.action.command)
+                || KeyTaoInlineCandidateBarLayout.isTap(from: gestureTouchStart, to: point)
             clearCandidateOrPanelTouchState()
-            handleToolbarCommand(toolbar.action.command)
+            if shouldActivate { handleToolbarCommand(toolbar.action.command) }
             return
         }
         if activeSettingItem != nil {
@@ -2241,14 +2254,10 @@ final class KeyTaoIOSKeyboardView: UIView {
         accessibilityElementsDirty = true
         let barContent = candidateBarContent()
         candidateExpandRect = barContent == .candidates ? expandButtonRect() : nil
-        if barContent == .candidates {
-            toolbarRects = candidatePageButtons()
-        } else {
-            toolbarRects = barContent == .functionPanel || barContent == .toolbar ? toolbarLayout() : []
-        }
+        toolbarRects = barContent == .functionPanel || barContent == .toolbar ? toolbarLayout() : []
         switch barContent {
         case .candidates:
-            inlineCandidateRects = inlineCandidateLayout()
+            layoutInlineCandidateBar()
         case .clipboardSuggestion:
             let rect = CGRect(x: panelGap * 1.5, y: 4,
                               width: max(0, bounds.width - panelGap * 3),
@@ -2583,7 +2592,13 @@ final class KeyTaoIOSKeyboardView: UIView {
                 }
                 context.restoreGState()
             }
-            for button in toolbarRects { drawToolbarChip(button) }
+            for button in toolbarRects {
+                let context = UIGraphicsGetCurrentContext()
+                context?.saveGState()
+                context?.clip(to: button.rect)
+                drawToolbarChip(button)
+                context?.restoreGState()
+            }
             if let expand = candidateExpandRect {
                 drawExpandButton(expand)
             }
@@ -4155,9 +4170,10 @@ final class KeyTaoIOSKeyboardView: UIView {
             drawSlottedKeyLabel(label, slots: slots, rect: keyRect, color: color, font: font, style: style)
             return
         }
-        if key.action?.type == KeyTaoCommandType.keyboardPicker {
+        if key.action?.type == KeyTaoCommandType.keyboardPicker || key.action?.type == KeyTaoCommandType.dismissKeyboard {
+            let isGlobe = key.action?.type == KeyTaoCommandType.keyboardPicker
             let configuration = UIImage.SymbolConfiguration(pointSize: font.pointSize, weight: .regular)
-            if let image = UIImage(systemName: "globe", withConfiguration: configuration)?
+            if let image = UIImage(systemName: isGlobe ? "globe" : "keyboard.chevron.compact.down", withConfiguration: configuration)?
                 .withTintColor(color, renderingMode: .alwaysOriginal) {
                 image.draw(in: CGRect(
                     x: keyRect.midX - image.size.width / 2,
@@ -4166,7 +4182,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                     height: image.size.height
                 ))
             } else {
-                drawText("🌐\u{FE0E}", in: keyRect, color: color, font: font, alignment: .center)
+                drawText(isGlobe ? "🌐\u{FE0E}" : "收起", in: keyRect, color: color, font: font, alignment: .center)
             }
         } else {
             drawText(label, in: keyRect, color: color, font: font, alignment: .center)
@@ -4801,12 +4817,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         return (next, categorized)
     }
 
-    private func inlineCandidateLayout() -> [CandidateRect] {
-        guard !state.candidatePanel.candidates.isEmpty else {
-            candidateContentWidth = 0
-            candidateViewportWidth = 0
-            return []
-        }
+    private func inlineCandidateLayout(trailingSpace: CGFloat) -> [CandidateRect] {
         let barHeight = config.candidateBarHeightDp
         let gap = panelGap
         let viewport = inlineCandidateViewport
@@ -4816,7 +4827,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         let candidateHeight = inlineCandidateHeight(stacked: stacked)
         let top = (barHeight - candidateHeight) / 2
         let itemWidths = items.map { candidateWidth($0, stacked: stacked) }
-        candidateContentWidth = itemWidths.reduce(0, +) + gap * CGFloat(max(0, itemWidths.count - 1))
+        candidateContentWidth = itemWidths.reduce(0, +) + gap * CGFloat(max(0, itemWidths.count - 1)) + trailingSpace
         coerceCandidateScroll()
         var x = viewport.minX - candidateScrollX
         var rects: [CandidateRect] = []
@@ -4844,24 +4855,24 @@ final class KeyTaoIOSKeyboardView: UIView {
         return rects
     }
 
-    private func candidatePageButtons() -> [ToolbarRect] {
-        guard let expand = candidateExpandRect else { return [] }
+    private func layoutInlineCandidateBar() {
+        guard let expand = candidateExpandRect else { return }
         let navigation = state.candidatePanel.navigation
         let bar = CGRect(x: 0, y: 0, width: bounds.width, height: config.candidateBarHeightDp)
         let layout = KeyTaoInlineCandidateBarLayout(bounds: bar, expand: expand, gap: panelGap,
             previousAvailable: capabilities.nativePaging && navigation.canGoPrevious,
             nextAvailable: capabilities.nativePaging && navigation.canGoNext)
         inlineCandidateViewport = layout.viewport
-        var buttons: [ToolbarRect] = []
+        inlineCandidateRects = inlineCandidateLayout(trailingSpace: layout.trailingSpace)
         if let rect = layout.previous {
             let command = KeyTaoKeyCommand(type: KeyTaoCommandType.previousCandidatePage, value: nil, fallbackValue: nil)
-            buttons.append(ToolbarRect(action: ToolbarAction(label: "上一页", command: command, icon: .previousPage), rect: rect))
+            toolbarRects.append(ToolbarRect(action: ToolbarAction(label: "上一页", command: command, icon: .previousPage), rect: rect))
         }
-        if let rect = layout.next {
+        if let rect = layout.next(contentWidth: candidateContentWidth, offset: candidateScrollX) {
             let command = KeyTaoKeyCommand(type: KeyTaoCommandType.nextCandidatePage, value: nil, fallbackValue: nil)
-            buttons.append(ToolbarRect(action: ToolbarAction(label: "下一页", command: command, icon: .nextPage), rect: rect))
+            toolbarRects.append(ToolbarRect(action: ToolbarAction(label: "下一页", command: command, icon: .nextPage),
+                rect: rect.intersection(layout.viewport), drawingRect: rect))
         }
-        return buttons
     }
 
     private func expandedCandidateLayout() -> [CandidateRect] {
@@ -5774,12 +5785,6 @@ final class KeyTaoIOSKeyboardView: UIView {
             toggle("键角提示", "keyHintVisible", settingsConfig.keyHintVisible),
             settingsConfig.hasMnemonics ? toggle("键位助记", "mnemonicHintsEnabled", settingsConfig.mnemonicHintsEnabled) : nil,
             section("布局"),
-            indexed { id in CandidateDrawItem(
-                identifierIndex: id, selectIndex: id, label: "键盘方案", text: settingsConfig.name,
-                comment: nil, selected: settingsConfig.id != "keytao.qwerty26", global: false,
-                command: KeyTaoKeyCommand(type: KeyTaoCommandType.setting, value: "keyboardProfileCycle", fallbackValue: settingsConfig.id),
-                style: .option, statusLabel: "切换"
-            ) },
             slider("键盘高度", "keyboardHeightDp", settingsConfig.keyboardHeightDp, 160, 420, 2, "\(Int(settingsConfig.keyboardHeightDp.rounded())) dp"),
             slider("候选栏高度", "candidateBarHeightDp", settingsConfig.candidateBarHeightDp, 36, 96, 1, "\(Int(settingsConfig.candidateBarHeightDp.rounded())) dp"),
             settingsConfig.numberRow == "auto" ? toggle("常驻数字行", "numberRowEnabled", settingsConfig.numberRowEnabled) : nil,
@@ -5897,7 +5902,18 @@ final class KeyTaoIOSKeyboardView: UIView {
             }
         }
         rows = applyEngineCapabilities(to: rows)
-        return applyInputModeSwitchKey(to: rows)
+        rows = applyInputModeSwitchKey(to: rows)
+        if let last = rows.indices.last,
+           layerMode == .letters || rows[last].contains(where: { $0.action?.type == KeyTaoCommandType.enter }),
+           !rows.joined().contains(where: { $0.action?.type == KeyTaoCommandType.dismissKeyboard }) {
+            let beforeReturn = rows[last].firstIndex(where: { $0.action?.type == KeyTaoCommandType.enter }) ?? rows[last].endIndex
+            let dismiss = KeyTaoKeySpec(
+                label: "收起", weight: 1.45,
+                action: KeyTaoKeyCommand(type: KeyTaoCommandType.dismissKeyboard, value: nil, fallbackValue: nil)
+            )
+            rows[last] = insertingSystemKey(dismiss, into: rows[last], at: beforeReturn)
+        }
+        return rows
     }
 
     /// Without `RimeChangePage` the common layer degrades paging to a
@@ -5953,14 +5969,19 @@ final class KeyTaoIOSKeyboardView: UIView {
             weight: Self.inputModeSwitchKeyWeight,
             action: KeyTaoKeyCommand(type: KeyTaoCommandType.keyboardPicker, value: nil, fallbackValue: nil)
         )
+        return insertingSystemKey(switchKey, into: row, at: 0)
+    }
+
+    private func insertingSystemKey(_ key: KeyTaoKeySpec, into row: [KeyTaoKeySpec], at index: Int) -> [KeyTaoKeySpec] {
         var next = row
+        let weight = keyWeight(key)
         // Keep the row's total weight stable by taking the width out of the
         // widest key (the space bar in every shipped layout).
         if let widest = next.indices.max(by: { keyWeight(next[$0]) < keyWeight(next[$1]) }),
-           keyWeight(next[widest]) - Self.inputModeSwitchKeyWeight >= 1 {
-            next[widest].weight = keyWeight(next[widest]) - Self.inputModeSwitchKeyWeight
+           keyWeight(next[widest]) - weight >= 1 {
+            next[widest].weight = keyWeight(next[widest]) - weight
         }
-        next.insert(switchKey, at: 0)
+        next.insert(key, at: index)
         return next
     }
 
@@ -7275,6 +7296,7 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func keyAccessibilityLabel(_ key: KeyTaoKeySpec) -> String {
         switch actionForMode(key).type {
+        case KeyTaoCommandType.dismissKeyboard: return "收起键盘"
         case KeyTaoCommandType.backspace: return "删除"
         case KeyTaoCommandType.enter: return hostTraits.returnKeyLabel ?? "换行"
         case KeyTaoCommandType.shift:

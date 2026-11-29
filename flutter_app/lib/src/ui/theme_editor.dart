@@ -1648,24 +1648,22 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     final shadow = hint['shadowStyle'] as Map<String, dynamic>?;
     final family = _resolved['font']['effectiveFamily'] as String?;
     final fontSize = (hint['fontSize'] as num).toDouble();
+    final background = color(hint, 'background');
+    final image = themePreviewImage(
+      _controller.info.userRoot,
+      _resolved['panel']['backgroundImage'],
+      background,
+    );
+    final radius = BorderRadius.circular(
+      (hint['cornerRadius'] as num).toDouble(),
+    );
+    final borderWidth = (hint['borderWidth'] as num).toDouble();
     Widget preview(String? fontFamily) {
       final badge = Container(
-        constraints: BoxConstraints(
-          minWidth: (hint['width'] as num).toDouble(),
-          minHeight: (hint['height'] as num).toDouble(),
-        ),
-        padding: EdgeInsets.all(fontSize / 6),
+        clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: color(hint, 'background'),
-          borderRadius: BorderRadius.circular(
-            (hint['cornerRadius'] as num).toDouble(),
-          ),
-          border: (hint['borderWidth'] as num) > 0
-              ? Border.all(
-                  color: color(hint, 'borderColor'),
-                  width: (hint['borderWidth'] as num).toDouble(),
-                )
-              : null,
+          color: image == null ? background : null,
+          borderRadius: radius,
           boxShadow: shadow == null
               ? null
               : [
@@ -1676,23 +1674,39 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
                   ),
                 ],
         ),
-        child: Center(
-          widthFactor: 1,
-          heightFactor: 1,
-          child: themePreviewEditTarget(
-            Text(
-              hint['chineseText'] as String,
-              textScaler: TextScaler.noScaling,
-              style: TextStyle(
-                fontFamily: fontFamily,
-                color: color(hint, 'foreground'),
-                fontSize: fontSize,
-              ),
-            ),
-            'pc.modeHint.fontSize',
-            _focusPreviewField,
+        foregroundDecoration: borderWidth > 0
+            ? BoxDecoration(
+                borderRadius: radius,
+                border: Border.all(
+                  color: color(hint, 'borderColor'),
+                  width: borderWidth,
+                ),
+              )
+            : null,
+        child: Container(
+          constraints: BoxConstraints(
+            minWidth: (hint['width'] as num).toDouble(),
+            minHeight: (hint['height'] as num).toDouble(),
           ),
-        ),
+          padding: EdgeInsets.all(fontSize / 6 + borderWidth),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: themePreviewEditTarget(
+              Text(
+                hint['chineseText'] as String,
+                textScaler: TextScaler.noScaling,
+                style: TextStyle(
+                  fontFamily: fontFamily,
+                  color: color(hint, 'foreground'),
+                  fontSize: fontSize,
+                ),
+              ),
+              'pc.modeHint.fontSize',
+              _focusPreviewField,
+            ),
+          ),
+        ).withThemeBackground(image),
       );
       return Semantics(
         label: '模式提示预览',

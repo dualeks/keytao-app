@@ -161,6 +161,22 @@ fi
 
 # Flutter's bundle-rime.sh already copies the runtime and resources.
 MAIN_FRAMEWORKS_DIR="$MAIN_APP/Contents/Frameworks"
+bash "$PROJECT_DIR/scripts/build-macos-ime-lm.sh" "$LIBRIME_VERSION" "$RIME_LIB_DIR" \
+    "$MAIN_FRAMEWORKS_DIR/rime-plugins/librime-ime-lm.dylib"
+cp "$MAIN_FRAMEWORKS_DIR/rime-plugins/librime-ime-lm.dylib" "$IME_APP/Contents/Frameworks/rime-plugins/"
+ime_plugin_dir="$IME_APP/Contents/Frameworks/rime-plugins"
+# The system IME bundles librime under its full SONAME, while Flutter keeps the major SONAME.
+ime_rime_name="$(otool -L "$ime_plugin_dir/librime-lua.dylib" |
+    awk '/^[[:space:]]+@rpath\/librime\./ {print $1; exit}')"
+[[ -f "$IME_APP/Contents/Frameworks/${ime_rime_name#@rpath/}" ]] || {
+    echo "Missing system IME librime dependency: $ime_rime_name" >&2; exit 1;
+}
+if [[ "$ime_rime_name" != @rpath/librime.1.dylib ]]; then
+    install_name_tool -change @rpath/librime.1.dylib "$ime_rime_name" "$ime_plugin_dir/librime-ime-lm.dylib"
+fi
+for bundle in "$MAIN_APP" "$IME_APP"; do
+    cp "$FLUTTER_DIR/assets/licenses/chinese-ime-lm-"{LICENSE,NOTICE}.txt "$bundle/Contents/Resources/"
+done
 if [ ! -f "$MAIN_FRAMEWORKS_DIR/rime-plugins/librime-lua.dylib" ]; then
     echo "ERROR: macOS main app bundle is missing rime-plugins/librime-lua.dylib" >&2
     exit 1
@@ -206,6 +222,7 @@ sign_bundle() {
     codesign --verify --deep --strict --verbose=2 "$bundle"
 }
 sign_bundle "$MAIN_APP" "$ENTITLEMENTS"
+sign_bundle "$IME_APP" "$PROJECT_DIR/crates/keytao-macos-ime/dev.entitlements.plist"
 
 PKG_PAYLOAD="$PKG_BUILD_DIR/payload"
 PKG_SCRIPTS="$PKG_BUILD_DIR/scripts"

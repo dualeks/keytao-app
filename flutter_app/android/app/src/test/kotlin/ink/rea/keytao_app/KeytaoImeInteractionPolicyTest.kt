@@ -9,26 +9,34 @@ import org.junit.Test
 
 class KeytaoImeInteractionPolicyTest {
     @Test
-    fun `page arrows reserve only available directions and never cover the scrolling viewport`() {
+    fun `next page follows the final candidate within the scrolling viewport`() {
         for (width in listOf(90f, 160f, 360f, 820f)) {
             for (previous in listOf(false, true)) {
                 for (next in listOf(false, true)) {
                     val layout = CandidateStripLayout(width, 6f, 48f, KeytaoPanelNavigation(previous, next))
                     assertEquals(previous, layout.previousLeft != null)
-                    assertEquals(next, layout.nextLeft != null)
                     assertTrue(layout.viewportRight - layout.viewportLeft >= layout.buttonWidth - 0.001f)
                     assertEquals(width - 6f, layout.expandLeft + layout.buttonWidth, 0.001f)
+                    assertEquals(layout.expandLeft, layout.viewportRight, 0.001f)
                     layout.previousLeft?.let {
                         assertEquals(6f, it, 0.001f)
                         assertEquals(layout.viewportLeft, it + layout.buttonWidth, 0.001f)
                     }
-                    layout.nextLeft?.let {
-                        assertEquals(layout.viewportRight, it, 0.001f)
-                        assertEquals(layout.expandLeft, it + layout.buttonWidth, 0.001f)
+                    val content = width * 2 + layout.trailingSpace(4f)
+                    assertNull(layout.nextLeft(content, 0f))
+                    val end = content - (layout.viewportRight - layout.viewportLeft)
+                    if (next) {
+                        assertEquals(layout.viewportRight - layout.buttonWidth, layout.nextLeft(content, end)!!, 0.001f)
+                    } else {
+                        assertNull(layout.nextLeft(content, end))
+                        assertEquals(0f, layout.trailingSpace(4f), 0f)
                     }
                 }
             }
         }
+        val short = CandidateStripLayout(360f, 6f, 48f, KeytaoPanelNavigation(false, true))
+        val content = 36f + short.trailingSpace(4f)
+        assertEquals(short.viewportLeft + 36f + 4f, short.nextLeft(content, 0f)!!, 0.001f)
     }
 
     @Test

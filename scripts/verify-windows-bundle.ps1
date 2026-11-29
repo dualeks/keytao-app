@@ -41,7 +41,7 @@ function Require-AsciiMarkers([string]$Path, [string[]]$Markers) {
     }
 }
 
-function Require-MergedLuaManifest([string]$Path) {
+function Require-MergedPluginManifest([string]$Path) {
     Require-File $Path "Missing librime feature manifest: $Path"
     $features = Get-Content -LiteralPath $Path -Raw
     if ($features -notmatch '(?m)^librime-lua=merged\r?$') {
@@ -49,6 +49,11 @@ function Require-MergedLuaManifest([string]$Path) {
     }
     if ($features -notmatch '(?m)^librime-lua-ref=[0-9a-f]{7,40}\r?$') {
         throw "$Path does not record the librime-lua source revision"
+    }
+    $pin = (ConvertFrom-StringData (Get-Content -Raw -LiteralPath (Join-Path $repoRoot "scripts\librime-versions.env"))).CHINESE_IME_LM_REF
+    $manifest = ConvertFrom-StringData $features
+    if ($manifest.'librime-ime-lm' -ne 'merged' -or $manifest.'librime-ime-lm-ref' -ne $pin) {
+        throw "$Path does not declare the pinned merged ime_lm module"
     }
 }
 
@@ -230,7 +235,7 @@ Require-PeMachine $appExe ([UInt16]0x8664) "x64 application"
 foreach ($dll in Get-ChildItem -LiteralPath $ReleaseDir -Filter "*.dll" -File) {
     Require-PeMachine $dll.FullName ([UInt16]0x8664) "x64 app dependency"
 }
-Require-AsciiMarkers (Join-Path $ReleaseDir "rime.dll") @("lua_translator", "lua_filter", "lua_processor")
+Require-AsciiMarkers (Join-Path $ReleaseDir "rime.dll") @("lua_translator", "lua_filter", "lua_processor", "ime_lm_filter")
 
 function Require-MatchingTree([string]$Source, [string]$Destination) {
     Require-Directory $Source "Missing packaging input: $Source"
@@ -261,8 +266,8 @@ foreach ($runtime in @("current", "x86", "arm64x")) {
     foreach ($file in @("keytao_windows_ime.dll", "rime.dll", "rime-data\default.yaml", "default-theme.yaml", "msvcp140.dll", "vcruntime140.dll")) {
         Require-File (Join-Path $root $file) "Missing $runtime TSF payload: $file"
     }
-    Require-MergedLuaManifest (Join-Path $root "librime-features.txt")
-    Require-AsciiMarkers (Join-Path $root "rime.dll") @("lua_translator", "lua_filter", "lua_processor")
+    Require-MergedPluginManifest (Join-Path $root "librime-features.txt")
+    Require-AsciiMarkers (Join-Path $root "rime.dll") @("lua_translator", "lua_filter", "lua_processor", "ime_lm_filter")
     $machine = switch ($runtime) { "current" { 0x8664 }; "x86" { 0x014C }; "arm64x" { 0xAA64 } }
     Require-PeMachine (Join-Path $root "keytao_windows_ime.dll") ([UInt16]$machine) "$runtime TSF"
     if ($runtime -ne "x86") {
@@ -284,8 +289,8 @@ foreach ($runtime in @("current", "x86", "arm64x")) {
         Require-PeMachine (Join-Path $root "keytao_windows_ime_arm64.dll") ([UInt16]0xAA64) "ARM64 TSF target"
         Require-PeMachine (Join-Path $root "rime.dll") ([UInt16]0x8664) "x64 librime"
         Require-PeMachine (Join-Path $root "rime-arm64.dll") ([UInt16]0xAA64) "ARM64 librime"
-        Require-MergedLuaManifest (Join-Path $root "librime-arm64-features.txt")
-        Require-AsciiMarkers (Join-Path $root "rime-arm64.dll") @("lua_translator", "lua_filter", "lua_processor")
+        Require-MergedPluginManifest (Join-Path $root "librime-arm64-features.txt")
+        Require-AsciiMarkers (Join-Path $root "rime-arm64.dll") @("lua_translator", "lua_filter", "lua_processor", "ime_lm_filter")
     }
 }
 
@@ -324,7 +329,7 @@ if (-not $LayoutOnly) {
     Verify-AuthenticodeSignature $forwarder
     foreach ($runtime in @("current", "x86")) {
         $timeoutSeconds = if ($runtime -eq "x86") { 90 } else { 20 }
-        & (Join-Path $PSScriptRoot "test-windows-ime-load.ps1") -DllPath (Join-Path $tsfRoot "$runtime\keytao_windows_ime.dll") -TimeoutSeconds $timeoutSeconds
+        & (Join-Path $PSScriptRoot "test-windows-ime-load.ps1") -DllPath (Join-Path $tsfRoot "$runtime\keytao_windows_ime.dll") -TimeoutSeconds $timeoutSeconds -CheckImeLm
     }
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($appExe)
     if ($info.ProductName -ne "KeyTao" -or $info.CompanyName -ne "rea" -or $info.ProductVersion -ne $version) {

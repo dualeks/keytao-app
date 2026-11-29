@@ -1022,11 +1022,18 @@ mod tests {
     #[test]
     fn excludes_keytao_settings_logs_and_lua_entry_from_report_and_trash() {
         let (temp, core, root) = setup();
+        crate::package_migration::start_app(&core, &root).unwrap();
+        assert!(RuntimeDirs::migration_complete(&root));
         let protected = [
             keytao_core::english_mode::SETTINGS_FILE,
             "theme.yaml",
             "themes/my.default-2.yaml",
             "themes/my.paper-ink-2.yaml",
+            "models/wanxiang-lts-zh-hans.gram",
+            "zh-hans-t-essay-bgw.gram",
+            "my-custom-language.gram",
+            "theme-backgrounds/dune-light.png",
+            "theme-backgrounds/custom-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png",
             "keyboard.yaml",
             "keyboards/my.custom.yaml",
             ".DS_Store",
@@ -1040,7 +1047,11 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, b"user settings\n").unwrap();
         }
-        assert!(report(&core, &root).unwrap().files.is_empty());
+        fs::write(root.join("unowned.png"), b"orphan").unwrap();
+        let files = report(&core, &root).unwrap().files;
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "unowned.png");
+        let trash = temp.path().join("trash");
         for name in protected {
             let path = root.join(name);
             let selected = OrphanFile {
@@ -1049,10 +1060,11 @@ mod tests {
                 size: fs::metadata(&path).unwrap().len(),
             };
             assert!(
-                trash_with(&core, &root, &[selected], &[], Some(&temp.path().join("trash"))).is_err()
+                trash_with(&core, &root, &[selected], &[], Some(&trash)).is_err()
             );
             assert_eq!(fs::read(path).unwrap(), b"user settings\n");
         }
+        assert_eq!(trash_with(&core, &root, &files, &[], Some(&trash)).unwrap(), ["unowned.png"]);
     }
     #[test]
     fn selected_move_is_reversible_and_rejects_changed_or_unsafe_files() {

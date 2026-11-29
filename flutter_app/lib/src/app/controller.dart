@@ -463,6 +463,7 @@ class AppController extends ChangeNotifier {
   bool get canEditWebsiteSettings => !_savingWebsiteSettings;
   bool savingTheme = false;
   int skinRevision = 0;
+  int themeLibraryRevision = 0;
   bool get canSaveTheme =>
       !savingTheme &&
       !_applyingCloudProfile &&
@@ -564,6 +565,7 @@ class AppController extends ChangeNotifier {
   List<IsolatedPackageDto> isolatedPackages = [];
   int _isolatedPackagesRequest = 0;
   List<SchemeUpdateDto> schemeUpdates = [];
+  final Set<String> checkingSchemePackages = {};
   final _latestSchemeVersions = <String, String>{};
   Map<String, String> dismissedSchemeUpdates = {};
   bool schemeUpdatesLoading = false;
@@ -1339,6 +1341,10 @@ class AppController extends ChangeNotifier {
   bool get isManagingAddon => operation == OperationKind.addon;
   bool get isManagingWanxiang => operation == OperationKind.wanxiang;
   static const wanxiangHansModelId = 'wanxiang-lts-zh-hans';
+  static const rerankerModelId = 'metasequoia-4m';
+  core.GrammarModelItemDto? get rerankerModel =>
+      grammarModels?.models.where((m) => m.id == rerankerModelId).firstOrNull;
+  bool get showModelLibrary => showWanxiangGrammar || rerankerModel != null;
 
   List<core.GrammarModelItemDto> get effectiveGrammarModels {
     final live = grammarModels?.models;
@@ -1409,7 +1415,9 @@ class AppController extends ChangeNotifier {
       showWanxiangGrammar &&
       (!prefersLibjd || wanxiangGrammar?.installed == true);
   bool canManageGrammarModel(core.GrammarModelItemDto model) =>
-      !busy && showWanxiangGrammar && (!prefersLibjd || model.installed);
+      !busy &&
+      (model.id == rerankerModelId ? rerankerModel != null : showWanxiangGrammar) &&
+      (!prefersLibjd || model.installed);
   bool get canToggleWanxiangGrammarOnPackages =>
       !isIos &&
       !prefersLibjd &&
@@ -1430,6 +1438,12 @@ class AppController extends ChangeNotifier {
     }
     return modelId;
   }
+
+  String? grammarModelForSchema(String key, String schemaId) =>
+      grammarModels?.schemaModels?[key]?[schemaId];
+
+  bool rerankerEnabledForSchema(String key, String schemaId) =>
+      grammarModels?.rerankerSchemas?[key]?.contains(schemaId) ?? false;
 
   bool isWanxiangGrammarEnabledFor(String packageKey) =>
       grammarModelForPackage(packageKey) == wanxiangHansModelId;
@@ -2469,12 +2483,14 @@ class AppController extends ChangeNotifier {
       read(() async {
         try {
           wanxiang = await core.wanxiangStatus();
-          wanxiangGrammarError = null;
-          await _readWanxiangGrammar();
           wanxiangError = null;
         } catch (failure) {
           wanxiangError = errorText(failure);
         }
+      }),
+      read(() async {
+        wanxiangGrammarError = null;
+        await _readWanxiangGrammar();
       }),
       for (final slot in rimeAddons.values)
         if (slot.operation != OperationKind.rimeIce)
@@ -2615,14 +2631,15 @@ class AppController extends ChangeNotifier {
     ]);
   }
 
-  Future<void> _checkAddonUpdate(
+  Future<String?> _checkAddonUpdate(
     String id,
     String version, {
     bool retry = false,
+    bool force = false,
   }) async {
     final previous = _addonUpdateChecks[id];
-    if (previous != null && !(retry && previous == _failedAddonUpdateCheck)) {
-      return;
+    if (!force && previous != null && !(retry && previous == _failedAddonUpdateCheck)) {
+      return null;
     }
     final check = Object();
     _addonUpdateChecks[id] = check;
@@ -2634,14 +2651,14 @@ class AppController extends ChangeNotifier {
         'wanxiang' => wanxiang,
         _ => slot?.status,
       };
-      if (_disposed || !identical(_addonUpdateChecks[id], check)) return;
+      if (_disposed || !identical(_addonUpdateChecks[id], check)) return null;
       final latest = _publishedVersion(status.latestVersion);
       final showUninstalled = id == 'easy_en' || id == 'rime_ice';
       if (current?.version != version ||
           (!showUninstalled && current?.installed != true) ||
           latest == null) {
         _addonUpdateChecks[id] = _failedAddonUpdateCheck;
-        return;
+        return null;
       }
       if (id == 'easy_en') {
         addonLatestVersion = latest;
@@ -2651,10 +2668,12 @@ class AppController extends ChangeNotifier {
         wanxiangLatestVersion = latest;
       }
       _changed();
+      return latest;
     } catch (_) {
       if (identical(_addonUpdateChecks[id], check)) {
         _addonUpdateChecks[id] = _failedAddonUpdateCheck;
       }
+      return null;
     }
   }
 
@@ -2789,6 +2808,54 @@ class AppController extends ChangeNotifier {
         ))
           update,
     ];
+  }
+
+  Future<void> checkSchemePackageUpdate(String key) async {
+    if (_disposed || !checkingSchemePackages.add(key)) return;
+    final installed = installedPackageFor(key);
+    _changed();
+    try {
+      final addonStatus = switch (key) {
+        'easy_en' => addon,
+        'wanxiang' => wanxiang,
+        _ => rimeAddons[key]?.status,
+      };
+      if (addonStatus != null) {
+        final latest = await _checkAddonUpdate(key, addonStatus.version, force: true);
+        if (_disposed) return;
+        if (latest == null) {
+          showToast('无法确认该方案的版本');
+        } else {
+          _showSchemeVersionResult(key, latest,
+              _normalizedVersion(addonStatus.version) != _normalizedVersion(latest));
+        }
+        return;
+      }
+      final results = await core.checkSchemeUpdates(schemeKey: key);
+      if (_disposed || installed?.version != installedPackageFor(key)?.version) return;
+      final result = results.where((entry) => entry.schemeKey == key).firstOrNull;
+      if (result == null || result.installedVersion.trim().isEmpty) {
+        showToast('无法确认该方案的版本');
+        return;
+      }
+      schemeUpdates = [
+        for (final previous in schemeUpdates)
+          if (previous.schemeKey != key) previous,
+        result,
+      ];
+      _latestSchemeVersions[key] = result.latestVersion;
+      _showSchemeVersionResult(key, result.latestVersion, result.hasUpdate);
+    } catch (failure) {
+      if (!_disposed) showToast('检查更新失败：${errorText(failure)}');
+    } finally {
+      checkingSchemePackages.remove(key);
+      if (!_disposed) _changed();
+    }
+  }
+
+  void _showSchemeVersionResult(String key, String latest, bool hasUpdate) {
+    final name = packageDisplayName(key);
+    showToast(hasUpdate ? '$name 发现新版本 $latest' : '$name 已是最新版本 $latest');
   }
 
   Future<bool> refreshSchemeUpdates({
@@ -4985,12 +5052,14 @@ class AppController extends ChangeNotifier {
       wanxiangGrammar = null;
       wanxiangGrammarError ??= errorText(failure);
     }
-    if (!isIos) {
-      try {
-        grammarModels = await core.grammarModelsStatus();
-      } catch (_) {}
-    } else {
-      grammarModels = null;
+    try {
+      grammarModels = await core.grammarModelsStatus(androidDeploy: _androidDeploy);
+      final errors = grammarModels?.migrationErrors;
+      if (errors != null && errors.isNotEmpty) {
+        wanxiangGrammarError = '模型设置等待重新部署\n${errors.join('\n')}';
+      }
+    } catch (failure) {
+      wanxiangGrammarError ??= errorText(failure);
     }
   }
 
@@ -5014,7 +5083,7 @@ class AppController extends ChangeNotifier {
           androidDeploy: _androidDeploy,
         );
         try {
-          grammarModels = await core.grammarModelsStatus();
+          grammarModels = await core.grammarModelsStatus(androidDeploy: _androidDeploy);
         } catch (_) {}
         await _readLocal();
         addOperationLogs([
@@ -5050,7 +5119,7 @@ class AppController extends ChangeNotifier {
       wanxiangGrammarError = null;
       wanxiangGrammarProgress = null;
       try {
-        if (!showWanxiangGrammar) {
+        if (modelId == rerankerModelId ? rerankerModel == null : !showWanxiangGrammar) {
           throw StateError(AppStrings.wanxiangGrammarUnavailable);
         }
         if (isAndroid) await _requireStorage();
@@ -5081,7 +5150,27 @@ class AppController extends ChangeNotifier {
   Future<bool> setPackageWanxiangGrammar(String key, bool enabled) =>
       setPackageGrammarModel(key, enabled ? wanxiangHansModelId : null);
 
-  Future<bool> setPackageGrammarModel(String key, String? modelId) {
+  Future<bool> setPackageGrammarModel(String key, String? modelId) =>
+      _setPackageModel(key, modelId);
+
+  Future<bool> setPackageReranker(String key, bool enabled) =>
+      _setPackageModel(key, null, reranker: enabled);
+
+  Future<bool> setSchemaGrammarModel(
+    String key,
+    String schemaId,
+    String? modelId,
+  ) => _setPackageModel(key, modelId, schemaId: schemaId);
+
+  Future<bool> setSchemaReranker(String key, String schemaId, bool enabled) =>
+      _setPackageModel(key, null, schemaId: schemaId, reranker: enabled);
+
+  Future<bool> _setPackageModel(
+    String key,
+    String? modelId, {
+    String? schemaId,
+    bool? reranker,
+  }) {
     if (!requireRimeEngine()) return Future.value(false);
     return run(() async {
       deployingSchemeKey = key;
@@ -5093,11 +5182,19 @@ class AppController extends ChangeNotifier {
       );
       try {
         if (isAndroid) await _requireStorage();
-        grammarModels = await core.setPackageGrammarModel(
-          packageKey: key,
-          modelId: modelId,
-          androidDeploy: _androidDeploy,
-        );
+        grammarModels = reranker == null
+            ? await core.setPackageGrammarModel(
+                packageKey: key,
+                schemaId: schemaId,
+                modelId: modelId,
+                androidDeploy: _androidDeploy,
+              )
+            : await core.setPackageReranker(
+                packageKey: key,
+                schemaId: schemaId,
+                enabled: reranker,
+                androidDeploy: _androidDeploy,
+              );
         try {
           wanxiangGrammar = isIos ? null : await core.wanxiangGrammarStatus();
         } catch (_) {}
@@ -5536,6 +5633,7 @@ class AppController extends ChangeNotifier {
   Future<T> themeLibraryAction<T>(
     Future<T> Function() action, {
     bool refresh = false,
+    bool libraryChanged = false,
   }) async {
     if (_disposed || !canSaveTheme) throw StateError('操作中');
     savingTheme = true;
@@ -5547,11 +5645,57 @@ class AppController extends ChangeNotifier {
         uiSettings = await core.getImeUiSettings();
         skinRevision++;
       }
+      if (refresh || libraryChanged) themeLibraryRevision++;
       return result;
     } finally {
       savingTheme = false;
       _changed();
       if (isMobile) _resumeDeferredActions();
+    }
+  }
+
+  Directory get _hiddenThemeDirectory {
+    final root = uiSettings?.themePath == null
+        ? Directory(info.userRoot)
+        : File(uiSettings!.themePath!).parent;
+    return Directory.fromUri(root.uri.resolve('themes/.hidden-presets/'));
+  }
+
+  Set<String> hiddenThemePresets() {
+    final directory = _hiddenThemeDirectory;
+    if (FileSystemEntity.typeSync(directory.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return {};
+    }
+    return {
+      for (final entry
+          in directory.listSync(followLinks: false).whereType<File>())
+        entry.uri.pathSegments.last,
+    };
+  }
+
+  Future<void> setThemePresetHidden(String id, {required bool hidden}) async {
+    if (!RegExp(r'^keytao\.[a-z0-9.-]+$').hasMatch(id)) {
+      throw ArgumentError.value(id, 'id', 'Invalid built-in theme ID');
+    }
+    final directory = _hiddenThemeDirectory;
+    final marker = File.fromUri(directory.uri.resolve(id));
+    for (final folder in [directory.parent, directory]) {
+      final type = await FileSystemEntity.type(folder.path, followLinks: false);
+      if (type == FileSystemEntityType.notFound) {
+        if (!hidden) return;
+        await folder.create(recursive: true);
+      } else if (type != FileSystemEntityType.directory) {
+        throw const FileSystemException('Invalid theme library directory');
+      }
+    }
+    final type = await FileSystemEntity.type(marker.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) {
+      if (hidden) await marker.create(exclusive: true);
+    } else if (type != FileSystemEntityType.file) {
+      throw const FileSystemException('Invalid theme visibility file');
+    } else if (!hidden) {
+      await marker.delete();
     }
   }
 

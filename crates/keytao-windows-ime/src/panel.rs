@@ -665,13 +665,9 @@ impl PanelRenderer {
             tracing::warn!("mode hint: failed to allocate pixmap {width}x{height}");
             return RenderedPanel::empty();
         };
-        pm.fill(Color::from_rgba8(0, 0, 0, 0));
-        draw_rounded_rect(
+        self.background.borrow_mut().draw(
             &mut pm,
-            0.5,
-            0.5,
-            width as f32 - 1.0,
-            height as f32 - 1.0,
+            theme.panel.background_image.as_deref(),
             theme.mode_hint.corner_radius.min(height as f32 / 2.0),
             theme.mode_hint.background,
             theme.mode_hint.border_color,

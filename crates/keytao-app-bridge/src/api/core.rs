@@ -678,8 +678,9 @@ pub async fn download_scheme_package(scheme_key: String, source: String) -> Resu
     .map_err(|error| error.to_string())
 }
 
-pub async fn check_scheme_updates() -> Result<Vec<SchemeUpdateDto>, String> {
-    runtime::dto(keytao_app_core::packages::check_scheme_updates(&runtime::state()?.core).await)
+pub async fn check_scheme_updates(scheme_key: Option<String>) -> Result<Vec<SchemeUpdateDto>, String> {
+    runtime::dto(keytao_app_core::packages::check_scheme_updates(&runtime::state()?.core, scheme_key.as_deref())
+        .await.map_err(|error| error.to_string())?)
 }
 
 pub fn get_dismissed_scheme_updates() -> Result<std::collections::HashMap<String, String>, String> {
@@ -2240,12 +2241,21 @@ pub struct GrammarModelsOverviewDto {
     pub available: bool,
     pub models: Vec<GrammarModelItemDto>,
     pub package_models: std::collections::HashMap<String, String>,
+    pub reranker_packages: Option<Vec<String>>,
+    pub schema_models: Option<std::collections::HashMap<String, std::collections::HashMap<String, String>>>,
+    pub reranker_schemas: Option<std::collections::HashMap<String, Vec<String>>>,
+    pub migration_errors: Option<Vec<String>>,
 }
 
-pub fn grammar_models_status() -> Result<GrammarModelsOverviewDto, String> {
+pub async fn grammar_models_status(
+    android_deploy: impl Fn() -> DartFnFuture<String> + Send + Sync,
+) -> Result<GrammarModelsOverviewDto, String> {
     let state = runtime::state()?;
+    let _guard = state.install_lock.lock().await;
+    let host = InstallHost::new(state.host.clone(), android_deploy);
     runtime::dto(
-        keytao_app_core::grammar_models::status(&state.core, &state.host.user_root()?)
+        keytao_app_core::grammar_models::refresh_schema_model_status(&state.core, &state.host.user_root()?, &host)
+            .await
             .map_err(|error| error.to_string())?,
     )
 }
@@ -2265,24 +2275,38 @@ pub async fn manage_grammar_model(
     )
 }
 
+pub async fn set_package_reranker(
+    package_key: String,
+    schema_id: Option<String>,
+    enabled: bool,
+    android_deploy: impl Fn() -> DartFnFuture<String> + Send + Sync,
+) -> Result<GrammarModelsOverviewDto, String> {
+    let state = runtime::state()?;
+    let _guard = state.install_lock.lock().await;
+    let host = InstallHost::new(state.host.clone(), android_deploy);
+    use keytao_app_core::grammar_models;
+    let result = match schema_id {
+        Some(id) => grammar_models::set_schema_reranker(&state.core, &package_key, &id, enabled, &host).await,
+        None => grammar_models::set_package_reranker(&state.core, &package_key, enabled, &host).await,
+    };
+    runtime::dto(result.map_err(|error| error.to_string())?)
+}
+
 pub async fn set_package_grammar_model(
     package_key: String,
+    schema_id: Option<String>,
     model_id: Option<String>,
     android_deploy: impl Fn() -> DartFnFuture<String> + Send + Sync,
 ) -> Result<GrammarModelsOverviewDto, String> {
     let state = runtime::state()?;
     let _guard = state.install_lock.lock().await;
     let host = InstallHost::new(state.host.clone(), android_deploy);
-    runtime::dto(
-        keytao_app_core::grammar_models::set_package_model(
-            &state.core,
-            &package_key,
-            model_id.as_deref(),
-            &host,
-        )
-        .await
-        .map_err(|error| error.to_string())?,
-    )
+    use keytao_app_core::grammar_models;
+    let result = match schema_id {
+        Some(id) => grammar_models::set_schema_model(&state.core, &package_key, &id, model_id.as_deref(), &host).await,
+        None => grammar_models::set_package_model(&state.core, &package_key, model_id.as_deref(), &host).await,
+    };
+    runtime::dto(result.map_err(|error| error.to_string())?)
 }
 
 pub fn rime_ice_status() -> Result<AddonStatusDto, String> {

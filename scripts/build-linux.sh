@@ -11,7 +11,7 @@ mkdir -p "$BUNDLE_DIR" "$PROJECT_DIR/dist"
 
 echo '==> Building Flutter Linux builder image'
 tar -C "$PROJECT_DIR" -cf - scripts/Dockerfile.linux-builder \
-  scripts/build-linux-librime.sh scripts/librime-versions.env rust-toolchain.toml \
+  scripts/build-linux-librime.sh scripts/librime-versions.env scripts/prepare-ime-lm.sh rust-toolchain.toml \
   | docker build --network=host -f scripts/Dockerfile.linux-builder -t "$IMAGE" -
 echo '==> Building daemon, Flutter release bundle, deb and rpm'
 docker run --rm --pull=never --network=host \

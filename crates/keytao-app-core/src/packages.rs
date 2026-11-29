@@ -176,17 +176,25 @@ pub async fn download_scheme_package(
 
 async fn check_scheme_updates_with<Fetch, FetchFuture>(
     core: &Core,
+    only: Option<&str>,
     mut fetch: Fetch,
-) -> Vec<SchemeUpdateInfo>
+) -> Result<Vec<SchemeUpdateInfo>, CoreError>
 where
     Fetch: FnMut(String) -> FetchFuture,
     FetchFuture: std::future::Future<Output = Result<String, CoreError>>,
 {
     let packages = core.state().installed_packages;
-    let releases = crate::scheme::BUILTIN_SCHEMES.iter().map(|&key| {
-        let request = fetch(key.to_owned());
-        async move { (key, request.await) }
-    });
+    if let Some(key) = only {
+        crate::scheme::validate_scheme_key(key).map_err(CoreError::Other)?;
+    }
+    let releases = crate::scheme::BUILTIN_SCHEMES
+        .iter()
+        .copied()
+        .filter(|key| only.is_none_or(|target| target == *key))
+        .map(|key| {
+            let request = fetch(key.to_owned());
+            async move { (key, request.await) }
+        });
     let mut updates = Vec::new();
     for (key, result) in futures_util::future::join_all(releases).await {
         match result {
@@ -206,11 +214,14 @@ where
                     latest_version: latest_version.to_owned(),
                 });
             }
+            Err(error) if only.is_some() => return Err(error),
             Err(error) => tracing::warn!(scheme_key = key, %error, "Scheme update check failed"),
         }
     }
     for (scheme_key, package) in packages {
-        if !crate::scheme::is_local_scheme_key(&scheme_key) {
+        if !crate::scheme::is_local_scheme_key(&scheme_key)
+            || only.is_some_and(|target| target != scheme_key)
+        {
             continue;
         }
         let git = PackageStore::new(core)
@@ -222,6 +233,12 @@ where
             match git_import::check_git_scheme_latest_version(core, &git).await {
                 Ok(Some(latest_version)) => {
                     let installed_version = package.version.unwrap_or_default();
+                    if installed_version.starts_with("archive-") != latest_version.starts_with("archive-") {
+                        if only.is_some() {
+                            return Err(CoreError::Other("版本标记不一致，请在「配置 Git 来源」中同步一次后再检查".into()));
+                        }
+                        continue;
+                    }
                     updates.push(SchemeUpdateInfo {
                         has_update: has_scheme_update(&installed_version, &latest_version),
                         scheme_key,
@@ -230,16 +247,20 @@ where
                     });
                 }
                 Ok(None) => {}
+                Err(error) if only.is_some() => return Err(error),
                 Err(error) => tracing::warn!(%scheme_key, %error, "Git scheme update check failed"),
             }
         }
     }
     updates.sort_by(|a, b| a.scheme_key.cmp(&b.scheme_key));
-    updates
+    Ok(updates)
 }
 
-pub async fn check_scheme_updates(core: &Core) -> Vec<SchemeUpdateInfo> {
-    check_scheme_updates_with(core, |scheme_key| async move {
+pub async fn check_scheme_updates(
+    core: &Core,
+    only: Option<&str>,
+) -> Result<Vec<SchemeUpdateInfo>, CoreError> {
+    check_scheme_updates_with(core, only, |scheme_key| async move {
         if scheme_key == "keytao" {
             Ok(crate::scheme::fetch_latest_release(core).await?.version)
         } else {
@@ -1888,7 +1909,7 @@ mod tests {
             legacy_active_state(&core, scheme_key, version);
         }
         let mut fetched = Vec::new();
-        let updates = check_scheme_updates_with(&core, |scheme_key| {
+        let updates = check_scheme_updates_with(&core, None, |scheme_key| {
             fetched.push(scheme_key.clone());
             std::future::ready(match scheme_key.as_str() {
                 "keytao" => Ok("1.0".into()),
@@ -1900,7 +1921,7 @@ mod tests {
                 other => panic!("Unexpected source: {other}"),
             })
         })
-        .await;
+        .await.unwrap();
         assert_eq!(
             updates,
             vec![

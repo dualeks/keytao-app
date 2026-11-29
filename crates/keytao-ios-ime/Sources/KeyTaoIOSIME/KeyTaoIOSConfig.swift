@@ -14,6 +14,7 @@ public enum KeyTaoCommandType {
     public static let openPage = "openPage"
     public static let keyboardPicker = "keyboardPicker"
     public static let nextInputMethod = "nextInputMethod"
+    public static let dismissKeyboard = "dismissKeyboard"
     public static let keyboardMode = "keyboardMode"
     public static let nextCandidatePage = "nextCandidatePage"
     public static let previousCandidatePage = "previousCandidatePage"

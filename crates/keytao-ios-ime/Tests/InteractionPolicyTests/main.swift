@@ -45,14 +45,20 @@ do {
     let single = layout(false, false), first = layout(false, true)
     let middle = layout(true, true), last = layout(true, false)
     expect(single.previous, nil, "single page has no previous button")
-    expect(single.next, nil, "single page has no next button")
+    expect(single.next(contentWidth: 60, offset: 0), nil, "single page has no next button")
     expect(first.previous, nil, "first page hides previous")
-    expect(first.next != nil, true, "first page offers next")
+    let shortNext = first.next(contentWidth: 60 + first.trailingSpace, offset: 0)
+    expect(shortNext?.minX, first.viewport.minX + 60 + 4, "next follows the last word on short pages")
     expect(last.previous != nil, true, "last page offers previous")
-    expect(last.next, nil, "last page hides next")
+    expect(last.next(contentWidth: 60, offset: 0), nil, "last page hides next")
+    expect(last.trailingSpace, 0, "last page reserves no space for next")
     expect(middle.previous!.maxX < middle.viewport.minX, true, "previous button stays outside candidate hit area")
-    expect(middle.viewport.maxX < middle.next!.minX, true, "next button stays outside candidate hit area")
-    expect(middle.next!.maxX < expand.minX, true, "expand button stays independently accessible")
+    let content = 350 + middle.trailingSpace
+    expect(middle.next(contentWidth: content, offset: 0), nil, "long pages show next only after scrolling towards the end")
+    let end = content - middle.viewport.width
+    let next = middle.next(contentWidth: content, offset: end)
+    expect(next?.maxX, middle.viewport.maxX, "last scroll position fully exposes next")
+    expect(middle.viewport.maxX < expand.minX, true, "expand stays independently accessible")
     for (offset, expected) in [(-200.0, 0.0), (45.0, 45.0), (500.0, 150.0)] {
         expect(KeyTaoInlineCandidateBarLayout.offset(offset, contentWidth: 350, viewportWidth: 200),
             expected, "drag distance clamps inside the current page")

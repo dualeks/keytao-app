@@ -700,6 +700,11 @@ void main() {
       expect(_pcText('‹'), findsNothing);
       expect(_pcText('›'), findsNothing);
       expect(_pcText('支'), findsNothing);
+      final stage = find.byKey(const ValueKey('candidate-preview-stage'));
+      expect(tester.getCenter(_panel), tester.getCenter(stage));
+      tester.view.physicalSize = const Size(1000, 860);
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(_panel), tester.getCenter(stage));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));

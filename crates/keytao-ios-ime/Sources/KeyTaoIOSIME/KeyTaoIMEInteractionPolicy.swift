@@ -403,7 +403,8 @@ enum KeyTaoBackspaceGesturePolicy {
 
 struct KeyTaoInlineCandidateBarLayout {
     let previous: CGRect?
-    let next: CGRect?
+    private let nextFrame: CGRect?
+    let trailingSpace: CGFloat
     let viewport: CGRect
 
     init(bounds: CGRect, expand: CGRect, gap: CGFloat, previousAvailable: Bool, nextAvailable: Bool) {
@@ -411,11 +412,17 @@ struct KeyTaoInlineCandidateBarLayout {
         let width = min(expand.width, max(0, (bounds.width - expand.width - 2 * inset - 2 * gap) / 3))
         previous = previousAvailable
             ? CGRect(x: bounds.minX + inset, y: expand.minY, width: width, height: expand.height) : nil
-        next = nextAvailable
-            ? CGRect(x: expand.minX - gap - width, y: expand.minY, width: width, height: expand.height) : nil
+        nextFrame = nextAvailable ? CGRect(x: 0, y: expand.minY, width: width, height: expand.height) : nil
+        trailingSpace = nextAvailable ? width + gap : 0
         let left = previous.map { $0.maxX + gap } ?? bounds.minX + inset
-        let right = (next?.minX ?? expand.minX) - gap
+        let right = expand.minX - gap
         viewport = CGRect(x: left, y: bounds.minY, width: max(0, right - left), height: bounds.height)
+    }
+
+    func next(contentWidth: CGFloat, offset: CGFloat) -> CGRect? {
+        guard let nextFrame else { return nil }
+        let rect = nextFrame.offsetBy(dx: viewport.minX + contentWidth - nextFrame.width - offset, dy: 0)
+        return rect.intersection(viewport).width > 0 ? rect : nil
     }
 
     static func offset(_ requested: CGFloat, contentWidth: CGFloat, viewportWidth: CGFloat) -> CGFloat {

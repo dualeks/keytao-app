@@ -35,10 +35,15 @@ void main() {
           await tester.pumpAndSettle();
           final current = finderRect(tester, 'current-schema-selector');
           final trial = finderRect(tester, 'workbench-trial-input');
+          final schemeCard = finderRect(tester, 'workbench-current-card');
+          final trialCard = finderRect(tester, 'workbench-trial-card');
           if (width < 720) {
             expect(trial.top, greaterThan(current.bottom));
+            expect(trialCard.top, greaterThan(schemeCard.bottom));
           } else {
             expect(trial.left, greaterThan(current.right));
+            expect(schemeCard.top, trialCard.top);
+            expect(schemeCard.bottom, trialCard.bottom);
           }
           final shelf = find.byType(SchemeLibrarySections);
           expect(shelf, findsOneWidget);

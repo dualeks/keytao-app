@@ -37,6 +37,13 @@ const BUILT_IN_THEMES: &[(&str, &str)] = &[
     ("keytao.night-watch", include_str!("../presets/night-watch.yaml")),
     ("keytao.sea-salt", include_str!("../presets/sea-salt.yaml")),
     ("keytao.cinnabar", include_str!("../presets/cinnabar.yaml")),
+    ("keytao.art-ink", include_str!("../../../docs/themes/recipes/ink.json")),
+    ("keytao.art-tide", include_str!("../../../docs/themes/recipes/tide.json")),
+    ("keytao.art-dune", include_str!("../../../docs/themes/recipes/dune.json")),
+    ("keytao.art-moss", include_str!("../../../docs/themes/recipes/moss.json")),
+    ("keytao.art-pearl", include_str!("../../../docs/themes/recipes/pearl.json")),
+    ("keytao.art-amethyst", include_str!("../../../docs/themes/recipes/amethyst.json")),
+    ("keytao.art-cyanotype", include_str!("../../../docs/themes/recipes/cyanotype.json")),
 ];
 
 static STORE_LOCK: Mutex<()> = Mutex::new(());

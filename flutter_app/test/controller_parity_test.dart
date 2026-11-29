@@ -202,7 +202,8 @@ class FakeCore implements RustLibApi {
   @override
   Future<List<IsolatedPackageDto>> crateApiCoreIsolatedPackages() async => [];
   @override
-  Future<List<SchemeUpdateDto>> crateApiCoreCheckSchemeUpdates() async => schemeUpdates;
+  Future<List<SchemeUpdateDto>> crateApiCoreCheckSchemeUpdates({String? schemeKey}) async =>
+      schemeUpdates.where((row) => schemeKey == null || row.schemeKey == schemeKey).toList();
   @override
   Future<Map<String, String>> crateApiCoreGetDismissedSchemeUpdates() async =>
       {};
@@ -259,7 +260,9 @@ class FakeCore implements RustLibApi {
     );
   }
   @override
-  Future<GrammarModelsOverviewDto> crateApiCoreGrammarModelsStatus() async =>
+  Future<GrammarModelsOverviewDto> crateApiCoreGrammarModelsStatus({
+    required FutureOr<String> Function() androidDeploy,
+  }) async =>
       GrammarModelsOverviewDto(
         available: wanxiangGrammarStatus.available,
         models: [
@@ -286,16 +289,17 @@ class FakeCore implements RustLibApi {
     required FutureOr<String> Function() androidDeploy,
   }) async {
     calls.add('grammarModel:$modelId:$installed');
-    return crateApiCoreGrammarModelsStatus();
+    return crateApiCoreGrammarModelsStatus(androidDeploy: androidDeploy);
   }
   @override
   Future<GrammarModelsOverviewDto> crateApiCoreSetPackageGrammarModel({
+    String? schemaId,
     required String packageKey,
     String? modelId,
     required FutureOr<String> Function() androidDeploy,
   }) async {
     calls.add('pkgGrammarModel:$packageKey:${modelId ?? 'off'}');
-    return crateApiCoreGrammarModelsStatus();
+    return crateApiCoreGrammarModelsStatus(androidDeploy: androidDeploy);
   }
   @override
   Future<void> crateApiCoreCancelWanxiangGrammarDownload() async {

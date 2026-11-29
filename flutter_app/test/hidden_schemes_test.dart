@@ -40,7 +40,7 @@ class _VisibilityCore implements RustLibApi {
 }
 
 class _VisibilityController extends ViewController {
-  _VisibilityController() : super(BridgePlatform.macOs);
+  _VisibilityController([super.platform = BridgePlatform.macOs]);
 
   final installs = <String>[];
 
@@ -59,7 +59,9 @@ class _VisibilityController extends ViewController {
 
 Future<void> _pumpLibrary(WidgetTester tester, AppController controller) async {
   tester.view.devicePixelRatio = 1;
-  tester.view.physicalSize = const Size(1200, 1000);
+  tester.view.physicalSize = controller.isMobile
+      ? const Size(400, 850)
+      : const Size(1200, 1000);
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
@@ -214,7 +216,7 @@ void main() {
     tester,
   ) async {
     controller.dispose();
-    final c = _VisibilityController();
+    final c = _VisibilityController(BridgePlatform.android);
     controller = c;
     await _pumpLibrary(tester, c);
     final grid = find.byKey(const ValueKey('scheme-shelf'));
@@ -234,15 +236,34 @@ void main() {
     );
     expect(find.bySemanticsLabel('展开全部方案'), findsNothing);
     expect(find.byKey(const ValueKey('addon-schemes-button')), findsNothing);
-    expect(find.byKey(const ValueKey('hide-scheme-keytao')), findsNothing);
+    Future<void> openMenu(String key) async {
+      final more = find.descendant(
+        of: find.byKey(ValueKey('shelf-scheme-$key')),
+        matching: find.byIcon(FLucideIcons.ellipsis),
+      );
+      await tester.ensureVisible(more);
+      await tester.pumpAndSettle();
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+    }
+
+    await openMenu('keytao');
+    expect(find.text('隐藏方案'), findsNothing);
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+    await openMenu('easy_en');
     expect(
       tester
-          .widget<FButton>(find.byKey(const ValueKey('hide-scheme-easy_en')))
+          .widget<FItem>(find.byKey(const ValueKey('hide-scheme-easy_en')))
           .onPress,
       isNull,
     );
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
     for (final key in ['txjx', 'keydo']) {
       final hide = find.byKey(ValueKey('hide-scheme-$key'));
+      expect(hide, findsNothing);
+      await openMenu(key);
       await tester.ensureVisible(hide);
       await tester.tap(hide);
       await tester.pumpAndSettle();

@@ -282,8 +282,8 @@ Future<void> downloadSchemePackage({
   source: source,
 );
 
-Future<List<SchemeUpdateDto>> checkSchemeUpdates() =>
-    RustLib.instance.api.crateApiCoreCheckSchemeUpdates();
+Future<List<SchemeUpdateDto>> checkSchemeUpdates({String? schemeKey}) =>
+    RustLib.instance.api.crateApiCoreCheckSchemeUpdates(schemeKey: schemeKey);
 
 Future<Map<String, String>> getDismissedSchemeUpdates() =>
     RustLib.instance.api.crateApiCoreGetDismissedSchemeUpdates();
@@ -885,8 +885,11 @@ Future<WanxiangGrammarStatusDto> setPackageWanxiangGrammar({
   androidDeploy: androidDeploy,
 );
 
-Future<GrammarModelsOverviewDto> grammarModelsStatus() =>
-    RustLib.instance.api.crateApiCoreGrammarModelsStatus();
+Future<GrammarModelsOverviewDto> grammarModelsStatus({
+  required FutureOr<String> Function() androidDeploy,
+}) => RustLib.instance.api.crateApiCoreGrammarModelsStatus(
+  androidDeploy: androidDeploy,
+);
 
 Future<GrammarModelsOverviewDto> manageGrammarModel({
   required String modelId,
@@ -898,12 +901,26 @@ Future<GrammarModelsOverviewDto> manageGrammarModel({
   androidDeploy: androidDeploy,
 );
 
+Future<GrammarModelsOverviewDto> setPackageReranker({
+  required String packageKey,
+  String? schemaId,
+  required bool enabled,
+  required FutureOr<String> Function() androidDeploy,
+}) => RustLib.instance.api.crateApiCoreSetPackageReranker(
+  packageKey: packageKey,
+  schemaId: schemaId,
+  enabled: enabled,
+  androidDeploy: androidDeploy,
+);
+
 Future<GrammarModelsOverviewDto> setPackageGrammarModel({
   required String packageKey,
+  String? schemaId,
   String? modelId,
   required FutureOr<String> Function() androidDeploy,
 }) => RustLib.instance.api.crateApiCoreSetPackageGrammarModel(
   packageKey: packageKey,
+  schemaId: schemaId,
   modelId: modelId,
   androidDeploy: androidDeploy,
 );
@@ -1231,16 +1248,30 @@ class GrammarModelsOverviewDto {
   final bool available;
   final List<GrammarModelItemDto> models;
   final Map<String, String> packageModels;
+  final List<String>? rerankerPackages;
+  final Map<String, Map<String, String>>? schemaModels;
+  final Map<String, List<String>>? rerankerSchemas;
+  final List<String>? migrationErrors;
 
   const GrammarModelsOverviewDto({
     required this.available,
     required this.models,
     required this.packageModels,
+    this.rerankerPackages,
+    this.schemaModels,
+    this.rerankerSchemas,
+    this.migrationErrors,
   });
 
   @override
   int get hashCode =>
-      available.hashCode ^ models.hashCode ^ packageModels.hashCode;
+      available.hashCode ^
+      models.hashCode ^
+      packageModels.hashCode ^
+      rerankerPackages.hashCode ^
+      schemaModels.hashCode ^
+      rerankerSchemas.hashCode ^
+      migrationErrors.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1249,7 +1280,11 @@ class GrammarModelsOverviewDto {
           runtimeType == other.runtimeType &&
           available == other.available &&
           models == other.models &&
-          packageModels == other.packageModels;
+          packageModels == other.packageModels &&
+          rerankerPackages == other.rerankerPackages &&
+          schemaModels == other.schemaModels &&
+          rerankerSchemas == other.rerankerSchemas &&
+          migrationErrors == other.migrationErrors;
 }
 
 class LuaActionDto {

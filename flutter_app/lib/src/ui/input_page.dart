@@ -630,96 +630,135 @@ class _CurrentSchemeHero extends StatelessWidget {
     final source = downloadSources[package?.source];
     final syncError = c.rimeSyncError ?? c.rimeSyncSettings?.lastSyncError;
     final lastSyncAt = c.rimeSyncSettings?.lastSyncAt.toInt() ?? 0;
-    return Padding(
-      padding: desktop ? const EdgeInsets.all(20) : const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: desktop ? 15 : 9,
-        children: [
-          if (engineAvailable)
-            Wrap(
-              spacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                EyebrowLabel('$platform ·'),
-                _engineMenu(engine, palette.muted),
-              ],
-            )
-          else
-            EyebrowLabel('$platform · $engine'),
-          Row(
-            spacing: 12,
+    final heading = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: desktop ? 15 : 9,
+      children: [
+        if (engineAvailable)
+          Wrap(
+            spacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              SchemaLogo(controller: c, size: desktop ? 40 : 30),
-              Expanded(
-                child: _schemeMenu(
-                  choices,
-                  (popover) => FButton.raw(
-                    key: const ValueKey('current-schema-selector'),
-                    variant: FButtonVariant.ghost,
-                    semanticsLabel: caption == null
-                        ? '方案，$title'
-                        : '方案，$title，$caption',
-                    onPress: c.busy || choices.isEmpty
-                        ? null
-                        : () {
-                            c.refreshSchemas();
-                            popover.toggle();
-                          },
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 12,
-                      children: [
-                        Flexible(
-                          child: Wrap(
-                            spacing: 12,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                title,
-                                style: context.theme.typography.body.sm
-                                    .copyWith(
-                                      color: palette.ink,
-                                      fontSize: desktop ? 44 : 28,
-                                      fontWeight: FontWeight.w700,
-                                      height: 1.05,
-                                      letterSpacing: desktop ? -1.12 : -.32,
-                                    ),
+              EyebrowLabel('$platform ·'),
+              _engineMenu(engine, palette.muted),
+            ],
+          )
+        else
+          EyebrowLabel('$platform · $engine'),
+        Row(
+          spacing: 12,
+          children: [
+            SchemaLogo(controller: c, size: desktop ? 40 : 30),
+            Expanded(
+              child: _schemeMenu(
+                choices,
+                (popover) => FButton.raw(
+                  key: const ValueKey('current-schema-selector'),
+                  variant: FButtonVariant.ghost,
+                  semanticsLabel: caption == null
+                      ? '方案，$title'
+                      : '方案，$title，$caption',
+                  onPress: c.busy || choices.isEmpty
+                      ? null
+                      : () {
+                          c.refreshSchemas();
+                          popover.toggle();
+                        },
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 12,
+                    children: [
+                      Flexible(
+                        child: Wrap(
+                          spacing: 12,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              title,
+                              style: context.theme.typography.body.sm.copyWith(
+                                color: palette.ink,
+                                fontSize: desktop ? 44 : 28,
+                                fontWeight: FontWeight.w700,
+                                height: 1.05,
+                                letterSpacing: desktop ? -1.12 : -.32,
                               ),
-                              if (caption != null)
-                                Text(
-                                  caption,
-                                  style: context.theme.typography.body.sm
-                                      .copyWith(color: palette.muted),
-                                ),
-                            ],
-                          ),
+                            ),
+                            if (caption != null)
+                              Text(
+                                caption,
+                                style: context.theme.typography.body.sm
+                                    .copyWith(color: palette.muted),
+                              ),
+                          ],
                         ),
-                        if (choices.isNotEmpty)
-                          Icon(
-                            FLucideIcons.chevronDown,
-                            size: desktop ? 20 : 18,
-                            color: palette.muted,
-                          ),
-                      ],
-                    ),
+                      ),
+                      if (choices.isNotEmpty)
+                        Icon(
+                          FLucideIcons.chevronDown,
+                          size: desktop ? 20 : 18,
+                          color: palette.muted,
+                        ),
+                    ],
                   ),
                 ),
               ),
+            ),
+          ],
+        ),
+        if (version?.isNotEmpty == true || source != null)
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (version != null && version.isNotEmpty)
+                Text(version.startsWith('v') ? version : 'v$version'),
+              if (source != null) Text('来自 $source'),
             ],
           ),
-          if (version?.isNotEmpty == true || source != null)
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (version != null && version.isNotEmpty)
-                  Text(version.startsWith('v') ? version : 'v$version'),
-                if (source != null) Text('来自 $source'),
-              ],
+      ],
+    );
+    final header = Stack(
+      alignment: Alignment.topLeft,
+      children: [
+        if (schemeName != null)
+          Positioned.fill(
+            child: FractionallySizedBox(
+              alignment: Alignment.centerRight,
+              widthFactor: .39,
+              child: CustomPaint(
+                painter: _SchemeKeycaps(
+                  schemeName,
+                  palette,
+                  ChromeAccent.of(context),
+                  context.theme.typography.body.md,
+                ),
+              ),
             ),
+          ),
+        Align(
+          alignment: Alignment.topLeft,
+          child: FractionallySizedBox(
+            alignment: Alignment.topLeft,
+            widthFactor: schemeName == null ? 1 : .62,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: desktop ? 132 : 108),
+              child: heading,
+            ),
+          ),
+        ),
+      ],
+    );
+    return Padding(
+      padding: EdgeInsets.all(desktop ? 20 : 14),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: desktop ? 15 : 9,
+        children: [
+          Flexible(child: header),
           ActionRow(
             key: const ValueKey('current-scheme-actions'),
             children: [
@@ -841,6 +880,83 @@ class _CurrentSchemeHero extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SchemeKeycaps extends CustomPainter {
+  const _SchemeKeycaps(this.name, this.palette, this.accent, this.textStyle);
+
+  final String name;
+  final AppPalette palette;
+  final Color accent;
+  final TextStyle textStyle;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final scale = (size.width / 194).clamp(0.0, size.height / 152);
+    final glyphs = name.characters.where((s) => s.trim().isNotEmpty).take(3);
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.scale(scale);
+    canvas.rotate(-.26);
+
+    final orbit = Paint()
+      ..color = palette.muted.withValues(alpha: .18)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    for (final width in [156.0, 194.0]) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: const Offset(29, -1),
+          width: width,
+          height: width * .76,
+        ),
+        orbit,
+      );
+    }
+    final face = Color.lerp(palette.surface, accent, .07)!;
+    final edge = Color.lerp(face, palette.ink, .28)!;
+    void keycap(Offset center, String glyph, double width, double height) {
+      final bounds = Rect.fromCenter(
+        center: center,
+        width: width,
+        height: height,
+      );
+      final top = RRect.fromRectAndRadius(bounds, const Radius.circular(10));
+      canvas.drawRRect(top.shift(const Offset(1, 5)), Paint()..color = edge);
+      canvas.drawRRect(top, Paint()..color = face);
+      canvas.drawRRect(top, orbit);
+      final text = TextPainter(
+        text: TextSpan(
+          text: glyph,
+          style: textStyle.copyWith(
+            color: palette.ink,
+            fontSize: height * .51,
+            fontWeight: FontWeight.w600,
+            height: 1,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      text.paint(canvas, center - Offset(text.width / 2, text.height / 2));
+      text.dispose();
+    }
+
+    const centers = [Offset(-38, -23), Offset(23, -23), Offset(-18, 31)];
+    for (final (index, glyph) in glyphs.indexed) {
+      keycap(centers[index], glyph, 54, 44);
+    }
+    keycap(const Offset(41, 33), '↵', 35, 32);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_SchemeKeycaps old) =>
+      name != old.name ||
+      palette != old.palette ||
+      accent != old.accent ||
+      textStyle != old.textStyle;
 }
 
 class WindowsImeCard extends StatelessWidget {

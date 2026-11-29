@@ -625,111 +625,108 @@ class CandidatePanelPreview extends StatelessWidget {
           : CrossAxisAlignment.center,
       children: items,
     );
-    final panelPreview = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        RepaintBoundary(
-          key: const ValueKey('candidate-preview-image'),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final width = math.max(
-                naturalWidth + padding.horizontal,
-                _metric(panel, 'minWidth'),
-              );
-              final configuredMaxWidth =
-                  maxPanelWidth ??
-                  ((theme['ui'] as Map?)?['candidatePanelMaxWidth'] as num?)
-                      ?.toDouble();
-              final widthLimit = configuredMaxWidth == null
-                  ? constraints.maxWidth
-                  : math.min(constraints.maxWidth, configuredMaxWidth);
-              return Semantics(
-                container: true,
-                label: '候选窗预览',
-                child: edit(
-                  'pc.panel.background',
-                  Container(
-                    key: const ValueKey('candidate-panel-preview'),
-                    width: math.min(width, widthLimit),
-                    constraints: BoxConstraints(
-                      maxHeight: math.min(360, _metric(panel, 'maxHeight')),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      color: image == null ? background : null,
-                      boxShadow: editorPreview && panel['shadowStyle'] != null
-                          ? [
-                              BoxShadow(
-                                color: _color(panel['shadowStyle'], 'color'),
-                                blurRadius: _metric(
-                                  panel['shadowStyle'],
-                                  'blurRadius',
-                                ),
-                                offset: Offset(
-                                  0,
-                                  _metric(panel['shadowStyle'], 'offsetY'),
-                                ),
-                              ),
-                            ]
-                          : null,
-                      borderRadius: BorderRadius.circular(
-                        _metric(panel, 'cornerRadius'),
-                      ),
-                    ),
-                    foregroundDecoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(
-                        _metric(panel, 'cornerRadius'),
-                      ),
-                      border:
-                          themePreviewBorder(
-                            (highlightPath?.startsWith('pc.panel.') ?? false) ||
-                                highlightPath == 'common.backgroundColor' ||
-                                highlightPath == 'common.cornerRadius',
-                          ) ??
-                          (!editorPreview || _metric(panel, 'borderWidth') > 0
-                              ? Border.all(
-                                  color: _color(panel, 'borderColor'),
-                                  width: _metric(panel, 'borderWidth'),
-                                )
-                              : null),
-                    ),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.topLeft,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (showPreedit) ...[
-                            themePreviewOutline(
-                              edit(
-                                'pc.font.preeditSize',
-                                Text(
-                                  preeditText,
-                                  semanticsLabel: '预编辑 $preeditText',
-                                  style: preeditStyle,
-                                  textScaler: TextScaler.noScaling,
-                                ),
-                              ),
-                              highlightPath == 'pc.font.preeditSize',
-                            ),
-                            SizedBox(height: _metric(panel, 'preeditGap')),
-                          ],
-                          if (alignStackedRow)
-                            IntrinsicHeight(child: candidateList)
-                          else
-                            candidateList,
-                        ],
-                      ),
-                    ).withThemeBackground(image, padding: padding),
+    return Center(
+      heightFactor: 1,
+      child: RepaintBoundary(
+        key: const ValueKey('candidate-preview-image'),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = math.max(
+              naturalWidth + padding.horizontal,
+              _metric(panel, 'minWidth'),
+            );
+            final configuredMaxWidth =
+                maxPanelWidth ??
+                ((theme['ui'] as Map?)?['candidatePanelMaxWidth'] as num?)
+                    ?.toDouble();
+            final widthLimit = configuredMaxWidth == null
+                ? constraints.maxWidth
+                : math.min(constraints.maxWidth, configuredMaxWidth);
+            return Semantics(
+              container: true,
+              label: '候选窗预览',
+              child: edit(
+                'pc.panel.background',
+                Container(
+                  key: const ValueKey('candidate-panel-preview'),
+                  width: math.min(width, widthLimit),
+                  constraints: BoxConstraints(
+                    maxHeight: math.min(360, _metric(panel, 'maxHeight')),
                   ),
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    color: image == null ? background : null,
+                    boxShadow: editorPreview && panel['shadowStyle'] != null
+                        ? [
+                            BoxShadow(
+                              color: _color(panel['shadowStyle'], 'color'),
+                              blurRadius: _metric(
+                                panel['shadowStyle'],
+                                'blurRadius',
+                              ),
+                              offset: Offset(
+                                0,
+                                _metric(panel['shadowStyle'], 'offsetY'),
+                              ),
+                            ),
+                          ]
+                        : null,
+                    borderRadius: BorderRadius.circular(
+                      _metric(panel, 'cornerRadius'),
+                    ),
+                  ),
+                  foregroundDecoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(
+                      _metric(panel, 'cornerRadius'),
+                    ),
+                    border:
+                        themePreviewBorder(
+                          (highlightPath?.startsWith('pc.panel.') ?? false) ||
+                              highlightPath == 'common.backgroundColor' ||
+                              highlightPath == 'common.cornerRadius',
+                        ) ??
+                        (!editorPreview || _metric(panel, 'borderWidth') > 0
+                            ? Border.all(
+                                color: _color(panel, 'borderColor'),
+                                width: _metric(panel, 'borderWidth'),
+                              )
+                            : null),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.topLeft,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (showPreedit) ...[
+                          themePreviewOutline(
+                            edit(
+                              'pc.font.preeditSize',
+                              Text(
+                                preeditText,
+                                semanticsLabel: '预编辑 $preeditText',
+                                style: preeditStyle,
+                                textScaler: TextScaler.noScaling,
+                              ),
+                            ),
+                            highlightPath == 'pc.font.preeditSize',
+                          ),
+                          SizedBox(height: _metric(panel, 'preeditGap')),
+                        ],
+                        if (alignStackedRow)
+                          IntrinsicHeight(child: candidateList)
+                        else
+                          candidateList,
+                      ],
+                    ),
+                  ).withThemeBackground(image, padding: padding),
                 ),
-              );
-            },
-          ),
+              ),
+            );
+          },
         ),
-      ],
+      ),
     );
-    return panelPreview;
   }
 }

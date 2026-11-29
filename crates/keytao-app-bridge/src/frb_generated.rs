@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1379232902;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1539810320;
 
 // Section: executor
 
@@ -911,11 +911,13 @@ fn wire__crate__api__core__check_scheme_updates_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_scheme_key = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, String>(
                     (move || async move {
-                        let output_ok = crate::api::core::check_scheme_updates().await?;
+                        let output_ok =
+                            crate::api::core::check_scheme_updates(api_scheme_key).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -2685,7 +2687,7 @@ fn wire__crate__api__core__grammar_models_status_impl(
     rust_vec_len_: i32,
     data_len_: i32,
 ) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
             debug_name: "grammar_models_status",
             port: Some(port_),
@@ -2701,12 +2703,19 @@ fn wire__crate__api__core__grammar_models_status_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_android_deploy = decode_DartFn_Inputs__Output_String_AnyhowException(
+                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
+            );
             deserializer.end();
-            move |context| {
-                transform_result_sse::<_, String>((move || {
-                    let output_ok = crate::api::core::grammar_models_status()?;
-                    std::result::Result::Ok(output_ok)
-                })())
+            move |context| async move {
+                transform_result_sse::<_, String>(
+                    (move || async move {
+                        let output_ok =
+                            crate::api::core::grammar_models_status(api_android_deploy).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
             }
         },
     )
@@ -5679,6 +5688,7 @@ fn wire__crate__api__core__set_package_grammar_model_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_package_key = <String>::sse_decode(&mut deserializer);
+            let api_schema_id = <Option<String>>::sse_decode(&mut deserializer);
             let api_model_id = <Option<String>>::sse_decode(&mut deserializer);
             let api_android_deploy = decode_DartFn_Inputs__Output_String_AnyhowException(
                 <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
@@ -5689,7 +5699,55 @@ fn wire__crate__api__core__set_package_grammar_model_impl(
                     (move || async move {
                         let output_ok = crate::api::core::set_package_grammar_model(
                             api_package_key,
+                            api_schema_id,
                             api_model_id,
+                            api_android_deploy,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__core__set_package_reranker_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_package_reranker",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_package_key = <String>::sse_decode(&mut deserializer);
+            let api_schema_id = <Option<String>>::sse_decode(&mut deserializer);
+            let api_enabled = <bool>::sse_decode(&mut deserializer);
+            let api_android_deploy = decode_DartFn_Inputs__Output_String_AnyhowException(
+                <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
+            );
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, String>(
+                    (move || async move {
+                        let output_ok = crate::api::core::set_package_reranker(
+                            api_package_key,
+                            api_schema_id,
+                            api_enabled,
                             api_android_deploy,
                         )
                         .await?;
@@ -6808,10 +6866,27 @@ impl SseDecode for flutter_rust_bridge::DartOpaque {
     }
 }
 
+impl SseDecode for std::collections::HashMap<String, std::collections::HashMap<String, String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner =
+            <Vec<(String, std::collections::HashMap<String, String>)>>::sse_decode(deserializer);
+        return inner.into_iter().collect();
+    }
+}
+
 impl SseDecode for std::collections::HashMap<String, String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <Vec<(String, String)>>::sse_decode(deserializer);
+        return inner.into_iter().collect();
+    }
+}
+
+impl SseDecode for std::collections::HashMap<String, Vec<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <Vec<(String, Vec<String>)>>::sse_decode(deserializer);
         return inner.into_iter().collect();
     }
 }
@@ -7390,10 +7465,21 @@ impl SseDecode for crate::api::core::GrammarModelsOverviewDto {
         let mut var_models = <Vec<crate::api::core::GrammarModelItemDto>>::sse_decode(deserializer);
         let mut var_packageModels =
             <std::collections::HashMap<String, String>>::sse_decode(deserializer);
+        let mut var_rerankerPackages = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_schemaModels = <Option<
+            std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+        >>::sse_decode(deserializer);
+        let mut var_rerankerSchemas =
+            <Option<std::collections::HashMap<String, Vec<String>>>>::sse_decode(deserializer);
+        let mut var_migrationErrors = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::api::core::GrammarModelsOverviewDto {
             available: var_available,
             models: var_models,
             package_models: var_packageModels,
+            reranker_packages: var_rerankerPackages,
+            schema_models: var_schemaModels,
+            reranker_schemas: var_rerankerSchemas,
+            migration_errors: var_migrationErrors,
         };
     }
 }
@@ -7841,6 +7927,32 @@ impl SseDecode for Vec<u8> {
     }
 }
 
+impl SseDecode for Vec<(String, Vec<String>)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<(String, Vec<String>)>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<(String, std::collections::HashMap<String, String>)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(
+                <(String, std::collections::HashMap<String, String>)>::sse_decode(deserializer),
+            );
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<(String, String)> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8081,6 +8193,35 @@ impl SseDecode for crate::api::types::OnboardingDto {
         return crate::api::types::OnboardingDto {
             completed: var_completed,
         };
+    }
+}
+
+impl SseDecode
+    for Option<std::collections::HashMap<String, std::collections::HashMap<String, String>>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<std::collections::HashMap<
+                String,
+                std::collections::HashMap<String, String>,
+            >>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<std::collections::HashMap<String, Vec<String>>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(
+                <std::collections::HashMap<String, Vec<String>>>::sse_decode(deserializer),
+            );
+        } else {
+            return None;
+        }
     }
 }
 
@@ -8429,6 +8570,24 @@ impl SseDecode for crate::api::types::PlatformReleaseDto {
             download_url: var_downloadUrl,
             download_urls: var_downloadUrls,
         };
+    }
+}
+
+impl SseDecode for (String, Vec<String>) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_field0 = <String>::sse_decode(deserializer);
+        let mut var_field1 = <Vec<String>>::sse_decode(deserializer);
+        return (var_field0, var_field1);
+    }
+}
+
+impl SseDecode for (String, std::collections::HashMap<String, String>) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_field0 = <String>::sse_decode(deserializer);
+        let mut var_field1 = <std::collections::HashMap<String, String>>::sse_decode(deserializer);
+        return (var_field0, var_field1);
     }
 }
 
@@ -9292,79 +9451,80 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        157 => wire__crate__api__core__set_package_schemas_impl(port, ptr, rust_vec_len, data_len),
-        158 => wire__crate__api__core__set_package_wanxiang_grammar_impl(
+        157 => wire__crate__api__core__set_package_reranker_impl(port, ptr, rust_vec_len, data_len),
+        158 => wire__crate__api__core__set_package_schemas_impl(port, ptr, rust_vec_len, data_len),
+        159 => wire__crate__api__core__set_package_wanxiang_grammar_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        159 => wire__crate__api__core__set_reduce_motion_impl(port, ptr, rust_vec_len, data_len),
-        160 => {
+        160 => wire__crate__api__core__set_reduce_motion_impl(port, ptr, rust_vec_len, data_len),
+        161 => {
             wire__crate__api__core__set_runtime_log_settings_impl(port, ptr, rust_vec_len, data_len)
         }
-        161 => wire__crate__api__core__set_schema_switch_impl(port, ptr, rust_vec_len, data_len),
-        162 => wire__crate__api__core__set_scheme_sync_preferences_impl(
+        162 => wire__crate__api__core__set_schema_switch_impl(port, ptr, rust_vec_len, data_len),
+        163 => wire__crate__api__core__set_scheme_sync_preferences_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        163 => wire__crate__api__core__set_theme_editor_color_scheme_impl(
+        164 => wire__crate__api__core__set_theme_editor_color_scheme_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        164 => {
+        165 => {
             wire__crate__api__core__set_user_word_removed_impl(port, ptr, rust_vec_len, data_len)
         }
-        165 => wire__crate__api__core__set_website_settings_impl(port, ptr, rust_vec_len, data_len),
-        167 => wire__crate__api__core__switch_package_impl(port, ptr, rust_vec_len, data_len),
-        168 => wire__crate__api__core__sync_rime_user_data_impl(port, ptr, rust_vec_len, data_len),
-        169 => wire__crate__api__core__system_font_path_impl(port, ptr, rust_vec_len, data_len),
-        170 => {
+        166 => wire__crate__api__core__set_website_settings_impl(port, ptr, rust_vec_len, data_len),
+        168 => wire__crate__api__core__switch_package_impl(port, ptr, rust_vec_len, data_len),
+        169 => wire__crate__api__core__sync_rime_user_data_impl(port, ptr, rust_vec_len, data_len),
+        170 => wire__crate__api__core__system_font_path_impl(port, ptr, rust_vec_len, data_len),
+        171 => {
             wire__crate__api__core__take_user_words_report_impl(port, ptr, rust_vec_len, data_len)
         }
-        171 => {
+        172 => {
             wire__crate__api__core__trash_package_orphans_impl(port, ptr, rust_vec_len, data_len)
         }
-        172 => wire__crate__api__core__update_theme_editor_impl(port, ptr, rust_vec_len, data_len),
-        173 => wire__crate__api__core__update_user_word_impl(port, ptr, rust_vec_len, data_len),
-        174 => wire__crate__api__core__upload_cloud_package_impl(port, ptr, rust_vec_len, data_len),
-        175 => {
+        173 => wire__crate__api__core__update_theme_editor_impl(port, ptr, rust_vec_len, data_len),
+        174 => wire__crate__api__core__update_user_word_impl(port, ptr, rust_vec_len, data_len),
+        175 => wire__crate__api__core__upload_cloud_package_impl(port, ptr, rust_vec_len, data_len),
+        176 => {
             wire__crate__api__core__upload_scheme_profile_impl(port, ptr, rust_vec_len, data_len)
         }
-        176 => {
+        177 => {
             wire__crate__api__core__wanxiang_grammar_status_impl(port, ptr, rust_vec_len, data_len)
         }
-        177 => wire__crate__api__core__wanxiang_status_impl(port, ptr, rust_vec_len, data_len),
-        178 => wire__crate__api__core__windows_dismiss_ime_action_impl(
+        178 => wire__crate__api__core__wanxiang_status_impl(port, ptr, rust_vec_len, data_len),
+        179 => wire__crate__api__core__windows_dismiss_ime_action_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        179 => wire__crate__api__core__windows_ime_ensure_registered_impl(
+        180 => wire__crate__api__core__windows_ime_ensure_registered_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        180 => wire__crate__api__core__windows_ime_status_impl(port, ptr, rust_vec_len, data_len),
-        181 => wire__crate__api__core__windows_pending_ime_action_impl(
+        181 => wire__crate__api__core__windows_ime_status_impl(port, ptr, rust_vec_len, data_len),
+        182 => wire__crate__api__core__windows_pending_ime_action_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        182 => wire__crate__api__core__windows_prepare_search_schemas_impl(
+        183 => wire__crate__api__core__windows_prepare_search_schemas_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        183 => wire__crate__api__core__windows_redeploy_ime_action_impl(
+        184 => wire__crate__api__core__windows_redeploy_ime_action_impl(
             port,
             ptr,
             rust_vec_len,
@@ -9391,7 +9551,7 @@ fn pde_ffi_dispatcher_sync_impl(
         133 => {
             wire__crate__api__core__resolve_theme_editor_preview_impl(ptr, rust_vec_len, data_len)
         }
-        166 => wire__crate__api__timing__start_app_operation_impl(ptr, rust_vec_len, data_len),
+        167 => wire__crate__api__timing__start_app_operation_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -10100,6 +10260,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::core::GrammarModelsOverviewDt
             self.available.into_into_dart().into_dart(),
             self.models.into_into_dart().into_dart(),
             self.package_models.into_into_dart().into_dart(),
+            self.reranker_packages.into_into_dart().into_dart(),
+            self.schema_models.into_into_dart().into_dart(),
+            self.reranker_schemas.into_into_dart().into_dart(),
+            self.migration_errors.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -11343,10 +11507,27 @@ impl SseEncode for flutter_rust_bridge::DartOpaque {
     }
 }
 
+impl SseEncode for std::collections::HashMap<String, std::collections::HashMap<String, String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<(String, std::collections::HashMap<String, String>)>>::sse_encode(
+            self.into_iter().collect(),
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for std::collections::HashMap<String, String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<(String, String)>>::sse_encode(self.into_iter().collect(), serializer);
+    }
+}
+
+impl SseEncode for std::collections::HashMap<String, Vec<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<(String, Vec<String>)>>::sse_encode(self.into_iter().collect(), serializer);
     }
 }
 
@@ -11781,6 +11962,13 @@ impl SseEncode for crate::api::core::GrammarModelsOverviewDto {
         <bool>::sse_encode(self.available, serializer);
         <Vec<crate::api::core::GrammarModelItemDto>>::sse_encode(self.models, serializer);
         <std::collections::HashMap<String, String>>::sse_encode(self.package_models, serializer);
+        <Option<Vec<String>>>::sse_encode(self.reranker_packages, serializer);
+        <Option<std::collections::HashMap<String, std::collections::HashMap<String, String>>>>::sse_encode(self.schema_models, serializer);
+        <Option<std::collections::HashMap<String, Vec<String>>>>::sse_encode(
+            self.reranker_schemas,
+            serializer,
+        );
+        <Option<Vec<String>>>::sse_encode(self.migration_errors, serializer);
     }
 }
 
@@ -12080,6 +12268,26 @@ impl SseEncode for Vec<u8> {
     }
 }
 
+impl SseEncode for Vec<(String, Vec<String>)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <(String, Vec<String>)>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<(String, std::collections::HashMap<String, String>)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <(String, std::collections::HashMap<String, String>)>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<(String, String)> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -12246,6 +12454,28 @@ impl SseEncode for crate::api::types::OnboardingDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.completed, serializer);
+    }
+}
+
+impl SseEncode
+    for Option<std::collections::HashMap<String, std::collections::HashMap<String, String>>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <std::collections::HashMap<String, std::collections::HashMap<String, String>>>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<std::collections::HashMap<String, Vec<String>>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <std::collections::HashMap<String, Vec<String>>>::sse_encode(value, serializer);
+        }
     }
 }
 
@@ -12527,6 +12757,22 @@ impl SseEncode for crate::api::types::PlatformReleaseDto {
         <String>::sse_encode(self.version, serializer);
         <Option<String>>::sse_encode(self.download_url, serializer);
         <crate::api::types::DownloadUrlsDto>::sse_encode(self.download_urls, serializer);
+    }
+}
+
+impl SseEncode for (String, Vec<String>) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.0, serializer);
+        <Vec<String>>::sse_encode(self.1, serializer);
+    }
+}
+
+impl SseEncode for (String, std::collections::HashMap<String, String>) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.0, serializer);
+        <std::collections::HashMap<String, String>>::sse_encode(self.1, serializer);
     }
 }
 

@@ -1,12 +1,12 @@
 # KeyTao 主题图鉴
 
-[内置主题](#内置主题) · [背景主题试用](#背景主题试用) · [编辑主题](#编辑主题) · [主题文件规范](../theme-spec.md)
+[内置主题](#内置主题) · [内置背景主题](#内置背景主题) · [编辑主题](#编辑主题) · [主题文件规范](../theme-spec.md)
 
 每张对照图的左侧为日间、右侧为夜间。桌面候选框和手机键盘均由 App 的预览组件渲染，使用相同的词和键位，方便比较高亮、注释和键帽的可读性。点击图片可查看原尺寸。
 
 ## 内置主题
 
-在「皮肤」里可以直接选用这 10 款主题。「外观」设为「自动」时，主题会随系统切换到自己的夜间配色。
+「皮肤与键盘」的主题库提供 17 款内置主题，含下面的 10 款配色主题和 7 款背景主题。「外观」设为「自动」时，主题会随系统切换到自己的夜间配色。
 
 ![10 款内置主题的夜间候选框，图中标有各自的主题名称](../images/themes/presets/night-overview.webp)
 
@@ -18,21 +18,21 @@
 | **纸墨** · 暖褐竖排<br>[![纸墨日夜候选框与键盘](../images/themes/presets/keytao.paper-ink.webp)](../images/themes/presets/keytao.paper-ink.webp) | **夜航** · 海军蓝与琥珀色<br>[![夜航日夜候选框与键盘](../images/themes/presets/keytao.night-watch.webp)](../images/themes/presets/keytao.night-watch.webp) |
 | **海盐** · 海蓝圆角<br>[![海盐日夜候选框与键盘](../images/themes/presets/keytao.sea-salt.webp)](../images/themes/presets/keytao.sea-salt.webp) | **朱砂** · 绛红高亮<br>[![朱砂日夜候选框与键盘](../images/themes/presets/keytao.cinnabar.webp)](../images/themes/presets/keytao.cinnabar.webp) |
 
-## 背景主题试用
+## 内置背景主题
 
-下面七款是可单独导入的预览配方。每款都为背景图调了两套前景、键帽和选中配色。日间与夜间均默认关闭候选分隔线，保留候选间距和首选高亮。前三款使用 App 自带的图，后四款的原图随配方提供。[导入配方与配图](recipes/)
+在主题库中点选下列任一款即可应用。每款都有日间和夜间的前景、键帽和高亮配色，默认关闭候选分隔线。表中的 PNG 就是 App 随附的背景原图。[配方导入说明](recipes/)
 
 ![七款背景主题的夜间候选框对照](../images/themes/art/night-overview.webp)
 
 | 背景 | 日间与夜间效果 |
 | --- | --- |
-| **雾竹青瓷**<br>雾山<br>[下载配方](recipes/ink.json) | [![雾竹青瓷的浅色和深色候选与键盘](../images/themes/art/ink.webp)](../images/themes/art/ink.webp) |
-| **深海潮汐**<br>潮汐<br>[下载配方](recipes/tide.json) | [![深海潮汐的浅色和深色候选与键盘](../images/themes/art/tide.webp)](../images/themes/art/tide.webp) |
-| **落日朱砂**<br>沙丘<br>[下载配方](recipes/dune.json) | [![落日朱砂的浅色和深色候选与键盘](../images/themes/art/dune.webp)](../images/themes/art/dune.webp) |
-| **苔庭**<br>[下载配方](recipes/moss.json) | [![苔庭的浅色和深色候选与键盘](../images/themes/art/moss.webp)](../images/themes/art/moss.webp) |
-| **贝母微光**<br>[下载配方](recipes/pearl.json) | [![贝母微光的浅色和深色候选与键盘](../images/themes/art/pearl.webp)](../images/themes/art/pearl.webp) |
-| **紫晶夜幕**<br>[下载配方](recipes/amethyst.json) | [![紫晶夜幕的浅色和深色候选与键盘](../images/themes/art/amethyst.webp)](../images/themes/art/amethyst.webp) |
-| **蓝晒花笺**<br>[下载配方](recipes/cyanotype.json) | [![蓝晒花笺的浅色和深色候选与键盘](../images/themes/art/cyanotype.webp)](../images/themes/art/cyanotype.webp) |
+| **雾竹青瓷**<br>[下载配方](recipes/ink.json) · [下载雾山 PNG](recipes/theme-backgrounds/ink-mist.png?raw=true) | [![雾竹青瓷的浅色和深色候选与键盘](../images/themes/art/ink.webp)](../images/themes/art/ink.webp) |
+| **深海潮汐**<br>[下载配方](recipes/tide.json) · [下载潮汐 PNG](recipes/theme-backgrounds/tidal-blue.png?raw=true) | [![深海潮汐的浅色和深色候选与键盘](../images/themes/art/tide.webp)](../images/themes/art/tide.webp) |
+| **落日朱砂**<br>[下载配方](recipes/dune.json) · [下载沙丘 PNG](recipes/theme-backgrounds/dune-light.png?raw=true) | [![落日朱砂的浅色和深色候选与键盘](../images/themes/art/dune.webp)](../images/themes/art/dune.webp) |
+| **苔庭**<br>[下载配方](recipes/moss.json) · [下载苔石 PNG](recipes/theme-backgrounds/custom-f80ae9090305f6bd85369eb7bc27d3043777686b797c73c12c6bc2bad96c913d.png?raw=true) | [![苔庭的浅色和深色候选与键盘](../images/themes/art/moss.webp)](../images/themes/art/moss.webp) |
+| **贝母微光**<br>[下载配方](recipes/pearl.json) · [下载贝母 PNG](recipes/theme-backgrounds/custom-61a9f343dfbf3ec5b7497b2852f82aaffc86e4572105f0f95c03deec0e6b756c.png?raw=true) | [![贝母微光的浅色和深色候选与键盘](../images/themes/art/pearl.webp)](../images/themes/art/pearl.webp) |
+| **紫晶夜幕**<br>[下载配方](recipes/amethyst.json) · [下载紫晶星云 PNG](recipes/theme-backgrounds/custom-8f75a438425e92b4c4ab56b7e1de1e8bf09664f4360ecdd7670dae871809d665.png?raw=true) | [![紫晶夜幕的浅色和深色候选与键盘](../images/themes/art/amethyst.webp)](../images/themes/art/amethyst.webp) |
+| **蓝晒花笺**<br>[下载配方](recipes/cyanotype.json) · [下载蓝晒植物 PNG](recipes/theme-backgrounds/custom-8c35907987edab6f94e4a850c1a860af159914ef5e3f7cc242f7ce0511bc6f65.png?raw=true) | [![蓝晒花笺的浅色和深色候选与键盘](../images/themes/art/cyanotype.webp)](../images/themes/art/cyanotype.webp) |
 
 ## 编辑主题
 

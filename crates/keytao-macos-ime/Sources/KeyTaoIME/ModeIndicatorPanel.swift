@@ -3,6 +3,7 @@ import Cocoa
 final class ModeIndicatorPanel: NSPanel {
     private let rootView = NSView()
     private let containerView = NSView()
+    private let backdrop = PanelBackdrop()
     private let label = NSTextField(labelWithString: "")
     private var hideTimer: Timer?
 
@@ -72,6 +73,7 @@ final class ModeIndicatorPanel: NSPanel {
 
         containerView.wantsLayer = true
         containerView.layer?.masksToBounds = true
+        backdrop.attach(to: containerView)
 
         label.alignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -93,7 +95,7 @@ final class ModeIndicatorPanel: NSPanel {
         rootView.layer?.shadowColor = shadow?.color.cgColor
         rootView.layer?.shadowOffset = CGSize(width: 0, height: -(shadow?.offsetY ?? 0))
         rootView.layer?.shadowRadius = (shadow?.blurRadius ?? 0) / 2
-        containerView.layer?.backgroundColor = theme.modeHint.background.cgColor
+        backdrop.apply(theme.panel.backgroundImage, fill: theme.modeHint.background)
         containerView.layer?.borderColor = theme.modeHint.borderColor.cgColor
         containerView.layer?.borderWidth = theme.modeHint.borderWidth
         containerView.layer?.cornerRadius = theme.modeHint.cornerRadius

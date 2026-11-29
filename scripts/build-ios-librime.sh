@@ -4,6 +4,8 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LIBRIME_VERSION="${LIBRIME_VERSION:-$(source "$PROJECT_DIR/scripts/librime-versions.env"; printf '%s' "$LIBRIME_VERSION")}"
+CHINESE_IME_LM_REF="$(source "$PROJECT_DIR/scripts/librime-versions.env"; printf '%s' "$CHINESE_IME_LM_REF")"
+source "$PROJECT_DIR/scripts/prepare-ime-lm.sh"
 CACHE_ROOT="${KEYTAO_IOS_LIBRIME_CACHE:-$PROJECT_DIR/.cache/ios-librime}"
 BUILD_ROOT="${KEYTAO_IOS_LIBRIME_BUILD_ROOT:-$PROJECT_DIR/target/ios-librime-build}"
 LIBRIME_URL="${KEYTAO_IOS_LIBRIME_URL:-https://github.com/rime/librime.git}"
@@ -123,6 +125,7 @@ prepare_librime_source() {
         deps/yaml-cpp >&2
     patch_opencc_for_ios "$source_dir/deps/opencc"
     ensure_librime_lua_plugin "$source_dir"
+    prepare_ime_lm "$CACHE_ROOT/src/chinese-ime-lm" "$source_dir"
     printf '%s\n' "$source_dir"
 }
 
@@ -273,10 +276,15 @@ build_target() {
         -DUSE_SYSTEM_MARISA=ON
 
     note "Building librime for $runtime"
+    rustup target add "$target"
+    build_ime_lm_ffi "$CACHE_ROOT/src/chinese-ime-lm" "$target" "$BUILD_ROOT/ime-lm-cargo"
+    local ffi="$BUILD_ROOT/ime-lm-cargo/$target/release/libchinese_ime_lm_ffi.a"
     rm -rf "$work/build/librime" "$install_dir"
     "$cmake_bin" -S "$source_dir" -B "$work/build/librime" \
         "${common[@]}" \
         -DCMAKE_INSTALL_PREFIX="$install_dir" \
+        -DCIMELM_FFI_LIBRARY="$ffi" \
+        -DCIMELM_FFI_INCLUDE_DIR="$CACHE_ROOT/src/chinese-ime-lm/reference/ffi/include" \
         -DBoost_NO_SYSTEM_PATHS=ON \
         -DBoost_NO_BOOST_CMAKE=ON \
         -DBoost_ROOT="$prefix" \
@@ -307,6 +315,7 @@ build_target() {
     mkdir -p "$sdk_dir/include" "$sdk_dir/lib" "$sdk_dir/rime-data"
     cp "$install_dir/include"/rime*.h "$sdk_dir/include/"
     cp "$install_dir/lib/librime.a" "$sdk_dir/lib/librime.a"
+    cp "$ffi" "$sdk_dir/lib/libchinese_ime_lm_ffi.a"
     for static_lib in \
         libglog.a \
         libleveldb.a \

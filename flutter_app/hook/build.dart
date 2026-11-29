@@ -23,6 +23,7 @@ void main(List<String> args) async {
       code.targetArchitecture,
       vendor.path,
       ndkRoot,
+      code.targetOS == OS.iOS ? code.iOS.targetSdk : null,
     );
     output.dependencies.addAll(rime.dependencies);
 
@@ -76,7 +77,13 @@ class _Rime {
   final List<Uri> dependencies;
 }
 
-_Rime _rimeFor(OS os, Architecture arch, String vendor, String? ndkRoot) {
+_Rime _rimeFor(
+  OS os,
+  Architecture arch,
+  String vendor,
+  String? ndkRoot,
+  IOSSdk? iosSdk,
+) {
   final dependencies = <Uri>[];
   Map<String, String> sdk(String root) => {
     'RIME_INCLUDE_DIR': '$root/include',
@@ -94,25 +101,31 @@ _Rime _rimeFor(OS os, Architecture arch, String vendor, String? ndkRoot) {
       final root = '${vendor}macos-universal';
       return _Rime(sdk(root), dependencies: dependencies);
     case OS.iOS:
+      final cpu = switch (arch) {
+        Architecture.arm64 => 'arm64',
+        Architecture.x64 => 'x86_64',
+        final other => throw UnsupportedError(
+          'librime has no iOS $other build',
+        ),
+      };
+      final root = '${vendor}ios/${iosSdk!.type}-$cpu';
+      for (final path in [
+        'librime-release.txt',
+        'lib/librime.a',
+        'lib/libchinese_ime_lm_ffi.a',
+      ]) {
+        final file = File('$root/$path');
+        if (file.existsSync()) dependencies.add(file.uri);
+      }
       final libjd = Directory.fromUri(
         Uri.directory(vendor).resolve('../../target/keytao-ios-libjd/'),
       );
       final archive = File.fromUri(libjd.uri.resolve('libjd-engine.a'));
       if (archive.existsSync()) dependencies.add(archive.uri);
       return _Rime({
-        'KEYTAO_IOS_RIME_ROOT': '${vendor}ios',
+        ...sdk(root),
+        'KEYTAO_IOS_RIME_ROOT': root,
         if (archive.existsSync()) 'KEYTAO_IOS_LIBJD_DIR': libjd.path,
-        'OPENCC_VERSION': ?[
-          for (final target in [
-            'iphoneos-arm64',
-            'iphonesimulator-arm64',
-            'iphonesimulator-x86_64',
-          ])
-            _releaseVersion(
-              '${vendor}ios/$target/opencc-release.txt',
-              dependencies,
-            ),
-        ].nonNulls.firstOrNull,
       }, dependencies: dependencies);
     case OS.android:
       final abi = switch (arch) {

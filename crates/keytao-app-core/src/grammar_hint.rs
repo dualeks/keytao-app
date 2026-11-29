@@ -53,13 +53,24 @@ fn resolve_yaml_pointer<'a>(doc: &'a Value, pointer: &str) -> Option<&'a Value> 
     Some(current)
 }
 
-fn load_reference(root: &Path, reference: &str) -> Option<Value> {
+pub(crate) fn with_reference<T>(
+    root: &Path,
+    document: &Value,
+    reference: &str,
+    visit: impl FnOnce(&Value, &Value) -> T,
+) -> Option<T> {
+    let reference = reference.trim().trim_end_matches('?');
     let (file_spec, pointer) = match reference.split_once(':') {
         Some((file, pointer)) => (file.trim(), pointer.trim()),
-        None => (reference.trim(), ""),
+        None => ("", reference),
     };
     if file_spec.is_empty() {
-        return None;
+        if let Some(node) = resolve_yaml_pointer(document, pointer) {
+            return Some(visit(document, node));
+        }
+        // Retain compatibility with older packages using a bare file name.
+        if reference.contains(':') { return None; }
+        return with_reference(root, document, &format!("{reference}:"), visit);
     }
     let file_name = if file_spec.ends_with(".yaml") || file_spec.ends_with(".yml") {
         file_spec.to_owned()
@@ -68,25 +79,19 @@ fn load_reference(root: &Path, reference: &str) -> Option<Value> {
     };
     let path = crate::packages::safe_path(root, &file_name).ok()?;
     let doc = read_yaml(&path).ok()??;
-    resolve_yaml_pointer(&doc, pointer).cloned()
-}
-
-fn collect_references(value: &Value) -> Vec<&str> {
-    match value {
-        Value::String(reference) => vec![reference.as_str()],
-        Value::Sequence(items) => items.iter().filter_map(Value::as_str).collect(),
-        _ => Vec::new(),
-    }
+    Some(visit(&doc, resolve_yaml_pointer(&doc, pointer)?))
 }
 
 /// Returns `Some(Some(lang))` when a valid `grammar.language` is set,
 /// `Some(None)` when explicitly cleared to `""` or `null`, or `None` when not specified.
 fn extract_grammar_language(root: &Path, value: &Value, depth: usize) -> Option<Option<String>> {
+    grammar_language_in(root, value, value, depth, false)
+}
+
+fn grammar_language_in(root: &Path, document: &Value, value: &Value, depth: usize, in_grammar: bool) -> Option<Option<String>> {
+    if depth > MAX_INCLUDE_DEPTH { return None; }
     let mapping = value.as_mapping()?;
     let directive_language = |key: &str| {
-        if depth >= MAX_INCLUDE_DEPTH {
-            return None;
-        }
         let target = mapping.get(key)?;
         let entries = match target {
             Value::Sequence(items) => items.as_slice(),
@@ -94,40 +99,24 @@ fn extract_grammar_language(root: &Path, value: &Value, depth: usize) -> Option<
         };
         entries.iter().rev().find_map(|entry| {
             if let Some(reference) = entry.as_str() {
-                extract_grammar_language(root, &load_reference(root, reference)?, depth + 1)
+                with_reference(root, document, reference, |doc, node| grammar_language_in(root, doc, node, depth + 1, in_grammar)).flatten()
             } else {
-                extract_grammar_language(root, entry, depth + 1)
+                grammar_language_in(root, document, entry, depth + 1, in_grammar)
             }
         })
     };
     let mut found = directive_language("__include");
+    if in_grammar {
+        return directive_language("__patch")
+            .or_else(|| mapping.get("language").and_then(parse_language_field))
+            .or(found);
+    }
 
     if let Some(grammar) = mapping.get(Value::String("grammar".into())) {
-        if let Some(grammar_map) = grammar.as_mapping() {
-            if depth < MAX_INCLUDE_DEPTH {
-                for directive in ["__include", "__patch"] {
-                    if let Some(target) = grammar_map.get(Value::String(directive.into())) {
-                        for reference in collect_references(target) {
-                            if let Some(referenced) = load_reference(root, reference) {
-                                if let Some(lang) = referenced
-                                    .get("language")
-                                    .and_then(parse_language_field)
-                                {
-                                    found = Some(lang);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(lang) = grammar_map
-                .get(Value::String("language".into()))
-                .and_then(parse_language_field)
-            {
-                found = Some(lang);
-            }
-        } else if grammar.is_null() {
+        if grammar.is_null() {
             found = Some(None);
+        } else if let Some(language) = grammar_language_in(root, document, grammar, depth, true) {
+            found = Some(language);
         }
     }
 
@@ -140,7 +129,7 @@ fn extract_grammar_language(root: &Path, value: &Value, depth: usize) -> Option<
 
     for patch_key in ["patch", "patch/+"] {
         if let Some(patch) = mapping.get(Value::String(patch_key.into())) {
-            if let Some(lang) = extract_grammar_language(root, patch, depth + 1) {
+            if let Some(lang) = grammar_language_in(root, document, patch, depth, false) {
                 found = Some(lang);
             }
         }
@@ -179,18 +168,16 @@ pub(crate) fn ensure_grammar_model_for_schemas(
     root: &Path,
     schemas: &BTreeSet<String>,
     addon_defaults: Option<&BTreeMap<String, String>>,
-    model_id: Option<&str>,
+    models: &BTreeMap<String, String>,
 ) -> Result<bool, String> {
     let mut changed = false;
-    let managed_patch = if cfg!(target_os = "ios") {
-        None
-    } else {
-        model_id.and_then(crate::grammar_models::managed_patch_for)
-    };
     for id in schemas {
         if id == crate::addon::EASY_EN_ADDON_ID {
             continue;
         }
+        let managed_patch = if cfg!(target_os = "ios") { None } else {
+            models.get(id).and_then(|model| crate::grammar_models::managed_patch_for(model))
+        };
         let result = (|| -> Result<(), String> {
             let schema_file = format!("{id}.schema.yaml");
             let schema_path = crate::packages::safe_path(root, &schema_file)?;
@@ -219,7 +206,9 @@ pub(crate) fn ensure_grammar_model_for_schemas(
                 let shipped = native_language
                     .as_ref()
                     .is_some_and(|lang| defaults.get(source) == Some(lang));
-                managed_patch.as_deref().or(shipped.then_some("{grammar/language: ''}"))
+                let uses_sibling_link = native_language.as_ref()
+                    .is_some_and(|language| models.values().any(|chosen| chosen == language));
+                managed_patch.as_deref().or((shipped || uses_sibling_link).then_some("{grammar/language: ''}"))
             } else if native_language.is_none() {
                 managed_patch.as_deref()
             } else {
@@ -318,7 +307,7 @@ mod tests {
                 dir.path(),
                 &schemas,
                 Some(&defaults),
-                Some(crate::grammar_models::WANXIANG_HANS_ID),
+                &BTreeMap::from([(id.to_owned(), crate::grammar_models::WANXIANG_HANS_ID.to_owned())]),
             )
             .unwrap()
         );

@@ -33,6 +33,14 @@ const _licenses = [
 ];
 
 const _librimeLicenses = [
+  (
+    'chinese-ime-lm',
+    'Apache-2.0',
+    [
+      'assets/licenses/chinese-ime-lm-NOTICE.txt',
+      'assets/licenses/chinese-ime-lm-LICENSE.txt',
+    ],
+  ),
   ('librime-lua', 'BSD-3-Clause', ['assets/licenses/librime-lua-LICENSE.txt']),
   ('Lua', 'MIT', ['assets/licenses/lua-LICENSE.txt']),
   (

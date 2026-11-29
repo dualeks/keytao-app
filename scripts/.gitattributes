@@ -1,0 +1,3 @@
+build-windows-ime-lm.sh text eol=lf
+prepare-ime-lm.sh text eol=lf
+librime-versions.env text eol=lf

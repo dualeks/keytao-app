@@ -1,5 +1,14 @@
 # Third-party notices
 
+## chinese-ime-lm
+
+KeyTao integrates the Rime filter and reference inference library at
+[revision 0b36d3f](https://github.com/metasequoiaime/chinese-ime-lm/tree/0b36d3fcdf524fc3388e7713839ec4530ad1304e).
+Both are licensed under [Apache License 2.0](flutter_app/assets/licenses/chinese-ime-lm-LICENSE.txt).
+The optional sentence model retains its original safetensors metadata, including
+dataset attribution. The [upstream notice](flutter_app/assets/licenses/chinese-ime-lm-NOTICE.txt)
+ships in the app.
+
 ## Unicode CLDR Chinese emoji annotations
 
 `crates/keytao-theme/resources/emoji-keywords-zh.json` is derived from the

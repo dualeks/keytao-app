@@ -1,6 +1,5 @@
 import Cocoa
 import CKeytaoCore
-import ImageIO
 
 /// A lightweight floating panel that displays Rime candidates.
 /// Positioned just below the cursor of the active text field.
@@ -12,14 +11,10 @@ class CandidatePanel: NSPanel {
 
     private let rootView = NSView()
     private let containerView = NSView()
-    private let imageLayer = CALayer()
+    private let backdrop = PanelBackdrop()
     private let shadowHost = CALayer()
     private let shadowLayer = CAShapeLayer()
     private let exteriorMask = CAShapeLayer()
-    private var backgroundID: String?
-    private var imageStamp: Date?
-    private var imageSize: Int?
-    private var nextImageCheck: TimeInterval = 0
     private let preeditField = NSTextField(labelWithString: "")
     private let candidateContent = NSView()
     private var options: [CandidateOptionView] = []
@@ -67,10 +62,7 @@ class CandidatePanel: NSPanel {
         rootView.layer?.addSublayer(shadowHost)
         containerView.wantsLayer = true
         containerView.layer?.masksToBounds = true
-        imageLayer.contentsGravity = .resizeAspectFill
-        imageLayer.masksToBounds = true
-        imageLayer.actions = ["contents": NSNull(), "opacity": NSNull(), "bounds": NSNull(), "position": NSNull()]
-        containerView.layer?.insertSublayer(imageLayer, at: 0)
+        backdrop.attach(to: containerView)
         preeditField.lineBreakMode = .byTruncatingTail
 
         rootView.addSubview(containerView)
@@ -245,7 +237,6 @@ class CandidatePanel: NSPanel {
         let chromeFrame = NSRect(x: chromeInset, y: chromeInset, width: panelSize.width, height: panelSize.height)
         if containerView.frame != chromeFrame || shadowCornerRadius != theme.panel.cornerRadius {
             containerView.frame = chromeFrame
-            imageLayer.frame = containerView.bounds
             shadowCornerRadius = theme.panel.cornerRadius
             let shape = CGPath(roundedRect: chromeFrame, cornerWidth: theme.panel.cornerRadius,
                                cornerHeight: theme.panel.cornerRadius, transform: nil)
@@ -310,48 +301,10 @@ class CandidatePanel: NSPanel {
         shadowLayer.shadowColor = shadow?.color.cgColor
         shadowLayer.shadowOffset = CGSize(width: 0, height: -(shadow?.offsetY ?? 0))
         shadowLayer.shadowRadius = (shadow?.blurRadius ?? 0) / 2
-        updateImage(theme.panel.backgroundImage)
-        imageLayer.opacity = Float(theme.panel.background.alpha) / 255
-        containerView.layer?.backgroundColor = imageLayer.contents == nil ? theme.panel.background.cgColor : nil
+        backdrop.apply(theme.panel.backgroundImage, fill: theme.panel.background)
         containerView.layer?.cornerRadius = theme.panel.cornerRadius
         containerView.layer?.borderColor = theme.panel.borderColor.cgColor
         containerView.layer?.borderWidth = theme.panel.borderWidth
-    }
-
-    private func updateImage(_ id: String?) {
-        guard let id else {
-            backgroundID = nil
-            imageLayer.contents = nil
-            return
-        }
-        let now = ProcessInfo.processInfo.systemUptime
-        let changed = backgroundID != id
-        guard changed || now >= nextImageCheck else { return }
-        nextImageCheck = now + 2
-        backgroundID = id
-        let hex = id.utf8.dropFirst(7)
-        let validCustom = id.hasPrefix("custom-") && hex.count == 64 && hex.allSatisfy {
-            (48...57).contains($0) || (97...102).contains($0)
-        }
-        guard validCustom || ["ink-mist", "tidal-blue", "dune-light"].contains(id) else {
-            imageLayer.contents = nil
-            return
-        }
-        let url = ImeThemeManager.shared.backgroundsDirectory.appendingPathComponent("\(id).png")
-        let info = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey])
-        guard changed || imageStamp != info?.contentModificationDate || imageSize != info?.fileSize else { return }
-        imageStamp = info?.contentModificationDate
-        imageSize = info?.fileSize
-        imageLayer.contents = nil
-        guard info?.isRegularFile == true, info?.isSymbolicLink != true,
-              let size = info?.fileSize, size > 0, size <= 16 * 1024 * 1024,
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              CGImageSourceGetType(source) as String? == "public.png",
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = props[kCGImagePropertyPixelWidth] as? Int,
-              let height = props[kCGImagePropertyPixelHeight] as? Int,
-              (1...1600).contains(width), (1...1600).contains(height) else { return }
-        imageLayer.contents = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
 
     // MARK: - Actions

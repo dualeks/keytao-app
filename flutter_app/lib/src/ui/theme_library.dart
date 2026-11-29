@@ -28,6 +28,8 @@ class ThemeLibrarySection extends StatefulWidget {
 
 class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
   List<ThemeSummaryDto> _themes = [];
+  List<ThemeSummaryDto> _hiddenThemes = [];
+  late int _revision;
   ImeUiSettingsDto? _settings;
   bool _storageReady = false;
   bool _savingTheme = false;
@@ -51,6 +53,7 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
   void initState() {
     super.initState();
     _settings = _controller.uiSettings;
+    _revision = _controller.themeLibraryRevision;
     _storageReady = _ready;
     _savingTheme = _controller.savingTheme;
     _canSaveTheme = _controller.canSaveTheme;
@@ -67,12 +70,15 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
 
   void _controllerChanged() {
     final reloadNeeded =
-        _settings != _controller.uiSettings || _storageReady != _ready;
+        _settings != _controller.uiSettings ||
+        _storageReady != _ready ||
+        _revision != _controller.themeLibraryRevision;
     final uiChanged =
         reloadNeeded ||
         _savingTheme != _controller.savingTheme ||
         _canSaveTheme != _controller.canSaveTheme;
     _settings = _controller.uiSettings;
+    _revision = _controller.themeLibraryRevision;
     _storageReady = _ready;
     _savingTheme = _controller.savingTheme;
     _canSaveTheme = _controller.canSaveTheme;
@@ -89,7 +95,17 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
     setState(() => _loading = true);
     try {
       final themes = await core.getThemeLibrary();
-      if (mounted) setState(() => _themes = themes);
+      final hidden = _controller.hiddenThemePresets();
+      if (mounted) {
+        setState(() {
+          _themes = themes
+              .where((theme) => theme.current || !hidden.contains(theme.id))
+              .toList();
+          _hiddenThemes = themes
+              .where((theme) => hidden.contains(theme.id))
+              .toList();
+        });
+      }
     } catch (failure) {
       if (mounted) setState(() => _error = errorText(failure));
     } finally {
@@ -137,6 +153,7 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
   Future<void> _duplicate(ThemeSummaryDto theme) => _perform(() async {
     await _controller.themeLibraryAction(
       () => core.duplicateTheme(id: theme.id),
+      libraryChanged: true,
     );
     if (mounted) _notice('已复制 ${theme.name}');
   });
@@ -180,32 +197,79 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
     if (name == null || name == theme.name) return;
     await _controller.themeLibraryAction(
       () => core.renameTheme(id: theme.id, name: name),
+      libraryChanged: true,
     );
   });
 
-  Future<void> _delete(ThemeSummaryDto theme) => _perform(() async {
+  Future<void> _delete(ThemeSummaryDto theme) async {
+    if (!_enabled) return;
+    final remaining = _themes.where((other) => other.id != theme.id);
+    final fallback =
+        remaining.where((other) => other.id == 'keytao.default').firstOrNull ??
+        remaining.firstOrNull;
+    if (theme.builtIn && theme.current && fallback == null) return;
+    final label = theme.builtIn ? '移出主题库' : '删除';
     final confirmed = await showFDialog<bool>(
       context: context,
       builder: (context, _, animation) => AppDialog(
-        title: '删除主题',
+        title: theme.builtIn ? '移出内置主题' : '删除主题',
         animation: animation,
         actions: [
           ActionButton('取消', onPress: () => Navigator.pop(context, false)),
           ActionButton(
-            '删除',
+            label,
             primary: true,
             onPress: () => Navigator.pop(context, true),
           ),
         ],
-        child: Text(theme.name),
+        child: Text(
+          [
+            theme.name,
+            if (theme.current)
+              '将切换到${theme.builtIn ? fallback!.name : '默认'}主题。',
+            if (theme.builtIn) '之后可在主题库中恢复。',
+          ].join('\n'),
+        ),
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
+    await _perform(() async {
+      await _controller.themeLibraryAction(
+        () async {
+          if (theme.builtIn) {
+            await _controller.setThemePresetHidden(theme.id, hidden: true);
+            if (theme.current) {
+              try {
+                await core.applyTheme(id: fallback!.id);
+              } catch (_) {
+                await _controller.setThemePresetHidden(theme.id, hidden: false);
+                rethrow;
+              }
+            }
+          } else {
+            if (theme.current &&
+                _hiddenThemes.any((other) => other.id == 'keytao.default')) {
+              await _controller.setThemePresetHidden(
+                'keytao.default',
+                hidden: false,
+              );
+            }
+            await core.deleteTheme(id: theme.id);
+          }
+        },
+        refresh: theme.current,
+        libraryChanged: true,
+      );
+      if (mounted) _notice('${theme.builtIn ? '已移出' : '已删除'} ${theme.name}');
+    });
+  }
+
+  Future<void> _restore(ThemeSummaryDto theme) => _perform(() async {
     await _controller.themeLibraryAction(
-      () => core.deleteTheme(id: theme.id),
-      refresh: true,
+      () => _controller.setThemePresetHidden(theme.id, hidden: false),
+      libraryChanged: true,
     );
-    if (mounted) _notice('已删除 ${theme.name}');
+    if (mounted) _notice('已恢复 ${theme.name}');
   });
 
   Future<void> _export(String id, {bool copy = false}) => _perform(() async {
@@ -317,6 +381,30 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
               alignment: WrapAlignment.end,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                if (_hiddenThemes.isNotEmpty)
+                  FPopoverMenu(
+                    menuAnchor: Alignment.topRight,
+                    childAnchor: Alignment.bottomRight,
+                    menuBuilder: (_, popover, _) => [
+                      FItemGroup(
+                        children: [
+                          for (final theme in _hiddenThemes)
+                            FItem(
+                              title: Text('恢复 ${theme.name}'),
+                              onPress: () {
+                                popover.hide();
+                                _restore(theme);
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                    builder: (_, popover, _) => _action(
+                      '恢复内置主题',
+                      FLucideIcons.rotateCcw,
+                      _canSave ? popover.toggle : null,
+                    ),
+                  ),
                 _action(
                   '粘贴导入',
                   FLucideIcons.clipboardPaste,
@@ -380,8 +468,8 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
         LayoutBuilder(
           builder: (context, constraints) {
             const gap = 6.0;
-            const minChipWidth = 104.0;
-            const maxChipWidth = 128.0;
+            const minChipWidth = 144.0;
+            const maxChipWidth = 180.0;
             final availableWidth = constraints.hasBoundedWidth
                 ? constraints.maxWidth
                 : maxChipWidth;
@@ -413,7 +501,7 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
               children: [
                 for (final theme in _themes)
                   SizedBox(
-                    width: 144,
+                    width: 172,
                     height: 64,
                     child: _card(context, theme),
                   ),
@@ -445,119 +533,109 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
 
   Widget _card(BuildContext context, ThemeSummaryDto theme) {
     final palette = AppPalette.of(context);
-    return Semantics(
-      selected: theme.current,
-      child: FTappable(
-        semanticsLabel: '应用主题 ${theme.name}',
-        onPress: _canSave && !theme.current ? () => _apply(theme) : null,
-        child: Container(
-          constraints: widget.quickSwitch
-              ? const BoxConstraints(minHeight: 44)
-              : null,
-          padding: widget.quickSwitch
-              ? const EdgeInsets.symmetric(vertical: 4)
-              : null,
-          decoration: BoxDecoration(
-            color: palette.surface,
-            border: Border.all(
-              color: theme.current
-                  ? ChromeAccent.of(context)
-                  : palette.hairline,
-            ),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Column(
-            mainAxisSize: widget.quickSwitch
-                ? MainAxisSize.min
-                : MainAxisSize.max,
-            mainAxisAlignment: widget.quickSwitch
-                ? MainAxisAlignment.center
-                : MainAxisAlignment.start,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(left: 6, right: 6, top: 2),
-                child: Row(
-                  spacing: 6,
-                  children: [
-                    Expanded(child: _colors(theme.light, '浅色')),
-                    Expanded(child: _colors(theme.dark, '深色')),
-                  ],
+    return Container(
+      constraints: const BoxConstraints(minHeight: 48),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border.all(
+          color: theme.current ? ChromeAccent.of(context) : palette.hairline,
+        ),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              selected: theme.current,
+              child: FTappable(
+                semanticsLabel: '应用主题 ${theme.name}',
+                onPress: _canSave && !theme.current
+                    ? () => _apply(theme)
+                    : null,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 5, 0, 5),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 3,
+                    children: [
+                      Row(
+                        spacing: 4,
+                        children: [
+                          Expanded(child: _colors(theme.light, '浅色')),
+                          Expanded(child: _colors(theme.dark, '深色')),
+                        ],
+                      ),
+                      Row(
+                        spacing: 3,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              theme.name,
+                              style: const TextStyle(fontSize: 12),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (theme.current)
+                            Icon(
+                              FLucideIcons.check,
+                              size: 13,
+                              color: ChromeAccent.of(context),
+                              semanticLabel: '当前主题',
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              Padding(
-                padding: EdgeInsets.only(
-                  left: 6,
-                  right: widget.quickSwitch ? 6 : 0,
-                ),
-                child: Row(
-                  spacing: 4,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        theme.name,
-                        style: widget.quickSwitch
-                            ? const TextStyle(fontSize: 12)
-                            : null,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (theme.current)
-                      Icon(
-                        FLucideIcons.check,
-                        size: widget.quickSwitch ? 12 : 16,
-                        color: ChromeAccent.of(context),
-                        semanticLabel: '当前主题',
-                      ),
-                    if (!widget.quickSwitch)
-                      FPopoverMenu(
-                        menuAnchor: Alignment.topRight,
-                        childAnchor: Alignment.bottomRight,
-                        menuBuilder: (_, popover, _) => [
-                          FItemGroup(
-                            enabled: _enabled,
-                            children: [
-                              FItem(
-                                title: const Text('复制'),
-                                enabled: _canSave,
-                                onPress: () {
-                                  popover.hide();
-                                  _duplicate(theme);
-                                },
-                              ),
-                              FItem(
-                                title: const Text('导出'),
-                                onPress: () {
-                                  popover.hide();
-                                  _export(theme.id);
-                                },
-                              ),
-                              FItem(
-                                title: const Text('删除'),
-                                enabled: _canSave && !theme.builtIn,
-                                onPress: theme.builtIn
-                                    ? null
-                                    : () {
-                                        popover.hide();
-                                        _delete(theme);
-                                      },
-                              ),
-                            ],
-                          ),
-                        ],
-                        builder: (_, popover, _) => _action(
-                          '${theme.name} 主题操作',
-                          FLucideIcons.ellipsis,
-                          _enabled ? popover.toggle : null,
-                        ),
-                      ),
-                  ],
-                ),
+            ),
+          ),
+          FPopoverMenu(
+            menuAnchor: Alignment.topRight,
+            childAnchor: Alignment.bottomRight,
+            menuBuilder: (_, popover, _) => [
+              FItemGroup(
+                enabled: _enabled,
+                children: [
+                  FItem(
+                    title: const Text('复制'),
+                    enabled: _canSave,
+                    onPress: () {
+                      popover.hide();
+                      _duplicate(theme);
+                    },
+                  ),
+                  FItem(
+                    title: const Text('导出'),
+                    onPress: () {
+                      popover.hide();
+                      _export(theme.id);
+                    },
+                  ),
+                  FItem(
+                    title: Text(theme.builtIn ? '移出主题库' : '删除'),
+                    enabled:
+                        _canSave &&
+                        !(theme.builtIn &&
+                            theme.current &&
+                            _themes.length == 1),
+                    onPress: () {
+                      popover.hide();
+                      _delete(theme);
+                    },
+                  ),
+                ],
               ),
             ],
+            builder: (_, popover, _) => _action(
+              '${theme.name} 主题操作',
+              FLucideIcons.ellipsis,
+              _enabled ? popover.toggle : null,
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

@@ -7,8 +7,11 @@ name: IME regressions
       - '.github/workflows/ime-regressions.yml'
       - 'scripts/librime-versions.env'
       - 'scripts/build-linux-librime.sh'
+      - 'scripts/prepare-ime-lm.sh'
       - 'scripts/fetch-librime.sh'
       - 'scripts/fetch-librime-windows.ps1'
+      - 'scripts/build-librime-windows.ps1'
+      - 'scripts/build-windows-ime-lm.sh'
       - 'crates/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -33,15 +36,27 @@ jobs:
       - name: Read runner image version
         id: image
         run: printf 'os=%s\nversion=%s\n' "${ImageOS:?}" "${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+      - name: Read Rust toolchain pin
+        id: rust
+        run: |
+          sed -n 's/^channel = "\(.*\)"/channel=\1/p' rust-toolchain.toml >> "$GITHUB_OUTPUT"
+          sed -n 's/^channel = "\(.*\)"/RUSTUP_TOOLCHAIN=\1/p' rust-toolchain.toml >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust.outputs.channel }}
       - name: Cache Linux librime
         id: linux-librime
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/keytao-librime
-          key: linux-librime-${{ runner.os }}-${{ steps.image.outputs.os }}-${{ steps.image.outputs.version }}-${{ hashFiles('scripts/build-linux-librime.sh', 'scripts/librime-versions.env') }}
-      - name: Build pinned librime with merged Lua
-        if: steps.linux-librime.outputs.cache-hit != 'true'
-        run: bash scripts/build-linux-librime.sh "$RUNNER_TEMP/keytao-librime"
+          key: linux-librime-${{ runner.os }}-${{ steps.image.outputs.os }}-${{ steps.image.outputs.version }}-${{ hashFiles('scripts/prepare-ime-lm.sh', 'scripts/build-linux-librime.sh', 'scripts/librime-versions.env') }}
+      - name: Ensure pinned librime includes merged candidate filter
+        run: |
+          prefix="$RUNNER_TEMP/keytao-librime"
+          if [[ "${{ steps.linux-librime.outputs.cache-hit }}" != true || ! -f "$prefix/lib/librime.so.1" ]] ||
+              ! nm -D "$prefix/lib/librime.so.1" | grep '_Z26rime_require_module_ime_lmv' >/dev/null; then
+            bash scripts/build-linux-librime.sh "$prefix"
+          fi
       - name: Configure Linux librime
         run: |
           prefix="$RUNNER_TEMP/keytao-librime"
@@ -51,14 +66,6 @@ jobs:
             echo "LD_LIBRARY_PATH=$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             echo "PKG_CONFIG_PATH=$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
           } >> "$GITHUB_ENV"
-      - name: Read Rust toolchain pin
-        id: rust
-        run: |
-          sed -n 's/^channel = "\(.*\)"/channel=\1/p' rust-toolchain.toml >> "$GITHUB_OUTPUT"
-          sed -n 's/^channel = "\(.*\)"/RUSTUP_TOOLCHAIN=\1/p' rust-toolchain.toml >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ steps.rust.outputs.channel }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: linux-ime-regressions
@@ -126,11 +133,13 @@ jobs:
           $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "LIBCLANG_PATH=$llvmBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Cache Windows librime SDK
+        id: windows-librime-sdk
         uses: actions/cache@v4
         with:
-          path: .cache/librime
-          key: windows-librime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-librime-windows.ps1', 'scripts/librime-versions.env') }}
+          path: vendor/librime/windows-x64
+          key: windows-librime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-librime-windows.ps1', 'scripts/build-librime-windows.ps1', 'scripts/build-windows-ime-lm.sh', 'scripts/prepare-ime-lm.sh', 'scripts/librime-versions.env', 'rust-toolchain.toml') }}
       - name: Fetch pinned Windows x64 librime
+        if: steps.windows-librime-sdk.outputs.cache-hit != 'true'
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

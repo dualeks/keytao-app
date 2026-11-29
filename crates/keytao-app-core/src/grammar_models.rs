@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use keytao_core::{RuntimeDirs, runtime_log::AppOperation};
+use keytao_core::runtime_log::AppOperation;
 use serde::Serialize;
 
 use crate::{
@@ -24,6 +24,11 @@ pub const WANXIANG_HANT_ID: &str = "wanxiang-lts-zh-hant";
 pub const OCTAGRAM_HANS_ID: &str = "zh-hans-t-essay-bgw";
 pub const OCTAGRAM_HANT_ID: &str = "zh-hant-t-essay-bgw";
 pub const MODELS_DIR: &str = "models";
+pub const RERANKER_ID: &str = "metasequoia-4m";
+// Native ime_lm filters default to sentence-model.safetensors. Only schemas
+// selected in KeyTao should resolve the downloaded weights.
+pub(crate) const RERANKER_RUNTIME_FILE: &str = keytao_core::MANAGED_SENTENCE_MODEL_FILE;
+const RERANKER_SHA256: &str = "86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1";
 
 pub(crate) fn store_relative_path(file_name: &str) -> String {
     format!("{MODELS_DIR}/{file_name}")
@@ -137,6 +142,21 @@ pub const CATALOG: &[GrammarModelSpec] = &[
     },
 ];
 
+pub const RERANKER: GrammarModelSpec = GrammarModelSpec {
+    id: RERANKER_ID,
+    file_name: "sentence-model.safetensors",
+    manifest_file: "models/.keytao-metasequoia-4m.json",
+    name: "水杉候选重排",
+    short_name: "水杉候选重排",
+    description: "适合简体全拼、双拼整句。首选为自动组句时，根据上文在多个完整候选中择优。精确命中的词条保留原序。可与语法模型同时开启。",
+    repo_url: "https://github.com/metasequoiaime/chinese-ime-lm",
+    release_api: None,
+    download_url: "https://github.com/metasequoiaime/chinese-ime-lm/releases/download/model-v1/sentence-model.safetensors",
+    default_size: 4_486_280,
+    default_version: "model-v1",
+    wanxiang_tuned: false,
+};
+
 pub fn find_spec(id: &str) -> Option<&'static GrammarModelSpec> {
     CATALOG.iter().find(|spec| spec.id == id)
 }
@@ -173,10 +193,22 @@ pub struct GrammarModelsOverview {
     pub available: bool,
     pub models: Vec<GrammarModelItem>,
     pub package_models: BTreeMap<String, String>,
+    pub reranker_packages: std::collections::BTreeSet<String>,
+    pub schema_models: BTreeMap<String, BTreeMap<String, String>>,
+    pub reranker_schemas: BTreeMap<String, std::collections::BTreeSet<String>>,
+    pub migration_errors: Vec<String>,
+}
+
+pub(crate) fn downloadable_spec(id: &str) -> Option<&'static GrammarModelSpec> {
+    if id == RERANKER_ID { Some(&RERANKER) } else { find_spec(id) }
 }
 
 pub(crate) fn model_path(root: &Path, id: &str) -> Option<PathBuf> {
-    let spec = find_spec(id)?;
+    let spec = downloadable_spec(id)?;
+    if id == RERANKER_ID {
+        let path = wanxiang::safe_target(root, &store_relative_path(spec.file_name)).ok()?;
+        return verified_reranker(&path).then_some(path);
+    }
     if spec.id == WANXIANG_HANS_ID {
         return wanxiang::shared_grammar_model_path(root);
     }
@@ -186,6 +218,11 @@ pub(crate) fn model_path(root: &Path, id: &str) -> Option<PathBuf> {
         return Some(stored);
     }
     None
+}
+
+pub(crate) fn verified_reranker(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == RERANKER.default_size)
+        && wanxiang::fingerprint(path).is_ok_and(|(hash, _)| hash == RERANKER_SHA256)
 }
 
 fn read_model_manifest(root: &Path, spec: &GrammarModelSpec) -> Result<Option<GrammarModel>, String> {
@@ -223,17 +260,7 @@ fn write_model_manifest(
     Ok(())
 }
 
-fn remove_package_linked_model(
-    root: &Path,
-    package_key: &str,
-    spec: &GrammarModelSpec,
-    shared_path: Option<&Path>,
-    shared_model: Option<&GrammarModel>,
-) {
-    let Some(runtime) = RuntimeDirs::isolated_user_data_dir(root, package_key) else {
-        return;
-    };
-    let target = runtime.join(spec.file_name);
+fn remove_owned_model_file(target: &Path, shared_path: Option<&Path>, shared_model: Option<&GrammarModel>) {
     if !fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_file()) {
         return;
     }
@@ -248,13 +275,25 @@ fn remove_package_linked_model(
     }
 }
 
+pub(crate) fn prune_runtime_link(root: &Path, runtime: &Path, spec: &GrammarModelSpec, file_name: &str) {
+    let target = runtime.join(file_name);
+    if target.is_file() {
+        remove_owned_model_file(&target, model_path(root, spec.id).as_deref(),
+            read_model_manifest(root, spec).ok().flatten().as_ref());
+    }
+}
+
 pub fn status(core: &Core, root: &Path) -> Result<GrammarModelsOverview, CoreError> {
     let result = || -> Result<_, String> {
         let available = wanxiang::grammar_supported();
+        let (schema_models, reranker_schemas, migration_errors) = crate::runtime_materialize::resolve_model_settings(core, root)
+            .map_err(|error| error.to_string())?;
         let package_models = crate::runtime_materialize::all_package_grammar_models(root)
             .map_err(|error| error.to_string())?;
         let mut models = Vec::with_capacity(CATALOG.len());
-        for spec in CATALOG {
+        let reranker_packages = crate::runtime_materialize::reranker_packages(root)
+            .map_err(|error| error.to_string())?;
+        for spec in CATALOG.iter().chain(keytao_core::ime_lm_available().then_some(&RERANKER)) {
             if spec.id == WANXIANG_HANS_ID {
                 let wx = wanxiang::grammar_status_for(core, root)
                     .map_err(|error| error.to_string())?;
@@ -270,7 +309,9 @@ pub fn status(core: &Core, root: &Path) -> Result<GrammarModelsOverview, CoreErr
                 });
                 continue;
             }
-            migrate_legacy_root_model(root, spec.file_name, spec.manifest_file);
+            if spec.id != RERANKER_ID {
+                migrate_legacy_root_model(root, spec.file_name, spec.manifest_file);
+            }
             let path = wanxiang::safe_target(root, &store_relative_path(spec.file_name))?;
             let size = match fs::metadata(&path) {
                 Ok(meta) if meta.is_file() => meta.len(),
@@ -279,7 +320,7 @@ pub fn status(core: &Core, root: &Path) -> Result<GrammarModelsOverview, CoreErr
                 Err(error) => return Err(format!("读取语法模型失败：{error}")),
             };
             let manifest = read_model_manifest(root, spec)?;
-            let installed = size > 0;
+            let installed = size > 0 && (spec.id != RERANKER_ID || verified_reranker(&path));
             models.push(GrammarModelItem {
                 id: spec.id.into(),
                 name: spec.name.into(),
@@ -295,6 +336,10 @@ pub fn status(core: &Core, root: &Path) -> Result<GrammarModelsOverview, CoreErr
             available,
             models,
             package_models,
+            reranker_packages,
+            schema_models,
+            reranker_schemas,
+            migration_errors,
         })
     };
     result().map_err(CoreError::Other)
@@ -353,7 +398,7 @@ async fn download_spec_model(
             version: spec.default_version.into(),
             source: spec.download_url.into(),
             download_url: spec.download_url.into(),
-            download_bytes: None,
+            download_bytes: (spec.id == RERANKER_ID).then_some(spec.default_size),
         }
     };
     let client = wanxiang::addon_client(Duration::from_secs(24 * 60 * 60), true)?;
@@ -400,10 +445,12 @@ pub async fn manage_model(
     installed: bool,
     host: &impl SchemeHost,
 ) -> Result<GrammarModelsOverview, CoreError> {
-    let spec = find_spec(model_id)
+    let spec = downloadable_spec(model_id)
         .ok_or_else(|| CoreError::Other(format!("不支持的语法模型：{model_id}")))?;
     let result: Result<_, String> = async {
-        if installed && !wanxiang::grammar_supported() {
+        let reranker = spec.id == RERANKER_ID;
+        let supported = if reranker { keytao_core::ime_lm_available() } else { wanxiang::grammar_supported() };
+        if installed && !supported {
             return Err("当前平台未加载语法模型插件".into());
         }
         let root = host.user_root()?;
@@ -429,13 +476,18 @@ pub async fn manage_model(
             },
         }));
 
-        migrate_legacy_root_model(&root, spec.file_name, spec.manifest_file);
+        if !reranker {
+            migrate_legacy_root_model(&root, spec.file_name, spec.manifest_file);
+        }
         let relative_path = store_relative_path(spec.file_name);
         let target_path = wanxiang::safe_target(&root, &relative_path)?;
         if installed {
             let mut receipt = InstallReceipt::new(&root)?;
             let model = if target_path.is_file() {
                 let (sha256, size) = wanxiang::fingerprint(&target_path)?;
+                if reranker && (sha256 != RERANKER_SHA256 || size != spec.default_size) {
+                    return Err("已有水杉模型与发行文件不符，已保留原文件".into());
+                }
                 wanxiang::verify_download_with_limit(size, Some(size), wanxiang::MAX_GRAMMAR_BYTES)?;
                 read_model_manifest(&root, spec)?.unwrap_or(GrammarModel {
                     version: "local".into(),
@@ -448,6 +500,9 @@ pub async fn manage_model(
                     return Err(crate::download::DOWNLOAD_CANCELLED.into());
                 }
                 let (sha256, size) = wanxiang::fingerprint(path.as_ref())?;
+                if reranker && (sha256 != RERANKER_SHA256 || size != spec.default_size) {
+                    return Err("水杉候选重排模型校验失败".into());
+                }
                 wanxiang::verify_download_with_limit(
                     size,
                     package.download_bytes,
@@ -495,8 +550,13 @@ pub async fn manage_model(
                     percent: 95,
                     message: format!("正在重新部署 {pkg}…"),
                 }));
-                deploy_package_model(&root, &pkg, Some(spec.id), None, host).await?;
+                let ids = crate::runtime_materialize::available_schema_ids(core, &root, &pkg).map_err(|e| e.to_string())?;
+                let previous = crate::runtime_materialize::choices_for(&root, &pkg, &ids).map_err(|e| e.to_string())?;
+                let mut next = previous.clone();
+                if reranker { next.rerankers.clear(); } else { next.models.retain(|_, id| id != spec.id); }
+                deploy_choices(&root, &pkg, &previous, &next, host).await.map_err(|e| e.to_string())?;
             }
+            crate::runtime_materialize::forget_uninstalled_model(&root, spec.id).map_err(|e| e.to_string())?;
             if target_path.is_file() {
                 fs::remove_file(&target_path)
                     .map_err(|error| format!("删除语法模型失败：{error}"))?;
@@ -519,92 +579,325 @@ pub async fn manage_model(
     result.map_err(CoreError::Other)
 }
 
-pub async fn set_package_model(
-    core: &Core,
-    key: &str,
-    model_id: Option<&str>,
-    host: &impl SchemeHost,
+pub async fn refresh_schema_model_status(
+    core: &Core, root: &Path, host: &impl SchemeHost,
 ) -> Result<GrammarModelsOverview, CoreError> {
-    let result: Result<_, String> = async {
-        use crate::runtime_materialize::{package_grammar_model, package_installed};
-        let root = host.user_root()?;
-        crate::deploy::ensure_not_using_libjd(core, &root)
-            .map_err(|error| error.to_string())?;
-        crate::package_migration::ensure_before_write(core, &root)
-            .await
-            .map_err(|error| error.to_string())?;
-        if key == crate::addon::EASY_EN_ADDON_ID {
-            return Err("该方案不支持单独切换语法模型".into());
-        }
-        if !package_installed(core, &root, key).map_err(|error| error.to_string())? {
-            return Err("方案未安装".into());
-        }
-        if key == wanxiang::SCHEMA_ID
-            || (model_id == Some(WANXIANG_HANS_ID) && model_path(&root, WANXIANG_HANS_ID).is_none())
-        {
-            wanxiang::migrate_isolated_grammar(core, &root)?;
-        }
-        if let Some(id) = model_id {
-            let spec = find_spec(id).ok_or_else(|| format!("不支持的语法模型：{id}"))?;
-            if !wanxiang::grammar_supported() {
-                return Err("当前平台未加载语法模型插件".into());
+    use crate::runtime_materialize as runtime;
+    let mut overview = status(core, root)?;
+    for key in runtime::pending_model_deployments(root)? {
+        let deploy = async {
+            if runtime::package_installed(core, root, &key)? {
+                let deployed = runtime::choices_for(root, &key, &[])?;
+                host.deploy_package(&key).await.map_err(CoreError::Other)?;
+                runtime::finish_model_migration(root, &key, &deployed)?;
             }
-            if model_path(&root, spec.id).is_none() {
-                return Err(format!("请先在「附加功能 → 模型」中下载{}", spec.name));
-            }
+            Ok::<(), CoreError>(())
+        }.await;
+        if let Err(error) = deploy {
+            overview.migration_errors.push(format!("{key}：{error}"));
         }
-        let previous = package_grammar_model(&root, key).map_err(|error| error.to_string())?;
-        if previous.as_deref() != model_id {
-            deploy_package_model(&root, key, previous.as_deref(), model_id, host).await?;
-        } else if key == wanxiang::SCHEMA_ID && model_id.is_none()
-            && wanxiang::legacy_grammar_needs_redeploy(core, &root)?
-        {
-            host.deploy_package(key).await?;
-        }
-        status(core, &root).map_err(|error| error.to_string())
     }
-    .await;
-    result.map_err(CoreError::Other)
+    Ok(overview)
 }
 
-async fn deploy_package_model(
-    root: &Path,
-    key: &str,
-    previous: Option<&str>,
-    next: Option<&str>,
-    host: &impl SchemeHost,
-) -> Result<(), String> {
-    use crate::runtime_materialize::update_package_grammar_model;
-    let new_link = next.and_then(find_spec).filter(|spec| {
-        RuntimeDirs::isolated_user_data_dir(root, key)
-            .is_some_and(|dir| !dir.join(spec.file_name).exists())
-    });
-    let remove_link = |spec: &GrammarModelSpec| {
-        remove_package_linked_model(
-            root, key, spec, model_path(root, spec.id).as_deref(),
-            read_model_manifest(root, spec).ok().flatten().as_ref(),
-        );
+fn schema_for_edit(
+    core: &Core, root: &Path, key: &str, requested: Option<&str>,
+) -> Result<(String, crate::runtime_materialize::ModelChoices), CoreError> {
+    use crate::runtime_materialize as runtime;
+    if key == crate::addon::EASY_EN_ADDON_ID || !runtime::package_installed(core, root, key)? {
+        return Err(CoreError::Other("请选择已安装的独立 Rime 方案".into()));
+    }
+    let ids = runtime::available_schema_ids(core, root, key)?;
+    let id = match requested {
+        Some(id) if ids.iter().any(|candidate| candidate == id) => id.to_owned(),
+        Some(_) => return Err(CoreError::Other("所选输入方案不在当前方案包中或未启用".into())),
+        None => runtime::preferred_schema(root, key, &ids)
+            .ok_or_else(|| CoreError::Other("没有可用的输入方案".into()))?,
     };
-    update_package_grammar_model(root, key, next).map_err(|error| error.to_string())?;
-    if let Some(spec) = previous.and_then(find_spec) {
-        remove_link(spec);
+    Ok((id, runtime::choices_for(root, key, &ids)?))
+}
+
+pub async fn set_schema_reranker(
+    core: &Core, key: &str, schema_id: &str, enabled: bool, host: &impl SchemeHost,
+) -> Result<GrammarModelsOverview, CoreError> {
+    set_reranker(core, key, Some(schema_id), enabled, host).await
+}
+
+pub async fn set_package_reranker(
+    core: &Core, key: &str, enabled: bool, host: &impl SchemeHost,
+) -> Result<GrammarModelsOverview, CoreError> {
+    set_reranker(core, key, None, enabled, host).await
+}
+
+async fn set_reranker(
+    core: &Core, key: &str, schema_id: Option<&str>, enabled: bool, host: &impl SchemeHost,
+) -> Result<GrammarModelsOverview, CoreError> {
+    let root = host.user_root().map_err(CoreError::Other)?;
+    crate::deploy::ensure_not_using_libjd(core, &root)?;
+    crate::package_migration::ensure_before_write(core, &root).await?;
+    let (id, previous) = schema_for_edit(core, &root, key, schema_id)?;
+    if enabled && (!keytao_core::ime_lm_available() || model_path(&root, RERANKER_ID).is_none()) {
+        return Err(CoreError::Other("启用前需安装水杉插件和候选重排模型".into()));
     }
-    if let Err(error) = host.deploy_package(key).await {
-        update_package_grammar_model(root, key, previous)
-            .map_err(|restore| format!("{error}；恢复语法模型设置失败：{restore}"))?;
-        if let Some(spec) = new_link {
-            remove_link(spec);
+    let mut next = previous.clone();
+    if enabled { next.rerankers.insert(id); } else { next.rerankers.remove(&id); }
+    deploy_choices(&root, key, &previous, &next, host).await?;
+    status(core, &root)
+}
+
+pub async fn set_schema_model(
+    core: &Core, key: &str, schema_id: &str, model_id: Option<&str>, host: &impl SchemeHost,
+) -> Result<GrammarModelsOverview, CoreError> {
+    set_model(core, key, Some(schema_id), model_id, host).await
+}
+
+pub async fn set_package_model(
+    core: &Core, key: &str, model_id: Option<&str>, host: &impl SchemeHost,
+) -> Result<GrammarModelsOverview, CoreError> {
+    set_model(core, key, None, model_id, host).await
+}
+
+async fn set_model(
+    core: &Core, key: &str, schema_id: Option<&str>, model_id: Option<&str>, host: &impl SchemeHost,
+) -> Result<GrammarModelsOverview, CoreError> {
+    let root = host.user_root().map_err(CoreError::Other)?;
+    crate::deploy::ensure_not_using_libjd(core, &root)?;
+    crate::package_migration::ensure_before_write(core, &root).await?;
+    let (id, previous) = schema_for_edit(core, &root, key, schema_id)?;
+    if key == wanxiang::SCHEMA_ID || (model_id == Some(WANXIANG_HANS_ID) && model_path(&root, WANXIANG_HANS_ID).is_none()) {
+        wanxiang::migrate_isolated_grammar(core, &root).map_err(CoreError::Other)?;
+    }
+    let mut next = previous.clone();
+    if let Some(model) = model_id {
+        let spec = find_spec(model).ok_or_else(|| CoreError::Other(format!("不支持的语法模型：{model}")))?;
+        if !wanxiang::grammar_supported() { return Err(CoreError::Other("当前平台未加载语法模型插件".into())); }
+        if model_path(&root, model).is_none() {
+            return Err(CoreError::Other(format!("请先在「语法模型」中下载{}", spec.name)));
         }
-        host.deploy_package(key).await
-            .map_err(|restore| format!("{error}；恢复方案包部署失败：{restore}"))?;
-        return Err(error);
+        next.models.insert(id, model.into());
+    } else {
+        next.models.remove(&id);
     }
+    if key == wanxiang::SCHEMA_ID && model_id.is_none() && previous == next
+        && wanxiang::legacy_grammar_needs_redeploy(core, &root).map_err(CoreError::Other)? {
+        host.deploy_package(key).await.map_err(CoreError::Other)?;
+    }
+    deploy_choices(&root, key, &previous, &next, host).await?;
+    status(core, &root)
+}
+
+async fn deploy_choices(
+    root: &Path, key: &str, previous: &crate::runtime_materialize::ModelChoices,
+    next: &crate::runtime_materialize::ModelChoices, host: &impl SchemeHost,
+) -> Result<(), CoreError> {
+    use crate::runtime_materialize as runtime;
+    let changed = runtime::set_choices(root, key, previous, next)?;
+    if !changed && !runtime::pending_model_deployments(root)?.contains(key) { return Ok(()); }
+    if let Err(error) = host.deploy_package(key).await {
+        runtime::set_choices(root, key, next, previous)?;
+        host.deploy_package(key).await.map_err(|restore| CoreError::Other(format!("{error}；恢复原部署失败：{restore}")))?;
+        runtime::finish_model_migration(root, key, previous)?;
+        return Err(CoreError::Other(error));
+    }
+    runtime::finish_model_migration(root, key, next)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keytao_core::RuntimeDirs;
+
+    #[cfg(all(not(target_os = "ios"), any(target_os = "macos", target_os = "linux")))]
+    #[tokio::test]
+    async fn schema_model_migration_and_switching_compile_each_child_independently() {
+        use crate::scheme_host::tests::AddonHost;
+        use std::sync::atomic::Ordering;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let host = AddonHost::new(root);
+        host.write_bundled_keytao();
+        let key = "builtin/keytao";
+        let a = "keytao";
+        let b = "keytao-yjl";
+        let shared = crate::deploy::deploy_shared_data_dir(&host.core, root);
+        let defaults = shared.join("default.yaml");
+        let data = fs::read_to_string(&defaults).unwrap().replace("  - schema: keytao\n", "  - schema: keytao\n  - schema: keytao-yjl\n");
+        fs::write(defaults, data).unwrap();
+        let grammar = OCTAGRAM_HANS_ID;
+        let a_schema = shared.join(format!("{a}.schema.yaml"));
+        let source = format!("{}layout: {{grammar: {{language: {grammar}}}}}\ngrammar: {{__include: layout/grammar}}\n", fs::read_to_string(&a_schema).unwrap());
+        fs::write(&a_schema, &source).unwrap();
+        fs::write(shared.join(format!("{b}.schema.yaml")), source.replace("schema_id: keytao,", "schema_id: keytao-yjl,")).unwrap();
+        let spec = find_spec(grammar).unwrap();
+        let weights = root.join(store_relative_path(spec.file_name));
+        fs::create_dir_all(weights.parent().unwrap()).unwrap();
+        fs::write(&weights, b"fixture weights").unwrap();
+        manage_model(&host.core, grammar, true, &host).await.unwrap();
+        let runtime = RuntimeDirs::isolated_user_data_dir(root, key).unwrap();
+        fs::create_dir_all(&runtime).unwrap();
+        fs::write(runtime.join(".keytao-current-schema"), b).unwrap();
+        let old = crate::managed_custom::set_patch("", "wanxiang-grammar", Some(&managed_patch_for(grammar).unwrap())).unwrap();
+        for id in [a, b] {
+            fs::write(runtime.join(format!("{id}.custom.yaml")), &old).unwrap();
+        }
+        fs::write(root.join(RuntimeDirs::SETTINGS_FILE), serde_json::json!({
+            "package_grammar_models": {key: grammar}, "unrelated": "keep"
+        }).to_string()).unwrap();
+        let compiled = |schema: &str| -> serde_yaml::Value {
+            serde_yaml::from_slice(&fs::read(runtime.join(format!("build/{schema}.schema.yaml"))).unwrap()).unwrap()
+        };
+        host.fail_deploys.store(1, Ordering::SeqCst);
+        let pending = refresh_schema_model_status(&host.core, root, &host).await.unwrap();
+        assert_eq!(pending.migration_errors.len(), 1);
+        let migrated = refresh_schema_model_status(&host.core, root, &host).await.unwrap();
+        assert!(migrated.migration_errors.is_empty());
+        assert_eq!(migrated.schema_models[key], BTreeMap::from([(b.to_owned(), grammar.into())]));
+        assert_eq!(compiled(a)["grammar"]["language"].as_str(), Some(""));
+        assert_eq!(compiled(b)["grammar"]["language"].as_str(), Some(grammar));
+        fs::write(runtime.join(".keytao-current-schema"), a).unwrap();
+        assert_eq!(status(&host.core, root).unwrap().schema_models, migrated.schema_models);
+        assert!(set_schema_model(&host.core, key, "foreign", Some(grammar), &host).await.is_err());
+
+        set_schema_model(&host.core, key, a, Some(grammar), &host).await.unwrap();
+        // Simulate a process exit after persisting a user edit but before deploy.
+        let before = crate::runtime_materialize::choices_for(root, key, &[]).unwrap();
+        let mut after = before.clone();
+        after.models.remove(b);
+        crate::runtime_materialize::set_choices(root, key, &before, &after).unwrap();
+        assert!(crate::runtime_materialize::pending_model_deployments(root).unwrap().contains(key));
+        assert_eq!(compiled(b)["grammar"]["language"].as_str(), Some(grammar));
+        let recovered = refresh_schema_model_status(&host.core, root, &host).await.unwrap();
+        assert!(recovered.migration_errors.is_empty());
+        assert!(!crate::runtime_materialize::pending_model_deployments(root).unwrap().contains(key));
+        assert!(runtime.join(spec.file_name).is_file());
+        assert_eq!(compiled(a)["grammar"]["language"].as_str(), Some(grammar));
+        assert_eq!(compiled(b)["grammar"]["language"].as_str(), Some(""));
+        let other = find_spec(WANXIANG_HANS_ID).unwrap();
+        fs::write(root.join(store_relative_path(other.file_name)), b"other weights").unwrap();
+        manage_model(&host.core, other.id, true, &host).await.unwrap();
+        set_schema_model(&host.core, key, b, Some(other.id), &host).await.unwrap();
+        manage_model(&host.core, grammar, false, &host).await.unwrap();
+        assert_eq!(compiled(a)["grammar"]["language"].as_str(), Some(""));
+        assert_eq!(compiled(b)["grammar"]["language"].as_str(), Some(other.id));
+        assert!(!runtime.join(spec.file_name).exists());
+        assert!(runtime.join(other.file_name).is_file());
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&fs::read(root.join(RuntimeDirs::SETTINGS_FILE)).unwrap()).unwrap()["unrelated"], "keep");
+
+        if let Some(weights) = std::env::var_os("KEYTAO_TEST_RERANKER_WEIGHTS") {
+            fs::copy(weights, root.join(store_relative_path(RERANKER.file_name))).unwrap();
+            manage_model(&host.core, RERANKER_ID, true, &host).await.unwrap();
+            let native = fs::read_to_string(&a_schema).unwrap().replace("engine: {translators: [table_translator]}", "engine: {translators: [table_translator], filters: [ime_lm_filter]}");
+            fs::write(&a_schema, &native).unwrap();
+            // Replace A's native filter list and append the same filter in B's
+            // custom patch. Both configurations must yield exactly one filter.
+            let replace = "patch:\n  engine/filters: [uniquifier]\n";
+            let append = "patch:\n  engine/filters/+: [uniquifier, ime_lm_filter]\n";
+            fs::write(runtime.join(format!("{a}.custom.yaml")), replace).unwrap();
+            fs::write(runtime.join(format!("{b}.custom.yaml")), append).unwrap();
+            let count_filter = |id: &str, name: &str| compiled(id)["engine"]["filters"]
+                .as_sequence().unwrap().iter().filter(|filter| filter.as_str() == Some(name)).count();
+            // Previous versions linked this basename, which every native ime_lm
+            // filter resolves by default. The new deployment retires that link.
+            fs::hard_link(root.join(store_relative_path(RERANKER.file_name)), runtime.join(RERANKER.file_name)).unwrap();
+            set_schema_reranker(&host.core, key, a, true, &host).await.unwrap();
+            assert_eq!(compiled(a)["ime_lm_filter"]["model"].as_str(), Some(RERANKER_RUNTIME_FILE));
+            assert_eq!(count_filter(a, "ime_lm_filter@ime_lm_filter"), 1);
+            assert_eq!(count_filter(a, "ime_lm_filter"), 0);
+            assert_eq!(count_filter(a, "uniquifier"), 1, "{}", fs::read_to_string(runtime.join(format!("{a}.custom.yaml"))).unwrap());
+            assert!(compiled(b)["ime_lm_filter"]["model"].is_null());
+            assert!(compiled(b)["engine"]["filters"].as_sequence().unwrap().iter().any(|f| f.as_str() == Some("ime_lm_filter")));
+            assert!(!runtime.join(RERANKER.file_name).exists());
+            assert!(runtime.join(RERANKER_RUNTIME_FILE).exists());
+            set_schema_reranker(&host.core, key, b, true, &host).await.unwrap();
+            assert_eq!(count_filter(b, "ime_lm_filter@ime_lm_filter"), 1);
+            assert_eq!(count_filter(b, "ime_lm_filter"), 0);
+            assert_eq!(count_filter(b, "uniquifier"), 1);
+            // A package update may now also ship the filter B already appends.
+            fs::write(shared.join(format!("{b}.schema.yaml")), native.replace("schema_id: keytao,", "schema_id: keytao-yjl,")).unwrap();
+            set_schema_reranker(&host.core, key, a, false, &host).await.unwrap();
+            assert_eq!(count_filter(b, "ime_lm_filter@ime_lm_filter"), 1, "{}", serde_yaml::to_string(&compiled(b)["engine"]["filters"]).unwrap());
+            assert_eq!(count_filter(b, "ime_lm_filter"), 0);
+            assert_eq!(count_filter(b, "uniquifier"), 1);
+            assert_eq!(count_filter(a, "ime_lm_filter"), 0);
+            assert_eq!(crate::managed_custom::strip(&fs::read_to_string(runtime.join(format!("{a}.custom.yaml"))).unwrap()).unwrap(), replace);
+            assert_eq!(compiled(b)["ime_lm_filter"]["model"].as_str(), Some(RERANKER_RUNTIME_FILE));
+            assert!(runtime.join(RERANKER_RUNTIME_FILE).exists());
+            let alias = "patch:\n  engine/filters: [ime_lm_filter@private_model, uniquifier]\n";
+            fs::write(runtime.join(format!("{b}.custom.yaml")), alias).unwrap();
+            host.deploy_package(key).await.unwrap();
+            assert_eq!(count_filter(b, "ime_lm_filter@private_model"), 1);
+            assert_eq!(count_filter(b, "ime_lm_filter@ime_lm_filter"), 0);
+            assert_eq!(compiled(b)["private_model"]["model"].as_str(), Some(RERANKER_RUNTIME_FILE));
+            manage_model(&host.core, RERANKER_ID, false, &host).await.unwrap();
+            assert!(!runtime.join(RERANKER_RUNTIME_FILE).exists());
+            assert_eq!(compiled(b)["grammar"]["language"].as_str(), Some(other.id));
+        }
+    }
+
+    #[test]
+    fn reranker_selection_is_independent_and_damaged_weights_are_rejected() {
+        use crate::runtime_materialize::{package_grammar_model, reranker_packages, update_package_grammar_model, update_reranker};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        update_package_grammar_model(root, "local-a", Some(OCTAGRAM_HANS_ID)).unwrap();
+        update_reranker(root, "local-a", true).unwrap();
+        update_reranker(root, "local-b", true).unwrap();
+        update_reranker(root, "local-a", false).unwrap();
+        assert_eq!(package_grammar_model(root, "local-a").unwrap().as_deref(), Some(OCTAGRAM_HANS_ID));
+        assert_eq!(reranker_packages(root).unwrap(), ["local-b".to_string()].into());
+        assert!(managed_patch_for(RERANKER_ID).is_none());
+        let path = root.join(store_relative_path(RERANKER.file_name));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, vec![0; RERANKER.default_size as usize]).unwrap();
+        assert!(model_path(root, RERANKER_ID).is_none());
+    }
+
+    #[tokio::test]
+    #[cfg(target_os = "macos")]
+    #[ignore = "Requires a bundled ime_lm plugin and the official model release"]
+    async fn reranker_release_download_enable_disable_and_uninstall() {
+        use crate::scheme_host::tests::AddonHost;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let host = AddonHost::new(root);
+        host.write_bundled_keytao();
+        let key = "builtin/keytao";
+        let runtime = RuntimeDirs::isolated_user_data_dir(root, key).unwrap();
+        fs::create_dir_all(&runtime).unwrap();
+        let contains_filter = || fs::read_dir(&runtime).unwrap().filter_map(Result::ok)
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".custom.yaml")
+                && fs::read_to_string(entry.path()).unwrap().contains("ime_lm_filter"));
+        let overview = manage_model(&host.core, RERANKER_ID, true, &host).await.unwrap();
+        assert!(overview.models.iter().any(|m| m.id == RERANKER_ID && m.installed));
+        assert!(!runtime.join(RERANKER_RUNTIME_FILE).exists());
+        assert!(!contains_filter());
+        let gram = find_spec(OCTAGRAM_HANS_ID).unwrap();
+        fs::write(root.join(store_relative_path(gram.file_name)), b"fixture").unwrap();
+        crate::runtime_materialize::update_package_grammar_model(root, key, Some(gram.id)).unwrap();
+        set_package_reranker(&host.core, key, true, &host).await.unwrap();
+        assert!(verified_reranker(&runtime.join(RERANKER_RUNTIME_FILE)));
+        assert!(contains_filter());
+        let compiled = || -> serde_yaml::Value {
+            serde_yaml::from_slice(&fs::read(runtime.join("build/keytao.schema.yaml")).unwrap()).unwrap()
+        };
+        let enabled = compiled();
+        assert_eq!(enabled["grammar"]["language"].as_str(), Some(gram.id));
+        assert_eq!(enabled["ime_lm_filter"]["model"].as_str(), Some(RERANKER_RUNTIME_FILE));
+        assert!(enabled["engine"]["filters"].as_sequence().unwrap()
+            .iter().any(|filter| filter.as_str() == Some("ime_lm_filter@ime_lm_filter")));
+        set_package_reranker(&host.core, key, false, &host).await.unwrap();
+        assert!(!runtime.join(RERANKER_RUNTIME_FILE).exists());
+        assert!(!contains_filter());
+        let disabled = compiled();
+        assert_eq!(disabled["grammar"]["language"].as_str(), Some(gram.id));
+        assert!(!disabled["engine"]["filters"].as_sequence().unwrap()
+            .iter().any(|filter| filter.as_str().is_some_and(|name| name.starts_with("ime_lm_filter"))));
+        assert!(model_path(root, RERANKER_ID).is_some());
+        manage_model(&host.core, RERANKER_ID, false, &host).await.unwrap();
+        assert!(model_path(root, RERANKER_ID).is_none());
+    }
 
     #[test]
     fn catalog_contains_four_models_with_distinct_ids_and_patches() {
@@ -730,6 +1023,7 @@ mod tests {
         set_package_model(&host.core, key, Some(spec.id), &host).await.unwrap();
         host.fail_deploys.store(1, Ordering::SeqCst);
         assert!(manage_model(&host.core, spec.id, false, &host).await.is_err());
+        assert!(!crate::runtime_materialize::pending_model_deployments(root).unwrap().contains(key));
         assert!(read_model_manifest(root, spec).unwrap().is_some());
         assert!(shared.is_file() && runtime.join(spec.file_name).is_file());
         assert_eq!(crate::runtime_materialize::package_grammar_model(root, key).unwrap().as_deref(), Some(spec.id));

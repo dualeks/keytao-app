@@ -177,16 +177,19 @@ jobs:
         shell: bash
         run: printf 'os=%s\nversion=%s\n' "${ImageOS:?}" "${ImageVersion:?}" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Windows ARM64 librime runtime
-        id: windows-arm64-librime
+      - name: Cache Windows librime runtimes
+        id: windows-librime
         if: matrix.os_name == 'windows' && env.LIBRIME_VERSION != 'latest'
         uses: actions/cache@v4
         with:
-          path: vendor/librime/windows-arm64
-          key: windows-arm64-librime-${{ runner.os }}-${{ runner.arch }}-${{ steps.windows-image.outputs.os }}-${{ steps.windows-image.outputs.version }}-${{ env.LIBRIME_VERSION }}-${{ hashFiles('scripts/build-librime-windows-arm64.ps1', 'scripts/fetch-librime-windows.ps1', 'scripts/build-windows-ime.ps1', 'scripts/librime-versions.env') }}
+          path: |
+            vendor/librime/windows-arm64
+            vendor/librime/windows-x64
+            vendor/librime/windows-x86
+          key: windows-librime-${{ runner.os }}-${{ runner.arch }}-${{ steps.windows-image.outputs.os }}-${{ steps.windows-image.outputs.version }}-${{ env.LIBRIME_VERSION }}-${{ hashFiles('scripts/build-librime-windows.ps1', 'scripts/build-windows-ime-lm.sh', 'scripts/prepare-ime-lm.sh', 'scripts/fetch-librime-windows.ps1', 'scripts/build-windows-ime.ps1', 'scripts/librime-versions.env', 'rust-toolchain.toml') }}
 
-      - name: Refresh cached Windows ARM64 data
-        if: matrix.os_name == 'windows' && steps.windows-arm64-librime.outputs.cache-hit == 'true'
+      - name: Refresh cached Windows data
+        if: matrix.os_name == 'windows' && steps.windows-librime.outputs.cache-hit == 'true'
         shell: bash
         run: |
           runtime="vendor/librime/windows-arm64"
@@ -209,6 +212,9 @@ jobs:
           done
           for file in stroke.dict.yaml stroke.schema.yaml; do
             download "https://raw.githubusercontent.com/rime/rime-stroke/master/$file" -o "$runtime/rime-data/$file"
+          done
+          for arch in x64 x86; do
+            cp "$runtime"/rime-data/{default.yaml,key_bindings.yaml,punctuation.yaml,symbols.yaml,essay.txt,luna*.yaml,pinyin.yaml,stroke*.yaml} "vendor/librime/windows-$arch/rime-data/"
           done
 
       - name: Set build version
@@ -357,21 +363,21 @@ jobs:
         uses: actions/cache@v4
         with:
           path: vendor/librime/android/armeabi-v7a
-          key: android-librime-${{ runner.os }}-${{ env.ANDROID_NDK_VERSION }}-armeabi-v7a-${{ steps.android-librime-version.outputs.version }}-${{ hashFiles('scripts/build-android-librime.sh', 'scripts/android-librime-runtime.sh', 'scripts/patches/librime-android.patch', 'scripts/librime-versions.env') }}
+          key: android-librime-${{ runner.os }}-${{ env.ANDROID_NDK_VERSION }}-armeabi-v7a-${{ steps.android-librime-version.outputs.version }}-${{ hashFiles('scripts/prepare-ime-lm.sh', 'scripts/build-android-librime.sh', 'scripts/android-librime-runtime.sh', 'scripts/patches/librime-android.patch', 'scripts/librime-versions.env') }}
 
       - name: Cache Android librime arm64-v8a
         id: android-librime-arm64
         uses: actions/cache@v4
         with:
           path: vendor/librime/android/arm64-v8a
-          key: android-librime-${{ runner.os }}-${{ env.ANDROID_NDK_VERSION }}-arm64-v8a-${{ steps.android-librime-version.outputs.version }}-${{ hashFiles('scripts/build-android-librime.sh', 'scripts/android-librime-runtime.sh', 'scripts/patches/librime-android.patch', 'scripts/librime-versions.env') }}
+          key: android-librime-${{ runner.os }}-${{ env.ANDROID_NDK_VERSION }}-arm64-v8a-${{ steps.android-librime-version.outputs.version }}-${{ hashFiles('scripts/prepare-ime-lm.sh', 'scripts/build-android-librime.sh', 'scripts/android-librime-runtime.sh', 'scripts/patches/librime-android.patch', 'scripts/librime-versions.env') }}
 
       - name: Cache Android librime x86_64
         id: android-librime-x64
         uses: actions/cache@v4
         with:
           path: vendor/librime/android/x86_64
-          key: android-librime-${{ runner.os }}-${{ env.ANDROID_NDK_VERSION }}-x86_64-${{ steps.android-librime-version.outputs.version }}-${{ hashFiles('scripts/build-android-librime.sh', 'scripts/android-librime-runtime.sh', 'scripts/patches/librime-android.patch', 'scripts/librime-versions.env') }}
+          key: android-librime-${{ runner.os }}-${{ env.ANDROID_NDK_VERSION }}-x86_64-${{ steps.android-librime-version.outputs.version }}-${{ hashFiles('scripts/prepare-ime-lm.sh', 'scripts/build-android-librime.sh', 'scripts/android-librime-runtime.sh', 'scripts/patches/librime-android.patch', 'scripts/librime-versions.env') }}
 
       - name: Set build version
         run: |
@@ -428,6 +434,8 @@ jobs:
             scripts/android-librime-runtime.sh verify --abi "$abi"
             "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D "$runtime/lib/librime.so" \
               | grep '_Z28rime_require_module_octagramv' >/dev/null
+            "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D "$runtime/lib/librime.so" \
+              | grep '_Z26rime_require_module_ime_lmv' >/dev/null
           done
 
       - uses: mlugg/setup-zig@v2
@@ -524,11 +532,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: vendor/librime/ios/iphoneos-arm64
-          key: ios-librime-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.os }}-${{ steps.image.outputs.version }}-${{ env.LIBRIME_VERSION }}-${{ hashFiles('scripts/build-ios-librime.sh', 'scripts/ios-librime-runtime.sh', 'scripts/fetch-librime.sh', 'scripts/librime-versions.env') }}
+          key: ios-librime-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.os }}-${{ steps.image.outputs.version }}-${{ env.LIBRIME_VERSION }}-${{ hashFiles('scripts/prepare-ime-lm.sh', 'scripts/build-ios-librime.sh', 'scripts/ios-librime-runtime.sh', 'scripts/fetch-librime.sh', 'scripts/librime-versions.env') }}
 
       - name: Build and import iOS librime runtime
-        if: steps.ios-librime.outputs.cache-hit != 'true'
-        run: scripts/build-ios-librime.sh --target aarch64-apple-ios
+        run: |
+          if [[ "${{ steps.ios-librime.outputs.cache-hit }}" != true ||
+                ! -s vendor/librime/ios/iphoneos-arm64/lib/libchinese_ime_lm_ffi.a ]]; then
+            scripts/build-ios-librime.sh --target aarch64-apple-ios
+          fi
 
       - name: Refresh cached iOS data
         if: steps.ios-librime.outputs.cache-hit == 'true'

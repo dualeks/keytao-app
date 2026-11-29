@@ -371,7 +371,7 @@ pub async fn download_app_update(core: &Core, requested: &str) -> Result<bool, S
         let url = format!("{RELEASES}/download/{tag}/{filename}");
         let mut last_percent = 0;
         emit_progress(core, "app_update_downloading", 0, "正在下载升级包");
-        let temp = download_with_progress(
+        let (temp, _) = download_with_progress(
             core,
             client.get(url),
             &mut cancel,

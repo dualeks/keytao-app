@@ -742,6 +742,32 @@ pub fn octagram_available() -> bool {
 }
 
 const WANXIANG_GRAMMAR_FILE: &str = "wanxiang-lts-zh-hans.gram";
+const SENTENCE_MODEL_FILE: &str = "sentence-model.safetensors";
+pub const MANAGED_SENTENCE_MODEL_FILE: &str = ".keytao-sentence-model.safetensors";
+
+/// Register the optional candidate filter without opening any model or session.
+pub fn ime_lm_available() -> bool {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "android",
+        target_os = "ios",
+    ))]
+    {
+        let _rime = desktop::rime_api_lock();
+        unsafe { desktop::require_ime_lm_module() }
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "android",
+        target_os = "ios",
+    )))]
+    false
+}
+
 // librime 1.17.0 grammar.h: Grammar::Evaluate's no-grammar log(1e-6).
 const NEUTRAL_GRAMMAR_PENALTY: f64 = -13.815510557964274;
 
@@ -1416,6 +1442,8 @@ mod desktop {
             let mut watched = vec![
                 dirs.prebuilt_data_dir.clone(),
                 runtime.user_data_dir.join(WANXIANG_GRAMMAR_FILE),
+                runtime.user_data_dir.join(SENTENCE_MODEL_FILE),
+                runtime.user_data_dir.join(MANAGED_SENTENCE_MODEL_FILE),
             ];
             for model in deployed_grammar_model_files(&runtime.user_data_dir) {
                 if !watched.contains(&model) {
@@ -2530,6 +2558,14 @@ mod desktop {
         if use_octagram {
             modules.push(module_octagram.as_ptr());
         }
+        if !deployer_only
+            && [MANAGED_SENTENCE_MODEL_FILE, SENTENCE_MODEL_FILE]
+                .iter()
+                .any(|name| grammar_user_dir.join(name).is_file())
+            && unsafe { require_ime_lm_module() }
+        {
+            modules.push(c"ime_lm".as_ptr());
+        }
         modules.push(std::ptr::null::<c_char>());
 
         dirs.with_rime_traits(|mut traits| {
@@ -2647,6 +2683,41 @@ mod desktop {
         let api = rime_get_api();
         rime_api_member!(api, find_module)
             .is_some_and(|find_module| !find_module(c"lua".as_ptr()).is_null())
+    }
+
+    pub(super) unsafe fn require_ime_lm_module() -> bool {
+        #[cfg(all(target_os = "ios", keytao_ios_ime_lm))]
+        {
+            extern "C" {
+                #[link_name = "_Z26rime_require_module_ime_lmv"]
+                fn rime_require_module_ime_lm();
+            }
+            // Retain the registration constructor when linking the static iOS SDK.
+            rime_require_module_ime_lm();
+        }
+        let Some(find) = rime_api_member!(rime_get_api(), find_module) else {
+            return false;
+        };
+        if !find(c"ime_lm".as_ptr()).is_null() {
+            return true;
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        for lua in unix_lua_plugin_candidates() {
+            #[cfg(target_os = "macos")]
+            let path = lua.with_file_name("librime-ime-lm.dylib");
+            #[cfg(target_os = "linux")]
+            let path = lua.with_file_name("librime-ime-lm.so");
+            if path.is_file() {
+                if let Ok(plugin) = libloading::Library::new(path) {
+                    if !find(c"ime_lm".as_ptr()).is_null() {
+                        // The registry holds function pointers into this library.
+                        std::mem::forget(plugin);
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     #[cfg(not(target_os = "ios"))]

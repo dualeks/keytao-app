@@ -435,8 +435,23 @@ class _SettingsCardState extends State<SettingsCard> {
         border: Border.all(color: palette.hairline),
         borderRadius: BorderRadius.circular(16),
       );
-      final scheme = DecoratedBox(decoration: panel, child: hero);
+      final accent = ChromeAccent.of(context);
+      final scheme = DecoratedBox(
+        key: const ValueKey('workbench-current-card'),
+        decoration: panel.copyWith(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color.alphaBlend(accent.withValues(alpha: .07), palette.surface),
+              Color.alphaBlend(accent.withValues(alpha: .17), palette.surface),
+            ],
+          ),
+        ),
+        child: hero,
+      );
       final trial = Container(
+        key: const ValueKey('workbench-trial-card'),
         decoration: panel,
         padding: const EdgeInsets.all(16),
         child: Section(
@@ -468,12 +483,11 @@ class _SettingsCardState extends State<SettingsCard> {
                 children: [scheme, trial],
               );
             }
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 16,
+            return Table(
+              defaultVerticalAlignment: TableCellVerticalAlignment.intrinsicHeight,
+              columnWidths: const {1: FixedColumnWidth(16)},
               children: [
-                Expanded(child: scheme),
-                Expanded(child: trial),
+                TableRow(children: [scheme, const SizedBox.shrink(), trial]),
               ],
             );
           },
@@ -778,52 +792,46 @@ class _SettingsCardState extends State<SettingsCard> {
     );
     if (keyboard) return preview;
     return RepaintBoundary(
-      child: CustomPaint(
-        isComplex: true,
-        willChange: false,
-        painter: _PreviewDots(AppPalette.of(context).hairline),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: widget.appearance ? 240 : 128),
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: MediaQuery.sizeOf(context).width >= 720 ? 24 : 0,
-              vertical: 14,
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: widget.appearance
-                  ? CrossAxisAlignment.center
-                  : CrossAxisAlignment.end,
-              children: [
-                if (appearance != null) ...[
-                  EyebrowLabel(colorSchemes[appearance]!),
-                  const SizedBox(height: 8),
-                ],
-                AnimatedSwitcher(
-                  duration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 160),
-                  layoutBuilder: (current, _) =>
-                      current ?? const SizedBox.shrink(),
-                  child: preview,
-                ),
-                if (!widget.appearance) ...[
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      '${orientations[orientation]} · ${c.candidatePageSize == null ? '跟随方案' : '${c.candidatePageSize} 个'} · ${fontSize.round()} 号',
-                      textAlign: TextAlign.right,
-                      style: context.theme.typography.body.xs.copyWith(
-                        color: AppPalette.of(context).muted,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (appearance != null) ...[
+            Center(child: EyebrowLabel(colorSchemes[appearance]!)),
+            const SizedBox(height: 8),
+          ],
+          CustomPaint(
+            key: const ValueKey('candidate-preview-stage'),
+            isComplex: true,
+            willChange: false,
+            painter: _PreviewDots(AppPalette.of(context).hairline),
+            child: Container(
+              constraints: BoxConstraints(minHeight: widget.appearance ? 240 : 128),
+              alignment: Alignment.center,
+              padding: EdgeInsets.symmetric(
+                horizontal: MediaQuery.sizeOf(context).width >= 720 ? 24 : 0,
+                vertical: 14,
+              ),
+              child: AnimatedSwitcher(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 160),
+                layoutBuilder: (current, _) => current ?? const SizedBox.shrink(),
+                child: preview,
+              ),
             ),
           ),
-        ),
+          if (!widget.appearance) ...[
+            const SizedBox(height: 8),
+            Text(
+              '${orientations[orientation]} · ${c.candidatePageSize == null ? '跟随方案' : '${c.candidatePageSize} 个'} · ${fontSize.round()} 号',
+              textAlign: TextAlign.center,
+              style: context.theme.typography.body.xs.copyWith(
+                color: AppPalette.of(context).muted,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

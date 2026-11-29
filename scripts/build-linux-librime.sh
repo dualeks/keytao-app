@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Build the pinned Linux librime with static dependencies and merged Lua/Octagram.
+# Build the pinned Linux librime with static dependencies and merged plugins.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/librime-versions.env"
+source "$SCRIPT_DIR/prepare-ime-lm.sh"
 [[ $# -le 1 ]] || { echo "Usage: $0 [PREFIX]" >&2; exit 2; }
 PREFIX="${1:-/usr}"
 mkdir -p "$PREFIX"
@@ -27,6 +28,7 @@ checkout_plugin_revision() {
 checkout_plugin_revision hchunhui/librime-lua "$LIBRIME_LUA_REF" "$SOURCE_DIR/plugins/lua"
 checkout_plugin_revision hchunhui/librime-lua "$LIBRIME_LUA_THIRDPARTY_REF" "$SOURCE_DIR/plugins/lua/thirdparty"
 checkout_plugin_revision lotem/librime-octagram "$LIBRIME_OCTAGRAM_REF" "$SOURCE_DIR/plugins/octagram"
+prepare_ime_lm "$WORK_DIR/chinese-ime-lm" "$SOURCE_DIR"
 
 DEPS_CMAKE_ARGS=(
   -G Ninja
@@ -73,6 +75,8 @@ cmake -S "$SOURCE_DIR" -B "$WORK_DIR/build/librime" -G Ninja \
 cmake --build "$WORK_DIR/build/librime" --target install
 nm -D "$PREFIX/lib/librime.so.1" | grep '_Z28rime_require_module_octagramv' >/dev/null \
   || { echo 'librime must include the merged Octagram module' >&2; exit 1; }
+nm -D "$PREFIX/lib/librime.so.1" | grep '_Z26rime_require_module_ime_lmv' >/dev/null \
+  || { echo 'librime must include the merged ime_lm module' >&2; exit 1; }
 strip --strip-all "$PREFIX/lib/librime.so.1"
 mkdir -p "$PREFIX/share/opencc"
 cp -a "$DEPS_PREFIX/share/opencc/." "$PREFIX/share/opencc/"

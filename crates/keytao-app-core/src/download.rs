@@ -25,7 +25,7 @@ pub async fn download_to_temp(core: &Core, url: String) -> Result<String, CoreEr
     cancel.borrow_and_update();
     let result: Result<_, String> = async {
         let client = build_client(core)?;
-        let mut temp = download_to_temp_with(
+        let (mut temp, _) = download_to_temp_with(
             core,
             client.get(&url),
             &mut cancel,
@@ -63,7 +63,7 @@ pub(crate) async fn download_to_temp_with(
     cancel: &mut tokio::sync::watch::Receiver<u64>,
     expected_size: Option<u64>,
     max_size: Option<u64>,
-) -> Result<tempfile::NamedTempFile, String> {
+) -> Result<(tempfile::NamedTempFile, reqwest::header::HeaderMap), String> {
     emit_progress(core, "downloading", 0, "正在下载...");
     download_with_progress(
         core,
@@ -97,7 +97,7 @@ pub(crate) async fn download_with_progress(
     expected_size: Option<u64>,
     max_size: Option<u64>,
     mut progress: impl FnMut(u64, u64),
-) -> Result<tempfile::NamedTempFile, String> {
+) -> Result<(tempfile::NamedTempFile, reqwest::header::HeaderMap), String> {
     let response = tokio::select! {
         biased;
         _ = cancel.changed() => return Err(DOWNLOAD_CANCELLED.to_string()),
@@ -118,6 +118,7 @@ pub(crate) async fn download_with_progress(
     std::fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
     let mut temp =
         tempfile::NamedTempFile::new_in(cache_dir).map_err(|e| format!("保存临时文件失败: {e}"))?;
+    let headers = response.headers().clone();
     let mut stream = response.bytes_stream();
     while let Some(chunk) = tokio::select! {
         biased;
@@ -140,7 +141,7 @@ pub(crate) async fn download_with_progress(
     if expected_size.is_some_and(|size| downloaded != size) {
         return Err("下载大小与发布记录不符".into());
     }
-    Ok(temp)
+    Ok((temp, headers))
 }
 
 pub(crate) async fn send_get_with_retry(

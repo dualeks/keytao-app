@@ -1343,14 +1343,13 @@ impl PanelRenderer {
             .ceil()
             .max(1.0) as u32;
         let mut pm = Pixmap::new(width, hint_height).expect("pixmap alloc");
-        pm.fill(Color::from_rgba8(0, 0, 0, 0));
-
-        draw_rounded_rect(
+        if !self.supports_alpha {
+            let color = theme.mode_hint.background;
+            pm.fill(Color::from_rgba8(color.red, color.green, color.blue, 255));
+        }
+        self.background.draw(
             &mut pm,
-            0.5,
-            0.5,
-            width as f32 - 1.0,
-            hint_height as f32 - 1.0,
+            theme.panel.background_image.as_deref(),
             self.s(theme.mode_hint.corner_radius)
                 .min(hint_height as f32 * 0.5),
             theme.mode_hint.background,
