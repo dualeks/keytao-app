@@ -39,6 +39,57 @@ function Invoke-Checked([string]$Command, [string[]]$Arguments) {
     }
 }
 
+function Build-ImeLmFfi([string]$VcVars, [string]$Arch, [string]$Target, [string]$Source, [string]$Output) {
+    $rustVersion = & rustc.exe -vV
+    $hostLine = $rustVersion | Where-Object { $_ -match '^host: ' } | Select-Object -First 1
+    $rustHost = "$hostLine" -replace '^host: ', ''
+    $hostArch = switch ($rustHost) {
+        "x86_64-pc-windows-msvc" { "x64" }
+        "i686-pc-windows-msvc" { "x86" }
+        "aarch64-pc-windows-msvc" { "arm64" }
+        default { throw "Unsupported Rust build host: $rustHost" }
+    }
+    # Cargo builds executable build scripts for its host, even for a foreign staticlib.
+    $lines = & cmd.exe /d /s /c "call `"$VcVars`" $hostArch >nul && set"
+    if ($LASTEXITCODE -ne 0) { throw "Unable to initialize MSVC for $rustHost" }
+    $msvc = @{}
+    foreach ($line in $lines) {
+        if ($line -match '^(Path|LIB|VCToolsInstallDir)=(.+)$') {
+            $msvc[$Matches[1]] = $Matches[2]
+        }
+    }
+    if (-not $msvc.Path -or -not $msvc.LIB -or -not $msvc.VCToolsInstallDir) {
+        throw "MSVC did not provide its tool directory, library paths, and PATH."
+    }
+    $binRoot = Join-Path $msvc.VCToolsInstallDir "bin\Host$hostArch"
+    $hostLinker = Join-Path $binRoot "$hostArch\link.exe"
+    $targetLinker = Join-Path $binRoot "$Arch\link.exe"
+    foreach ($linker in @($hostLinker, $targetLinker)) {
+        if (-not (Test-Path -LiteralPath $linker -PathType Leaf)) { throw "Missing MSVC linker: $linker" }
+    }
+    $settings = @{
+        PATH = "$(Split-Path -Parent $hostLinker);$($msvc.Path)"
+        LIB = $msvc.LIB
+        RUSTFLAGS = "$env:RUSTFLAGS -Ctarget-feature=+crt-static".Trim()
+    }
+    $settings["CARGO_TARGET_$($rustHost.ToUpperInvariant().Replace('-', '_'))_LINKER"] = $hostLinker
+    $settings["CARGO_TARGET_$($Target.ToUpperInvariant().Replace('-', '_'))_LINKER"] = $targetLinker
+    $previous = @{}
+    try {
+        foreach ($entry in $settings.GetEnumerator()) {
+            $previous[$entry.Key] = [Environment]::GetEnvironmentVariable($entry.Key, "Process")
+            [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, "Process")
+        }
+        Write-Host "Building ime_lm FFI for $Target with host linker $hostLinker and target linker $targetLinker"
+        Invoke-Checked "cargo.exe" @("rustc", "--release", "--locked", "--lib", "--crate-type", "staticlib",
+            "--target", $Target, "--manifest-path", (Join-Path $Source "reference\ffi\Cargo.toml"), "--target-dir", $Output)
+    } finally {
+        foreach ($entry in $previous.GetEnumerator()) {
+            [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, "Process")
+        }
+    }
+}
+
 function Invoke-Download([string]$Uri, [string]$Destination) {
     $temporaryPath = "$Destination.part"
     Remove-Item -Force -ErrorAction SilentlyContinue $temporaryPath
@@ -263,13 +314,9 @@ Invoke-Checked "rustup" @("target", "add", $rustTarget)
 # itself is reached through a package manager shim or a portable installation.
 Invoke-Checked "git" @(
     "-C", $repoRoot, "-c", "alias.build-ime-lm=!bash scripts/build-windows-ime-lm.sh",
-    "build-ime-lm",
-    $imeLmSource, $rustTarget, $imeLmTarget
+    "build-ime-lm", $imeLmSource
 )
 $ffiLibrary = (Join-Path $imeLmTarget "$rustTarget\release\chinese_ime_lm_ffi.lib").Replace('\', '/')
-if (-not (Test-Path -LiteralPath $ffiLibrary -PathType Leaf)) {
-    throw "Missing $rustTarget ime-lm static library: $ffiLibrary"
-}
 $imeLmCmakeSource = (Join-Path $imeLmSource "integrations\rime").Replace('\', '/')
 $ffiInclude = (Join-Path $imeLmSource "reference\ffi\include").Replace('\', '/')
 $imeLmPlugin = Join-Path $sourceDir "plugins\ime-lm"
@@ -347,6 +394,10 @@ $cmakeBin = Join-Path $vsInstall "Common7\IDE\CommonExtensions\Microsoft\CMake\C
 $cmakeExecutable = Join-Path $cmakeBin "cmake.exe"
 if (-not (Test-Path -LiteralPath $vcvarsall -PathType Leaf)) {
     throw "vcvarsall.bat was not found under $vsInstall."
+}
+Build-ImeLmFfi $vcvarsall $Arch $rustTarget $imeLmSource $imeLmTarget
+if (-not (Test-Path -LiteralPath $ffiLibrary -PathType Leaf)) {
+    throw "Missing $rustTarget ime-lm static library: $ffiLibrary"
 }
 if (-not (Test-Path -LiteralPath $cmakeExecutable -PathType Leaf)) {
     throw "Visual Studio CMake was not found under $vsInstall."
