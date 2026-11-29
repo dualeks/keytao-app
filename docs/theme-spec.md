@@ -1,8 +1,8 @@
-# KeyTao 主题系统设计 · 主题文件规范 v1
+# KeyTao 主题文件规范
 
-状态：草案第 2 版（2026-11-18，已按评审 30 条修订，见附录）。下文锚点都相对仓库根目录。`lib.rs` 指 `crates/keytao-theme/src/lib.rs`。
+制作皮肤时使用 v3 主题源文件。可以从一份完整的日夜双色配方开始，边看桌面候选和手机键盘的预览，边对照下方字段表修改。[主题图鉴与编辑器截图](themes/README.md) · [可导入的背景主题配方](themes/recipes/)
 
-本规范扩展现有 `keytao-theme`，不替换它。核心决定只有一条：
+下文保留了主题系统的设计记录和分期。本文中的 `lib.rs` 指 [主题解析器](../crates/keytao-theme/src/lib.rs)。
 
 > **主题源文件（v3）只存在于 `themes/<id>.yaml`。native 端读取的 `theme.yaml` 保持 v2 扁平结构，由 App “编译”生成。**
 
@@ -36,8 +36,9 @@ PC 列：M = macOS，W = Windows，Lp = Linux 自绘面板（`UiCapabilities::fu
 
 | 项 | 字段 | 类型/取值 | 默认 | PC | 现状 | 优先级 |
 |---|---|---|---|---|---|---|
-| 排列方向 | `pc.panel.orientation` | vertical\|horizontal | vertical | M W Lp ✓ | 已有 | P0 |
+| 排列方向 | `pc.panel.orientation` | vertical\|horizontal | horizontal | M W Lp ✓ | 已有 | P0 |
 | 面板背景 | `pc.panel.background` | color | `#F8FAFFF2` / dark `#171A20F2` | M W Lp ✓ | 已有 | P0 |
+| 候选框背景图 | `pc.panel.backgroundImage` | 本地图片 ID | 无 | M W Lp ✓ | 居中裁切，覆盖整个面板 | P1 |
 | 面板边框色、宽 | `pc.panel.borderColor`、`borderWidth` | color、0–4 | `#B8C3D0`、1 | M W Lp ✓ | 已有 | P0 |
 | 面板圆角 | `pc.panel.cornerRadius` | 0–28 | 16 | M W Lp ✓ | 已有 | P0 |
 | 内边距 | `pc.panel.paddingX`、`paddingY` | 0–32、0–28 | 10、10 | M W Lp ✓ | 已有 | P0 |
@@ -57,7 +58,7 @@ PC 列：M = macOS，W = Windows，Lp = Linux 自绘面板（`UiCapabilities::fu
 | 候选边框 | `pc.candidate.borderColor`、`selectedBorderColor`、`borderWidth` | color、0–3 | transparent、`#5DA7D7`、1 | M W Lp ✓ | 已有 | P1 |
 | 高亮圆角 | `pc.candidate.cornerRadius` | 0–24 | 11 | M W Lp ✓ | 已有 | P0 |
 | 候选内边距、行内距、最小高、最大宽 | `pc.candidate.paddingX/paddingY/inlineGap/minHeight/maxWidth` | 0–28、0–24、0–18、20–72、72–640 | 见默认文件 | M W Lp ✓ | 已有 | P2 |
-| 分隔线 | `pc.candidate.separatorVisible`、`separatorColor` | bool、color | false、`#DCE7F7` | M✓ W○ Lp○ | 已有 | P2 |
+| 候选间分隔线 | `pc.candidate.separatorVisible`、`pc.candidate.separatorColor` | bool、color | 默认关闭；浅色 `#DCE7F7`，深色 `#343C47` | M W Lp ✓ | 编辑器支持开关、颜色与不透明度 | P2 |
 | 序号后缀 | `pc.candidate.labelSuffix` | ≤4 字素簇 | "." | M W Lp ✓ | 已有（`lib.rs:1005`） | P1 |
 | 翻页按钮 | `pc.navigation.foreground/disabledForeground/hoverBackground/buttonSize/cornerRadius` | color、18–56、0–20 | 见默认文件 | M W Lp ✓（disabledForeground 仅 M） | 已有 | P2 |
 | 中英提示框 | `pc.modeHint.background/foreground/borderColor/borderWidth/fontSize/width/height/cornerRadius/shadow` | color、0–4、12–42、36–180、28–140、0–32 | 见默认文件 | M W Lp ✓ | 已有 | P1 |
@@ -73,6 +74,8 @@ Lk 列全部为 —，表中省略。
 | 项 | 字段 | 类型/取值 | 默认（派生见 B.6） | Android | iOS | 现状 | 优先级 |
 |---|---|---|---|---|---|---|---|
 | 键盘背景色 | `mobile.keyboard.background` | color | `pc.panel.background` 混 accent 7% | ◐ | ◐ | 新增（现在借用 panel，`flutter_app/lib/src/ui/mobile_keyboard_preview.dart:58`） | P0 |
+| 键盘背景图 | `mobile.keyboard.backgroundImage` | 本地图片 ID | 无 | ✓ | ✓ | 图片铺在键帽和候选栏下面 | P1 |
+| 背景整体不透明度 | `mobile.keyboard.backgroundOpacity` | 0–1 | 1 | ✓ | ✓ | 与各层背景色的 alpha 相乘 | P1 |
 | 按键底色 | `key.background` | color | B.6 | ◐ | ◐ | 新增（现借 `candidate.background`，`KeytaoKeyboardView.kt:6979`，`crates/keytao-ios-ime/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift:7133-7134`） | P0 |
 | 按键文字色 | `key.foreground` | color | `pc.candidate.foreground` | ◐ | ◐ | 新增 | P0 |
 | 按键提示字色 | `key.hintForeground` | color | `pc.candidate.commentColor` | ◐ | ◐ | 新增 | P0 |
@@ -101,6 +104,7 @@ Lk 列全部为 —，表中省略。
 | 项 | 字段 | 类型/取值 | 默认 | Android | iOS | 现状 | 优先级 |
 |---|---|---|---|---|---|---|---|
 | 栏背景 | `background` | color | transparent | ◐ | ◐ | 新增 | P0 |
+| 单个普通候选底色 | `itemBackground` | color | 见 B.6 | ✓ | ✓ | 可单独调透明度，让背景图透出 | P1 |
 | 候选文字色、高亮色 | `foreground`、`selectedForeground`、`selectedBackground` | color | 继承 `pc.candidate.*` | ◐ | ◐ | 新增（现在直接用 pc 值） | P0 |
 | 注释色 | `commentColor` | color | 继承 `pc.candidate.commentColor` | ◐ | ◐ | 新增 | P1 |
 | 字号缩放 | `fontScale` | 0.8–1.3 | 1.0 | ◐ | ◐ | 新增 | P0 |
@@ -159,7 +163,7 @@ pc:
   navigation: { ... }
   modeHint: { ... }
 mobile:
-  keyboard: { background, pageBackground, key, keyTypes, keyClasses, keyStates, toolbar, floating }
+  keyboard: { background, backgroundImage, backgroundOpacity, pageBackground, key, keyTypes, keyClasses, keyStates, toolbar, floating }
   candidateBar: { ... }
 light: { common?, pc?, mobile? }   # partial overrides
 dark:  { common?, pc?, mobile? }
@@ -272,9 +276,27 @@ dark:  { common?, pc?, mobile? }
 - **字体族**：规范形式是逗号分隔字符串，例如 `"PingFang SC, Microsoft YaHei UI"`。解析时也接受字符串数组，拼接成逗号分隔字符串。resolved JSON 永远输出字符串。最多 8 项，每项最多 64 字符。
 - **字重**：9 档全部保留，平台不支持时向下取最近一档。
 
-桌面候选框用 `pc.panel.backgroundImage` 指定背景图，移动键盘用 `mobile.keyboard.backgroundImage`。可选内置图为 `ink-mist`（雾山）、`tidal-blue`（潮汐）和 `dune-light`（沙丘）。导入的本机图片使用 `custom-<SHA-256>` 标识，主题分享串只携带标识。空字符串可清除继承的背景图。
+桌面候选框用 `pc.panel.backgroundImage` 指定背景图，移动键盘用 `mobile.keyboard.backgroundImage`。可选内置图为 `ink-mist`（雾山）、`tidal-blue`（潮汐）和 `dune-light`（沙丘）。两个字段都可在 `light`、`dark` 中分别覆盖，空字符串清除该外观继承的图。
 
-图片居中裁切铺满，按对应 `background` 颜色的 alpha 显示。桌面候选高亮的透明度由 `pc.candidate.selectedBackground` 独立控制。移动端的 `mobile.keyboard.backgroundOpacity` 默认为 1，可在 0 至 1 之间调节。它乘到键盘、键帽、工具栏和候选栏各自的背景 alpha 上，文字和图标保留原色。
+编辑器的「导入图片」接受 PNG、JPEG 和 WebP，最大 24 MiB、6400 万像素。导入会按比例缩至最长边 1600 像素以内，保存为用户数据目录下的 `theme-backgrounds/custom-<SHA-256>.png`。哈希取自转换后的 PNG。分享串和导出的主题 JSON 携带图片 ID；跨设备使用自选图片时，还需带上该 PNG，或在目标设备的编辑器里重新选择照片。
+
+图片居中裁切铺满，按对应 `background` 颜色的 alpha 显示。桌面候选高亮的透明度由 `pc.candidate.selectedBackground` 独立控制。手机可将 `mobile.candidateBar.background` 和 `itemBackground` 设为透明或半透明，让候选项下方露出键盘图片。整体不透明度乘到键盘、键帽、工具栏和候选栏各自的背景 alpha 上，文字与图标保留原色。
+
+横排候选之间的细竖线、竖排候选之间的细横线，均由 `pc.candidate.separatorVisible` 控制。带背景图的示例配方默认关闭分隔线，靠间距和选中底色区分词条。需要显示时可单独打开，并用八位颜色指定线条透明度。下面的片段将重新开启时的线色设为大约 13% 不透明度。
+
+```yaml
+pc:
+  panel:
+    backgroundImage: dune-light
+  candidate:
+    separatorVisible: false
+light:
+  pc:
+    candidate: {separatorColor: "#593C3220"}
+dark:
+  pc:
+    candidate: {separatorColor: "#F5CFB320"}
+```
 
 ### B.9 默认值单一来源
 
@@ -307,7 +329,7 @@ dark:  { common?, pc?, mobile? }
 
 主题是不可信输入。
 - 不执行脚本或表达式，不做网络访问。
-- v1 没有路径类字段。v2 的包内资源路径拒绝 URL scheme（`http:`、`https:`、`file:`、`data:`）、`..` 和绝对路径；这条规则**只作用于路径类字段**。
+- 背景图仅接受上述内置 ID、`custom-` 加 64 位小写十六进制哈希，或用于清除的空字符串。读取基于本机资源目录；源文件里的绝对路径和 URL 都不能充当图片 ID。
 - `meta.name`、`meta.author`：去掉控制字符和 bidi 覆盖字符（U+202A–U+202E、U+2066–U+2069），按纯文本渲染，不自动识别链接。
 - `meta.id`：正则 `^[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+)*$`，长度 3–64；并拒绝任一点分段等于 Windows 保留名（`con`、`prn`、`aux`、`nul`、`com1`–`com9`、`lpt1`–`lpt9`）。文件名直接用 id。
 - 解压后上限 64 KiB，超出立即中止。
@@ -342,6 +364,7 @@ Schema 只描述类型和结构，**不写数值上下限**（范围由 `sanitiz
   },
   "$defs": {
     "color": { "type": "string", "pattern": "^(transparent|#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8}))$" },
+    "imageId": { "type": "string", "pattern": "^(|ink-mist|tidal-blue|dune-light|custom-[0-9a-f]{64})$" },
     "weight": { "enum": ["ultralight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"] },
     "common": {
       "type": "object",
@@ -379,6 +402,8 @@ Schema 只描述类型和结构，**不写数值上下限**（范围由 `sanitiz
           "type": "object",
           "properties": {
             "background": { "$ref": "#/$defs/color" },
+            "backgroundImage": { "$ref": "#/$defs/imageId" },
+            "backgroundOpacity": { "type": "number" },
             "pageBackground": { "$ref": "#/$defs/color" },
             "key": { "allOf": [ { "$ref": "#/$defs/keyStyle" }, { "properties": {
               "swipeHintForeground": { "$ref": "#/$defs/color" },
@@ -500,7 +525,7 @@ keytao-theme:3:<base64url_nopad(zlib(canonical_json(source)))>
 ```
 
 - `3` 是 `THEME_SOURCE_VERSION`，不解压就能判断版本。
-- 用 zlib（带 adler32 校验和），截断或篡改会在解压时报错。编解码在 Dart 侧用 `dart:io` 的 `ZLibCodec`，不新增依赖；校验与 canonical 化在 Rust 侧。
+- 分享串在 Rust 中用 zlib 压缩，导入时有界解压并校验主题源文件。[分享串编解码实现](../crates/keytao-theme/src/share.rs)
 - **导出的是主题源 partial，不是解析后的完整结果**，否则 accent 等派生值会被固化。
 - canonical JSON：
   - 按 RFC 8785（JCS）序列化：键按 UTF-16 码元排序，数字按 JCS 规则输出（`20` 与 `20.0` 相同）。
@@ -544,7 +569,9 @@ theme.yaml 的 `ui:` 本机设置、`themeId`/`themeHash`、keyboard.yaml 的布
 
 ---
 
-## D. App 编辑体验（只列大纲）
+## D. App 编辑体验
+
+打开「皮肤 → 编辑主题」，在「编辑目标」选择浅色或深色，然后修改对应外观。编辑器里的桌面候选和移动键盘可直接用来核对背景、文字、选中项和注释。[查看编辑器截图与操作步骤](themes/README.md#编辑主题)
 
 ### D.1 控件与字段
 
@@ -571,8 +598,8 @@ theme.yaml 的 `ui:` 本机设置、`themeId`/`themeHash`、keyboard.yaml 的布
 |---|---|
 | P0 | v3 源解析（Value 逐字段校验）；`compile_theme`；B.4 迁移与 golden 测试；写回函数改造；派生收敛到 Rust，resolved JSON 追加 `mobile`；移动端读 `mobile` 并删除 `style=="accent"` 死代码；回退改调 Rust（B.9） |
 | P1 | 主题库、分享串、粘贴导入、导入报告、真源冲突提示；键盘和候选栏 P0/P1 控件；能力表；分享串长度实测 |
-| P2 | 分隔线、按下态细项等 A 表 P2 项 |
-| v2 | zip 包、背景图（解码后长边不超过 2048 px，按屏幕尺寸降采样）、内嵌字体、单键覆盖 `keyOverrides`、自定义键类、`keyStates.capsLock`、从 Squirrel/Weasel/Trime/fcitx5 导入 |
+| P2 | 分隔线可在编辑器调整，按下态等细项见 A 表 |
+| 后续设计 | 带资源的 zip 包、内嵌字体、单键覆盖 `keyOverrides`、自定义键类、`keyStates.capsLock`、从 Squirrel/Weasel/Trime/fcitx5 导入 |
 
 ---
 

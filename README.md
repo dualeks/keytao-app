@@ -1,18 +1,52 @@
 <h1><img src="packaging/icons/icon.png" width="40" height="40" align="left" alt="">&nbsp;KeyTao 输入法</h1>
 
-KeyTao 是支持 librime 与 libjd 的跨平台输入法。
+KeyTao 是 macOS、Windows、Linux、Android 和 iOS 的系统输入法。用 Rime 运行音形码、拼音或自定义方案，也可以将兼容码表转换后切换到 [ime-jd 引擎](https://github.com/hronro/ime-jd)。
 
 <p align="center">
-  <img src="docs/images/showcase.jpg" alt="KeyTao 在 macOS（浅色/深色）与手机上的设置界面、候选框和键盘">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/showcase-dark.jpg">
+    <img src="docs/images/showcase.jpg" alt="KeyTao 输入界面，左侧为 macOS 输入设置和放大的横排候选条，右侧为 Android 输入设置和键道6键盘">
+  </picture>
 </p>
+
+<p align="center"><a href="docs/images/showcase.jpg">浅色大图</a> · <a href="docs/images/showcase-dark.jpg">深色大图</a> · <a href="docs/themes/README.md">浏览主题的日间与夜间效果</a></p>
 
 ## 特性
 
-- 默认支持键道6、星猫键道、天行键和键道·我流。
-- 支持导入通用 Rime 方案。
-- 内置下载万象拼音、雾凇拼音、Easy English。
-- 支持 macOS、Windows、Linux、Android、iOS 五端。
-- macOS、Windows、Linux、Android 和 iOS 发行包内置 [libjd-engine](https://github.com/hronro/ime-jd)，可在首页切换输入引擎。
+### 日常输入与个性化
+
+| 功能 | 可以怎么用 |
+| --- | --- |
+| 桌面候选条 | 选择横排、竖排或隐藏，调整候选数量、宽度和嵌入模式。在皮肤编辑器中可开关候选分隔线，设置线条的颜色和不透明度。右键候选词即可编辑，或在它的下一位插入新词。 |
+| 手机键盘 | 中文模式沿用当前方案的键位和标点，切到英文时自动使用标准 26 键，三拼也适用。候选条可横滑浏览本页，有前后页时点箭头翻页。 |
+| 键位与输入工具 | 按方案选用键盘，开启音形助记，编辑按键的长按、滑动动作。键盘内可打开剪贴板、表情和自定义短语。Android 可用悬浮键盘，iOS 可用竖屏单手或横屏分离布局。 |
+| 皮肤与背景 | 桌面候选框和手机键盘可分别选内置艺术背景或导入图片。桌面可分别调面板和高亮底色的透明度，手机可调键盘整体、各类按键和候选栏。皮肤和键盘布局都可导入、导出。 |
+| 自造词与词库编辑 | 可逐条添加或粘贴 Rime 词表批量添加。在「词库与设置 → Rime 词库」按词或编码查找、拖动调整同码顺序、改码或屏蔽，保存并部署后使用。兼容的键道6方案还可用 `ozz` 加词、用 **Ctrl+Shift+E** 编辑。 |
+| 词库同步与贡献 | 登录后可双向同步键道6的个人自造词。希望贡献给公共词库时，可勾选自动创建草稿，符合条件的新词和调序经确认后提交审核。桌面 Rime 另支持按设备和同步目录交换用户数据。 |
+| 语法模型 | 支持 Octagram 的桌面和 Android Rime 可按方案选用万象或八股文，各有简体、繁体版。下载后在目标方案中启用，主方案和附加方案均可单独选择或关闭。 |
+| 语音输入 | Android 可选择已安装的语音识别服务，允许录音后长按空格听写。iOS 使用系统键盘的听写入口。 |
+
+### 输入方案怎么选
+
+在「方案」页选择要用的输入法。「顶功」指输入下一个字词的编码时，方案能把前一个字词自动送入正文。习惯连续打完一句再选词，可以从键道6语句流或拼音方案开始。
+
+| 输入方案 | 打法与特点 |
+| --- | --- |
+| [键道6](https://github.com/xkinput/KeyTao) | 双拼配合笔画形码，常用词可用 630 简码。默认用顶功，也可选择单字、并击或语句流。语句流保留原有字词编码，可以把多个词连起来组成一句。 |
+| [星猫键道](https://github.com/hugh7007/xmjd6-rere) | 键道衍生方案，扩充了多字词和简码词。遇到不会读的字，可以拆成两部分反查。下载时可选顶功版或非顶版。 |
+| [天行键](https://github.com/wzxmer/rime-txjx) | 侧重日常两字词，默认开启顶功。可在方案配置中开启流式输入并自动调频，也可用全拼或拆字反查。 |
+| [键道·我流](https://github.com/pingshunhuangalex/rime-keydo) | 为 Colemak-DH Matrix 键位设计的音形顶功方案，有独立词库和简码规则。手机可选配套的我流键盘。 |
+| [冰雪键道](https://github.com/rimeinn/rime-snow-pinyin) | 兼顾单字与词组的音形码，支持三码、四码顶功。冰雪方案包还收录了主打词组的冰雪三拼、四拼，以及并击的一拼和以单字为主的清韵。 |
+| [万象拼音](https://github.com/amzxyz/rime-wanxiang) | 可用拼音整句输入。在「版本切换」中可选基础、纯净、精简版，或小鹤、汉心、墨奇、首右、首右+、虎码、五笔、万象、自然码辅助方案，用形码筛选同音字。 |
+| [雾凇拼音](https://github.com/iDvel/rime-ice) | 简体全拼和双拼共用持续校订的中英词库，支持中英混输、模糊音和纠错。双拼可选自然码、小鹤、微软、搜狗等键位。 |
+| [薄荷拼音](https://github.com/Mintimate/oh-my-rime) | 默认全拼，可选小鹤双拼或全拼与小鹤混输。方案包也收录地球拼音、86 五笔和 98 五笔。 |
+| [白霜拼音](https://github.com/gaboolic/rime-frost) | 根据语料重新分词并统计字频、词频，用这些频率排列拼音候选。 |
+| [李氏三拼](https://github.com/arsenali/rime-triple-pinyin-lssp) | 用 15 个键按声母、韵母、声调输入一个音节，也可以用笔画筛字，适合手机单手输入。 |
+| [Easy English](https://github.com/BlindingDark/rime-easy-en) | 随 App 离线提供，可按方案选择「加入当前方案」。在首页选择英文模式时，可用 English 方案查找单词候选，或用 ASCII 直接输入字母。 |
+
+已有自己的 Rime 配置，可以在「方案」页导入目录或 ZIP，也可选择「从 Git 添加」。一个包里有多套方案时，可选择要启用的子方案。
+
+### 支持的平台
 
 | 平台 | 系统输入法形态 | Release 产物 |
 | --- | --- | --- |
@@ -190,6 +224,7 @@ Android 构建需要 Zig 0.17 和 Android NDK。三种 ABI 的 libjd-engine 均�
 
 ## 平台文档索引
 
+- 皮肤与外观：[主题图鉴](docs/themes/README.md) · [编辑器与本地图片导入](docs/themes/README.md#编辑主题) · [主题文件规范](docs/theme-spec.md)
 - 用户与打包：[Linux 安装](docs/linux-install.md)、[iOS 安装](docs/ios-install.md)、[Linux 打包](packaging/linux/README.md)、[Windows 打包](packaging/windows/README.md)
 - 平台概览：[Linux IME](crates/keytao-linux-ime/README.md)、[macOS IME](crates/keytao-macos-ime/README.md)、[Windows IME](crates/keytao-windows-ime/README.md)、[主题](crates/keytao-theme/README.md)
 - 实现说明：[通用层](docs/ime-common-layer.md)、[Linux](crates/keytao-linux-ime/IMPL.md)、[macOS](crates/keytao-macos-ime/IMPL.md)、[Windows](crates/keytao-windows-ime/IMPL.md)、[Android](flutter_app/android/app/IMPL.md)、[iOS](crates/keytao-ios-ime/IMPL.md)
