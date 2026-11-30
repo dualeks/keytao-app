@@ -13,19 +13,23 @@ use std::{
 
 pub(crate) const MAX_LOCAL_IMPORT_FILES: usize = 10_000;
 pub(crate) const MAX_LOCAL_IMPORT_MB: u64 = DEFAULT_MAX_EXPANDED_BYTES / (1024 * 1024);
-const MAX_ZIP_RAW_ENTRIES: usize = MAX_LOCAL_IMPORT_FILES * 10;
-const MAX_ZIP_UNWRAP_DEPTH: usize = 3;
+const MAX_ARCHIVE_RAW_ENTRIES: usize = MAX_LOCAL_IMPORT_FILES * 10;
+const MAX_ARCHIVE_UNWRAP_DEPTH: usize = 3;
+
+#[path = "local_import/seven_zip.rs"]
+mod seven_zip;
+pub(super) use seven_zip::extract_filtered_7z;
 
 pub(crate) fn oversized_local_error(relative: &str, bytes: u64) -> CoreError {
     let mb = bytes as f64 / (1024.0 * 1024.0);
     CoreError::Other(format!(
-        "方案体积超过 {MAX_LOCAL_IMPORT_MB} MB 限制（在 {relative} 处已达 {mb:.1} MB）。请导入纯 Rime 文件夹或 Rime 方案 .zip 压缩包（系统会自动过滤 build 目录）"
+        "方案体积超过 {MAX_LOCAL_IMPORT_MB} MB 限制（在 {relative} 处已达 {mb:.1} MB）。请导入纯 Rime 文件夹或 Rime 方案 .zip 或 .7z 压缩包（系统会自动过滤 build 目录）"
     ))
 }
 
 pub(crate) fn too_many_files_local_error() -> CoreError {
     CoreError::Other(format!(
-        "方案文件过多（超过 {MAX_LOCAL_IMPORT_FILES} 个限制）。请导入纯 Rime 文件夹或 Rime 方案 .zip 压缩包（系统会自动过滤 build 目录）"
+        "方案文件过多（超过 {MAX_LOCAL_IMPORT_FILES} 个限制）。请导入纯 Rime 文件夹或 Rime 方案 .zip 或 .7z 压缩包（系统会自动过滤 build 目录）"
     ))
 }
 
@@ -254,11 +258,8 @@ fn collect(
     Ok(())
 }
 
-fn sanitize_zip_entry(raw: &str) -> Result<Option<String>, CoreError> {
-    let normalized = raw
-        .trim_start_matches("./")
-        .trim_start_matches('/')
-        .trim_end_matches('/');
+fn sanitize_archive_entry(raw: &str) -> Result<Option<String>, CoreError> {
+    let normalized = raw.trim_start_matches("./").trim_end_matches('/');
     if normalized.is_empty()
         || normalized == "__MACOSX"
         || normalized.starts_with("__MACOSX/")
@@ -269,10 +270,11 @@ fn sanitize_zip_entry(raw: &str) -> Result<Option<String>, CoreError> {
     Ok(Some(normalized.to_owned()))
 }
 
-fn detect_zip_scheme_prefix(entries: &[(usize, String, bool)]) -> Option<String> {
+fn detect_scheme_prefix(entries: &[(usize, String, bool)]) -> Option<String> {
     let mut current = String::new();
-    for _ in 0..=MAX_ZIP_UNWRAP_DEPTH {
+    for _ in 0..=MAX_ARCHIVE_UNWRAP_DEPTH {
         let mut child_dirs = BTreeSet::new();
+        let mut with_schema = BTreeSet::new();
         for (_, path, _) in entries {
             let Some(rest) = path.strip_prefix(&current) else {
                 continue;
@@ -283,28 +285,19 @@ fn detect_zip_scheme_prefix(entries: &[(usize, String, bool)]) -> Option<String>
                 }
                 continue;
             }
-            if let Some((child, _)) = rest.split_once('/')
+            if let Some((child, name)) = rest.split_once('/')
                 && !child.is_empty()
                 && !child.starts_with('.')
                 && !is_excluded_top_entry(child)
             {
                 child_dirs.insert(child);
-            }
-        }
-        let mut with_schema = Vec::new();
-        for &child in &child_dirs {
-            let child_prefix = format!("{current}{child}/");
-            let has_schema = entries.iter().any(|(_, path, _)| {
-                path.strip_prefix(&child_prefix).is_some_and(|rest| {
-                    !rest.contains('/') && rest.ends_with(".schema.yaml") && !excluded(rest)
-                })
-            });
-            if has_schema {
-                with_schema.push(child);
+                if !name.contains('/') && name.ends_with(".schema.yaml") && !excluded(name) {
+                    with_schema.insert(child);
+                }
             }
         }
         if with_schema.len() == 1 {
-            return Some(format!("{current}{}/", with_schema[0]));
+            return Some(format!("{current}{}/", with_schema.first()?));
         }
         if child_dirs.len() == 1 {
             let only = child_dirs.into_iter().next().unwrap();
@@ -323,7 +316,7 @@ pub(super) fn extract_filtered_zip(
 ) -> Result<(), CoreError> {
     let mut archive = zip::ZipArchive::new(BufReader::new(file))
         .map_err(|error| CoreError::Other(format!("无法读取方案压缩包：{error}")))?;
-    if archive.len() > MAX_ZIP_RAW_ENTRIES {
+    if archive.len() > MAX_ARCHIVE_RAW_ENTRIES {
         return Err(too_many_files_local_error());
     }
     let mut entries = Vec::new();
@@ -334,7 +327,7 @@ pub(super) fn extract_filtered_zip(
         if entry.is_dir() || entry.name().ends_with('/') {
             continue;
         }
-        let Some(relative) = sanitize_zip_entry(entry.name())? else {
+        let Some(relative) = sanitize_archive_entry(entry.name())? else {
             continue;
         };
         let is_symlink = entry.is_symlink()
@@ -344,16 +337,34 @@ pub(super) fn extract_filtered_zip(
         entries.push((index, relative, is_symlink));
     }
 
-    let Some(prefix) = detect_zip_scheme_prefix(&entries) else {
+    let mut total = 0u64;
+    for (index, relative) in select_archive_entries(entries, reject_symlinks)? {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|error| CoreError::Other(format!("读取压缩包条目失败：{error}")))?;
+        let expected = entry.size();
+        total = total.saturating_add(expected);
+        if total > DEFAULT_MAX_EXPANDED_BYTES {
+            return Err(oversized_local_error(&relative, total));
+        }
+        write_archive_file(&mut entry, expected, dest, &relative)?;
+    }
+    Ok(())
+}
+
+fn select_archive_entries(
+    entries: Vec<(usize, String, bool)>,
+    reject_symlinks: bool,
+) -> Result<Vec<(usize, String)>, CoreError> {
+    let Some(prefix) = detect_scheme_prefix(&entries) else {
         return Err(CoreError::Other(
-            "压缩包中未找到 .schema.yaml 方案文件，请导入纯 Rime 文件夹或 Rime 方案 .zip 压缩包"
+            "压缩包中未找到 .schema.yaml 方案文件，请导入纯 Rime 文件夹或 Rime 方案 .zip 或 .7z 压缩包"
                 .into(),
         ));
     };
 
     let mut seen_lower = BTreeSet::new();
-    let mut count = 0usize;
-    let mut total = 0u64;
+    let mut selected = Vec::new();
     for (index, raw_path, is_symlink) in entries {
         let Some(relative) = raw_path.strip_prefix(&prefix) else {
             continue;
@@ -374,56 +385,58 @@ pub(super) fn extract_filtered_zip(
                 "方案压缩包存在大小写冲突文件：{relative}"
             )));
         }
-        count += 1;
-        if count > MAX_LOCAL_IMPORT_FILES {
+        if selected.len() >= MAX_LOCAL_IMPORT_FILES {
             return Err(too_many_files_local_error());
         }
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|error| CoreError::Other(format!("读取压缩包条目失败：{error}")))?;
-        let expected = entry.size();
-        total = total.saturating_add(expected);
-        if total > DEFAULT_MAX_EXPANDED_BYTES {
-            return Err(oversized_local_error(relative, total));
-        }
-        let target = safe_path(dest, relative).map_err(CoreError::Other)?;
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let mut out = import_io(fs::File::create_new(&target), "写入解压文件", &target)?;
-        let written = std::io::copy(&mut entry.by_ref().take(expected.saturating_add(1)), &mut out)?;
-        if written != expected {
-            return Err(CoreError::Other("压缩包文件大小不符".into()));
-        }
+        selected.push((index, relative.to_owned()));
+    }
+    Ok(selected)
+}
+
+fn write_archive_file(
+    entry: &mut dyn Read,
+    expected: u64,
+    dest: &Path,
+    relative: &str,
+) -> Result<(), CoreError> {
+    let target = safe_path(dest, relative).map_err(CoreError::Other)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut out = import_io(fs::File::create_new(&target), "写入解压文件", &target)?;
+    let written = std::io::copy(&mut entry.take(expected.saturating_add(1)), &mut out)?;
+    if written != expected {
+        return Err(CoreError::Other("压缩包文件大小不符".into()));
     }
     Ok(())
 }
 
-fn strip_zip_extension(name: &str) -> &str {
+fn strip_archive_extension(name: &str) -> &str {
     let trimmed = name.trim();
     match trimmed.rsplit_once('.') {
-        Some((stem, extension)) if !stem.is_empty() && extension.eq_ignore_ascii_case("zip") => {
+        Some((stem, extension)) if !stem.is_empty()
+            && (extension.eq_ignore_ascii_case("zip") || extension.eq_ignore_ascii_case("7z")) => {
             stem
         }
         _ => trimmed,
     }
 }
 
-fn import_local_zip_scheme(
+fn import_local_archive_scheme(
     core: &Core,
     archive_path: &Path,
     display_name: &str,
     scheme_key: Option<&str>,
     selected_schemas: Option<&[String]>,
 ) -> Result<String, CoreError> {
-    let stage = extract_local_zip_to_temp(core, archive_path)?;
+    let stage = extract_local_archive_to_temp(core, archive_path)?;
 
     let stem = archive_path
         .file_name()
         .and_then(|name| name.to_str())
-        .map(strip_zip_extension)
+        .map(strip_archive_extension)
         .filter(|name| !name.is_empty());
-    let cleaned_display_name = strip_zip_extension(display_name);
+    let cleaned_display_name = strip_archive_extension(display_name);
     let origin = archive_path.to_string_lossy().into_owned();
     import_local_scheme_with(
         core,
@@ -440,16 +453,22 @@ fn import_local_zip_scheme(
     )
 }
 
-fn extract_local_zip_to_temp(
+fn extract_local_archive_to_temp(
     core: &Core,
     archive_path: &Path,
 ) -> Result<tempfile::TempDir, CoreError> {
     let mut file = import_io(fs::File::open(archive_path), "读取方案压缩包", archive_path)?;
-    let mut magic = [0u8; 4];
-    let read = import_io(file.read(&mut magic), "读取方案压缩包", archive_path)?;
-    if read < 4 || &magic[..2] != b"PK" || !matches!(magic[2..4], [3, 4] | [5, 6]) {
+    let mut magic = [0u8; 6];
+    if let Err(error) = file.read_exact(&mut magic)
+        && error.kind() != std::io::ErrorKind::UnexpectedEof
+    {
+        return Err(context("读取方案压缩包", archive_path, error).into());
+    }
+    let seven_zip = magic == *b"7z\xbc\xaf\x27\x1c";
+    let zip = &magic[..2] == b"PK" && matches!(magic[2..4], [3, 4] | [5, 6]);
+    if !seven_zip && !zip {
         return Err(CoreError::Other(
-            "仅支持导入纯 Rime 文件夹或 Rime 方案 .zip 压缩包".into(),
+            "仅支持导入纯 Rime 文件夹或 Rime 方案 .zip 或 .7z 压缩包".into(),
         ));
     }
     import_io(file.seek(SeekFrom::Start(0)), "读取方案压缩包", archive_path)?;
@@ -457,9 +476,13 @@ fn extract_local_zip_to_temp(
     let cache_dir = &core.env().cache_dir;
     fs::create_dir_all(cache_dir)?;
     let stage = tempfile::Builder::new()
-        .prefix(".local-zip-")
+        .prefix(".local-archive-")
         .tempdir_in(cache_dir)?;
-    extract_filtered_zip(file, stage.path(), true)?;
+    if seven_zip {
+        extract_filtered_7z(file, stage.path(), true)?;
+    } else {
+        extract_filtered_zip(file, stage.path(), true)?;
+    }
     Ok(stage)
 }
 
@@ -1178,10 +1201,10 @@ pub fn import_local_scheme_selected(
             },
         )
     } else if canonical.is_file() {
-        import_local_zip_scheme(core, &canonical, display_name, scheme_key, selected_schemas)
+        import_local_archive_scheme(core, &canonical, display_name, scheme_key, selected_schemas)
     } else {
         Err(CoreError::Other(
-            "请选择纯 Rime 文件夹或 Rime 方案 .zip 压缩包".into(),
+            "请选择纯 Rime 文件夹或 Rime 方案 .zip 或 .7z 压缩包".into(),
         ))
     }
 }
@@ -1199,12 +1222,12 @@ fn scan_directory_schemas(
 > {
     if !directory.is_dir() {
         return Err(CoreError::Other(
-            "请选择纯 Rime 文件夹或 Rime 方案 .zip 压缩包".into(),
+            "请选择纯 Rime 文件夹或 Rime 方案 .zip 或 .7z 压缩包".into(),
         ));
     }
     if !has_root_schema(directory)? {
         return Err(CoreError::Other(
-            "目录根部未找到 .schema.yaml 方案文件，请导入纯 Rime 文件夹或 Rime 方案 .zip 压缩包"
+            "目录根部未找到 .schema.yaml 方案文件，请导入纯 Rime 文件夹或 Rime 方案 .zip 或 .7z 压缩包"
                 .into(),
         ));
     }
@@ -1218,7 +1241,7 @@ fn scan_directory_schemas(
         .collect();
     if schemas.is_empty() {
         return Err(CoreError::Other(
-            "目录根部未找到 .schema.yaml 方案文件，请导入纯 Rime 文件夹或 Rime 方案 .zip 压缩包"
+            "目录根部未找到 .schema.yaml 方案文件，请导入纯 Rime 文件夹或 Rime 方案 .zip 或 .7z 压缩包"
                 .into(),
         ));
     }
@@ -1272,15 +1295,15 @@ pub fn inspect_local_scheme(core: &Core, path: &Path) -> Result<LocalImportInspe
     let canonical = path
         .canonicalize()
         .map_err(|error| context("读取方案路径", path, error))?;
-    let _zip_stage;
+    let archive_stage;
     let directory = if canonical.is_dir() {
         canonical
     } else if canonical.is_file() {
-        _zip_stage = extract_local_zip_to_temp(core, &canonical)?;
-        _zip_stage.path().canonicalize()?
+        archive_stage = extract_local_archive_to_temp(core, &canonical)?;
+        archive_stage.path().canonicalize()?
     } else {
         return Err(CoreError::Other(
-            "请选择纯 Rime 文件夹或 Rime 方案 .zip 压缩包".into(),
+            "请选择纯 Rime 文件夹或 Rime 方案 .zip 或 .7z 压缩包".into(),
         ));
     };
     let (files, _defaults, schemas) = scan_directory_schemas(&directory, false)?;
@@ -1366,10 +1389,12 @@ pub(super) fn import_local_scheme_with(
         );
     }
 
-    // New import: group same-family schemas into one package (so variants like
+    // New local import: group same-family schemas into one package (so variants like
     // keytao / keytao-bj / keytao-dz stay together and switchable), while splitting
     // distinct scheme families into separate local packages.
-    if scheme_key.is_none() {
+    // Git imports always stay in a single package so multi-schema repos (e.g. snow-pinyin)
+    // are not fractured into separate entries.
+    if scheme_key.is_none() && options.git.is_none() {
         let selected_groups: Vec<(&[String], Vec<String>)> = groups
             .iter()
             .filter_map(|group| {

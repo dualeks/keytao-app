@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart' show rootBundle;
+
 import 'controller.dart';
 
 class BundledSchemeChoice {
@@ -10,9 +12,12 @@ class BundledSchemeChoice {
   String get packageKey => 'local-bundled-${id.replaceAll('_', '-')}';
 }
 
+const _t9 = BundledSchemeChoice('keytao_pinyin_t9', '九键拼音');
+
 const _bundledSchemes = [
   BundledSchemeChoice('luna_pinyin', '朙月拼音'),
   BundledSchemeChoice('luna_pinyin_simp', '朙月拼音·简化字'),
+  _t9,
   BundledSchemeChoice('luna_quanpin', '全拼'),
   BundledSchemeChoice('luna_pinyin_fluency', '朙月拼音·语句流'),
   BundledSchemeChoice('luna_pinyin_tw', '朙月拼音·台湾正体'),
@@ -32,7 +37,12 @@ extension BuiltinSchemeLibrary on AppController {
     }
     return [
       for (final choice in _bundledSchemes)
-        if (await File('$directory/${choice.id}.schema.yaml').exists()) choice,
+        if (await File(
+          choice.id == _t9.id
+              ? '$directory/luna_pinyin.dict.yaml'
+              : '$directory/${choice.id}.schema.yaml',
+        ).exists())
+          choice,
     ];
   }
 
@@ -46,11 +56,17 @@ extension BuiltinSchemeLibrary on AppController {
     try {
       final source = await Directory('${temp.path}/bundled-${choice.id}')
           .create();
-      // Rime resolves base schemas and engine resources in the shared directory.
+      final schema = '${choice.id}.schema.yaml';
+      if (choice.id == _t9.id) {
+        final content = await rootBundle.loadString('assets/$schema');
+        await File('${source.path}/$schema').writeAsString(content);
+      } else {
+        await File('$directory/$schema').copy('${source.path}/$schema');
+      }
+      // Rime resolves the remaining engine resources in the shared directory.
       for (final file in [
-        '${choice.id}.schema.yaml',
         'luna_pinyin.dict.yaml',
-        'stroke.dict.yaml',
+        if (choice.id != _t9.id) 'stroke.dict.yaml',
       ]) {
         await File('$directory/$file').copy('${source.path}/$file');
       }

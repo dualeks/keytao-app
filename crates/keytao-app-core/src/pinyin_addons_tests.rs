@@ -542,14 +542,10 @@ async fn addon_only_install_update_failure_and_uninstall_use_deploy_transactions
             .await
             .unwrap();
         assert!(!status.installed && !status.deployed);
-        assert_eq!(
-            fs::read_to_string(private).unwrap(),
-            "private dictionary"
-        );
-        assert_eq!(
-            fs::read_to_string(userdb).unwrap(),
-            "learned"
-        );
+        assert!(!runtime.exists());
+        let archive = root.path().join("migrations/uninstalled").join(addon.id);
+        assert_eq!(fs::read_to_string(archive.join(private.file_name().unwrap())).unwrap(), "private dictionary");
+        assert_eq!(fs::read_to_string(archive.join(userdb.file_name().unwrap())).unwrap(), "learned");
         assert!(crate::addon_store::public_files(&host.core, addon.id).is_err());
         assert_ne!(fs::read(reload).unwrap(), previous_reload);
         assert_eq!(

@@ -15,6 +15,8 @@ class IosHost {
 
   Future<Map<String, dynamic>?> importLocalSchemeArchive() =>
       channel.invokeMapMethod<String, dynamic>('importLocalSchemeArchive');
+  Future<bool> saveSchemeZip(String path) async =>
+      await channel.invokeMethod<bool>('saveSchemeZip', {'path': path}) ?? false;
 
   Future<Map<String, dynamic>?> importLocalSchemeSource() =>
       channel.invokeMapMethod<String, dynamic>('importLocalSchemeSource');

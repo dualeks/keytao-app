@@ -177,6 +177,8 @@ pub struct MobileFloatingProfile {
 pub struct MobileKey {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<MobileKeyIcon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ascii_label: Option<String>,
@@ -218,8 +220,20 @@ pub struct MobileKey {
     pub ascii_alternates: Vec<MobileKeyAlternate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row_span: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack_item_height: Option<f32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stack: Vec<MobileKeyStackItem>,
+}
+
+/// Presentation of a Shift or Backspace key without changing its action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MobileKeyIcon {
+    Filled,
+    Label,
+    #[serde(other)]
+    Outline,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -274,14 +288,14 @@ impl Default for MobileLayout {
             has_mnemonics: false,
             number_row: MobileNumberRowMode::Auto,
             key_groups: BTreeMap::new(),
-            height: 266.0,
-            candidate_bar_height: 52.0,
+            height: 238.0,
+            candidate_bar_height: 50.0,
             clipboard_row_height: 44.0,
             clipboard_delete_hit_width: 44.0,
             bottom_inset: 0.0,
             horizontal_gap: 4.0,
-            vertical_gap: 5.0,
-            outer_inset: 5.0,
+            vertical_gap: 6.0,
+            outer_inset: 6.0,
             max_key_height: 54.0,
             symbol_auto_return: false,
             phrases: vec!["谢谢", "好的", "收到", "稍等", "我在路上"]
@@ -436,6 +450,17 @@ fn sanitize(mut layout: MobileLayout) -> MobileLayout {
     layout.vertical_gap = clamp(layout.vertical_gap, 0.0, 24.0);
     layout.outer_inset = clamp(layout.outer_inset, 0.0, 32.0);
     layout.max_key_height = clamp(layout.max_key_height, 36.0, 84.0);
+    for key in layout.rows.iter_mut()
+        .chain(&mut layout.ascii_rows)
+        .chain(&mut layout.number_rows)
+        .chain(&mut layout.symbol_rows)
+        .chain(layout.layers.values_mut().flatten())
+        .flatten()
+    {
+        key.stack_item_height = key.stack_item_height
+            .filter(|height| height.is_finite())
+            .map(|height| height.clamp(24.0, 96.0));
+    }
     layout.floating.margin = clamp(layout.floating.margin, 0.0, 24.0);
     layout.floating.portrait.scale = clamp(layout.floating.portrait.scale, 0.70, 1.0);
     layout.floating.landscape.scale = clamp(layout.floating.landscape.scale, 0.45, 1.0);
@@ -455,6 +480,28 @@ fn sanitize(mut layout: MobileLayout) -> MobileLayout {
             .as_ref()
             .is_some_and(MobileKeyMnemonic::is_non_empty)
     });
+    // The English layout has its own letters, but keeps the chosen function-key icons.
+    for key in layout.ascii_rows.iter_mut().flatten() {
+        let Some(action @ ("shift" | "backspace")) =
+            key.action.as_ref().map(|action| action.command_type.as_str())
+        else {
+            continue;
+        };
+        if let Some(source) = layout.rows.iter().flatten().find(|source| {
+            source.icon.is_some()
+                && source
+                    .ascii_action
+                    .as_ref()
+                    .or(source.action.as_ref())
+                    .is_some_and(|candidate| candidate.command_type == action)
+        }) {
+            key.icon = source.icon;
+            if source.icon == Some(MobileKeyIcon::Label) {
+                key.label.clone_from(&source.label);
+                key.ascii_label.clone_from(&source.ascii_label);
+            }
+        }
+    }
     layout
 }
 
@@ -708,9 +755,21 @@ mod tests {
     }
 
     #[test]
+    fn symbol_strip_height_round_trips_and_clamps_on_custom_layers() {
+        let layout = resolve_mobile_layout_from_yaml(
+            "rows: [[{label: symbols, rowSpan: 3, stackItemHeight: 40, stack: [{label: '+', value: '+'}]}]]\nlayers: {extra: [[{label: math, stackItemHeight: 120}]]}",
+        );
+        let json: serde_json::Value = serde_json::from_str(&mobile_layout_json(&layout).unwrap()).unwrap();
+        assert_eq!(json["rows"][0][0]["stackItemHeight"], 40.0);
+        assert_eq!(json["rows"][0][0]["rowSpan"], 3);
+        assert_eq!(json["rows"][0][0]["stack"][0]["value"], "+");
+        assert_eq!(json["layers"]["extra"][0][0]["stackItemHeight"], 96.0);
+    }
+
+    #[test]
     fn default_layout_yaml_resolves() {
         let layout = resolve_mobile_layout_from_paths(None, None);
-        assert_eq!(layout.height, 266.0);
+        assert_eq!(layout.height + layout.candidate_bar_height, 288.0);
         assert_eq!(layout.clipboard_row_height, 44.0);
         assert_eq!(layout.clipboard_delete_hit_width, 44.0);
         assert_eq!(layout.rows.len(), 4);

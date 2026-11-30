@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 
 import '../rust/api/types.dart';
@@ -11,7 +10,6 @@ import '../ui/package_schema_selection.dart';
 import '../ui/shell.dart';
 import '../ui/theme.dart';
 import '../ui/user_words.dart';
-import '../ui/widgets.dart';
 import 'controller.dart';
 import 'options.dart';
 
@@ -95,21 +93,22 @@ class KeyTaoApp extends StatefulWidget {
   const KeyTaoApp({
     super.key,
     required this.controller,
-    required this.initialOnboarding,
+    this.initialOnboarding,
   });
   final AppController controller;
-  final OnboardingDto initialOnboarding;
+  final OnboardingDto? initialOnboarding;
   @override
   State<KeyTaoApp> createState() => _KeyTaoAppState();
 }
 
 class _KeyTaoAppState extends State<KeyTaoApp> {
-  late bool _completed = widget.initialOnboarding.completed;
+  late bool? _completed = widget.initialOnboarding?.completed;
   late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    widget.controller.addListener(_onStartupChanged);
     _lifecycle = AppLifecycleListener(
       onResume: widget.controller.onResume,
       onHide: widget.controller.onPause,
@@ -118,8 +117,21 @@ class _KeyTaoAppState extends State<KeyTaoApp> {
     );
   }
 
+  void _onStartupChanged() {
+    final c = widget.controller;
+    if (_completed == null &&
+        c.startupStatus == null &&
+        c.startupError == null &&
+        c.migrationError == null &&
+        !c.busy &&
+        c.initialOnboardingCompleted != null) {
+      setState(() => _completed = c.initialOnboardingCompleted);
+    }
+  }
+
   @override
   void dispose() {
+    widget.controller.removeListener(_onStartupChanged);
     _lifecycle.dispose();
     super.dispose();
   }
@@ -143,14 +155,14 @@ class _KeyTaoAppState extends State<KeyTaoApp> {
         controller: widget.controller,
         child: AppErrorPresenter(
           controller: widget.controller,
-          child: _MigrationNoticePresenter(
+          child: _AppActionPresenter(
             controller: widget.controller,
             child: Builder(
               builder: (context) => AnimatedSwitcher(
                 duration: MediaQuery.disableAnimationsOf(context)
                     ? Duration.zero
                     : const Duration(milliseconds: 240),
-                child: _completed || !widget.controller.hasOnboarding
+                child: _completed != false || !widget.controller.hasOnboarding
                     ? AppShell(controller: widget.controller)
                     : OnboardingPage(
                         controller: widget.controller,
@@ -169,8 +181,8 @@ class _KeyTaoAppState extends State<KeyTaoApp> {
   );
 }
 
-class _MigrationNoticePresenter extends StatefulWidget {
-  const _MigrationNoticePresenter({
+class _AppActionPresenter extends StatefulWidget {
+  const _AppActionPresenter({
     required this.controller,
     required this.child,
   });
@@ -179,12 +191,10 @@ class _MigrationNoticePresenter extends StatefulWidget {
   final Widget child;
 
   @override
-  State<_MigrationNoticePresenter> createState() =>
-      _MigrationNoticePresenterState();
+  State<_AppActionPresenter> createState() => _AppActionPresenterState();
 }
 
-class _MigrationNoticePresenterState extends State<_MigrationNoticePresenter> {
-  bool _dialogOpen = false;
+class _AppActionPresenterState extends State<_AppActionPresenter> {
   bool _luaActionDialogOpen = false;
 
   @override
@@ -195,7 +205,7 @@ class _MigrationNoticePresenterState extends State<_MigrationNoticePresenter> {
   }
 
   @override
-  void didUpdateWidget(covariant _MigrationNoticePresenter oldWidget) {
+  void didUpdateWidget(covariant _AppActionPresenter oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onChanged);
@@ -212,24 +222,13 @@ class _MigrationNoticePresenterState extends State<_MigrationNoticePresenter> {
 
   void _onChanged() {
     final c = widget.controller;
-    if (!c.hasPendingMigrationFailureToast &&
-        !c.hasPendingToast &&
+    if (!c.hasPendingToast &&
         !c.hasPendingSchemaSelectionPrompt &&
-        !c.hasPendingLuaAction &&
-        c.migrationBackupDir == null) {
+        !c.hasPendingLuaAction) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      if (c.takeMigrationFailureToast() case final message?) {
-        final toaster = FToaster.of(context);
-        if (toaster.mounted) {
-          toaster.show(
-            duration: const Duration(seconds: 5),
-            builder: (_, _) => FToast(title: Text(message)),
-          );
-        }
-      }
       if (c.takePendingToast() case final message?) {
         final toaster = FToaster.of(context);
         if (toaster.mounted) {
@@ -286,95 +285,6 @@ class _MigrationNoticePresenterState extends State<_MigrationNoticePresenter> {
         } finally {
           _luaActionDialogOpen = false;
         }
-      }
-      final backupDir = c.migrationBackupDir;
-      if (backupDir == null || _dialogOpen) return;
-      _dialogOpen = true;
-      try {
-        await showFDialog<void>(
-          context: context,
-          barrierDismissible: false,
-          builder: (dialogContext, _, animation) => AppDialog(
-            title: '方案目录已更新',
-            animation: animation,
-            actions: [
-              ActionButton(
-                AppStrings.close,
-                onPress: () async {
-                  Navigator.pop(dialogContext);
-                  await c.dismissMigrationBackupNotice();
-                },
-              ),
-              ActionButton(
-                '复制文件目录',
-                icon: FLucideIcons.copy,
-                primary: c.isMobile,
-                onPress: () async {
-                  await Clipboard.setData(ClipboardData(text: backupDir));
-                  if (mounted) {
-                    final toaster = FToaster.of(context);
-                    if (toaster.mounted) {
-                      toaster.show(
-                        duration: const Duration(seconds: 3),
-                        builder: (_, _) =>
-                            const FToast(title: Text('已复制备份文件目录')),
-                      );
-                    }
-                  }
-                },
-              ),
-              if (!c.isMobile)
-                ActionButton(
-                  '打开备份文件目录',
-                  icon: FLucideIcons.folderOpen,
-                  primary: true,
-                  onPress: () async {
-                    final opened = await c.open(backupDir);
-                    if (!opened) {
-                      await Clipboard.setData(ClipboardData(text: backupDir));
-                      if (mounted) {
-                        final toaster = FToaster.of(context);
-                        if (toaster.mounted) {
-                          toaster.show(
-                            duration: const Duration(seconds: 5),
-                            builder: (_, _) =>
-                                const FToast(title: Text('无法直接打开，已复制备份文件目录')),
-                          );
-                        }
-                      }
-                    }
-                    if (dialogContext.mounted) Navigator.pop(dialogContext);
-                    await c.dismissMigrationBackupNotice();
-                  },
-                ),
-            ],
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              spacing: 12,
-              children: [
-                const Text('方案目录已升级为独立隔离结构，原有方案已清空并备份至以下目录，可前往该目录找回备份文件：'),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: AppPalette.of(dialogContext).controlSurface,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: SelectableText(
-                      backupDir,
-                      style: dialogContext.theme.typography.body.xs.copyWith(
-                        fontFamily: 'monospace',
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      } finally {
-        _dialogOpen = false;
       }
     });
   }

@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../app/options.dart' show AppStrings, logLevels;
 import '../rust/api/types.dart';
+import 'remix_icons.dart';
 import 'widgets.dart';
 
 List<Widget> debugLogCells(AppController c) {
@@ -13,7 +14,7 @@ List<Widget> debugLogCells(AppController c) {
     HairlineGridCell(
       child: Section(
         title: AppStrings.runtimeLogs,
-        icon: FLucideIcons.scrollText,
+        icon: RemixIcons.fileList3Line,
         children: [
           SwitchSetting(
             settings == null
@@ -39,29 +40,29 @@ List<Widget> debugLogCells(AppController c) {
               ActionButton(
                 AppStrings.refresh,
                 primary: true,
-                icon: FLucideIcons.refreshCw,
+                icon: RemixIcons.refreshLine,
                 onPress: c.canEditLogs ? c.refreshLogs : null,
               ),
               if (c.isAndroid)
                 ActionButton(
                   AppStrings.share,
-                  icon: FLucideIcons.share2,
+                  icon: RemixIcons.shareLine,
                   onPress: c.canEditLogs ? c.shareLogs : null,
                 ),
               ActionButton(
                 AppStrings.clear,
-                icon: FLucideIcons.trash2,
+                icon: RemixIcons.deleteBin6Line,
                 onPress: c.canEditLogs ? c.clearLogs : null,
               ),
               if (!c.isMobile) ...[
                 ActionButton(
                   AppStrings.openLogDirectory,
-                  icon: FLucideIcons.folderOpen,
+                  icon: RemixIcons.folderOpenLine,
                   onPress: c.canEditLogs ? c.openLogDirectory : null,
                 ),
                 ActionButton(
                   AppStrings.copyPath,
-                  icon: FLucideIcons.copy,
+                  icon: RemixIcons.fileCopyLine,
                   onPress: c.canEditLogs ? c.copyLogDirectory : null,
                 ),
               ],

@@ -1125,6 +1125,7 @@ fn windows_repair_ime_data_blocking(core: &Core) -> Result<WindowsImeStatus, Str
     let shared = crate::deploy::deploy_shared_data_dir(core, &user_dir);
     crate::package_migration::migrate_if_needed(core, &user_dir, &shared)
         .map_err(|error| error.to_string())?;
+    let _plan = crate::deploy::isolated_plan_lock(&user_dir)?;
     let key = keytao_core::RuntimeDirs::active_package_key(&user_dir)
         .ok_or("没有使用中的方案包")?;
     let (targets, _staged) = crate::runtime_materialize::prepare_deploy_targets(

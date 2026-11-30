@@ -40,7 +40,7 @@ flowchart TD
     Stamp["reload stamp<br/>~/Library/keytao/keytao-ime.reload"]
     Main["IMK app entry<br/>Sources/KeyTaoIME/main.swift"]
     TIS["Input source registration<br/>InputSourceInstaller.swift"]
-    IMK["IMKServer<br/>KeyTao_Connection"]
+    IMK["IMKServer<br/>ink.rea.inputmethod.keytao_Connection"]
     Controller["KeyTaoInputController<br/>InputController.swift"]
     EngineInit["EngineInit.swift<br/>resolve user/shared dir"]
     FFI["C ABI<br/>crates/keytao-core-ffi/src/lib.rs"]

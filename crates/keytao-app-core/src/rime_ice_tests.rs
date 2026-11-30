@@ -535,12 +535,14 @@ async fn standalone_rime_ice_installs_deploys_and_uninstalls_without_a_main_sche
     let status = manage_rime_ice(&host.core, false, &host).await.unwrap();
     assert!(!status.installed && !status.deployed);
     assert_eq!(host.deploys.load(Ordering::SeqCst), 3);
+    assert!(!runtime.exists());
+    let archive = root.path().join("migrations/uninstalled/rime_ice");
     assert_eq!(
-        fs::read_to_string(runtime.join("rime_ice.user.dict.yaml")).unwrap(),
+        fs::read_to_string(archive.join("rime_ice.user.dict.yaml")).unwrap(),
         "private dictionary"
     );
     assert_eq!(
-        fs::read_to_string(runtime.join("rime_ice.userdb")).unwrap(),
+        fs::read_to_string(archive.join("rime_ice.userdb")).unwrap(),
         "learned"
     );
     assert!(crate::addon_store::public_files(&host.core, SCHEMA_ID).is_err());

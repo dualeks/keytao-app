@@ -26,6 +26,7 @@ import 'package:keytao/src/ui/login.dart' show showAccountDialog;
 import 'package:keytao/src/ui/onboarding.dart';
 import 'package:keytao/src/ui/package_schema_selection.dart'
     show showLocalImportSchemaSelection;
+import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
 import 'package:keytao/src/ui/settings.dart' show showCloudPackageTransfer;
 import 'package:keytao/src/ui/theme.dart';
@@ -83,6 +84,7 @@ class _PackageController extends ViewController {
   String get defaultDir => temporaryRoot ?? super.defaultDir;
 
   final actions = <String>[];
+  Future<void> Function(String, String?, String?)? onBundledImport;
   final availableVersions = <String, String>{};
   final usage = <String, int>{};
 
@@ -104,8 +106,10 @@ class _PackageController extends ViewController {
   ];
 
   @override
-  Future<List<PackageSchemaDto>> packageSchemas(String key) async =>
-      schemasResult;
+  Future<List<PackageSchemaDto>> packageSchemas(
+    String key, {
+    bool includeModelTranslators = false,
+  }) async => schemasResult;
 
   @override
   Future<bool> setPackageSchemas(
@@ -160,6 +164,12 @@ class _PackageController extends ViewController {
   @override
   Future<bool> downloadSchemePackage(String key) async {
     actions.add('download:$key');
+    return true;
+  }
+
+  @override
+  Future<bool> exportSchemeZip(String packageKey) async {
+    actions.add('export:$packageKey');
     return true;
   }
 
@@ -221,6 +231,13 @@ class _PackageController extends ViewController {
     Future<List<String>?> Function(LocalImportInspectionDto inspection)?
     selectSchemas,
   }) async {
+    if (bundledDirectory != null) {
+      await onBundledImport?.call(
+        bundledDirectory,
+        bundledSchemaId,
+        bundledDisplayName,
+      );
+    }
     final kind = fromArchive == null
         ? 'either'
         : (fromArchive ? 'zip' : 'folder');
@@ -386,6 +403,26 @@ void main() {
       final c = _AndroidBundleController(root.path, host);
       addTearDown(c.dispose);
       expect((await c.listBundledSchemes()).map((s) => s.id), ['luna_pinyin']);
+      await File('${root.path}/rime-data/luna_pinyin.dict.yaml')
+          .writeAsString('bundled-dictionary');
+      final nineKey = (await c.listBundledSchemes()).singleWhere(
+        (choice) => choice.id == 'keytao_pinyin_t9',
+      );
+      var imported = false;
+      c.onBundledImport = (path, id, name) async {
+        expect(id, nineKey.id);
+        expect(name, '九键拼音');
+        final schema = await File('$path/$id.schema.yaml').readAsString();
+        expect(schema, contains('schema_id: keytao_pinyin_t9'));
+        expect(schema, contains('dictionary: luna_pinyin'));
+        expect(
+          await File('$path/luna_pinyin.dict.yaml').readAsString(),
+          'bundled-dictionary',
+        );
+        imported = true;
+      };
+      await c.addBundledScheme(nineKey);
+      expect(imported, isTrue);
       expect(host.permissionRequests, 0);
     },
   );
@@ -450,7 +487,7 @@ void main() {
       buildCacheBytes: BigInt.from(2 * 1024 * 1024),
       imeJdCacheBytes: BigInt.from(1024 * 1024),
     );
-    final more = find.byIcon(FLucideIcons.ellipsis);
+    final more = find.byIcon(RemixIcons.moreLine);
     final buildCache = find.widgetWithText(FItem, '释放编译缓存');
     final imeJdCache = find.widgetWithText(FItem, '释放 ime-jd 词典');
 
@@ -559,7 +596,7 @@ void main() {
           ),
         ];
         await _pumpRow(tester, c, key);
-        await select(key, find.byIcon(FLucideIcons.ellipsis));
+        await select(key, find.byIcon(RemixIcons.moreLine));
       }
       const installed = AddonStatusDto(
         installed: true,
@@ -576,7 +613,7 @@ void main() {
         'rime_ice',
         find.descendant(
           of: find.byKey(const ValueKey('addon-rime-ice')),
-          matching: find.byIcon(FLucideIcons.ellipsis),
+          matching: find.byIcon(RemixIcons.moreLine),
         ),
       );
       await _pumpLibraryPage(tester, c);
@@ -590,7 +627,7 @@ void main() {
           key,
           find.descendant(
             of: find.byKey(ValueKey(card)),
-            matching: find.byIcon(FLucideIcons.ellipsis),
+            matching: find.byIcon(RemixIcons.moreLine),
           ),
         );
       }
@@ -713,11 +750,20 @@ void main() {
             }
             final more = find.descendant(
               of: card,
-              matching: find.byIcon(FLucideIcons.ellipsis),
+              matching: find.byIcon(RemixIcons.moreLine),
             );
             await tester.ensureVisible(more);
             await tester.tap(more);
             await tester.pumpAndSettle();
+            final export = find.widgetWithText(FItem, '导出方案 ZIP');
+            expect(export, findsOneWidget);
+            if (key == 'addon-easy-en') {
+              await tester.tap(export);
+              await tester.pumpAndSettle();
+              expect(c.actions.last, 'export:easy_en');
+              await tester.tap(more);
+              await tester.pumpAndSettle();
+            }
             await tester.tap(find.widgetWithText(FItem, AppStrings.uninstall));
             await tester.pumpAndSettle();
             expect(c.actions.last, '$name:false');
@@ -744,7 +790,7 @@ void main() {
         // Wanxiang variant switcher is nested inside its overflow menu and disabled while busy.
         final variants = find.descendant(
           of: find.byKey(const ValueKey('addon-wanxiang')),
-          matching: find.byIcon(FLucideIcons.ellipsis),
+          matching: find.byIcon(RemixIcons.moreLine),
         );
         await Scrollable.ensureVisible(tester.element(variants), alignment: .5);
         await tester.pumpAndSettle();
@@ -797,7 +843,7 @@ void main() {
         final card = find.byKey(ValueKey(key));
         final more = find.descendant(
           of: card,
-          matching: find.byIcon(FLucideIcons.ellipsis),
+          matching: find.byIcon(RemixIcons.moreLine),
         );
         expect(more, findsOneWidget);
         await tester.ensureVisible(more);
@@ -867,9 +913,20 @@ void main() {
           find.widgetWithText(FItem, '仓库地址'),
           key == 'local-custom' ? findsNothing : findsOneWidget,
         );
+        final export = find.widgetWithText(FItem, '导出方案 ZIP');
+        expect(export, key == 'local-custom' ? findsOneWidget : findsNothing);
+        if (key == 'local-custom') {
+          expect(tester.widget<FItem>(export).onPress != null, !busy);
+        }
         expect(c.scheme, selected);
         expect(c.actions, isEmpty);
-        await tester.tap(find.byIcon(FLucideIcons.ellipsis));
+        if (key == 'local-custom' && !busy) {
+          await tester.tap(export);
+          expect(c.actions, ['export:local-custom']);
+          c.actions.clear();
+        } else {
+          await tester.tap(find.byIcon(RemixIcons.moreLine));
+        }
         await tester.pumpAndSettle();
         expect(find.byType(FItem), findsNothing);
       }
@@ -1062,7 +1119,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byIcon(FLucideIcons.user), findsOneWidget);
+    expect(find.byIcon(RemixIcons.userLine), findsOneWidget);
     final input = find.descendant(
       of: find.byKey(const ValueKey('workbench-trial-input')),
       matching: find.byType(EditableText),
@@ -1072,14 +1129,14 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 320);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.byIcon(FLucideIcons.user), findsNothing);
+    expect(find.byIcon(RemixIcons.userLine), findsNothing);
     expect(tester.widget<EditableText>(input).focusNode.hasFocus, isTrue);
     final viewport = tester.getRect(find.byKey(const PageStorageKey('ime')));
     expect(viewport.height, greaterThan(0));
     expect(viewport.bottom, lessThanOrEqualTo(55));
     tester.view.resetViewInsets();
     await tester.pumpAndSettle();
-    expect(find.byIcon(FLucideIcons.user), findsOneWidget);
+    expect(find.byIcon(RemixIcons.userLine), findsOneWidget);
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
@@ -1719,7 +1776,7 @@ void main() {
       }
       for (final label in entry.labels) {
         if (label == '卸载') {
-          await tester.tap(find.byIcon(FLucideIcons.ellipsis));
+          await tester.tap(find.byIcon(RemixIcons.moreLine));
           await tester.pumpAndSettle();
           await tester.tap(find.widgetWithText(FItem, label));
         } else {
@@ -1729,7 +1786,7 @@ void main() {
       }
       expect(c.actions, entry.calls);
       if (entry.package?.active == true) {
-        await tester.tap(find.byIcon(FLucideIcons.ellipsis));
+        await tester.tap(find.byIcon(RemixIcons.moreLine));
         await tester.pumpAndSettle();
         expect(find.text('自造词'), findsOneWidget);
         expect(find.text('卸载'), findsOneWidget);
@@ -1740,7 +1797,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(c.actions.last, 'download:keytao');
         } else {
-          await tester.tap(find.byIcon(FLucideIcons.ellipsis));
+          await tester.tap(find.byIcon(RemixIcons.moreLine));
         }
         await tester.pumpAndSettle();
       }
@@ -1753,7 +1810,7 @@ void main() {
         ),
       );
       if (entry.package != null) {
-        await tester.tap(find.byIcon(FLucideIcons.ellipsis));
+        await tester.tap(find.byIcon(RemixIcons.moreLine));
         await tester.pumpAndSettle();
         expect(tester.widgetList<FItem>(find.byType(FItem)), isNotEmpty);
         final repository = tester.widget<FItem>(
@@ -1781,7 +1838,7 @@ void main() {
             isA<FItem>().having((item) => item.onPress, 'onPress', isNull),
           ),
         );
-        await tester.tap(find.byIcon(FLucideIcons.ellipsis));
+        await tester.tap(find.byIcon(RemixIcons.moreLine));
         await tester.pumpAndSettle();
       }
       expect(tester.takeException(), isNull);
@@ -1820,14 +1877,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(FItem), findsNothing);
       final gesture = await tester.startGesture(
-        tester.getCenter(find.byIcon(FLucideIcons.ellipsis)),
+        tester.getCenter(find.byIcon(RemixIcons.moreLine)),
       );
       c.busy = true;
       c.rebuild();
       await tester.pump();
       await gesture.up();
       await tester.pumpAndSettle();
-      expect(find.byType(FItem), findsNWidgets(5));
+      expect(find.byKey(const ValueKey('export-scheme-local-custom')), findsOneWidget);
+      expect(find.byKey(const ValueKey('schema-model-settings-local-custom')), findsOneWidget);
       expect(find.text('打开方案目录'), findsOneWidget);
       final directory = tester.widget<FItem>(
         find.widgetWithText(FItem, '打开方案目录'),
@@ -1863,14 +1921,14 @@ void main() {
           ),
         ];
         await _pumpRow(tester, c, 'keydo');
-        await tester.tap(find.byIcon(FLucideIcons.ellipsis));
+        await tester.tap(find.byIcon(RemixIcons.moreLine));
         await tester.pumpAndSettle();
         expect(find.text('仓库地址'), findsOneWidget);
         expect(
           find.text('自造词'),
           supportsUserWords ? findsOneWidget : findsNothing,
         );
-        await tester.tap(find.byIcon(FLucideIcons.ellipsis));
+        await tester.tap(find.byIcon(RemixIcons.moreLine));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       }
@@ -2053,7 +2111,7 @@ void main() {
         expect(c.actions.last, 'wanxiang:true');
         final gitMenu = find.descendant(
           of: find.byKey(const ValueKey('scheme-package-local-git')),
-          matching: find.byIcon(FLucideIcons.ellipsis),
+          matching: find.byIcon(RemixIcons.moreLine),
         );
         await tester.ensureVisible(gitMenu);
         await tester.tap(gitMenu);
@@ -2093,7 +2151,7 @@ void main() {
       expect(find.text('重新导入'), findsNothing);
       expect(find.text('随账号同步'), findsNothing);
       expect(find.text('卸载'), findsNothing);
-      final more = find.byIcon(FLucideIcons.ellipsis);
+      final more = find.byIcon(RemixIcons.moreLine);
       await tester.tap(more);
       await tester.pumpAndSettle();
       expect(find.text('上传'), active ? findsOneWidget : findsNothing);
@@ -2133,7 +2191,7 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets(
-    'non-unified platform import dialog uses single button with folder and zip menu',
+    'non-unified platform import dialog offers a folder or a ZIP or 7z archive',
     (tester) async {
       final c = _PackageController(BridgePlatform.windows);
       addTearDown(c.dispose);
@@ -2169,6 +2227,7 @@ void main() {
         find.byKey(const ValueKey('import-local-source-button')),
       );
       await tester.pumpAndSettle();
+      expect(find.text('选择 ZIP 或 7z 压缩包'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('import-local-zip-item')));
       await tester.pumpAndSettle();
       expect(c.actions, ['import:null:folder', 'import:null:zip']);
@@ -2237,7 +2296,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('scheme-package-xmjd-feiding')),
-        matching: find.byIcon(FLucideIcons.chevronDown),
+        matching: find.byIcon(RemixIcons.arrowDownSLine),
       ),
       findsOneWidget,
     );
@@ -2278,7 +2337,7 @@ void main() {
       );
       final close = find.descendant(
         of: banner,
-        matching: find.byIcon(FLucideIcons.x),
+        matching: find.byIcon(RemixIcons.closeLine),
       );
       expect(banner, findsOneWidget);
       expect(

@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 enum KeyTaoIOSBundledData {
   // Every version of default-keyboard.yaml shipped since iOS layout seeding began.
   static let legacyDefaultKeyboardHashes: Set<String> = [
+    "d4bc138744096264fac805d286c96d92e0841339c0f78745dd71b1d41a273957",
     "34475509153894fcd8e53f5d21b1f6d0852b800731d670e9cfe7694cdf64df2c",
     "25ae1b176617c64fec16a55b73c9faae8abd17c3eba12d1fc67ec9f66364b854",
     "3ebe95295376bfeffb79c0106f86bc7e3d8631311dae0c595d330ed4c1b2805c",
@@ -134,6 +135,7 @@ enum KeyTaoIOSBundledData {
   private let pathsQueue = DispatchQueue(label: "ink.rea.keytao-app.paths")
   private var preparedPaths: [String: String]?
   private var pendingDirectoryImport: FlutterResult?
+  private var pendingSchemeExport: FlutterResult?
   private var pendingImportKind: PendingLocalImportKind?
 
   override func application(
@@ -195,6 +197,8 @@ enum KeyTaoIOSBundledData {
         presentLocalSchemePicker(result, kind: .archive)
       case "importLocalSchemeSource":
         presentLocalSchemePicker(result, kind: .either)
+      case "saveSchemeZip":
+        saveSchemeZip(call.arguments, result: result)
       case "shareThemeFile":
         shareThemeFile(call.arguments, result: result)
       default:
@@ -273,12 +277,10 @@ enum KeyTaoIOSBundledData {
     }
   }
 
-  private func presentLocalSchemePicker(
-    _ result: @escaping FlutterResult, kind: PendingLocalImportKind
-  ) {
-    guard pendingDirectoryImport == nil else {
+  private func documentPickerPresenter(result: FlutterResult) -> UIViewController? {
+    guard pendingDirectoryImport == nil, pendingSchemeExport == nil else {
       result(FlutterError(code: "DIRECTORY_PICKER_OPEN", message: "文件选择器已打开", details: nil))
-      return
+      return nil
     }
     guard var presenter = UIApplication.shared.connectedScenes
       .compactMap({ $0 as? UIWindowScene })
@@ -287,19 +289,49 @@ enum KeyTaoIOSBundledData {
       .first(where: { $0.isKeyWindow })?.rootViewController
     else {
       result(FlutterError(code: "DIRECTORY_PICKER_UNAVAILABLE", message: "无法打开文件选择器", details: nil))
-      return
+      return nil
     }
     while let presented = presenter.presentedViewController {
       presenter = presented
     }
+    return presenter
+  }
+
+  private func saveSchemeZip(_ arguments: Any?, result: @escaping FlutterResult) {
+    guard let presenter = documentPickerPresenter(result: result) else { return }
+    guard let args = arguments as? [String: Any], let path = args["path"] as? String else {
+      result(FlutterError(code: "INVALID_SCHEME_ZIP", message: "方案导出文件无效", details: nil))
+      return
+    }
+    let source = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+    guard source.pathExtension == "zip",
+      source.deletingLastPathComponent().lastPathComponent.hasPrefix("keytao-scheme-export-"),
+      FileManager.default.fileExists(atPath: source.path)
+    else {
+      result(FlutterError(code: "INVALID_SCHEME_ZIP", message: "方案导出文件无效", details: nil))
+      return
+    }
+    let picker = UIDocumentPickerViewController(forExporting: [source], asCopy: true)
+    picker.delegate = self
+    pendingSchemeExport = result
+    presenter.present(picker, animated: true)
+  }
+
+  private func presentLocalSchemePicker(
+    _ result: @escaping FlutterResult, kind: PendingLocalImportKind
+  ) {
+    guard let presenter = documentPickerPresenter(result: result) else { return }
+    let sevenZip = UTType(filenameExtension: "7z")
+      ?? UTType(importedAs: "org.7-zip.7-zip-archive", conformingTo: .archive)
+    let archiveTypes: [UTType] = [.zip, sevenZip]
     let contentTypes: [UTType]
     switch kind {
     case .directory:
       contentTypes = [.folder]
     case .archive:
-      contentTypes = [.zip]
+      contentTypes = archiveTypes
     case .either:
-      contentTypes = [.folder, .zip]
+      contentTypes = [.folder] + archiveTypes
     }
     let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes)
     picker.delegate = self
@@ -310,6 +342,11 @@ enum KeyTaoIOSBundledData {
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    if let result = pendingSchemeExport {
+      pendingSchemeExport = nil
+      result(false)
+      return
+    }
     let result = pendingDirectoryImport
     pendingDirectoryImport = nil
     pendingImportKind = nil
@@ -317,6 +354,11 @@ enum KeyTaoIOSBundledData {
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    if let result = pendingSchemeExport {
+      pendingSchemeExport = nil
+      result(!urls.isEmpty)
+      return
+    }
     guard let result = pendingDirectoryImport else { return }
     let kind = pendingImportKind ?? .directory
     guard let source = urls.first else {
@@ -406,7 +448,7 @@ enum KeyTaoIOSBundledData {
         if size > localImportMaxBytes - copiedBytes {
           throw NSError(domain: "keytao/ios", code: 5, userInfo: [
             NSLocalizedDescriptionKey:
-              "方案体积超过 512 MB 限制（在 \(name) 处超出）。请导入纯 Rime 文件夹或 Rime 方案 .zip 压缩包（系统会自动过滤 build 目录）"
+              "方案体积超过 512 MB 限制（在 \(name) 处超出）。请选择纯 Rime 文件夹或 ZIP、7z 方案压缩包（系统会自动过滤 build 目录）"
           ])
         }
         copiedBytes += size
@@ -484,13 +526,13 @@ enum KeyTaoIOSBundledData {
       values.isDirectory != true
     else {
       throw NSError(domain: "keytao/ios", code: 3, userInfo: [
-        NSLocalizedDescriptionKey: "请选择纯 Rime 文件夹或 Rime 方案 .zip 压缩包"
+        NSLocalizedDescriptionKey: "请选择纯 Rime 文件夹或 ZIP、7z 方案压缩包"
       ])
     }
     if let size = values.fileSize, Int64(size) > localArchiveStagingMaxBytes {
       throw NSError(domain: "keytao/ios", code: 5, userInfo: [
         NSLocalizedDescriptionKey:
-          "方案压缩包过大（单包暂不支持超过 1 GB，解压过滤 build 目录后上限为 512 MB）。请导入纯 Rime 文件夹或 Rime 方案 .zip 压缩包"
+          "方案压缩包过大（单包暂不支持超过 1 GB，解压过滤 build 目录后上限为 512 MB）。请选择纯 Rime 文件夹或 ZIP、7z 方案压缩包"
       ])
     }
     let temporaryRoot = manager.temporaryDirectory
@@ -510,8 +552,8 @@ enum KeyTaoIOSBundledData {
       }
       if let error = coordinationError { throw error }
       if let error = copyError { throw error }
-      let displayName = fileName.lowercased().hasSuffix(".zip") && fileName.count > 4
-        ? String(fileName.dropLast(4))
+      let displayName = ["zip", "7z"].contains(source.pathExtension.lowercased())
+        ? source.deletingPathExtension().lastPathComponent
         : fileName
       return ["path": destination.path, "name": displayName, "temporaryDirectory": temporaryRoot.path]
     } catch {

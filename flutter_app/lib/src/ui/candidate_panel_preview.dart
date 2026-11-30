@@ -33,6 +33,12 @@ class _CandidatePanelPreviewCache {
 }
 
 extension CandidatePanelPreviewCache on AppController {
+  bool get previewSpaceVoiceAvailable =>
+      info.platform == BridgePlatform.android &&
+      voiceInput?['enabled'] == true &&
+      voiceInput?['recognitionAvailable'] == true &&
+      voiceInput?['permissionPermanentlyDenied'] != true;
+
   Map<String, dynamic> cachedCandidatePanelPreview({
     required UiColorSchemeDto colorScheme,
     required String accentColor,
@@ -91,6 +97,7 @@ class CandidatePanelPreview extends StatelessWidget {
     this.userRoot,
     this.orientation,
     required this.showPreedit,
+    this.preedit,
     this.candidateCount = 6,
     this.candidates = const [],
     this.keyboard = false,
@@ -98,6 +105,7 @@ class CandidatePanelPreview extends StatelessWidget {
     this.keyboardSchemeName = 'KeyTao',
     this.keyboardLogo,
     this.keyboardSettings,
+    this.spaceVoiceAvailable = false,
     this.editorPreview = false,
     this.fontCatalog,
     this.highlightPath,
@@ -115,6 +123,7 @@ class CandidatePanelPreview extends StatelessWidget {
   final String keyboardSchemeName;
   final Widget? keyboardLogo;
   final AndroidImeInputSettingsDto? keyboardSettings;
+  final bool spaceVoiceAvailable;
   final bool editorPreview;
   final SystemFontCatalog? fontCatalog;
   final String? highlightPath;
@@ -122,6 +131,7 @@ class CandidatePanelPreview extends StatelessWidget {
   final double? maxPanelWidth;
   // The IME shows the preedit in the panel only when it is not embedded.
   final bool showPreedit;
+  final String? preedit;
 
   static const _candidates = [
     '这',
@@ -188,6 +198,7 @@ class CandidatePanelPreview extends StatelessWidget {
         schemeName: keyboardSchemeName,
         logo: keyboardLogo,
         keyboardSettings: keyboardSettings,
+        spaceVoiceAvailable: spaceVoiceAvailable,
         candidates: this.candidates,
         showCandidates: showKeyboardCandidates,
         editorPreview: editorPreview,
@@ -252,7 +263,8 @@ class CandidatePanelPreview extends StatelessWidget {
     final gap = _metric(panel, 'gap');
     final inlineGap = _metric(option, 'inlineGap');
     final foreground = _color(option, 'foreground');
-    const preeditText = 'f';
+    final preeditText =
+        (preedit != null && preedit!.isNotEmpty) ? preedit! : 'f';
     final preeditStyle = style(
       _metric(font, 'preeditSize'),
       foreground,

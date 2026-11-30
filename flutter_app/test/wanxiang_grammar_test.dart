@@ -7,6 +7,7 @@ import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/app/options.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
 import 'package:keytao/src/ui/input_page.dart';
+import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
 
@@ -31,35 +32,82 @@ class _GrammarController extends ViewController {
 
   final actions = <String>[];
   final schemaModels = <(String, String), String?>{};
-  final schemaRerankers = <(String, String), bool>{};
+  final importedSchemas = <String, List<PackageSchemaDto>>{};
+  final schemaRerankers = <(String, String), String?>{};
+  final parameters = <(String, String, String), Map<String, int>>{};
 
   @override
-  Future<List<PackageSchemaDto>> packageSchemas(String key) async => [
-    PackageSchemaDto(
-      id: key,
-      name: key == 'keytao' ? '键道6' : key,
-      selected: true,
-    ),
-    if (key == 'keytao') ...[
-      const PackageSchemaDto(id: 'keytao-yjl', name: '键道6语句流', selected: true),
-      const PackageSchemaDto(id: 'keytao-dz', name: '键道6单字', selected: false),
-      const PackageSchemaDto(id: 'easy_en', name: 'English', selected: true),
-    ],
-  ];
-
-  @override
-  bool rerankerEnabledForSchema(String key, String schemaId) =>
-      schemaRerankers[(key, schemaId)] ??
-      super.rerankerEnabledForSchema(key, schemaId);
-
-  @override
-  Future<bool> setSchemaReranker(
+  Map<String, int> modelParametersForSchema(
     String key,
     String schemaId,
-    bool enabled,
+    String modelId,
+  ) => parameters[(key, schemaId, modelId)] ?? const {};
+
+  @override
+  Future<bool> setSchemaModelParameters(
+    String key,
+    String schemaId,
+    String modelId,
+    Map<String, int> values,
   ) async {
-    schemaRerankers[(key, schemaId)] = enabled;
-    actions.add('rerank:$key:$schemaId:$enabled');
+    parameters[(key, schemaId, modelId)] = Map.of(values);
+    notifyListeners();
+    return true;
+  }
+
+  @override
+  Future<List<PackageSchemaDto>> packageSchemas(
+    String key, {
+    bool includeModelTranslators = false,
+  }) async =>
+      (includeModelTranslators ? importedSchemas[key] : null) ??
+      [
+        PackageSchemaDto(
+          id: key,
+          name: key == 'keytao' ? '键道6' : key,
+          selected: true,
+          translators: includeModelTranslators && key == 'keytao'
+              ? const ['table_translator']
+              : null,
+        ),
+        if (key == 'keytao') ...[
+          const PackageSchemaDto(
+            id: 'keytao-yjl',
+            name: '键道6语句流',
+            selected: true,
+          ),
+          const PackageSchemaDto(
+            id: 'keytao-dz',
+            name: '键道6单字',
+            selected: false,
+          ),
+          const PackageSchemaDto(
+            id: 'easy_en',
+            name: 'English',
+            selected: true,
+          ),
+        ],
+      ];
+
+  @override
+  String? rerankerModelForSchema(String key, String schemaId) =>
+      schemaRerankers.containsKey((key, schemaId))
+      ? schemaRerankers[(key, schemaId)]
+      : super.rerankerModelForSchema(key, schemaId);
+
+  @override
+  Future<bool> setPackageReranker(
+    String key,
+    bool enabled, {
+    String? schemaId,
+    String? modelId,
+  }) async {
+    final id = modelId ?? AppController.rerankerModelId;
+    final schema = schemaId!;
+    if (enabled || rerankerModelForSchema(key, schema) == id) {
+      schemaRerankers[(key, schema)] = enabled ? id : null;
+    }
+    actions.add('rerank:$key:$schemaId:$id:$enabled');
     notifyListeners();
     return true;
   }
@@ -82,7 +130,15 @@ class _GrammarController extends ViewController {
     String schemaId,
     String? modelId,
   ) async {
-    schemaModels[(key, schemaId)] = modelId;
+    if (importedSchemas.containsKey(key)) {
+      if (modelId == '@default') {
+        schemaModels.remove((key, schemaId));
+      } else {
+        schemaModels[(key, schemaId)] = modelId ?? '@off';
+      }
+    } else {
+      schemaModels[(key, schemaId)] = modelId;
+    }
     actions.add('schema-model:$key:$schemaId:${modelId ?? 'off'}');
     notifyListeners();
     return true;
@@ -124,29 +180,58 @@ Future<void> _pump(WidgetTester tester, _GrammarController controller) async {
 
 void main() {
   const rowKey = ValueKey('wanxiang-grammar');
+  const rerankerParameters = [
+    GrammarModelParameterDto(
+      key: 'max_sentences',
+      label: '重排范围',
+      description: '比较多个整句候选。',
+      min: 1,
+      max: 9,
+      defaultValue: 9,
+    ),
+    GrammarModelParameterDto(
+      key: 'sentence_cutoff_percent',
+      label: '候选分差',
+      description: '相邻备选句的分差。',
+      min: 0,
+      max: 100,
+      defaultValue: 10,
+    ),
+  ];
+  GrammarModelItemDto reranker(String size, {bool installed = true}) =>
+      GrammarModelItemDto(
+        id: 'metasequoia-${size.toLowerCase()}',
+        name: '水杉候选重排 $size',
+        shortName: '水杉 $size',
+        description: '适合全拼、双拼整句。',
+        repoUrl: '',
+        installed: installed,
+        version: 'model-v1',
+        size: BigInt.one,
+        parameters: rerankerParameters,
+      );
+  Finder rerankerSwitch(String id) => find.descendant(
+    of: find.byKey(ValueKey('schema-reranker-$id')),
+    matching: find.byType(FSwitch),
+  );
 
   testWidgets(
     'the iOS reranker has its own shelf and per-scheme switch without Octagram',
     (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 812);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
       final c = _GrammarController(BridgePlatform.ios)
         ..grammarModels = GrammarModelsOverviewDto(
           available: false,
-          models: [
-            GrammarModelItemDto(
-              id: AppController.rerankerModelId,
-              name: '水杉候选重排',
-              shortName: '水杉候选重排',
-              description: '适合全拼、双拼整句。',
-              repoUrl: '',
-              installed: true,
-              version: 'model-v1',
-              size: BigInt.from(4486280),
-            ),
-          ],
+          models: [reranker('4M'), reranker('25M', installed: false)],
           packageModels: const {},
           rerankerPackages: const ['wanxiang'],
+          rerankerSchemas: const {
+            'wanxiang': ['wanxiang'],
+          },
         );
-      c.schemaRerankers[('wanxiang', 'wanxiang')] = true;
       addTearDown(c.dispose);
       await _pump(tester, c);
       await tester.pumpAndSettle();
@@ -158,9 +243,21 @@ void main() {
         find.byKey(const ValueKey('shelf-model-wanxiang-lts-zh-hans')),
         findsNothing,
       );
+      for (final (id, action, install) in [
+        ('metasequoia-4m', '卸载', false),
+        ('metasequoia-25m', '下载', true),
+      ]) {
+        final button = find.descendant(
+          of: find.byKey(ValueKey('shelf-model-$id')),
+          matching: find.widgetWithText(ActionButton, action),
+        );
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        expect(c.actions.last, 'model:$id:$install');
+      }
       final more = find.descendant(
         of: find.byKey(const ValueKey('addon-wanxiang')),
-        matching: find.byIcon(FLucideIcons.ellipsis),
+        matching: find.byIcon(RemixIcons.moreLine),
       );
       await tester.ensureVisible(more);
       await tester.tap(more);
@@ -169,16 +266,158 @@ void main() {
         find.byKey(const ValueKey('schema-model-settings-wanxiang')),
       );
       await tester.pumpAndSettle();
-      final toggle = find.descendant(
-        of: find.byKey(const ValueKey('schema-reranker')),
-        matching: find.byType(FSwitch),
+      final toggle = rerankerSwitch('metasequoia-4m');
+      expect(
+        tester.widget<FSwitch>(rerankerSwitch('metasequoia-25m')).enabled,
+        false,
       );
       expect(tester.widget<FSwitch>(toggle).value, true);
+      await tester.ensureVisible(toggle);
       await tester.tap(toggle);
       await tester.pumpAndSettle();
-      expect(c.actions.last, 'rerank:wanxiang:wanxiang:false');
+      expect(c.actions.last, 'rerank:wanxiang:wanxiang:metasequoia-4m:false');
+
+      final parameters = find.byKey(
+        const ValueKey('model-parameters-metasequoia-4m'),
+      );
+      expect(
+        tester.getRect(parameters).right,
+        lessThan(tester.getRect(toggle).left),
+      );
+      expect(tester.getCenter(parameters).dy, tester.getCenter(toggle).dy);
+      final range = find.byKey(const ValueKey('model-parameter-max_sentences'));
+      Future<void> openParameters() async {
+        await tester.ensureVisible(parameters);
+        await tester.tap(parameters);
+        await tester.pumpAndSettle();
+      }
+
+      await openParameters();
+      expect(tester.widget<SliderSetting>(range).value, 9);
+      expect(find.textContaining('仅在方案使用脚本翻译器时生效'), findsNWidgets(2));
+      final slider = find.descendant(of: range, matching: find.byType(FSlider));
+      await tester.tap(slider);
+      await tester.pumpAndSettle();
+      final changed = tester.widget<SliderSetting>(range).value.toInt();
+      expect(changed, inInclusiveRange(2, 8));
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      final target = ('wanxiang', 'wanxiang', AppController.rerankerModelId);
+      expect(c.parameters[target], {'max_sentences': changed});
+      expect(c.rerankerModelForSchema('wanxiang', 'wanxiang'), isNull);
+
+      await openParameters();
+      expect(tester.widget<SliderSetting>(range).value, changed);
+      await tester.tap(find.text('恢复默认'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SliderSetting>(range).value, 9);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(c.parameters[target], {'max_sentences': changed});
+
+      await openParameters();
+      await tester.tap(find.text('恢复默认'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(c.parameters[target], isEmpty);
     },
   );
+
+  testWidgets('switching reranker weights preserves the schema grammar model', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 1200);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    const small = 'metasequoia-4m';
+    const large = 'metasequoia-25m';
+    const gram = 'zh-hans-t-essay-bgw';
+    final c = _GrammarController(BridgePlatform.macOs)
+      ..grammarModels = GrammarModelsOverviewDto(
+        available: true,
+        packageModels: const {},
+        schemaModels: const {
+          'wanxiang': {'wanxiang': gram},
+        },
+        rerankerSchemas: const {
+          'wanxiang': ['wanxiang'],
+        },
+        rerankerModels: const {
+          'wanxiang': {'wanxiang': large},
+        },
+        models: [
+          reranker('4M'),
+          reranker('25M'),
+          GrammarModelItemDto(
+            id: gram,
+            name: '八股文·简体',
+            shortName: '八股文·简体',
+            description: '',
+            repoUrl: '',
+            installed: true,
+            version: '',
+            size: BigInt.one,
+          ),
+        ],
+      );
+    addTearDown(c.dispose);
+    c.parameters[('wanxiang', 'wanxiang', large)] = {'max_sentences': 3};
+    await _pump(tester, c);
+    final more = find.descendant(
+      of: find.byKey(const ValueKey('addon-wanxiang')),
+      matching: find.byIcon(RemixIcons.moreLine),
+    );
+    await tester.ensureVisible(more);
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('schema-model-settings-wanxiang')),
+    );
+    await tester.pumpAndSettle();
+
+    final gramOption = find.byKey(
+      const ValueKey('grammar-model-option-wanxiang-$gram'),
+    );
+    void expectSelection(String? id) {
+      expect(tester.widget<FSwitch>(rerankerSwitch(small)).value, id == small);
+      expect(tester.widget<FSwitch>(rerankerSwitch(large)).value, id == large);
+      expect(tester.widget<FItem>(gramOption).semanticsChecked, true);
+    }
+
+    expectSelection(large);
+    final parameters = find.byKey(const ValueKey('model-parameters-$large'));
+    await tester.ensureVisible(parameters);
+    await tester.tap(parameters);
+    await tester.pumpAndSettle();
+    expect(find.text('水杉 25M参数'), findsOneWidget);
+    expect(
+      tester
+          .widget<SliderSetting>(
+            find.byKey(const ValueKey('model-parameter-max_sentences')),
+          )
+          .value,
+      3,
+    );
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    for (final (pressed, selected) in [
+      (small, small),
+      (large, large),
+      (large, null),
+    ]) {
+      final toggle = rerankerSwitch(pressed);
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(
+        c.actions.last,
+        'rerank:wanxiang:wanxiang:$pressed:${selected != null}',
+      );
+      expectSelection(selected);
+    }
+  });
 
   testWidgets('grammar size and action fit a narrow macOS card', (
     tester,
@@ -403,7 +642,7 @@ void main() {
       }
 
       await pumpSchemes();
-      final moreButtons = find.byIcon(FLucideIcons.ellipsis);
+      final moreButtons = find.byIcon(RemixIcons.moreLine);
       expect(moreButtons, findsNWidgets(2));
 
       c.schemaModels[('keytao', 'keytao-yjl')] =
@@ -421,6 +660,32 @@ void main() {
             installed: true,
             version: 'LTS',
             size: BigInt.one,
+            parameters: const [
+              GrammarModelParameterDto(
+                key: 'contextual_suggestions',
+                label: '上文联想',
+                description: '参考已经输入的文字。',
+                min: 0,
+                max: 1,
+                defaultValue: 1,
+              ),
+              GrammarModelParameterDto(
+                key: 'max_homophones',
+                label: '同音上限',
+                description: '',
+                min: 1,
+                max: 32,
+                defaultValue: 8,
+              ),
+              GrammarModelParameterDto(
+                key: 'max_homographs',
+                label: '同码上限',
+                description: '',
+                min: 1,
+                max: 32,
+                defaultValue: 7,
+              ),
+            ],
           ),
           GrammarModelItemDto(
             id: AppController.rerankerModelId,
@@ -431,6 +696,27 @@ void main() {
             installed: true,
             version: '1',
             size: BigInt.one,
+            parameters: rerankerParameters,
+          ),
+          GrammarModelItemDto(
+            id: 'zh-hans-t-essay-bgw',
+            name: '八股文·简体',
+            shortName: '八股文·简体',
+            description: '',
+            repoUrl: '',
+            installed: false,
+            version: '',
+            size: BigInt.one,
+            parameters: const [
+              GrammarModelParameterDto(
+                key: 'collocation_min_length',
+                label: '强搭配最短长度',
+                description: '匹配长度。',
+                min: 2,
+                max: 9,
+                defaultValue: 2,
+              ),
+            ],
           ),
         ],
       );
@@ -440,16 +726,31 @@ void main() {
         const ValueKey('schema-model-settings-keytao'),
       );
       expect(cloudItem, findsOneWidget);
+      expect(
+        find.descendant(of: cloudItem, matching: find.text('语法模型')),
+        findsOneWidget,
+      );
       await tester.tap(cloudItem);
       await tester.pumpAndSettle();
       expect(find.text('键道6语句流'), findsOneWidget);
-      final reranker = find.descendant(
-        of: find.byKey(const ValueKey('schema-reranker')),
-        matching: find.byType(FSwitch),
+      expect(tester.widget<AppDialog>(find.byType(AppDialog)).title, '语法模型');
+      await tester.tap(
+        find.byKey(const ValueKey('model-parameters-zh-hans-t-essay-bgw')),
       );
+      await tester.pumpAndSettle();
+      final unavailable = tester.widget<SliderSetting>(
+        find.byKey(const ValueKey('model-parameter-collocation_min_length')),
+      );
+      expect(unavailable.onChanged, isNull);
+      expect(find.text('保存'), findsNothing);
+      expect(find.text('输入方案 · 键道6语句流'), findsOneWidget);
+      await tester.tap(find.text('关闭').last);
+      await tester.pumpAndSettle();
+      expect(c.actions, isEmpty);
+      final reranker = rerankerSwitch('metasequoia-4m');
       await tester.tap(reranker);
       await tester.pumpAndSettle();
-      expect(c.actions.last, 'rerank:keytao:keytao-yjl:true');
+      expect(c.actions.last, 'rerank:keytao:keytao-yjl:metasequoia-4m:true');
       await tester.tap(
         find.byKey(const ValueKey('grammar-model-option-keytao-off')),
       );
@@ -469,14 +770,59 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<FSwitch>(reranker).value, false);
       await tester.tap(
+        find.byKey(const ValueKey('model-parameters-metasequoia-4m')),
+      );
+      await tester.pumpAndSettle();
+      for (final key in ['max_sentences', 'sentence_cutoff_percent']) {
+        final slider = tester.widget<SliderSetting>(
+          find.byKey(ValueKey('model-parameter-$key')),
+        );
+        expect(slider.onChanged, isNull);
+      }
+      expect(find.textContaining('当前方案未使用脚本翻译器，此项不可调'), findsNWidgets(2));
+      expect(find.text('保存'), findsNothing);
+      await tester.tap(find.text('关闭').last);
+      await tester.pumpAndSettle();
+      await tester.tap(
         find.byKey(
           const ValueKey('grammar-model-option-keytao-wanxiang-lts-zh-hans'),
         ),
       );
       await tester.pumpAndSettle();
       expect(c.actions.last, 'schema-model:keytao:keytao:wanxiang-lts-zh-hans');
+      await tester.tap(
+        find.byKey(const ValueKey('model-parameters-wanxiang-lts-zh-hans')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('输入方案 · 键道6'), findsOneWidget);
+      for (final (key, supported) in [
+        ('max_homophones', false),
+        ('max_homographs', true),
+      ]) {
+        final slider = tester.widget<SliderSetting>(
+          find.byKey(ValueKey('model-parameter-$key')),
+        );
+        expect(slider.onChanged != null, supported);
+      }
+      await tester.tap(
+        find.descendant(
+          of: find.widgetWithText(SwitchSetting, '上文联想'),
+          matching: find.byType(FSwitch),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(c.parameters, {
+        ('keytao', 'keytao', AppController.wanxiangHansModelId): {
+          'contextual_suggestions': 0,
+        },
+      });
       expect(c.grammarModelForSchema('keytao', 'keytao-yjl'), isNull);
-      expect(c.rerankerEnabledForSchema('keytao', 'keytao-yjl'), true);
+      expect(
+        c.rerankerModelForSchema('keytao', 'keytao-yjl'),
+        'metasequoia-4m',
+      );
       expect(c.currentSchemaId, 'keytao-yjl');
       await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();
@@ -516,6 +862,210 @@ void main() {
         find.byKey(const ValueKey('schema-model-settings-keytao')),
         findsNothing,
       );
+    },
+  );
+
+  testWidgets('imported grammar defaults and overrides are per schema', (
+    tester,
+  ) async {
+    const key = 'local-dual';
+    const shared = AppController.wanxiangHansModelId;
+    final files = {
+      'models/word.gram': BigInt.from(2097152),
+      'other/word.gram': BigInt.from(1024),
+    };
+    final c = _GrammarController(BridgePlatform.macOs)
+      ..installedPackages = const [
+        InstalledPackageDto(
+          schemeKey: key,
+          displayName: '双方案',
+          source: 'local',
+          active: false,
+          hasPackageZip: true,
+        ),
+      ]
+      ..grammarModels = GrammarModelsOverviewDto(
+        available: true,
+        packageModels: const {},
+        models: [
+          GrammarModelItemDto(
+            id: shared,
+            name: '万象',
+            shortName: '万象',
+            description: '',
+            repoUrl: '',
+            installed: true,
+            version: 'LTS',
+            size: BigInt.one,
+          ),
+        ],
+      );
+    c.importedSchemas[key] = [
+      PackageSchemaDto(
+        id: 'a',
+        name: '主方案',
+        selected: true,
+        defaultGrammarLanguage: 'models/word',
+        bundledModelFiles: files,
+      ),
+      PackageSchemaDto(
+        id: 'b',
+        name: '副方案',
+        selected: true,
+        bundledModelFiles: files,
+      ),
+      PackageSchemaDto(
+        id: 'c',
+        name: '缺文件方案',
+        selected: true,
+        defaultGrammarLanguage: 'missing/word',
+        bundledModelFiles: files,
+      ),
+    ];
+    addTearDown(c.dispose);
+    Finder lookup(String id) => find.byKey(ValueKey(id));
+    Future<void> press(String id) async {
+      final target = lookup(id);
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> selectSchema(String id) async {
+      await press('model-schema-selector');
+      await press('edit-model-schema-$id');
+    }
+
+    bool checked(String id) => tester
+        .widget<FItem>(lookup('grammar-model-option-$key-$id'))
+        .semanticsChecked!;
+    await _pump(tester, c);
+    await tester.pumpAndSettle();
+    await press('model-shelf-settings');
+    await press('model-shelf-package-$key');
+    expect(
+      find.text(
+        '默认开启 · models/word.gram · ${formatLogBytes(files['models/word.gram']!)}',
+      ),
+      findsOneWidget,
+    );
+    expect(checked('default'), true);
+    expect(checked('off'), false);
+    await tester.tap(find.text('随包但此方案未引用的模型（1）'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'other/word.gram · ${formatLogBytes(files['other/word.gram']!)}',
+      ),
+      findsOneWidget,
+    );
+    await press('grammar-model-option-$key-off');
+    expect(c.schemaModels[(key, 'a')], '@off');
+    expect(checked('off'), true);
+    await selectSchema('b');
+    expect(find.text('默认关闭 · 此输入方案未引用语法模型'), findsOneWidget);
+    expect(find.text('随包但此方案未引用的模型（2）'), findsOneWidget);
+    expect(checked('default'), true);
+    await press('grammar-model-option-$key-$shared');
+    expect(checked(shared), true);
+    await selectSchema('c');
+    expect(find.text('缺少模型文件 · missing/word.gram'), findsOneWidget);
+    expect(checked('default'), true);
+    await selectSchema('a');
+    expect(checked('off'), true);
+    await press('grammar-model-option-$key-default');
+    expect(checked('default'), true);
+    expect(checked('off'), false);
+    expect(c.actions.last, 'schema-model:$key:a:@default');
+    expect(c.schemaModels, {(key, 'b'): shared});
+  });
+
+  testWidgets(
+    'imported grammar files remain visible on iOS without model plugins',
+    (tester) async {
+      const key = 'local-offline';
+      final size = BigInt.from(4096);
+      final c = _GrammarController(BridgePlatform.ios)
+        ..grammarModels = const GrammarModelsOverviewDto(
+          available: false,
+          models: [],
+          packageModels: {},
+        )
+        ..installedPackages = const [
+          InstalledPackageDto(
+            schemeKey: key,
+            active: false,
+            hasPackageZip: true,
+            source: 'local',
+            displayName: '离线方案',
+          ),
+        ];
+      addTearDown(c.dispose);
+      c.importedSchemas[key] = [
+        for (final language in ['dict/model', 'missing/model'])
+          PackageSchemaDto(
+            id: language.split('/').first,
+            name: language,
+            selected: true,
+            defaultGrammarLanguage: language,
+            bundledModelFiles: {
+              'other/model.gram': size,
+              'dict/model.gram': size,
+            },
+          ),
+      ];
+      await _pump(tester, c);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('addon-models')), findsNothing);
+      final more = find.descendant(
+        of: find.byKey(const ValueKey('shelf-scheme-$key')),
+        matching: find.byIcon(RemixIcons.moreLine),
+      );
+      await tester.ensureVisible(more);
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('schema-model-settings-$key')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('默认引用 · dict/model.gram · ${formatLogBytes(size)}'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('当前平台未加载语法模型插件'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('model-schema-selector')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('edit-model-schema-missing')));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('缺少模型文件 · missing/model.gram'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('随包但此方案未引用的模型（2）'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .getTopLeft(find.text('dict/model.gram · ${formatLogBytes(size)}'))
+            .dy,
+        lessThan(
+          tester
+              .getTopLeft(
+                find.text('other/model.gram · ${formatLogBytes(size)}'),
+              )
+              .dy,
+        ),
+      );
+      expect(
+        find.byKey(const ValueKey('grammar-model-option-$key-off')),
+        findsNothing,
+      );
+      expect(rerankerSwitch('metasequoia-4m'), findsNothing);
+      expect(rerankerSwitch('metasequoia-25m'), findsNothing);
+      expect(
+        find.descendant(of: find.byType(AppDialog), matching: find.text('下载')),
+        findsNothing,
+      );
+      expect(c.actions, isEmpty);
     },
   );
 
@@ -565,7 +1115,7 @@ void main() {
     ]) {
       final more = find.descendant(
         of: find.byKey(ValueKey(card)),
-        matching: find.byIcon(FLucideIcons.ellipsis),
+        matching: find.byIcon(RemixIcons.moreLine),
       );
       await tester.ensureVisible(more);
       await tester.tap(more);

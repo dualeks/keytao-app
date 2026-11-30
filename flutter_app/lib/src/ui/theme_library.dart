@@ -8,6 +8,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../rust/api/core.dart' as core;
 import '../rust/api/types.dart';
+import 'remix_icons.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -401,32 +402,32 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
                     ],
                     builder: (_, popover, _) => _action(
                       '恢复内置主题',
-                      FLucideIcons.rotateCcw,
+                      RemixIcons.arrowGoBackLine,
                       _canSave ? popover.toggle : null,
                     ),
                   ),
                 _action(
                   '粘贴导入',
-                  FLucideIcons.clipboardPaste,
+                  RemixIcons.clipboardLine,
                   _canSave ? _paste : null,
                 ),
                 _action(
                   '复制分享串',
-                  FLucideIcons.copy,
+                  RemixIcons.fileCopyLine,
                   _enabled && _current != null
                       ? () => _export(_current!.id, copy: true)
                       : null,
                 ),
                 _action(
                   '导出文件',
-                  FLucideIcons.download,
+                  RemixIcons.download2Line,
                   _enabled && _current != null
                       ? () => _export(_current!.id)
                       : null,
                 ),
                 _action(
                   '导入文件',
-                  FLucideIcons.upload,
+                  RemixIcons.upload2Line,
                   _canSave ? _openFile : null,
                 ),
                 if (widget.onEdit case final onEdit?)
@@ -458,7 +459,7 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
               if (!theme.builtIn)
                 _action(
                   '重命名',
-                  FLucideIcons.pencil,
+                  RemixIcons.pencilLine,
                   _canSave ? () => _rename(theme) : null,
                 ),
             ],
@@ -579,7 +580,7 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
                           ),
                           if (theme.current)
                             Icon(
-                              FLucideIcons.check,
+                              RemixIcons.checkLine,
                               size: 13,
                               color: ChromeAccent.of(context),
                               semanticLabel: '当前主题',
@@ -631,7 +632,7 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
             ],
             builder: (_, popover, _) => _action(
               '${theme.name} 主题操作',
-              FLucideIcons.ellipsis,
+              RemixIcons.moreLine,
               _enabled ? popover.toggle : null,
             ),
           ),

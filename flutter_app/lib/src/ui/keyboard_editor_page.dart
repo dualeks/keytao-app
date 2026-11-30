@@ -10,6 +10,7 @@ import '../app/controller.dart';
 import '../rust/api/types.dart';
 import 'candidate_panel_preview.dart';
 import 'mobile_keyboard_preview.dart';
+import 'remix_icons.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -156,7 +157,11 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   Map<String, dynamic> _layout = <String, dynamic>{};
   List<dynamic> _asciiRows = const [];
   Map<String, dynamic> get _previewLayout => _asciiMode && _asciiRows.isNotEmpty
-      ? {..._layout, 'rows': _asciiRows, 'numberRow': 'auto'}
+      ? {
+          ..._layout,
+          'rows': _asciiRows,
+          if (_layout['numberRow'] == 'embedded') 'numberRow': 'auto',
+        }
       : _layout;
   String _layerName = 'letters';
   final List<String> _layerHistory = <String>[];
@@ -903,13 +908,10 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
     }
 
     // Tap
-    final stack = key['stack'];
-    if (stack is List && stack.isNotEmpty) {
-      final items = stack.whereType<Map>().map(Map<String, dynamic>.from).toList();
-      _showAlternatesTestDialog(items, title: '选择堆叠子键');
-      setState(() => _testFeedback = '$gestureLabel · 堆叠键 (${items.length} 项)');
-      return;
-    }
+    _tapTestKey(key, gestureLabel);
+  }
+
+  void _tapTestKey(Map<String, dynamic> key, String gestureLabel) {
     final action = _commandMap(
       _asciiMode ? (key['asciiAction'] ?? key['action']) : key['action'],
     );
@@ -923,7 +925,10 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
               (key['value'] as String?) ??
               (key['label'] as String?) ??
               '')
-        : ((key['value'] as String?) ?? (key['label'] as String?) ?? '');
+        : ((key['rimeValue'] as String?) ??
+              (key['value'] as String?) ??
+              (key['label'] as String?) ??
+              '');
     final output = _shifted && rawText.length == 1
         ? rawText.toUpperCase()
         : rawText;
@@ -1218,7 +1223,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                     variant: FButtonVariant.ghost,
                     size: FButtonSizeVariant.sm,
                     onPress: () => Navigator.of(context).pop(),
-                    child: const Icon(FLucideIcons.arrowLeft, size: 18),
+                    child: const Icon(RemixIcons.arrowLeftLine, size: 18),
                   ),
                   Expanded(
                     child: Column(
@@ -1303,7 +1308,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                                 children: [
                                   if (kb.current)
                                     Icon(
-                                      FLucideIcons.check,
+                                      RemixIcons.checkLine,
                                       size: 13,
                                       color: accent,
                                     ),
@@ -1333,51 +1338,51 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                       children: [
                         _ActionChip(
                           '复制副本',
-                          FLucideIcons.copyPlus,
+                          RemixIcons.fileAddLine,
                           _busy ? null : _duplicate,
                         ),
                         if (!_isBuiltIn)
                           _ActionChip(
                             '重命名',
-                            FLucideIcons.pencil,
+                            RemixIcons.pencilLine,
                             _busy ? null : _rename,
                           ),
                         _ActionChip(
                           '复制分享串',
-                          FLucideIcons.copy,
+                          RemixIcons.fileCopyLine,
                           _busy ? null : () => _export(copy: true),
                         ),
                         _ActionChip(
                           '导出文件',
-                          FLucideIcons.download,
+                          RemixIcons.download2Line,
                           _busy ? null : () => _export(),
                         ),
                         _ActionChip(
                           '粘贴导入',
-                          FLucideIcons.clipboardPaste,
+                          RemixIcons.clipboardLine,
                           _busy ? null : _pasteImport,
                         ),
                         _ActionChip(
                           '导入文件',
-                          FLucideIcons.upload,
+                          RemixIcons.upload2Line,
                           _busy ? null : _fileImport,
                         ),
                         _ActionChip(
                           '原始 JSON',
-                          FLucideIcons.code,
+                          RemixIcons.codeLine,
                           _busy ? null : _openRawJsonDialog,
                         ),
                         if (!_isBuiltIn)
                           _ActionChip(
                             '删除',
-                            FLucideIcons.trash2,
+                            RemixIcons.deleteBin6Line,
                             _busy ? null : _delete,
                           ),
                       ],
                     ),
                     if (_status case final msg?) ...[
                       const SizedBox(height: 8),
-                      StatusMessage(msg, icon: FLucideIcons.circleCheck),
+                      StatusMessage(msg, icon: RemixIcons.checkboxCircleLine),
                     ],
                     if (_error case final msg?) ...[
                       const SizedBox(height: 8),
@@ -1393,7 +1398,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                         _ModeChip(
                           key: const ValueKey('mode-edit-keys'),
                           label: '编辑按键',
-                          icon: FLucideIcons.slidersHorizontal,
+                          icon: RemixIcons.equalizerLine,
                           selected: _mode == _EditorMode.editKeys,
                           onTap: () => setState(() {
                             _setPreviewLanguage(false);
@@ -1403,7 +1408,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                         _ModeChip(
                           key: const ValueKey('mode-test-keyboard'),
                           label: '效果测试',
-                          icon: FLucideIcons.play,
+                          icon: RemixIcons.playLine,
                           selected: _mode == _EditorMode.testKeyboard,
                           onTap: () =>
                               setState(() => _mode = _EditorMode.testKeyboard),
@@ -1411,7 +1416,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                         _ModeChip(
                           key: const ValueKey('mode-layout-settings'),
                           label: '整体布局',
-                          icon: FLucideIcons.layoutGrid,
+                          icon: RemixIcons.layoutGridLine,
                           selected: _mode == _EditorMode.layoutSettings,
                           onTap: () => setState(
                             () => _mode = _EditorMode.layoutSettings,
@@ -1477,7 +1482,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                                 ? null
                                 : () => _deleteCustomLayer(layer),
                           ),
-                        _ActionChip('新建层', FLucideIcons.plus, _addLayerDialog),
+                        _ActionChip('新建层', RemixIcons.addLine, _addLayerDialog),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -1534,6 +1539,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                               layerName: _layerName,
                               asciiMode: _asciiMode,
                               shifted: _shifted,
+                              spaceVoiceAvailable: _controller.previewSpaceVoiceAvailable,
                               mnemonicHintsOverride: _showMnemonics,
                               selectedKey: _mode == _EditorMode.editKeys
                                   ? _selectedKey
@@ -1545,6 +1551,9 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                                   ? (row, col) => setState(
                                       () => _selectedKey = (row, col),
                                     )
+                                  : null,
+                              onStackItemTap: _mode == _EditorMode.testKeyboard
+                                  ? (item) => _tapTestKey(item, '符号栏')
                                   : null,
                               onKeyGesture: _mode == _EditorMode.testKeyboard
                                   ? _handleTestGesture
@@ -1611,7 +1620,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
         Row(
           spacing: 6,
           children: [
-            Icon(FLucideIcons.activity, size: 14, color: accent),
+            Icon(RemixIcons.pulseLine, size: 14, color: accent),
             Expanded(
               child: Text(
                 _testFeedback,
@@ -1636,7 +1645,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
     final sel = _selectedKey;
     final keyMap = _selectedKeyMap;
     if (sel == null || keyMap == null) {
-      return StatusMessage('点击上方键盘任意按键开始编辑', icon: FLucideIcons.mousePointerClick);
+      return StatusMessage('点击上方键盘任意按键开始编辑', icon: RemixIcons.cursorLine);
     }
     final rows = _rowsForLayer(_layout, _layerName);
     final rowLen = rows[sel.$1].length;
@@ -1681,43 +1690,43 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             children: [
               _ActionChip(
                 '左移',
-                FLucideIcons.arrowLeft,
+                RemixIcons.arrowLeftLine,
                 sel.$2 > 0 ? () => _moveSelectedKey(-1) : null,
               ),
               _ActionChip(
                 '右移',
-                FLucideIcons.arrowRight,
+                RemixIcons.arrowRightLine,
                 sel.$2 < rowLen - 1 ? () => _moveSelectedKey(1) : null,
               ),
               _ActionChip(
                 '左加键',
-                FLucideIcons.plus,
+                RemixIcons.addLine,
                 () => _insertKey(after: false),
               ),
               _ActionChip(
                 '右加键',
-                FLucideIcons.plus,
+                RemixIcons.addLine,
                 () => _insertKey(after: true),
               ),
-              _ActionChip('复制键', FLucideIcons.copy, _duplicateSelectedKey),
+              _ActionChip('复制键', RemixIcons.fileCopyLine, _duplicateSelectedKey),
               _ActionChip(
                 '删键',
-                FLucideIcons.trash2,
+                RemixIcons.deleteBin6Line,
                 rowLen > 1 ? _deleteSelectedKey : null,
               ),
               _ActionChip(
                 '上加行',
-                FLucideIcons.betweenHorizontalStart,
+                RemixIcons.insertRowTop,
                 () => _insertRow(below: false),
               ),
               _ActionChip(
                 '下加行',
-                FLucideIcons.betweenHorizontalEnd,
+                RemixIcons.insertRowBottom,
                 () => _insertRow(below: true),
               ),
               _ActionChip(
                 '删本行',
-                FLucideIcons.rows3,
+                RemixIcons.deleteRow,
                 rows.length > 1 ? _deleteSelectedRow : null,
               ),
             ],
@@ -1772,7 +1781,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
       0.5,
       6.0,
     );
-    final rowSpan = ((keyMap['rowSpan'] as num?)?.toInt() ?? 1).clamp(1, 4);
+    final rowSpan = ((keyMap['rowSpan'] as num?)?.toInt() ?? 1).clamp(1, 8);
     final style = (keyMap['style'] as String?) ?? '';
     final group = (keyMap['group'] as String?) ?? '';
 
@@ -1796,7 +1805,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
               child: _InlineTextField(
                 fieldKey: 'key-hint-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
                 inputKey: const ValueKey('key-hint-input'),
-                label: '右上提示 (hint)',
+                label: '左上提示 (hint)',
                 value: (keyMap['hint'] as String?) ?? '',
                 onChanged: (v) => _mutateSelectedKey((k) {
                   if (v.isEmpty) {
@@ -1809,6 +1818,16 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             ),
           ],
         ),
+        if ([keyMap['action'], keyMap['asciiAction']].whereType<Map>().any(
+          (action) => const {'shift', 'backspace'}.contains(action['type']),
+        ))
+          _keyboardSelect<String>(
+            '功能键图标',
+            keyMap['icon'] as String? ?? 'outline',
+            const [('outline', '线框'), ('filled', '实心'), ('label', '键面文字')],
+            (icon) => _mutateSelectedKey((key) => key['icon'] = icon),
+            key: const ValueKey('key-icon-select'),
+          ),
         Row(
           spacing: 8,
           children: [
@@ -1906,7 +1925,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             SizedBox(
               width: 96,
               child: _keyboardSelect('跨行数', rowSpan,
-                const [(1, '1 行'), (2, '2 行'), (3, '3 行'), (4, '4 行')],
+                [for (var n = 1; n <= 8; n++) (n, '$n 行')],
                 (v) => _mutateSelectedKey((k) {
                   if (v == 1) {
                     k.remove('rowSpan');
@@ -2111,7 +2130,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                       k['alternates'] = next;
                     }
                   }),
-                  child: const Icon(FLucideIcons.trash2, size: 15),
+                  child: const Icon(RemixIcons.deleteBin6Line, size: 15),
                 ),
               ],
             ),
@@ -2263,14 +2282,14 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
         const Divider(),
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
-                '纵向堆叠子键 (stack，搭配跨行使用)',
+                '常用符号栏 · ${stack.length} 项',
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
             ActionButton(
-              '添加子键',
+              '添加符号',
               onPress: () => _mutateSelectedKey((k) {
                 k['stack'] = [
                   ...stack,
@@ -2280,6 +2299,30 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             ),
           ],
         ),
+        if (stack.isNotEmpty) ...[
+          SwitchSetting(
+            '自定义符号项高度',
+            value: keyMap['stackItemHeight'] is num,
+            onChanged: (enable) => _mutateSelectedKey((k) {
+              if (enable) {
+                k['stackItemHeight'] = 40;
+              } else {
+                k.remove('stackItemHeight');
+              }
+            }),
+          ),
+          if (keyMap['stackItemHeight'] case final num height)
+            _MetricSlider(
+              label: '每项高度',
+              value: height.toDouble(),
+              min: 24,
+              max: 96,
+              unit: ' dp',
+              onChanged: (value) => _mutateSelectedKey(
+                (k) => k['stackItemHeight'] = value.round(),
+              ),
+            ),
+        ],
         for (var i = 0; i < stack.length; i++)
           Row(
             spacing: 8,
@@ -2288,7 +2331,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                 child: _InlineTextField(
                   fieldKey:
                       'stk-lbl-${sel.$1}-${sel.$2}-$i-${stack.length}-$_selectedId',
-                  label: '子键文字',
+                  label: '显示文字',
                   value: (stack[i]['label'] as String?) ?? '',
                   onChanged: (v) => _mutateSelectedKey((k) {
                     final next = List<Map<String, dynamic>>.from(stack);
@@ -2301,7 +2344,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                 child: _InlineTextField(
                   fieldKey:
                       'stk-val-${sel.$1}-${sel.$2}-$i-${stack.length}-$_selectedId',
-                  label: '子键值',
+                  label: '输入内容',
                   value: (stack[i]['value'] as String?) ?? '',
                   onChanged: (v) => _mutateSelectedKey((k) {
                     final next = List<Map<String, dynamic>>.from(stack);
@@ -2322,7 +2365,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                     k['stack'] = next;
                   }
                 }),
-                child: const Icon(FLucideIcons.trash2, size: 15),
+                child: const Icon(RemixIcons.deleteBin6Line, size: 15),
               ),
             ],
           ),
@@ -2335,7 +2378,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
     AppPalette palette,
     Color accent,
   ) {
-    final height = ((_layout['height'] as num?)?.toDouble() ?? 266).clamp(
+    final height = ((_layout['height'] as num?)?.toDouble() ?? 238).clamp(
       160.0,
       420.0,
     );
@@ -2343,11 +2386,11 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
       0.0,
       20.0,
     );
-    final vGap = ((_layout['verticalGap'] as num?)?.toDouble() ?? 5).clamp(
+    final vGap = ((_layout['verticalGap'] as num?)?.toDouble() ?? 6).clamp(
       0.0,
       20.0,
     );
-    final inset = ((_layout['outerInset'] as num?)?.toDouble() ?? 5).clamp(
+    final inset = ((_layout['outerInset'] as num?)?.toDouble() ?? 6).clamp(
       0.0,
       24.0,
     );
@@ -2764,7 +2807,7 @@ class _KeyGroupCard extends StatelessWidget {
                 variant: FButtonVariant.ghost,
                 size: FButtonSizeVariant.sm,
                 onPress: onDelete,
-                child: const Icon(FLucideIcons.trash2, size: 15),
+                child: const Icon(RemixIcons.deleteBin6Line, size: 15),
               ),
             ],
           ),
@@ -3000,7 +3043,7 @@ class _LayerChip extends StatelessWidget {
             if (onDelete != null)
               GestureDetector(
                 onTap: onDelete,
-                child: Icon(FLucideIcons.x, size: 12, color: palette.muted),
+                child: Icon(RemixIcons.closeLine, size: 12, color: palette.muted),
               ),
           ],
         ),

@@ -301,6 +301,7 @@ impl Manifest {
 
 mod model_settings;
 mod filter_list;
+pub(crate) use filter_list::translator_namespaces;
 pub(crate) use model_settings::{
     ModelChoices, choices_for, preferred_schema, resolve_model_settings, set_choices,
     available_schema_ids, pending_model_deployments, finish_model_migration, forget_uninstalled_model,
@@ -327,11 +328,7 @@ pub(crate) fn installed_packages_using_grammar_model(
     root: &Path,
     model_id: &str,
 ) -> Result<Vec<String>, CoreError> {
-    let keys = if model_id == crate::grammar_models::RERANKER_ID {
-        reranker_packages(root)?
-    } else {
-        packages_with_model(root, model_id)?
-    };
+    let keys = packages_with_model(root, model_id)?;
     if keys.is_empty() {
         return Ok(Vec::new());
     }
@@ -444,6 +441,7 @@ pub fn materialize_all_installed_packages(
     control_root: &Path,
     bundled: &Path,
 ) -> Result<(), CoreError> {
+    let _plan = crate::deploy::isolated_plan_lock(control_root).map_err(CoreError::Other)?;
     for target in prepare_targets(core, control_root, bundled, false, None)?.0 {
         if let Some(error) = target.materialize_error {
             return Err(CoreError::Other(error));
@@ -458,6 +456,7 @@ pub(crate) fn materialize_installed_package(
     bundled: &Path,
     key: &str,
 ) -> Result<(), CoreError> {
+    let _plan = crate::deploy::isolated_plan_lock(root).map_err(CoreError::Other)?;
     for target in prepare_targets(core, root, bundled, false, Some(key))?.0 {
         if let Some(error) = target.materialize_error {
             return Err(CoreError::Other(error));
@@ -600,6 +599,8 @@ fn prepare_targets(
                 {
                     crate::wanxiang::migrate_isolated_grammar(core, control_root).map_err(CoreError::Other)?;
                 }
+                crate::packages::restore_uninstalled_runtime(core, control_root, &key)
+                    .map_err(CoreError::Other)?;
                 let prepared = prepare_runtime(
                     control_root,
                     bundled,
@@ -970,8 +971,15 @@ fn prepare_runtime(
 
     let mut selected = selected_schemas(key, &sources, selection)?;
     let mut choices = choices_for(control_root, key, &selected)?;
-    choices.models.retain(|id, model| selected.contains(id) && crate::grammar_models::model_path(control_root, model).is_some());
-    choices.rerankers.retain(|id| selected.contains(id));
+    choices.models.retain(|id, model| selected.contains(id)
+        && (model == crate::grammar_models::IMPORTED_MODEL_OFF || crate::grammar_models::model_path(control_root, model).is_some()));
+    choices.rerankers.retain(|id, model| selected.contains(id) && crate::grammar_models::reranker_spec(model).is_some());
+    for (id, model) in choices.models.iter().chain(&choices.rerankers) {
+        if let Some(parameters) = choices.parameters_for(id, model)
+            && let Some(spec) = crate::grammar_models::downloadable_spec(model) {
+            spec.validate_parameters(parameters)?;
+        }
+    }
     let mut generated = Files::new();
     let mut owned = RuntimeFiles::new();
     let mut schema_sources = Files::new();
@@ -1110,29 +1118,38 @@ fn prepare_runtime(
         }
     }
 
-    if !choices.rerankers.is_empty() && crate::grammar_models::model_path(control_root, crate::grammar_models::RERANKER_ID).is_none() {
-        choices.rerankers.clear();
-    }
     let prune = |spec: &crate::grammar_models::GrammarModelSpec, name: &str| {
         if !owned.contains_key(name) && !user.contains_key(name) && !bundled_files.contains_key(name) {
             crate::grammar_models::prune_runtime_link(control_root, &runtime, spec, name);
         }
     };
-    let reranker = &crate::grammar_models::RERANKER;
-    prune(reranker, reranker.file_name);
-    if choices.rerankers.is_empty() { prune(reranker, crate::grammar_models::RERANKER_RUNTIME_FILE); }
-    for model in crate::grammar_models::CATALOG {
-        if !choices.models.values().any(|selected| selected == model.id) {
-            prune(model, model.file_name);
+    let imported = crate::scheme::is_local_scheme_key(key);
+    let mut unused_rerankers = Vec::new();
+    for id in [crate::grammar_models::RERANKER_ID, crate::grammar_models::RERANKER_25M_ID] {
+        let name = crate::grammar_models::reranker_runtime_file(id).unwrap();
+        if choices.rerankers.values().any(|model| model == id)
+            && let Some(source) = crate::grammar_models::model_path(control_root, id)
+        {
+            let target = safe(&runtime, name)?;
+            crate::wanxiang::link_or_copy_grammar(&source, &target).map_err(CoreError::Other)?;
+            if !crate::wanxiang::same_file_identity(&source, &target) && !crate::grammar_models::verified_reranker_for(id, &target) {
+                return Err(CoreError::Other(format!("方案目录中的 {name} 与所选水杉模型不符，已保留原文件")));
+            }
+        } else {
+            choices.rerankers.retain(|_, model| model != id);
+            unused_rerankers.push((crate::grammar_models::reranker_spec(id).unwrap(), name));
         }
     }
-    if !choices.rerankers.is_empty() {
-        let spec = &crate::grammar_models::RERANKER;
-        let target = safe(&runtime, crate::grammar_models::RERANKER_RUNTIME_FILE)?;
-        if target.exists() && !crate::grammar_models::verified_reranker(&target) {
-            return Err(CoreError::Other("方案目录存在同名水杉模型，已保留原文件".into()));
+    // Older 4M deployments exposed the plugin's default filename to every schema.
+    prune(&crate::grammar_models::RERANKER, crate::grammar_models::RERANKER.file_name);
+    for model in crate::grammar_models::CATALOG {
+        let active = choices.models.values().any(|selected| selected == model.id);
+        if !active || imported {
+            prune(model, model.file_name);
         }
-        link_shared_grammar_models(control_root, &runtime, Some(spec.id), &owned, &user, &bundled_files)?;
+        if imported && !active {
+            prune(model, &format!("{}.gram", crate::grammar_models::imported_override_language(model.id)));
+        }
     }
     regenerate_custom(
         &runtime,
@@ -1156,7 +1173,7 @@ fn prepare_runtime(
         )?;
     }
     for model in choices.models.values().collect::<BTreeSet<_>>() {
-        link_shared_grammar_models(control_root, &runtime, Some(model), &owned, &user, &bundled_files)?;
+        link_shared_grammar_models(control_root, &runtime, model, imported, &owned, &user, &bundled_files)?;
     }
     let schema_custom = |path: &str| {
         path.strip_suffix(".custom.yaml")
@@ -1254,7 +1271,7 @@ fn prepare_runtime(
     }
     runtime_overrides.retain(|path| user.contains_key(path));
     bundled_files.extend(generated.into_iter().map(|(path, bytes)| (path, RuntimeFile::Bytes(bytes))));
-    write_runtime(
+    let prepared = write_runtime(
         &runtime,
         key,
         previous,
@@ -1264,7 +1281,11 @@ fn prepare_runtime(
         runtime_overrides,
         &disk_hashes,
         stage,
-    )
+    )?;
+    for (spec, name) in unused_rerankers {
+        crate::grammar_models::prune_runtime_link(control_root, &runtime, spec, name);
+    }
+    Ok(prepared)
 }
 
 fn selected_schemas(
@@ -1869,38 +1890,47 @@ fn is_stageable_config_yaml(path: &str) -> bool {
 fn link_shared_grammar_models(
     control_root: &Path,
     runtime: &Path,
-    selected_model: Option<&str>,
+    model_id: &str,
+    imported: bool,
     owned: &RuntimeFiles,
     user: &Files,
     bundled: &RuntimeFiles,
 ) -> Result<(), CoreError> {
-    let Some(model_id) = selected_model else {
-        return Ok(());
-    };
-    if cfg!(target_os = "ios") && model_id != crate::grammar_models::RERANKER_ID {
+    if cfg!(target_os = "ios") {
         return Ok(());
     }
-    let Some(spec) = crate::grammar_models::downloadable_spec(model_id) else {
+    let Some(spec) = crate::grammar_models::find_spec(model_id) else {
         return Ok(());
     };
-    let file_name = if model_id == crate::grammar_models::RERANKER_ID {
-        crate::grammar_models::RERANKER_RUNTIME_FILE
+    let alias;
+    let file_name = if imported {
+        alias = format!("{}.gram", crate::grammar_models::imported_override_language(model_id));
+        &alias
     } else {
         spec.file_name
     };
+    let imported_alias = imported && file_name != spec.file_name;
     if owned.contains_key(file_name)
         || user.contains_key(file_name)
         || bundled.contains_key(file_name)
     {
+        if imported_alias {
+            return Err(CoreError::Other(format!("方案已占用下载模型使用的文件名 {file_name}，请先重命名该方案文件")));
+        }
         return Ok(());
     }
     let target = safe(runtime, file_name)?;
-    if target.exists() {
-        return Ok(());
-    }
     let Some(source) = crate::grammar_models::model_path(control_root, model_id) else {
         return Ok(());
     };
+    if target.exists() {
+        if imported_alias && !crate::grammar_models::matches_shared_model(
+            &target, Some(&source), crate::grammar_models::read_model_manifest(control_root, spec).map_err(CoreError::Other)?.as_ref(),
+        ) {
+            return Err(CoreError::Other(format!("方案目录已包含其他 {file_name} 文件，已保留原文件")));
+        }
+        return Ok(());
+    }
     if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.is_file()) {
         return Ok(());
     }
@@ -1966,10 +1996,10 @@ fn regenerate_custom(
             serde_json::to_vec(&serde_json::json!({ "candidatePageSize": page_size }))?,
         )?;
     }
-    managed_custom::regenerate_with_options(stage, &active, Some(&shipped), &choices.models)
+    managed_custom::regenerate_with_options(stage, &active, Some(&shipped), crate::scheme::is_local_scheme_key(key), choices)
         .map_err(CoreError::Other)?;
     {
-        for id in &choices.rerankers {
+        for (id, model) in &choices.rerankers {
             if id == EASY_EN_ADDON_ID { continue; }
             let relative = format!("{id}.custom.yaml");
             let path = safe(stage, &relative)?;
@@ -1980,15 +2010,11 @@ fn regenerate_custom(
                 .map_err(|error| CoreError::Other(error.to_string()))?;
             let custom = crate::upload_bundle::read_rime_yaml(content.as_bytes())
                 .map_err(|error| CoreError::Other(error.to_string()))?;
-            let use_multiple_sentences = schema["engine"]["translators"].as_sequence()
-                .is_some_and(|list| list.iter().any(|translator| translator.as_str() == Some("script_translator")))
-                && schema["translator"]["max_sentences"].is_null()
-                && custom["patch"]["translator/max_sentences"].is_null()
-                && custom["patch"]["translator"]["max_sentences"].is_null();
-            let mut settings = filter_list::reranker_patch(stage, &schema, &custom);
-            if use_multiple_sentences {
-                settings.push("translator/max_sentences: 5".into());
-            }
+            let Some(model_file) = crate::grammar_models::reranker_runtime_file(model) else { continue; };
+            let parameters = choices.parameters_for(id, model);
+            let max_sentences = parameters.and_then(|v| v.get("max_sentences")).copied().unwrap_or(crate::grammar_models::RERANKER_MAX_SENTENCES);
+            let cutoff = parameters.and_then(|v| v.get("sentence_cutoff_percent")).copied();
+            let settings = filter_list::reranker_patch(stage, &schema, &custom, model_file, max_sentences, cutoff);
             let patch = format!("{{{}}}", settings.join(", "));
             let updated = managed_custom::set_patch(&content, "sentence-reranker", Some(&patch))
                 .map_err(CoreError::Other)?;
@@ -3365,10 +3391,12 @@ mod tests {
         materialize(root, &bundled, "local-demo", sources.clone(), None, None).unwrap();
 
         let runtime = RuntimeDirs::isolated_user_data_dir(root, "local-demo").unwrap();
-        assert!(runtime.join("wanxiang-lts-zh-hans.gram").is_file());
+        let alias = crate::grammar_models::imported_override_language(crate::grammar_models::WANXIANG_HANS_ID);
+        assert!(runtime.join(format!("{alias}.gram")).is_file());
+        assert!(!runtime.join("wanxiang-lts-zh-hans.gram").exists());
         assert!(runtime.join(crate::grammar_hint::SCRIPT_PATH).is_file());
         let custom = fs::read_to_string(runtime.join("local-demo.custom.yaml")).unwrap();
-        assert!(custom.contains("grammar/language: wanxiang-lts-zh-hans"));
+        assert!(custom.contains(&format!("grammar/language: {alias}")));
         assert!(custom.contains("lua_filter@*keytao_grammar_hint"));
         assert_eq!(
             crate::managed_custom::strip(&custom).unwrap(),
@@ -3380,6 +3408,7 @@ mod tests {
         materialize(root, &bundled, "local-demo", sources, None, None).unwrap();
         let custom_after = fs::read_to_string(runtime.join("local-demo.custom.yaml")).unwrap();
         assert_eq!(custom_after, "patch:\n  menu/page_size: 7\n");
+        assert!(!runtime.join(format!("{alias}.gram")).exists());
         assert!(!runtime.join(crate::grammar_hint::SCRIPT_PATH).exists());
     }
 

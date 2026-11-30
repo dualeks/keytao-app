@@ -9,6 +9,7 @@ import 'package:forui/forui.dart';
 import 'package:keytao/src/app/app.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
+import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/website_page.dart';
 import 'package:keytao/src/ui/widgets.dart';
@@ -111,7 +112,7 @@ void main() {
                 active: true,
                 title: const Text('网站'),
                 account: const Icon(
-                  FLucideIcons.user,
+                  RemixIcons.userLine,
                   key: ValueKey('website-account'),
                 ),
                 mobileToolbarVisible: toolbarVisible.value,
@@ -411,7 +412,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final accountButton = find.byIcon(FLucideIcons.user);
+      final accountButton = find.byIcon(RemixIcons.userLine);
 
       // Open login dialog from shell header.
       await tester.tap(accountButton);

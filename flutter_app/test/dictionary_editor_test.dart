@@ -32,6 +32,7 @@ class EditorCore extends FakeCore {
   @override
   Future<List<PackageSchemaDto>> crateApiCorePackageSchemas({
     required String schemeKey,
+    bool? includeModelTranslators,
   }) async => [
     PackageSchemaDto(id: 'keytao-yjl', name: '键道6语句流', selected: selected),
   ];

@@ -50,14 +50,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Object dco_decode_DartOpaque(dynamic raw);
 
   @protected
+  Map<String, Map<String, Map<String, Map<String, int>>>>
+  dco_decode_Map_String_Map_String_Map_String_Map_String_i_32_None_None_None_None(
+    dynamic raw,
+  );
+
+  @protected
+  Map<String, Map<String, Map<String, int>>>
+  dco_decode_Map_String_Map_String_Map_String_i_32_None_None_None(dynamic raw);
+
+  @protected
   Map<String, Map<String, String>>
   dco_decode_Map_String_Map_String_String_None_None(dynamic raw);
+
+  @protected
+  Map<String, Map<String, int>> dco_decode_Map_String_Map_String_i_32_None_None(
+    dynamic raw,
+  );
 
   @protected
   Map<String, String> dco_decode_Map_String_String_None(dynamic raw);
 
   @protected
+  Map<String, int> dco_decode_Map_String_i_32_None(dynamic raw);
+
+  @protected
   Map<String, List<String>> dco_decode_Map_String_list_String_None(dynamic raw);
+
+  @protected
+  Map<String, BigInt> dco_decode_Map_String_u_64_None(dynamic raw);
 
   @protected
   AppOperationSpan
@@ -237,6 +258,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GrammarModelItemDto dco_decode_grammar_model_item_dto(dynamic raw);
 
   @protected
+  GrammarModelParameterDto dco_decode_grammar_model_parameter_dto(dynamic raw);
+
+  @protected
   GrammarModelsOverviewDto dco_decode_grammar_models_overview_dto(dynamic raw);
 
   @protected
@@ -294,6 +318,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<GrammarModelItemDto> dco_decode_list_grammar_model_item_dto(dynamic raw);
 
   @protected
+  List<GrammarModelParameterDto> dco_decode_list_grammar_model_parameter_dto(
+    dynamic raw,
+  );
+
+  @protected
   List<InstalledPackageDto> dco_decode_list_installed_package_dto(dynamic raw);
 
   @protected
@@ -322,7 +351,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<(String, int)> dco_decode_list_record_string_i_32(dynamic raw);
+
+  @protected
   List<(String, List<String>)> dco_decode_list_record_string_list_string(
+    dynamic raw,
+  );
+
+  @protected
+  List<(String, Map<String, int>)>
+  dco_decode_list_record_string_map_string_i_32_none(dynamic raw);
+
+  @protected
+  List<(String, Map<String, Map<String, int>>)>
+  dco_decode_list_record_string_map_string_map_string_i_32_none_none(
+    dynamic raw,
+  );
+
+  @protected
+  List<(String, Map<String, Map<String, Map<String, int>>>)>
+  dco_decode_list_record_string_map_string_map_string_map_string_i_32_none_none_none(
     dynamic raw,
   );
 
@@ -332,6 +380,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
+
+  @protected
+  List<(String, BigInt)> dco_decode_list_record_string_u_64(dynamic raw);
 
   @protected
   List<RuntimeLogFileInfoDto> dco_decode_list_runtime_log_file_info_dto(
@@ -388,6 +439,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OnboardingDto dco_decode_onboarding_dto(dynamic raw);
 
   @protected
+  Map<String, Map<String, Map<String, Map<String, int>>>>?
+  dco_decode_opt_Map_String_Map_String_Map_String_Map_String_i_32_None_None_None_None(
+    dynamic raw,
+  );
+
+  @protected
   Map<String, Map<String, String>>?
   dco_decode_opt_Map_String_Map_String_String_None_None(dynamic raw);
 
@@ -395,6 +452,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Map<String, List<String>>? dco_decode_opt_Map_String_list_String_None(
     dynamic raw,
   );
+
+  @protected
+  Map<String, BigInt>? dco_decode_opt_Map_String_u_64_None(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -479,6 +539,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String>? dco_decode_opt_list_String(dynamic raw);
 
   @protected
+  List<GrammarModelParameterDto>?
+  dco_decode_opt_list_grammar_model_parameter_dto(dynamic raw);
+
+  @protected
   List<PackageKeptBackupDto>? dco_decode_opt_list_package_kept_backup_dto(
     dynamic raw,
   );
@@ -502,7 +566,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformReleaseDto dco_decode_platform_release_dto(dynamic raw);
 
   @protected
+  (String, int) dco_decode_record_string_i_32(dynamic raw);
+
+  @protected
   (String, List<String>) dco_decode_record_string_list_string(dynamic raw);
+
+  @protected
+  (String, Map<String, int>) dco_decode_record_string_map_string_i_32_none(
+    dynamic raw,
+  );
+
+  @protected
+  (String, Map<String, Map<String, int>>)
+  dco_decode_record_string_map_string_map_string_i_32_none_none(dynamic raw);
+
+  @protected
+  (String, Map<String, Map<String, Map<String, int>>>)
+  dco_decode_record_string_map_string_map_string_map_string_i_32_none_none_none(
+    dynamic raw,
+  );
 
   @protected
   (String, Map<String, String>) dco_decode_record_string_map_string_string_none(
@@ -511,6 +593,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (String, String) dco_decode_record_string_string(dynamic raw);
+
+  @protected
+  (String, BigInt) dco_decode_record_string_u_64(dynamic raw);
 
   @protected
   ReleaseInfoDto dco_decode_release_info_dto(dynamic raw);
@@ -627,8 +712,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Object sse_decode_DartOpaque(SseDeserializer deserializer);
 
   @protected
+  Map<String, Map<String, Map<String, Map<String, int>>>>
+  sse_decode_Map_String_Map_String_Map_String_Map_String_i_32_None_None_None_None(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Map<String, Map<String, Map<String, int>>>
+  sse_decode_Map_String_Map_String_Map_String_i_32_None_None_None(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Map<String, Map<String, String>>
   sse_decode_Map_String_Map_String_String_None_None(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Map<String, Map<String, int>> sse_decode_Map_String_Map_String_i_32_None_None(
     SseDeserializer deserializer,
   );
 
@@ -638,7 +740,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Map<String, int> sse_decode_Map_String_i_32_None(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Map<String, List<String>> sse_decode_Map_String_list_String_None(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Map<String, BigInt> sse_decode_Map_String_u_64_None(
     SseDeserializer deserializer,
   );
 
@@ -860,6 +972,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  GrammarModelParameterDto sse_decode_grammar_model_parameter_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   GrammarModelsOverviewDto sse_decode_grammar_models_overview_dto(
     SseDeserializer deserializer,
   );
@@ -941,6 +1058,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<GrammarModelParameterDto> sse_decode_list_grammar_model_parameter_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<InstalledPackageDto> sse_decode_list_installed_package_dto(
     SseDeserializer deserializer,
   );
@@ -979,7 +1101,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<(String, int)> sse_decode_list_record_string_i_32(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<(String, List<String>)> sse_decode_list_record_string_list_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<(String, Map<String, int>)>
+  sse_decode_list_record_string_map_string_i_32_none(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<(String, Map<String, Map<String, int>>)>
+  sse_decode_list_record_string_map_string_map_string_i_32_none_none(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<(String, Map<String, Map<String, Map<String, int>>>)>
+  sse_decode_list_record_string_map_string_map_string_map_string_i_32_none_none_none(
     SseDeserializer deserializer,
   );
 
@@ -991,6 +1136,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<(String, String)> sse_decode_list_record_string_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<(String, BigInt)> sse_decode_list_record_string_u_64(
     SseDeserializer deserializer,
   );
 
@@ -1065,6 +1215,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OnboardingDto sse_decode_onboarding_dto(SseDeserializer deserializer);
 
   @protected
+  Map<String, Map<String, Map<String, Map<String, int>>>>?
+  sse_decode_opt_Map_String_Map_String_Map_String_Map_String_i_32_None_None_None_None(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Map<String, Map<String, String>>?
   sse_decode_opt_Map_String_Map_String_String_None_None(
     SseDeserializer deserializer,
@@ -1072,6 +1228,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Map<String, List<String>>? sse_decode_opt_Map_String_list_String_None(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Map<String, BigInt>? sse_decode_opt_Map_String_u_64_None(
     SseDeserializer deserializer,
   );
 
@@ -1168,6 +1329,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
 
   @protected
+  List<GrammarModelParameterDto>?
+  sse_decode_opt_list_grammar_model_parameter_dto(SseDeserializer deserializer);
+
+  @protected
   List<PackageKeptBackupDto>? sse_decode_opt_list_package_kept_backup_dto(
     SseDeserializer deserializer,
   );
@@ -1201,7 +1366,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (String, int) sse_decode_record_string_i_32(SseDeserializer deserializer);
+
+  @protected
   (String, List<String>) sse_decode_record_string_list_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (String, Map<String, int>) sse_decode_record_string_map_string_i_32_none(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (String, Map<String, Map<String, int>>)
+  sse_decode_record_string_map_string_map_string_i_32_none_none(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (String, Map<String, Map<String, Map<String, int>>>)
+  sse_decode_record_string_map_string_map_string_map_string_i_32_none_none_none(
     SseDeserializer deserializer,
   );
 
@@ -1214,6 +1399,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (String, String) sse_decode_record_string_string(
     SseDeserializer deserializer,
   );
+
+  @protected
+  (String, BigInt) sse_decode_record_string_u_64(SseDeserializer deserializer);
 
   @protected
   ReleaseInfoDto sse_decode_release_info_dto(SseDeserializer deserializer);
@@ -1377,8 +1565,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_DartOpaque(Object self, SseSerializer serializer);
 
   @protected
+  void
+  sse_encode_Map_String_Map_String_Map_String_Map_String_i_32_None_None_None_None(
+    Map<String, Map<String, Map<String, Map<String, int>>>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_Map_String_Map_String_Map_String_i_32_None_None_None(
+    Map<String, Map<String, Map<String, int>>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_Map_String_Map_String_String_None_None(
     Map<String, Map<String, String>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_Map_String_Map_String_i_32_None_None(
+    Map<String, Map<String, int>> self,
     SseSerializer serializer,
   );
 
@@ -1389,8 +1596,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_Map_String_i_32_None(
+    Map<String, int> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_Map_String_list_String_None(
     Map<String, List<String>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_Map_String_u_64_None(
+    Map<String, BigInt> self,
     SseSerializer serializer,
   );
 
@@ -1673,6 +1892,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_grammar_model_parameter_dto(
+    GrammarModelParameterDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_grammar_models_overview_dto(
     GrammarModelsOverviewDto self,
     SseSerializer serializer,
@@ -1775,6 +2000,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_grammar_model_parameter_dto(
+    List<GrammarModelParameterDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_installed_package_dto(
     List<InstalledPackageDto> self,
     SseSerializer serializer,
@@ -1823,8 +2054,33 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_record_string_i_32(
+    List<(String, int)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_record_string_list_string(
     List<(String, List<String>)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_record_string_map_string_i_32_none(
+    List<(String, Map<String, int>)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_record_string_map_string_map_string_i_32_none_none(
+    List<(String, Map<String, Map<String, int>>)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_list_record_string_map_string_map_string_map_string_i_32_none_none_none(
+    List<(String, Map<String, Map<String, Map<String, int>>>)> self,
     SseSerializer serializer,
   );
 
@@ -1837,6 +2093,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_record_string_string(
     List<(String, String)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_record_string_u_64(
+    List<(String, BigInt)> self,
     SseSerializer serializer,
   );
 
@@ -1931,6 +2193,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_onboarding_dto(OnboardingDto self, SseSerializer serializer);
 
   @protected
+  void
+  sse_encode_opt_Map_String_Map_String_Map_String_Map_String_i_32_None_None_None_None(
+    Map<String, Map<String, Map<String, Map<String, int>>>>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_Map_String_Map_String_String_None_None(
     Map<String, Map<String, String>>? self,
     SseSerializer serializer,
@@ -1939,6 +2208,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_Map_String_list_String_None(
     Map<String, List<String>>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_Map_String_u_64_None(
+    Map<String, BigInt>? self,
     SseSerializer serializer,
   );
 
@@ -2049,6 +2324,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_list_grammar_model_parameter_dto(
+    List<GrammarModelParameterDto>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_package_kept_backup_dto(
     List<PackageKeptBackupDto>? self,
     SseSerializer serializer,
@@ -2091,8 +2372,33 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_record_string_i_32(
+    (String, int) self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_record_string_list_string(
     (String, List<String>) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_string_map_string_i_32_none(
+    (String, Map<String, int>) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_string_map_string_map_string_i_32_none_none(
+    (String, Map<String, Map<String, int>>) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_record_string_map_string_map_string_map_string_i_32_none_none_none(
+    (String, Map<String, Map<String, Map<String, int>>>) self,
     SseSerializer serializer,
   );
 
@@ -2105,6 +2411,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_record_string_string(
     (String, String) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_string_u_64(
+    (String, BigInt) self,
     SseSerializer serializer,
   );
 

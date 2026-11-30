@@ -44,8 +44,13 @@ Future<OnboardingDto> onboarding() =>
 Future<void> completeOnboarding() =>
     RustLib.instance.api.crateApiCoreCompleteOnboarding();
 
-Future<List<PackageSchemaDto>> packageSchemas({required String schemeKey}) =>
-    RustLib.instance.api.crateApiCorePackageSchemas(schemeKey: schemeKey);
+Future<List<PackageSchemaDto>> packageSchemas({
+  required String schemeKey,
+  bool? includeModelTranslators,
+}) => RustLib.instance.api.crateApiCorePackageSchemas(
+  schemeKey: schemeKey,
+  includeModelTranslators: includeModelTranslators,
+);
 
 Future<bool> setPackageSchemas({
   required String schemeKey,
@@ -91,6 +96,14 @@ Future<LocalImportInspectionDto> inspectLocalScheme({
   required String directoryPath,
 }) => RustLib.instance.api.crateApiCoreInspectLocalScheme(
   directoryPath: directoryPath,
+);
+
+Future<void> exportSchemePackageZip({
+  required String packageKey,
+  required String destination,
+}) => RustLib.instance.api.crateApiCoreExportSchemePackageZip(
+  packageKey: packageKey,
+  destination: destination,
 );
 
 Future<String> importLocalScheme({
@@ -902,11 +915,13 @@ Future<GrammarModelsOverviewDto> manageGrammarModel({
 Future<GrammarModelsOverviewDto> setPackageReranker({
   required String packageKey,
   String? schemaId,
+  String? modelId,
   required bool enabled,
   required FutureOr<String> Function() androidDeploy,
 }) => RustLib.instance.api.crateApiCoreSetPackageReranker(
   packageKey: packageKey,
   schemaId: schemaId,
+  modelId: modelId,
   enabled: enabled,
   androidDeploy: androidDeploy,
 );
@@ -920,6 +935,20 @@ Future<GrammarModelsOverviewDto> setPackageGrammarModel({
   packageKey: packageKey,
   schemaId: schemaId,
   modelId: modelId,
+  androidDeploy: androidDeploy,
+);
+
+Future<GrammarModelsOverviewDto> setSchemaModelParameters({
+  required String packageKey,
+  required String schemaId,
+  required String modelId,
+  required Map<String, int> parameters,
+  required FutureOr<String> Function() androidDeploy,
+}) => RustLib.instance.api.crateApiCoreSetSchemaModelParameters(
+  packageKey: packageKey,
+  schemaId: schemaId,
+  modelId: modelId,
+  parameters: parameters,
   androidDeploy: androidDeploy,
 );
 
@@ -1204,6 +1233,7 @@ class GrammarModelItemDto {
   final bool installed;
   final String version;
   final BigInt size;
+  final List<GrammarModelParameterDto>? parameters;
 
   const GrammarModelItemDto({
     required this.id,
@@ -1214,6 +1244,7 @@ class GrammarModelItemDto {
     required this.installed,
     required this.version,
     required this.size,
+    this.parameters,
   });
 
   @override
@@ -1225,7 +1256,8 @@ class GrammarModelItemDto {
       repoUrl.hashCode ^
       installed.hashCode ^
       version.hashCode ^
-      size.hashCode;
+      size.hashCode ^
+      parameters.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1239,7 +1271,47 @@ class GrammarModelItemDto {
           repoUrl == other.repoUrl &&
           installed == other.installed &&
           version == other.version &&
-          size == other.size;
+          size == other.size &&
+          parameters == other.parameters;
+}
+
+class GrammarModelParameterDto {
+  final String key;
+  final String label;
+  final String description;
+  final int min;
+  final int max;
+  final int defaultValue;
+
+  const GrammarModelParameterDto({
+    required this.key,
+    required this.label,
+    required this.description,
+    required this.min,
+    required this.max,
+    required this.defaultValue,
+  });
+
+  @override
+  int get hashCode =>
+      key.hashCode ^
+      label.hashCode ^
+      description.hashCode ^
+      min.hashCode ^
+      max.hashCode ^
+      defaultValue.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GrammarModelParameterDto &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          label == other.label &&
+          description == other.description &&
+          min == other.min &&
+          max == other.max &&
+          defaultValue == other.defaultValue;
 }
 
 class GrammarModelsOverviewDto {
@@ -1248,7 +1320,10 @@ class GrammarModelsOverviewDto {
   final Map<String, String> packageModels;
   final List<String>? rerankerPackages;
   final Map<String, Map<String, String>>? schemaModels;
+  final Map<String, Map<String, Map<String, Map<String, int>>>>?
+  schemaModelParameters;
   final Map<String, List<String>>? rerankerSchemas;
+  final Map<String, Map<String, String>>? rerankerModels;
   final List<String>? migrationErrors;
 
   const GrammarModelsOverviewDto({
@@ -1257,7 +1332,9 @@ class GrammarModelsOverviewDto {
     required this.packageModels,
     this.rerankerPackages,
     this.schemaModels,
+    this.schemaModelParameters,
     this.rerankerSchemas,
+    this.rerankerModels,
     this.migrationErrors,
   });
 
@@ -1268,7 +1345,9 @@ class GrammarModelsOverviewDto {
       packageModels.hashCode ^
       rerankerPackages.hashCode ^
       schemaModels.hashCode ^
+      schemaModelParameters.hashCode ^
       rerankerSchemas.hashCode ^
+      rerankerModels.hashCode ^
       migrationErrors.hashCode;
 
   @override
@@ -1281,7 +1360,9 @@ class GrammarModelsOverviewDto {
           packageModels == other.packageModels &&
           rerankerPackages == other.rerankerPackages &&
           schemaModels == other.schemaModels &&
+          schemaModelParameters == other.schemaModelParameters &&
           rerankerSchemas == other.rerankerSchemas &&
+          rerankerModels == other.rerankerModels &&
           migrationErrors == other.migrationErrors;
 }
 

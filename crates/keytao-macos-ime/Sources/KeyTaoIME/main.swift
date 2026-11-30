@@ -56,14 +56,15 @@ guard inputEngineEnabled() else {
   exit(EXIT_SUCCESS)
 }
 
+let bundleID = Bundle.main.bundleIdentifier ?? KeyTaoInputSource.bundleID
 let connectionName =
   Bundle.main.infoDictionary?["InputMethodConnectionName"] as? String
-  ?? "KeyTao_Connection"
+  ?? "\(bundleID)_Connection"
 
 _ = pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
 let imkServer = IMKServer(
   name: connectionName,
-  bundleIdentifier: Bundle.main.bundleIdentifier ?? KeyTaoInputSource.bundleID
+  bundleIdentifier: bundleID
 )
 if imkServer == nil {
   NSLog("KeyTao: IMKServer returned nil — TIS may not have registered yet")

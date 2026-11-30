@@ -37,7 +37,13 @@ rows:
           { label: "，", value: "，", asciiLabel: ",", asciiValue: "," },
           { label: "。", value: "。", asciiLabel: ".", asciiValue: "." },
           { label: "？", value: "？", asciiLabel: "?", asciiValue: "?" },
-          { label: "！", value: "！", asciiLabel: "!", asciiValue: "!" }
+          { label: "！", value: "！", asciiLabel: "!", asciiValue: "!" },
+          { label: "：", value: "：", asciiLabel: ":", asciiValue: ":" },
+          { label: "、", value: "、", asciiLabel: "/", asciiValue: "/" },
+          { label: "；", value: "；", asciiLabel: ";", asciiValue: ";" },
+          { label: "…", value: "…", asciiLabel: "...", asciiValue: "..." },
+          { label: "（", value: "（", asciiLabel: "(", asciiValue: "(" },
+          { label: "）", value: "）", asciiLabel: ")", asciiValue: ")" }
         ]
       },
       { label: "b", value: "q", rimeValue: "q", asciiLabel: "q", asciiValue: "q", weight: 1.0, group: row1, slots: { topLeft: "Q", topCenter: "ˉ", topRight: "↑", bottomCenter: "a,an,ang 一" }, swipeUp: { type: edit, value: cursorUp } },

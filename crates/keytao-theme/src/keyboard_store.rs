@@ -33,6 +33,8 @@ const MAX_KEYBOARD_JSON_DEPTH: usize = 32;
 
 const BUILT_IN_KEYBOARDS: &[(&str, &str)] = &[
     ("keytao.qwerty26", include_str!("../keyboards/qwerty26.yaml")),
+    ("keytao.calm26", include_str!("../keyboards/calm26.yaml")),
+    ("keytao.pinyin9", include_str!("../keyboards/pinyin9.yaml")),
     ("keytao.keytao30", include_str!("../keyboards/keytao30.yaml")),
     ("keytao.keytao26", include_str!("../keyboards/keytao26.yaml")),
     ("keytao.keydo30", include_str!("../keyboards/keydo30.yaml")),
@@ -985,15 +987,16 @@ mod tests {
     }
 
     #[test]
-    fn all_six_built_in_keyboards_resolve_with_expected_mnemonics_and_recommendations() {
+    fn built_in_keyboards_resolve_with_expected_mnemonics_and_recommendations() {
         let (dir, path) = temp_keyboard_path("builtins");
         let list = list_keyboards(&path).unwrap();
-        assert_eq!(list.len(), 6);
         let ids: Vec<_> = list.iter().map(|k| k.id.as_str()).collect();
         assert_eq!(
             ids,
             [
                 "keytao.qwerty26",
+                "keytao.calm26",
+                "keytao.pinyin9",
                 "keytao.keytao30",
                 "keytao.keytao26",
                 "keytao.keydo30",
@@ -1002,6 +1005,22 @@ mod tests {
             ]
         );
         let by_id = |id: &str| list.iter().find(|k| k.id == id).unwrap();
+        for keyboard in &list {
+            let preview: Value = serde_json::from_str(&keyboard.preview_layout_json).unwrap();
+            let expected_height = if keyboard.id.starts_with("keytao.lssp_") {
+                300.0
+            } else {
+                238.0
+            };
+            assert_eq!(preview["height"].as_f64(), Some(expected_height));
+            assert_eq!(preview["candidateBarHeight"].as_f64(), Some(50.0));
+            assert_eq!(preview["outerInset"].as_f64(), Some(6.0));
+            assert_eq!(preview["verticalGap"].as_f64(), Some(6.0));
+        }
+        let calm: Value =
+            serde_json::from_str(&by_id("keytao.calm26").preview_layout_json).unwrap();
+        assert_eq!(calm["numberRow"], "hidden");
+        assert_eq!(calm["rows"][3][3]["weight"].as_f64().unwrap() as f32, 4.2);
         assert!(!by_id("keytao.qwerty26").has_mnemonics);
         assert!(by_id("keytao.keytao30").has_mnemonics);
         assert!(by_id("keytao.keytao26").has_mnemonics);
@@ -1026,6 +1045,8 @@ mod tests {
             );
         }
         assert_eq!(matches("keydo"), ["keytao.keydo30"]);
+        assert_eq!(matches("keytao_pinyin_t9"), ["keytao.pinyin9"]);
+        assert_eq!(matches("t9"), ["keytao.pinyin9"]);
 
         assert_eq!(
             recommended_keyboard_for_schema(&path, "keytao")
@@ -1101,7 +1122,7 @@ mod tests {
         );
         assert_eq!(l35.number_row, crate::mobile_layout::MobileNumberRowMode::Embedded);
         assert_eq!(l35.rows[1][0].row_span, Some(3));
-        assert_eq!(l35.rows[1][0].stack.len(), 4);
+        assert_eq!(l35.rows[1][0].stack.len(), 10);
 
         let _ = fs::remove_dir_all(dir);
     }
@@ -1130,14 +1151,14 @@ mod tests {
         assert_eq!(imported.disposition, "copied");
 
         let list = list_keyboards(&path).unwrap();
-        assert_eq!(list.len(), 7);
+        assert_eq!(list.len(), BUILT_IN_KEYBOARDS.len() + 1);
         assert!(list.iter().any(|k| k.id == "my.keydo30" && !k.built_in));
 
         // Apply imported then delete it -> falls back to default.
         apply_keyboard(&path, "my.keydo30").unwrap();
         delete_keyboard(&path, "my.keydo30").unwrap();
         let after = list_keyboards(&path).unwrap();
-        assert_eq!(after.len(), 6);
+        assert_eq!(after.len(), BUILT_IN_KEYBOARDS.len());
         assert!(after
             .iter()
             .find(|k| k.id == DEFAULT_KEYBOARD_ID)
@@ -1156,6 +1177,11 @@ mod tests {
         assert!(doc.built_in);
         let mut layout: MobileLayout = serde_json::from_str(&doc.layout_json).unwrap();
         layout.rows[0][0].label = "Q!".into();
+        layout.rows[2][0].icon = Some(crate::mobile_layout::MobileKeyIcon::Filled);
+        let backspace = layout.rows[2].last_mut().unwrap();
+        backspace.icon = Some(crate::mobile_layout::MobileKeyIcon::Label);
+        backspace.ascii_action = backspace.action.take();
+        layout.height = 272.0;
         layout.rows[0][0].swipe_up = Some(crate::mobile_layout::MobileCommand {
             command_type: "directInput".into(),
             value: Some("1".into()),
@@ -1173,6 +1199,20 @@ mod tests {
         let reloaded = get_keyboard_document(&path, &saved.id).unwrap();
         let reloaded_layout: MobileLayout = serde_json::from_str(&reloaded.layout_json).unwrap();
         assert_eq!(reloaded_layout.rows[0][0].label, "Q!");
+        assert_eq!(reloaded_layout.height, 272.0);
+        for rows in [&reloaded_layout.rows, &reloaded_layout.ascii_rows] {
+            assert_eq!(
+                rows[2][0].icon,
+                Some(crate::mobile_layout::MobileKeyIcon::Filled)
+            );
+            assert_eq!(
+                rows[2].last().unwrap().icon,
+                Some(crate::mobile_layout::MobileKeyIcon::Label)
+            );
+        }
+        let exported = export_keyboard(&path, &saved.id).unwrap();
+        let (_, imported, _) = decode_keyboard_source(&exported.share_string).unwrap();
+        assert_eq!(imported.rows[2][0].icon, reloaded_layout.rows[2][0].icon);
         assert_eq!(
             reloaded_layout.rows[0][0]
                 .swipe_up

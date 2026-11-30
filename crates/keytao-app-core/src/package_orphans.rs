@@ -424,13 +424,14 @@ fn trash_with(
     let runtime_keys: BTreeSet<_> = selected.iter().filter_map(|file| {
         file.path.strip_prefix("runtime/")?.split_once('/').map(|(key, _)| key)
     }).collect();
-    if runtime_keys.is_empty() {
+    let migration_backup = selected.iter().any(|file| file.path.starts_with("migrations/"));
+    if runtime_keys.is_empty() && !migration_backup {
         return trash_unlocked(core, root, selected, selected_backups, trash_override);
     }
     if !fs::symlink_metadata(root).is_ok_and(|metadata| metadata.is_dir() && !is_link(&metadata)) {
         return Err(CoreError::Other("Invalid runtime cleanup root".into()));
     }
-    with_isolated_package_lock(root, || {
+    let trash = || with_isolated_package_lock(root, || {
         let mut leases = Vec::new();
         for key in runtime_keys {
             let runtime = RuntimeDirs::isolated_user_data_dir(root, key)
@@ -444,7 +445,12 @@ fn trash_with(
         }
         trash_unlocked(core, root, selected, selected_backups, trash_override)
             .map_err(|error| error.to_string())
-    }).map_err(CoreError::Other)
+    });
+    if migration_backup {
+        keytao_core::isolated_deploy::with_migration_lock(root, trash)
+    } else {
+        trash()
+    }.map_err(CoreError::Other)
 }
 
 fn trash_unlocked(
@@ -1097,6 +1103,44 @@ mod tests {
         };
         assert!(trash_with(&core, &root, &[unsafe_file], &[], Some(&trash)).is_err());
     }
+    #[test]
+    fn trashes_only_selected_completed_migration_backups() {
+        let (temp, core, root) = setup();
+        let version = "migrations/2.0.0";
+        let removed = "migrations/removed-txjx-1795976169787";
+        let repair = "migrations/repair-local-my-scheme-1795976169787-2";
+        for name in [version, removed, repair, "migrations/uninstalled/keytao", "migrations/my-notes"] {
+            fs::create_dir_all(root.join(name)).unwrap();
+            fs::write(root.join(name).join("saved.txt"), b"backup data").unwrap();
+        }
+        fs::create_dir_all(root.join("runtime")).unwrap();
+        let marker = root.join(RuntimeDirs::MIGRATION_MARKER);
+        let set_version = |n| fs::write(&marker, serde_json::to_vec(&serde_json::json!({
+            "version": n, "backup_dir": root.join(version),
+        })).unwrap()).unwrap();
+        let before_marker = report(&core, &root).unwrap().files;
+        assert_eq!(before_marker.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), [removed, repair]);
+        set_version(0);
+        assert!(report(&core, &root).unwrap().files.is_empty());
+        set_version(RuntimeDirs::MIGRATION_VERSION);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(temp.path(), root.join("migrations/3.0.0")).unwrap();
+        let files = report(&core, &root).unwrap().files;
+        assert_eq!(files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), [version, removed, repair]);
+        let selected = &files[..1];
+        let trash = temp.path().join("trash");
+        set_version(0);
+        assert!(trash_with(&core, &root, selected, &[], Some(&trash)).is_err());
+        set_version(RuntimeDirs::MIGRATION_VERSION);
+        assert_eq!(trash_with(&core, &root, selected, &[], Some(&trash)).unwrap(), [version]);
+        assert!(!root.join(version).exists());
+        assert!(crate::package_migration::pending_backup_notice(&root).unwrap().is_none());
+        assert!(root.join(removed).join("saved.txt").is_file());
+        assert!(root.join("migrations/uninstalled/keytao/saved.txt").is_file());
+        let moved = fs::read_dir(trash).unwrap().next().unwrap().unwrap().path();
+        assert_eq!(fs::read(moved.join("saved.txt")).unwrap(), b"backup data");
+    }
+
     #[test]
     fn trashes_kept_backups_and_removes_activation_records() {
         let (temp, core, root) = setup();

@@ -105,6 +105,29 @@ async fn spawn_mock_github(routes: Arc<Mutex<HashMap<String, MockRoute>>>) -> St
     format!("http://{addr}")
 }
 
+#[test]
+fn git_release_selects_and_extracts_a_7z_scheme() {
+    let release = serde_json::json!({
+        "tag_name": "v1",
+        "assets": [
+            {"name": "demo.7z.sha256", "browser_download_url": "checksum"},
+            {"name": "demo.7Z", "browser_download_url": "download"}
+        ]
+    });
+    assert_eq!(
+        pick_release_asset(&release, None, "demo", None),
+        Some(("download".into(), Some("v1".into())))
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("download");
+    let dest = dir.path().join("extracted");
+    fs::create_dir(&dest).unwrap();
+    fs::write(&archive, include_bytes!("local_import/fixtures/wrapped-solid.7z")).unwrap();
+    extract_archive_to_dir(&archive, &dest).unwrap();
+    assert!(dest.join("demo.schema.yaml").is_file());
+    assert!(!dest.join("build").exists());
+}
+
 #[tokio::test]
 async fn git_release_auto_picks_targz_unwraps_folder_and_detects_updates() {
     let dir = tempfile::tempdir().unwrap();
@@ -559,7 +582,7 @@ async fn git_archive_import_filters_build_directory_in_zip_and_targz() {
 }
 
 #[tokio::test]
-async fn git_import_splits_multi_schema_archive_and_syncs_single_split_schema() {
+async fn git_import_keeps_multi_schema_archive_in_single_package_and_still_syncs_legacy_split() {
     let dir = tempfile::tempdir().unwrap();
     let core = open_core(dir.path());
     let user_root = dir.path().join("rime");
@@ -598,7 +621,7 @@ async fn git_import_splits_multi_schema_archive_and_syncs_single_split_schema() 
     ])));
     let origin = spawn_mock_github(routes).await;
 
-    let first = import_git_scheme(
+    let key = import_git_scheme(
         &core,
         &user_root,
         GitSchemeConfig {
@@ -613,30 +636,40 @@ async fn git_import_splits_multi_schema_archive_and_syncs_single_split_schema() 
     )
     .await
     .unwrap();
-    assert_eq!(first, "local-one");
+    assert_eq!(key, "local-multi");
 
     let store = PackageStore::new(&core);
-    let (one_files, one_meta) = store.read_files("local-one").unwrap();
-    let (two_files, two_meta) = store.read_files("local-two").unwrap();
-    let one_names: Vec<_> = one_files.iter().map(|(p, _)| p.as_str()).collect();
-    let two_names: Vec<_> = two_files.iter().map(|(p, _)| p.as_str()).collect();
-    assert!(one_names.contains(&"one.schema.yaml"));
-    assert!(one_names.contains(&"one.dict.yaml"));
-    assert!(one_names.contains(&"lua/shared.lua"));
-    assert!(!one_names.contains(&"two.schema.yaml"));
-    assert!(!one_names.contains(&"two.dict.yaml"));
-    assert_eq!(one_meta.git.as_ref().unwrap().schema_id.as_deref(), Some("one"));
+    let (files, meta) = store.read_files(&key).unwrap();
+    let names: Vec<_> = files.iter().map(|(p, _)| p.as_str()).collect();
+    assert!(names.contains(&"one.schema.yaml"));
+    assert!(names.contains(&"two.schema.yaml"));
+    assert!(names.contains(&"one.dict.yaml"));
+    assert!(names.contains(&"two.dict.yaml"));
+    assert!(names.contains(&"lua/shared.lua"));
+    assert_eq!(meta.git.as_ref().unwrap().schema_id, None);
+    assert!(store.read_meta("local-one").unwrap().is_none());
+    assert!(store.read_meta("local-two").unwrap().is_none());
 
-    assert!(two_names.contains(&"two.schema.yaml"));
-    assert!(two_names.contains(&"two.dict.yaml"));
-    assert!(two_names.contains(&"lua/shared.lua"));
-    assert!(!two_names.contains(&"one.schema.yaml"));
-    assert!(!two_names.contains(&"one.dict.yaml"));
+    // Legacy already-split Git packages (with explicit schema_id) still sync only their own family.
+    let legacy_key = import_git_scheme(
+        &core,
+        &user_root,
+        GitSchemeConfig {
+            repo_url: format!("{origin}/github/acme/multi"),
+            mode: GitSchemeMode::Release,
+            branch: None,
+            asset_name: Some("multi.zip".into()),
+            schema_id: Some("two".into()),
+        },
+        "方案二",
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(legacy_key, "local-multi-2");
+    sync_git_scheme(&core, &user_root, &legacy_key).await.unwrap();
+    let (two_after, two_meta) = store.read_files(&legacy_key).unwrap();
     assert_eq!(two_meta.git.as_ref().unwrap().schema_id.as_deref(), Some("two"));
-
-    // Syncing local-two updates only local-two without re-introducing one.schema.yaml.
-    sync_git_scheme(&core, &user_root, "local-two").await.unwrap();
-    let (two_after, _) = store.read_files("local-two").unwrap();
     assert!(two_after.iter().all(|(p, _)| p != "one.schema.yaml" && p != "one.dict.yaml"));
     assert!(two_after.iter().any(|(p, _)| p == "two.schema.yaml"));
 }

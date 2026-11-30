@@ -429,6 +429,7 @@ class FakeCore implements RustLibApi {
   @override
   Future<List<PackageSchemaDto>> crateApiCorePackageSchemas({
     required String schemeKey,
+    bool? includeModelTranslators,
   }) async => const [
     PackageSchemaDto(id: 'default', name: 'Default', selected: true),
   ];
@@ -1889,4 +1890,52 @@ void main() {
     expect(messages.single.message, 'last file');
     await subscription.cancel();
   });
+
+  test(
+    'auto app update rechecks on resume after interval and retries after silent failure',
+    () async {
+      var now = DateTime(2026, 11, 30, 12);
+      controller.dispose();
+      controller = create(mobile: false);
+      controller.appUpdateClock = () => now;
+      core.updateFails = true;
+      core.calls.clear();
+
+      await controller.refreshState();
+      await settle();
+      expect(core.calls.where((call) => call == 'update').length, 1);
+      expect(controller.appUpdate, isNull);
+      expect(controller.appUpdateError, isNull);
+
+      // Resuming before the retry interval does not spam update checks.
+      controller.onPause();
+      now = now.add(const Duration(minutes: 2));
+      controller.onResume();
+      await settle();
+      expect(core.calls.where((call) => call == 'update').length, 1);
+
+      // Resuming after the retry interval retries and surfaces the update.
+      core.updateFails = false;
+      controller.onPause();
+      now = now.add(const Duration(minutes: 4));
+      controller.onResume();
+      await settle();
+      expect(core.calls.where((call) => call == 'update').length, 2);
+      expect(controller.appUpdate?.latestVersion, '2');
+
+      // Resuming before the 6-hour check interval skips redundant checks.
+      controller.onPause();
+      now = now.add(const Duration(hours: 5));
+      controller.onResume();
+      await settle();
+      expect(core.calls.where((call) => call == 'update').length, 2);
+
+      // Resuming once 6 hours have elapsed checks again.
+      controller.onPause();
+      now = now.add(const Duration(hours: 1));
+      controller.onResume();
+      await settle();
+      expect(core.calls.where((call) => call == 'update').length, 3);
+    },
+  );
 }

@@ -5,6 +5,8 @@ import '../app/controller.dart';
 import '../app/options.dart';
 import '../rust/api/types.dart';
 import 'english_switch_key_picker.dart';
+import 'package_orphans.dart';
+import 'remix_icons.dart';
 import 'scheme_page.dart' show SchemeLibrarySections;
 import 'settings.dart';
 import 'progress.dart';
@@ -77,12 +79,12 @@ class InputPage extends StatelessWidget {
               children: [
                 ActionButton(
                   '输入设置',
-                  icon: FLucideIcons.settings,
+                  icon: RemixIcons.settings3Line,
                   onPress: () => controller.selectPage(AppPage.settings),
                 ),
                 ActionButton(
                   '自造词与词典',
-                  icon: FLucideIcons.bookOpen,
+                  icon: RemixIcons.bookOpenLine,
                   onPress: () => controller.selectPage(AppPage.library),
                 ),
                 OperationLogButton(controller: controller),
@@ -91,25 +93,6 @@ class InputPage extends StatelessWidget {
           ],
         ),
       ),
-      if (controller.operationLogs.any(
-        (line) => line.contains('[DEPLOY]') || line.contains('[DEPLOY ERROR]'),
-      ))
-        HairlineGridCell(
-          child: Section(
-            title: '刚刚',
-            children: [
-              for (final line
-                  in controller.operationLogs.reversed
-                      .where(
-                        (line) =>
-                            line.contains('[DEPLOY]') ||
-                            line.contains('[DEPLOY ERROR]'),
-                      )
-                      .take(4))
-                _RecentOperation(line),
-            ],
-          ),
-        ),
       if (controller.userWordsReport != null ||
           controller.userWordsReportError != null)
         UserWordsNotice(controller: controller),
@@ -284,7 +267,7 @@ class _DesktopEnglishSwitchKeyRow extends StatelessWidget {
                             }
                           },
                     child: const Icon(
-                      FLucideIcons.keyboard,
+                      RemixIcons.keyboardLine,
                       size: 16,
                       semanticLabel: '自定义切换中英键',
                     ),
@@ -308,33 +291,56 @@ class _DesktopEnglishSwitchKeyRow extends StatelessWidget {
   }
 }
 
-class _RecentOperation extends StatelessWidget {
-  const _RecentOperation(this.line);
-  final String line;
+class _DeploymentActivity extends StatelessWidget {
+  const _DeploymentActivity(this.controller);
+  final AppController controller;
 
   @override
   Widget build(BuildContext context) {
-    final log = parseOperationLog(line);
-    final palette = AppPalette.of(context);
-    final failed = operationLogKind(line) == LogLineKind.error;
-    final style = context.theme.typography.body.sm.copyWith(
-      color: failed ? palette.error : palette.successForeground,
-    );
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 12,
+    final c = controller;
+    final failure = c.startupError ?? c.migrationError;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      spacing: 8,
       children: [
-        if (log.time case final time?)
-          SizedBox(
-            width: 44,
-            child: Text(
-              time,
-              style: style.copyWith(
-                color: failed ? palette.error : palette.muted,
-              ),
+        if (_showActiveDeploySteps(c))
+          DeploySteps(controller: c)
+        else if (c.startupStatus case final label?)
+          InstallProgressView(active: true, message: label),
+        if (failure != null) ...[
+          ErrorMessage(failure),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ActionButton(
+              c.startupError != null ? '重试启动' : '重试迁移',
+              icon: RemixIcons.refreshLine,
+              compact: true,
+              onPress: c.startupError != null
+                  ? c.retryStartup
+                  : c.busy
+                  ? null
+                  : c.retryPackageMigration,
             ),
           ),
-        Expanded(child: Text(log.message, style: style)),
+        ],
+        if (c.migrationBackupDir != null) ...[
+          const Text('方案目录已更新，旧文件已备份。'),
+          ActionRow(
+            children: [
+              ActionButton(
+                '查看备份',
+                compact: true,
+                onPress: c.busy ? null : () => showPackageOrphans(context, c),
+              ),
+              ActionButton(
+                '知道了',
+                compact: true,
+                onPress: c.dismissMigrationBackupNotice,
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -514,7 +520,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                     ? null
                     : Text(choice.subtitle!),
                 semanticsChecked: choice.checked,
-                suffix: choice.checked ? const Icon(FLucideIcons.check) : null,
+                suffix: choice.checked ? const Icon(RemixIcons.checkLine) : null,
                 onPress: c.busy
                     ? null
                     : () {
@@ -554,7 +560,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                 title: Text(name),
                 semanticsChecked: c.inputEngine == id,
                 suffix: c.inputEngine == id
-                    ? const Icon(FLucideIcons.check)
+                    ? const Icon(RemixIcons.checkLine)
                     : null,
                 onPress: () {
                   popover.hide();
@@ -580,7 +586,7 @@ class _CurrentSchemeHero extends StatelessWidget {
               spacing: 4,
               children: [
                 EyebrowLabel(engine),
-                Icon(FLucideIcons.chevronDown, size: 14, color: color),
+                Icon(RemixIcons.arrowDownSLine, size: 14, color: color),
               ],
             ),
           ),
@@ -713,7 +719,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                       ),
                       if (choices.isNotEmpty)
                         Icon(
-                          FLucideIcons.chevronDown,
+                          RemixIcons.arrowDownSLine,
                           size: desktop ? 20 : 18,
                           color: palette.muted,
                         ),
@@ -780,9 +786,11 @@ class _CurrentSchemeHero extends StatelessWidget {
             key: const ValueKey('current-scheme-actions'),
             children: [
               ActionButton(
-                c.isDeploying ? AppStrings.deploying : AppStrings.deploy,
+                c.isDeploying || (c.busy && c.hasPackageDeployProgress)
+                    ? AppStrings.deploying
+                    : AppStrings.deploy,
                 key: const ValueKey('input-deploy-button'),
-                icon: desktop ? FLucideIcons.play : null,
+                icon: desktop ? RemixIcons.playLine : null,
                 compact: !desktop,
                 tooltip: c.deployTooltip,
                 onPress: !c.busy && installed ? c.deploy : null,
@@ -799,7 +807,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                               Localizations.localeOf(context),
                             ),
                       key: const ValueKey('rime-sync-button'),
-                      icon: desktop ? FLucideIcons.refreshCw : null,
+                      icon: desktop ? RemixIcons.refreshLine : null,
                       compact: !desktop,
                       onPress: c.busy || c.rimeSyncLoading
                           ? null
@@ -837,7 +845,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                           ),
                         ),
                         child: Icon(
-                          FLucideIcons.ellipsis,
+                          RemixIcons.moreLine,
                           semanticLabel: AppStrings.syncSettings(
                             Localizations.localeOf(context),
                           ),
@@ -850,12 +858,13 @@ class _CurrentSchemeHero extends StatelessWidget {
                 ActionButton(
                   AppStrings.openDirectory,
                   key: const ValueKey('input-open-directory-button'),
-                  icon: desktop ? FLucideIcons.folderOpen : null,
+                  icon: desktop ? RemixIcons.folderOpenLine : null,
                   compact: !desktop,
                   onPress: c.busy ? null : c.openActiveSchemeDirectory,
                 ),
             ],
           ),
+          _DeploymentActivity(c),
           if (c.info.platform == BridgePlatform.macOs) ...[
             if (c.rimeSyncing) const FProgress(),
             if (!c.rimeSyncing && syncError != null) ErrorMessage(syncError),
@@ -871,10 +880,9 @@ class _CurrentSchemeHero extends StatelessWidget {
               c.deployWarning != null)
             StatusMessage(
               c.deployWarning!,
-              icon: FLucideIcons.triangleAlert,
+              icon: RemixIcons.alertLine,
               color: warningColor(context),
             ),
-          if (_showActiveDeploySteps(c)) DeploySteps(controller: c),
           if (c.prefersLibjd && !c.hasConvertedSchemes) ...[
             const Text('请在下方下载并转换你的方案。ime-jd 目前仅支持键道方案。'),
             ActionRow(
@@ -986,7 +994,7 @@ class WindowsImeCard extends StatelessWidget {
     final s = c.windowsIme;
     return Section(
       title: AppStrings.windowsIme,
-      icon: FLucideIcons.keyboard,
+      icon: RemixIcons.keyboardLine,
       trailing: _StatusBadge(
         c.windowsRegistrationLabel,
         ready: !c.windowsRegistrationBusy && s?.registered == true,
@@ -1029,7 +1037,7 @@ class WindowsImeCard extends StatelessWidget {
           children: [
             ActionButton(
               AppStrings.refresh,
-              icon: FLucideIcons.refreshCw,
+              icon: RemixIcons.refreshLine,
               onPress: c.windowsRegistrationBusy ? null : c.refreshWindowsIme,
             ),
           ],
@@ -1050,7 +1058,7 @@ class LinuxImeCard extends StatelessWidget {
     final s = c.linuxIme;
     return Section(
       title: AppStrings.linuxIme,
-      icon: FLucideIcons.cpu,
+      icon: RemixIcons.cpuLine,
       trailing: _StatusBadge(
         s?.running == true ? AppStrings.running : AppStrings.notRunning,
         ready: s?.running == true,
@@ -1110,7 +1118,7 @@ class IosImeCard extends StatelessWidget {
             controller.iosKeyboardFullAccess == true
         ? AppStrings.iosKeyboardReady
         : AppStrings.iosOnboarding,
-    icon: FLucideIcons.keyboard,
+    icon: RemixIcons.keyboardLine,
     children: [
       if (!controller.iosKeyboardEnabled) ...[
         const Text(AppStrings.iosAddKeyboard),
@@ -1128,7 +1136,7 @@ class IosImeCard extends StatelessWidget {
           children: [
             ActionButton(
               AppStrings.openSystemSettings,
-              icon: FLucideIcons.settings,
+              icon: RemixIcons.settings3Line,
               onPress: controller.busy
                   ? null
                   : controller.openInputMethodSettings,
@@ -1145,7 +1153,7 @@ class MacosImeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Section(
     title: AppStrings.macosIme,
-    icon: FLucideIcons.keyboard,
+    icon: RemixIcons.keyboardLine,
     trailing:
         controller.prefersLibjd &&
             !controller.isUsingLibjd &&
@@ -1172,7 +1180,7 @@ class AndroidImeCard extends StatelessWidget {
     Widget status(String label, bool done) => Row(
       children: [
         Icon(
-          done ? FLucideIcons.circleCheck : FLucideIcons.circle,
+          done ? RemixIcons.checkboxCircleLine : RemixIcons.checkboxBlankCircleLine,
           size: 18,
           color: done ? successColor(context) : null,
         ),
@@ -1182,7 +1190,7 @@ class AndroidImeCard extends StatelessWidget {
     );
     return Section(
       title: AppStrings.imeSettings,
-      icon: FLucideIcons.keyboard,
+      icon: RemixIcons.keyboardLine,
       children: [
         ValueRow(AppStrings.directory, c.defaultDir),
         if (c.storage != null && c.storage!['granted'] != true)
@@ -1190,7 +1198,7 @@ class AndroidImeCard extends StatelessWidget {
             children: [
               ActionButton(
                 AppStrings.openStoragePermission,
-                icon: FLucideIcons.folderOpen,
+                icon: RemixIcons.folderOpenLine,
                 onPress: c.canOpenStorageSettings
                     ? c.openStoragePermissionSettings
                     : null,
@@ -1204,20 +1212,20 @@ class AndroidImeCard extends StatelessWidget {
           children: [
             ActionButton(
               AppStrings.openSystemSettings,
-              icon: FLucideIcons.settings,
+              icon: RemixIcons.settings3Line,
               onPress: c.busy ? null : c.openInputMethodSettings,
             ),
             ActionButton(
               AppStrings.chooseKeytao,
               primary: true,
-              icon: FLucideIcons.keyboard,
+              icon: RemixIcons.keyboardLine,
               onPress: c.busy || c.ime?['canShowPicker'] != true
                   ? null
                   : c.showInputMethodPicker,
             ),
             ActionButton(
               AppStrings.recheck,
-              icon: FLucideIcons.refreshCw,
+              icon: RemixIcons.refreshLine,
               onPress: c.busy ? null : c.refreshState,
             ),
           ],

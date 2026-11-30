@@ -8,6 +8,7 @@ import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/ui/candidate_panel_preview.dart';
 import 'package:keytao/src/ui/color_picker.dart';
 import 'package:keytao/src/ui/mobile_keyboard_preview.dart';
+import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/theme_editor.dart';
 
@@ -295,14 +296,14 @@ void main() {
     expect(
       find.descendant(
         of: lock('vertical'),
-        matching: find.byIcon(FLucideIcons.lockOpen),
+        matching: find.byIcon(RemixIcons.lockUnlockLine),
       ),
       findsOneWidget,
     );
     expect(
       find.descendant(
         of: lock('horizontal'),
-        matching: find.byIcon(FLucideIcons.lock),
+        matching: find.byIcon(RemixIcons.lockLine),
       ),
       findsOneWidget,
     );
@@ -349,7 +350,7 @@ void main() {
     await tester.tap(
       find.descendant(
         of: field('paddingTop'),
-        matching: find.byIcon(FLucideIcons.rotateCcw),
+        matching: find.byIcon(RemixIcons.arrowGoBackLine),
       ),
     );
     await tester.pumpAndSettle();

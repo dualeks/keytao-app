@@ -44,6 +44,7 @@ import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.OverScroller
 import androidx.core.view.ViewCompat
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
 import org.json.JSONArray
@@ -114,6 +115,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         var alternatePanel: AlternatePanel? = null,
         var cursorGesture: CursorGestureTracker? = null,
         var chordCommand: KeyCommand? = null,
+        var stackStartOffset: Float = 0f,
+        var stackDragged: Boolean = false,
     )
     private data class AlternateOption(val label: String, val command: KeyCommand)
     private data class AlternatePanel(
@@ -192,7 +195,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val keys: List<KeyRect>,
         val categorizedSymbols: Boolean,
     )
-    private enum class ToolbarIcon { FUNCTION, SELECTION, CLIPBOARD, EMOJI, GLOBE, ONE_HANDED, FLOATING, BACK, FORWARD, EDIT, SETTINGS }
+    private enum class ToolbarIcon(val glyph: String) {
+        FUNCTION("\uee90"), SELECTION("\uec0a"), CLIPBOARD("\ueb91"), EMOJI("\uec8d"),
+        GLOBE("\uedcf"), ONE_HANDED("\uee94"), FLOATING("\ueff4"), BACK("\uea60"),
+        FORWARD("\uea6c"), EDIT("\uefe0"), SETTINGS("\uf0e6"),
+    }
     private enum class PanelItemStyle {
         DEFAULT, SECTION, SCHEMA, OPTION, SLIDER, SWATCHES, EMPTY, MEDIA,
         COLOR_HUE, COLOR_SQUARE, COLOR_PREVIEW,
@@ -419,6 +426,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private var keyboardDownScrollY = 0f
     private var keyboardDragging = false
     private var keyboardScrollTouchActive = false
+    private val stackOffsets = mutableMapOf<Int, Float>()
     private var keyboardScrollContentHeight = 0f
     private var keyboardScrollViewportHeight = 0f
     private var keyboardScrollViewportTop = 0f
@@ -587,7 +595,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     fun updateConfig(next: KeytaoAndroidImeConfig) {
-        if (config.keyboardHeightScale != next.keyboardHeightScale) {
+        if (config.keyboardHeightScale != next.keyboardHeightScale ||
+            activeKeyTouches.values.any { it.key.spec.stack.isNotEmpty() }) {
             clearActiveKeyTouches()
             keyRects = emptyList()
         }
@@ -614,6 +623,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     internal fun beginRenderSession() {
         if (BuildConfig.DEBUG) check(Looper.myLooper() == Looper.getMainLooper())
+        stackOffsets.clear()
         emptyFrameRecoveryAttempted = false
     }
 
@@ -1397,6 +1407,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val rect: RectF,
         val selected: Boolean = false,
         val checked: Boolean? = null,
+        val scroll: ((Boolean) -> Boolean)? = null,
         val activate: () -> Unit,
     )
 
@@ -1434,6 +1445,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             append(width).append('x').append(height).append('|')
             append(config.keyboardHeightScale).append('|')
             append(keyRects.size).append('|')
+            append(stackOffsets).append('|')
             append(candidateRects.size).append('|')
             append(expandedCandidateRects.size).append('|')
             append(clipboardDeleteRects.size).append('|')
@@ -1511,7 +1523,30 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 ) { activateExpandedCandidate(candidate) }
             )
         }
+        var stackNodeId = accessibilityStackNodeBase
         keyRects.forEachIndexed { index, key ->
+            if (key.spec.stack.isNotEmpty()) {
+                val stack = stackViewport(index, key)
+                for (itemIndex in stack.visible) {
+                    val item = key.spec.stack[itemIndex]
+                    val top = key.rect.top + stack.top(itemIndex)
+                    val rect = RectF(key.rect.left, max(key.rect.top, top), key.rect.right, min(key.rect.bottom, top + stack.itemHeight))
+                    if (rect.isEmpty) continue
+                    targets.add(AccessibilityTarget(
+                        stackNodeId + itemIndex, stackLabelForMode(item), rect,
+                        scroll = if (stack.maxScroll > 0f) { forward ->
+                            val delta = if (forward) key.rect.height() else -key.rect.height()
+                            val offset = (stack.offset + delta).coerceIn(0f, stack.maxScroll)
+                            stackOffsets[index] = offset
+                            refreshAccessibilityNodes()
+                            invalidate()
+                            offset != stack.offset
+                        } else null,
+                    ) { dispatchKeyCommand(applyShift(actionForMode(item))) })
+                }
+                stackNodeId += key.spec.stack.size
+                return@forEachIndexed
+            }
             val command = actionForMode(key.spec)
             if (command.isTextInputCommand() && command.value.isNullOrEmpty()) return@forEachIndexed
             val label = when (command.type) {
@@ -1595,6 +1630,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 node.isChecked = it
             }
             node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
+            if (target.scroll != null) {
+                node.isScrollable = true
+                node.addAction(AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD)
+                node.addAction(AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD)
+            }
             node.setBoundsInParent(
                 Rect(
                     target.rect.left.roundToInt(),
@@ -1610,8 +1650,13 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             action: Int,
             arguments: Bundle?,
         ): Boolean {
-            if (action != AccessibilityNodeInfoCompat.ACTION_CLICK) return false
             val target = accessibilityTargets()[virtualViewId] ?: return false
+            when (action) {
+                AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD -> return target.scroll?.invoke(true) ?: false
+                AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD -> return target.scroll?.invoke(false) ?: false
+                AccessibilityNodeInfoCompat.ACTION_CLICK -> Unit
+                else -> return false
+            }
             listener?.onUserInteraction()
             target.activate()
             return true
@@ -1643,6 +1688,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     override fun onWindowVisibilityChanged(visibility: Int) {
         if (visibility != VISIBLE) {
             listener?.onUserInteraction()
+            stackOffsets.clear()
             clearActiveKeyTouches()
             touchBounceTracker.reset()
         }
@@ -1795,7 +1841,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                     !candidateExpandPressed &&
                     !expandedTouchActive &&
                     usesCategorizedSymbolKeyboard() &&
-                    maxKeyboardScroll() > 0f &&
+                    maxKeyboardScroll() > 0f && findKey(event.x, event.y)?.spec?.stack.isNullOrEmpty() &&
                     event.y >= keyboardScrollViewportTop &&
                     event.y < keyboardScrollViewportBottom
                 stopLongPressAndRepeat()
@@ -2229,14 +2275,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun drawCandidateExpandButton(canvas: Canvas, rect: RectF) {
         drawToolbarSurface(canvas, rect, candidateExpandPressed)
-        val halfWidth = minOf(dp(6f), rect.width() / 4f)
-        val offset = if (candidatePanelExpanded) -halfWidth / 2f else halfWidth / 2f
-        val x = rect.centerX()
-        val y = rect.centerY()
-        paint.color = (if (candidateExpandPressed) theme.keySelectedForeground else theme.keyForeground).toArgb()
-        paint.strokeWidth = dp(2f)
-        canvas.drawLine(x - halfWidth, y - offset, x, y + offset, paint)
-        canvas.drawLine(x, y + offset, x + halfWidth, y - offset, paint)
+        val color = (if (candidateExpandPressed) theme.keySelectedForeground else theme.keyForeground).toArgb()
+        val glyph = if (candidatePanelExpanded) "\uea78" else "\uea4e"
+        drawRemixIcon(canvas, glyph, rect.centerX(), rect.centerY(), minOf(dp(20f), rect.width(), rect.height()), color)
     }
 
     private fun drawExpandedCandidatePanel(canvas: Canvas) {
@@ -2990,7 +3031,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             add(section("布局"))
             add(slider("键盘高度", "keyboardHeightDp", settingsConfig.keyboardHeightDp.toFloat(), 160f, 420f, 2f, "${settingsConfig.keyboardHeightDp} dp"))
             add(slider("候选栏高度", "candidateBarHeightDp", settingsConfig.candidateBarHeightDp.toFloat(), 36f, 96f, 1f, "${settingsConfig.candidateBarHeightDp} dp"))
-            if (isEnglishMode || settingsConfig.numberRowMode == "auto") {
+            if (settingsConfig.supportsNumberRow(isEnglishMode)) {
                 add(toggle("常驻数字行", "numberRowEnabled", settingsConfig.numberRowEnabled))
             }
             add(section("反馈"))
@@ -4188,209 +4229,23 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         ))
     }
 
+    private val remixPaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = ResourcesCompat.getFont(context, R.font.keytao_remix)
+            textAlign = Paint.Align.CENTER
+        }
+    }
+
+    private fun drawRemixIcon(canvas: Canvas, glyph: String, x: Float, y: Float, size: Float, color: Int) {
+        remixPaint.color = color
+        remixPaint.textSize = size
+        val baseline = y - (remixPaint.ascent() + remixPaint.descent()) / 2f
+        canvas.drawText(glyph, x, baseline, remixPaint)
+    }
+
     private fun drawToolbarIcon(canvas: Canvas, icon: ToolbarIcon, rect: RectF, color: Int) {
         val size = minOf(dp(21f), rect.width() - dp(16f), rect.height() - dp(11f)).coerceAtLeast(dp(14f))
-        val iconRect = RectF(
-            rect.centerX() - size / 2f,
-            rect.centerY() - size / 2f,
-            rect.centerX() + size / 2f,
-            rect.centerY() + size / 2f,
-        )
-        val oldStyle = paint.style
-        val oldColor = paint.color
-        val oldStrokeWidth = paint.strokeWidth
-        val oldStrokeCap = paint.strokeCap
-        val oldStrokeJoin = paint.strokeJoin
-
-        paint.color = color
-        paint.strokeWidth = max(dp(1.7f), size * 0.095f)
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.strokeJoin = Paint.Join.ROUND
-
-        when (icon) {
-            ToolbarIcon.FUNCTION -> drawGridToolbarIcon(canvas, iconRect)
-            ToolbarIcon.SELECTION -> drawSelectionToolbarIcon(canvas, iconRect)
-            ToolbarIcon.CLIPBOARD -> drawClipboardToolbarIcon(canvas, iconRect)
-            ToolbarIcon.EMOJI -> drawEmojiToolbarIcon(canvas, iconRect)
-            ToolbarIcon.GLOBE -> drawGlobeToolbarIcon(canvas, iconRect)
-            ToolbarIcon.ONE_HANDED -> drawOneHandedToolbarIcon(canvas, iconRect)
-            ToolbarIcon.FLOATING -> drawFloatingToolbarIcon(canvas, iconRect)
-            ToolbarIcon.BACK -> drawBackToolbarIcon(canvas, iconRect)
-            ToolbarIcon.FORWARD -> {
-                canvas.save()
-                canvas.scale(-1f, 1f, iconRect.centerX(), iconRect.centerY())
-                drawBackToolbarIcon(canvas, iconRect)
-                canvas.restore()
-            }
-            ToolbarIcon.EDIT -> drawEditToolbarIcon(canvas, iconRect)
-            ToolbarIcon.SETTINGS -> drawSettingsToolbarIcon(canvas, iconRect)
-        }
-
-        paint.style = oldStyle
-        paint.color = oldColor
-        paint.strokeWidth = oldStrokeWidth
-        paint.strokeCap = oldStrokeCap
-        paint.strokeJoin = oldStrokeJoin
-    }
-
-    private fun drawGridToolbarIcon(canvas: Canvas, rect: RectF) {
-        paint.style = Paint.Style.STROKE
-        val cell = rect.width() * 0.34f
-        val gap = rect.width() - cell * 2f
-        for (row in 0 until 2) {
-            for (column in 0 until 2) {
-                val left = rect.left + column * (cell + gap)
-                val top = rect.top + row * (cell + gap)
-                canvas.drawRoundRect(RectF(left, top, left + cell, top + cell), cell * 0.22f, cell * 0.22f, paint)
-            }
-        }
-    }
-
-    private fun drawGlobeToolbarIcon(canvas: Canvas, rect: RectF) {
-        paint.style = Paint.Style.STROKE
-        canvas.drawOval(rect, paint)
-        canvas.drawOval(
-            RectF(
-                rect.left + rect.width() * 0.28f,
-                rect.top,
-                rect.right - rect.width() * 0.28f,
-                rect.bottom,
-            ),
-            paint,
-        )
-        canvas.drawLine(
-            rect.left + rect.width() * 0.08f,
-            rect.centerY(),
-            rect.right - rect.width() * 0.08f,
-            rect.centerY(),
-            paint,
-        )
-    }
-
-    private fun drawFloatingToolbarIcon(canvas: Canvas, rect: RectF) {
-        paint.style = Paint.Style.STROKE
-        val window = RectF(
-            rect.left + rect.width() * 0.10f,
-            rect.top + rect.height() * 0.16f,
-            rect.right - rect.width() * 0.10f,
-            rect.bottom - rect.height() * 0.16f,
-        )
-        canvas.drawRoundRect(window, rect.width() * 0.10f, rect.width() * 0.10f, paint)
-        val arrow = Path().apply {
-            moveTo(rect.left + rect.width() * 0.30f, rect.top + rect.height() * 0.32f)
-            lineTo(rect.left + rect.width() * 0.18f, rect.top + rect.height() * 0.32f)
-            lineTo(rect.left + rect.width() * 0.18f, rect.top + rect.height() * 0.47f)
-            moveTo(rect.left + rect.width() * 0.18f, rect.top + rect.height() * 0.32f)
-            lineTo(rect.left + rect.width() * 0.38f, rect.top + rect.height() * 0.52f)
-            moveTo(rect.right - rect.width() * 0.30f, rect.bottom - rect.height() * 0.32f)
-            lineTo(rect.right - rect.width() * 0.18f, rect.bottom - rect.height() * 0.32f)
-            lineTo(rect.right - rect.width() * 0.18f, rect.bottom - rect.height() * 0.47f)
-            moveTo(rect.right - rect.width() * 0.18f, rect.bottom - rect.height() * 0.32f)
-            lineTo(rect.right - rect.width() * 0.38f, rect.bottom - rect.height() * 0.52f)
-        }
-        canvas.drawPath(arrow, paint)
-    }
-
-    private fun drawOneHandedToolbarIcon(canvas: Canvas, rect: RectF) {
-        paint.style = Paint.Style.STROKE
-        val window = RectF(
-            rect.left + rect.width() * 0.08f,
-            rect.top + rect.height() * 0.08f,
-            rect.right - rect.width() * 0.08f,
-            rect.bottom - rect.height() * 0.08f,
-        )
-        canvas.drawRoundRect(window, rect.width() * 0.10f, rect.width() * 0.10f, paint)
-        val keyboardWidth = window.width() * 0.60f
-        val keyboardRect = if (oneHandedSide == KeyboardSide.LEFT) {
-            RectF(window.left, window.top, window.left + keyboardWidth, window.bottom)
-        } else {
-            RectF(window.right - keyboardWidth, window.top, window.right, window.bottom)
-        }
-        canvas.drawRoundRect(keyboardRect, rect.width() * 0.08f, rect.width() * 0.08f, paint)
-        val separatorX = if (oneHandedSide == KeyboardSide.LEFT) keyboardRect.right else keyboardRect.left
-        canvas.drawLine(separatorX, keyboardRect.top, separatorX, keyboardRect.bottom, paint)
-    }
-
-    private fun drawSelectionToolbarIcon(canvas: Canvas, rect: RectF) {
-        paint.style = Paint.Style.STROKE
-        val path = Path()
-        path.reset()
-        path.moveTo(rect.left + rect.width() * 0.24f, rect.top + rect.height() * 0.12f)
-        path.lineTo(rect.left + rect.width() * 0.24f, rect.bottom - rect.height() * 0.14f)
-        path.lineTo(rect.left + rect.width() * 0.42f, rect.top + rect.height() * 0.66f)
-        path.lineTo(rect.left + rect.width() * 0.54f, rect.bottom - rect.height() * 0.10f)
-        path.lineTo(rect.left + rect.width() * 0.68f, rect.bottom - rect.height() * 0.18f)
-        path.lineTo(rect.left + rect.width() * 0.56f, rect.top + rect.height() * 0.58f)
-        path.lineTo(rect.right - rect.width() * 0.20f, rect.top + rect.height() * 0.58f)
-        path.close()
-        canvas.drawPath(path, paint)
-    }
-
-    private fun drawClipboardToolbarIcon(canvas: Canvas, rect: RectF) {
-        paint.style = Paint.Style.STROKE
-        val body = RectF(rect.left + rect.width() * 0.2f, rect.top + rect.height() * 0.16f, rect.right - rect.width() * 0.2f, rect.bottom - rect.height() * 0.12f)
-        canvas.drawRoundRect(body, rect.width() * 0.1f, rect.width() * 0.1f, paint)
-        val clip = RectF(rect.left + rect.width() * 0.36f, rect.top + rect.height() * 0.08f, rect.right - rect.width() * 0.36f, rect.top + rect.height() * 0.26f)
-        canvas.drawRoundRect(clip, rect.width() * 0.06f, rect.width() * 0.06f, paint)
-        canvas.drawLine(body.left + body.width() * 0.22f, body.centerY(), body.right - body.width() * 0.22f, body.centerY(), paint)
-    }
-
-    private fun drawEmojiToolbarIcon(canvas: Canvas, rect: RectF) {
-        paint.style = Paint.Style.STROKE
-        canvas.drawOval(RectF(rect.left + rect.width() * 0.08f, rect.top + rect.height() * 0.08f, rect.right - rect.width() * 0.08f, rect.bottom - rect.height() * 0.08f), paint)
-        paint.style = Paint.Style.FILL
-        val eye = rect.width() * 0.07f
-        canvas.drawOval(RectF(rect.left + rect.width() * 0.32f, rect.top + rect.height() * 0.36f, rect.left + rect.width() * 0.32f + eye, rect.top + rect.height() * 0.36f + eye), paint)
-        canvas.drawOval(RectF(rect.right - rect.width() * 0.39f, rect.top + rect.height() * 0.36f, rect.right - rect.width() * 0.39f + eye, rect.top + rect.height() * 0.36f + eye), paint)
-        paint.style = Paint.Style.STROKE
-        val smile = Path()
-        smile.moveTo(rect.left + rect.width() * 0.32f, rect.top + rect.height() * 0.62f)
-        smile.quadTo(
-            rect.centerX(),
-            rect.bottom - rect.height() * 0.18f,
-            rect.right - rect.width() * 0.32f,
-            rect.top + rect.height() * 0.62f,
-        )
-        canvas.drawPath(smile, paint)
-    }
-
-    private fun drawBackToolbarIcon(canvas: Canvas, rect: RectF) {
-        paint.style = Paint.Style.STROKE
-        canvas.drawLine(rect.right - rect.width() * 0.15f, rect.centerY(), rect.left + rect.width() * 0.18f, rect.centerY(), paint)
-        canvas.drawLine(rect.left + rect.width() * 0.18f, rect.centerY(), rect.left + rect.width() * 0.42f, rect.top + rect.height() * 0.26f, paint)
-        canvas.drawLine(rect.left + rect.width() * 0.18f, rect.centerY(), rect.left + rect.width() * 0.42f, rect.bottom - rect.height() * 0.26f, paint)
-    }
-
-    private fun drawEditToolbarIcon(canvas: Canvas, rect: RectF) {
-        paint.style = Paint.Style.STROKE
-        val pencil = Path().apply {
-            moveTo(rect.left + rect.width() * 0.18f, rect.bottom - rect.height() * 0.27f)
-            lineTo(rect.right - rect.width() * 0.25f, rect.top + rect.height() * 0.16f)
-            lineTo(rect.right - rect.width() * 0.13f, rect.top + rect.height() * 0.28f)
-            lineTo(rect.left + rect.width() * 0.29f, rect.bottom - rect.height() * 0.16f)
-            lineTo(rect.left + rect.width() * 0.15f, rect.bottom - rect.height() * 0.10f)
-            close()
-        }
-        canvas.drawPath(pencil, paint)
-        canvas.drawLine(
-            rect.left + rect.width() * 0.18f,
-            rect.bottom - rect.height() * 0.27f,
-            rect.left + rect.width() * 0.29f,
-            rect.bottom - rect.height() * 0.16f,
-            paint,
-        )
-    }
-
-    private fun drawSettingsToolbarIcon(canvas: Canvas, rect: RectF) {
-        paint.style = Paint.Style.STROKE
-        val rows = listOf(0.28f to 0.65f, 0.5f to 0.34f, 0.72f to 0.58f)
-        for ((yRatio, knobRatio) in rows) {
-            val y = rect.top + rect.height() * yRatio
-            canvas.drawLine(rect.left + rect.width() * 0.14f, y, rect.right - rect.width() * 0.14f, y, paint)
-            paint.style = Paint.Style.FILL
-            canvas.drawCircle(rect.left + rect.width() * knobRatio, y, rect.width() * 0.085f, paint)
-            paint.style = Paint.Style.STROKE
-        }
+        drawRemixIcon(canvas, icon.glyph, rect.centerX(), rect.centerY(), size, color)
     }
 
     private fun drawKeytaoLogo(canvas: Canvas, barHeight: Float, leftPadding: Float, size: Float = dp(30f)) {
@@ -4423,18 +4278,18 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 for ((index, keyRect) in layout.withIndex()) {
                     if (keyRect.sticky) continue
                     val pressed = activeKeyTouches.values.any { it.keyIndex == index }
-                    drawKey(canvas, keyRect.spec, keyRect.rect, keyPressProgress(index, pressed), pressedStackIndexFor(index, keyRect))
+                    drawKey(canvas, index, keyRect, keyPressProgress(index, pressed))
                 }
                 canvas.restore()
                 for ((index, keyRect) in layout.withIndex()) {
                     if (!keyRect.sticky) continue
                     val pressed = activeKeyTouches.values.any { it.keyIndex == index }
-                    drawKey(canvas, keyRect.spec, keyRect.rect, keyPressProgress(index, pressed), pressedStackIndexFor(index, keyRect))
+                    drawKey(canvas, index, keyRect, keyPressProgress(index, pressed))
                 }
             } else {
                 for ((index, keyRect) in layout.withIndex()) {
                     val pressed = activeKeyTouches.values.any { it.keyIndex == index }
-                    drawKey(canvas, keyRect.spec, keyRect.rect, keyPressProgress(index, pressed), pressedStackIndexFor(index, keyRect))
+                    drawKey(canvas, index, keyRect, keyPressProgress(index, pressed))
                 }
             }
         }
@@ -4450,13 +4305,14 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun drawKey(
         canvas: Canvas,
-        key: KeySpec,
-        rect: RectF,
+        index: Int,
+        bounds: KeyRect,
         pressProgress: Float,
-        pressedStackIndex: Int? = null,
     ) {
+        val key = bounds.spec
+        val rect = bounds.rect
         if (key.stack.isNotEmpty()) {
-            drawStackKey(canvas, key, rect, pressProgress, pressedStackIndex)
+            drawStackKey(canvas, index, bounds, pressProgress)
             return
         }
 
@@ -4496,18 +4352,31 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             }
             return
         }
-        textPaint.textAlign = Paint.Align.CENTER
-        var labelSize = sp(keyLabelSizeSp(label) * style.fontScale)
-        textPaint.textSize = labelSize
-        val maxLabelWidth = keyRect.width() - dp(10f)
-        while (labelSize > sp(12f) && textPaint.measureText(label) > maxLabelWidth) {
-            labelSize -= dp(1f)
-            textPaint.textSize = labelSize
-        }
-        textPaint.color = keyForegroundColor(style, pressProgress)
-        canvas.drawText(label, keyRect.centerX(), keyRect.centerY() + textBaselineOffset(textPaint), textPaint)
-
         val voiceHint = isVoiceInputOffered(key)
+        val filled = key.icon == "filled" || (command.type == KeyCommandTypes.SHIFT && isShiftActive())
+        val glyph = when (command.type) {
+            KeyCommandTypes.SHIFT -> if (filled) "\uea75" else "\uea76"
+            KeyCommandTypes.BACKSPACE -> if (filled) "\uec19" else "\uec1a"
+            KeyCommandTypes.ENTER -> "\uf307".takeIf { label == "↵" || label == "↩" || label == "⏎" }
+            else -> null
+        }
+        val foreground = keyForegroundColor(style, pressProgress)
+        if (glyph != null && key.icon != "label") {
+            val size = minOf(dp(24f) * style.fontScale, keyRect.width() * 0.63f, keyRect.height() * 0.5f)
+            drawRemixIcon(canvas, glyph, keyRect.centerX(), keyRect.centerY(), size, foreground)
+        } else {
+            textPaint.textAlign = Paint.Align.CENTER
+            var labelSize = sp(keyLabelSizeSp(label) * style.fontScale)
+            textPaint.textSize = labelSize
+            val maxLabelWidth = (keyRect.width() - dp(if (voiceHint) 32f else 10f)).coerceAtLeast(0f)
+            while (labelSize > sp(12f) && textPaint.measureText(label) > maxLabelWidth) {
+                labelSize -= dp(1f)
+                textPaint.textSize = labelSize
+            }
+            textPaint.color = foreground
+            val fittedLabel = if (voiceHint) TextUtils.ellipsize(label, textPaint, maxLabelWidth, TextUtils.TruncateAt.END).toString() else label
+            canvas.drawText(fittedLabel, keyRect.centerX(), keyRect.centerY() + textBaselineOffset(textPaint), textPaint)
+        }
         if (voiceHint) {
             drawVoiceHintIcon(canvas, keyRect, style)
             return
@@ -4517,69 +4386,18 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         effectiveHint?.takeIf {
             config.keyHintVisible && (!swipeHint || style.swipeHintVisible)
         }?.let { hint ->
-            textPaint.textAlign = Paint.Align.RIGHT
+            val explicitTrailingHint = !key.slots?.topRight.isNullOrBlank()
+            textPaint.textAlign = if (explicitTrailingHint) Paint.Align.RIGHT else Paint.Align.LEFT
             textPaint.textSize = sp(keyHintSizeSp(keyRect.height()) * style.hintFontScale)
             textPaint.color = (if (swipeHint) style.swipeHintForeground else style.hintForeground).toArgb()
-            canvas.drawText(hint, keyRect.right - dp(7f), keyRect.top + dp(13f), textPaint)
+            val x = if (explicitTrailingHint) keyRect.right - dp(5f) else keyRect.left + dp(5f)
+            canvas.drawText(hint, x, keyRect.top + dp(3f) - textPaint.ascent(), textPaint)
         }
     }
 
     private fun drawVoiceHintIcon(canvas: Canvas, keyRect: RectF, style: KeytaoKeyStyle) {
-        val iconHeight = min(dp(11f) * style.hintFontScale.coerceIn(0.8f, 1.35f), keyRect.height() * 0.34f)
-        if (iconHeight < dp(4f)) return
-        val cx = keyRect.right - dp(10.5f)
-        val top = keyRect.top + dp(4.5f)
-        val color = style.hintForeground.toArgb()
-
-        val capsuleWidth = iconHeight * 0.34f
-        val capsuleHeight = iconHeight * 0.54f
-        val capsuleLeft = cx - capsuleWidth / 2f
-        val capsuleRight = cx + capsuleWidth / 2f
-        val capsuleBottom = top + capsuleHeight
-
-        val previousStyle = paint.style
-        val previousStrokeWidth = paint.strokeWidth
-        val previousCap = paint.strokeCap
-
-        paint.color = color
-        paint.style = Paint.Style.FILL
-        canvas.drawRoundRect(
-            capsuleLeft,
-            top,
-            capsuleRight,
-            capsuleBottom,
-            capsuleWidth / 2f,
-            capsuleWidth / 2f,
-            paint,
-        )
-
-        val strokeWidth = max(1.2f, dp(1.15f))
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = strokeWidth
-        paint.strokeCap = Paint.Cap.ROUND
-
-        val cradleHalfWidth = iconHeight * 0.32f
-        val cradleTop = top + capsuleHeight * 0.32f
-        val cradleBottom = capsuleBottom + iconHeight * 0.14f
-        canvas.drawArc(
-            cx - cradleHalfWidth,
-            cradleTop,
-            cx + cradleHalfWidth,
-            cradleBottom,
-            0f,
-            180f,
-            false,
-            paint,
-        )
-
-        val stemBottom = cradleBottom + iconHeight * 0.18f
-        canvas.drawLine(cx, cradleBottom, cx, stemBottom, paint)
-        val baseHalfWidth = iconHeight * 0.22f
-        canvas.drawLine(cx - baseHalfWidth, stemBottom, cx + baseHalfWidth, stemBottom, paint)
-
-        paint.style = previousStyle
-        paint.strokeWidth = previousStrokeWidth
-        paint.strokeCap = previousCap
+        val size = min(dp(13f) * style.hintFontScale.coerceIn(0.8f, 1.35f), keyRect.height() * 0.34f)
+        drawRemixIcon(canvas, "\uef50", keyRect.right - dp(10.5f), keyRect.centerY(), size, style.hintForeground.toArgb())
     }
 
     private fun drawSlottedKeyContent(
@@ -4739,18 +4557,25 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun drawStackKey(
         canvas: Canvas,
-        key: KeySpec,
-        rect: RectF,
+        keyIndex: Int,
+        bounds: KeyRect,
         pressProgress: Float,
-        pressedStackIndex: Int?,
     ) {
+        val key = bounds.spec
+        val rect = bounds.rect
         val style = resolvedKeyStyle(key)
         textPaint.typeface = style.typeface
-        val stackRects = stackItemRects(rect, key.stack.size)
-        for ((index, item) in key.stack.withIndex()) {
-            val pressed = pressedStackIndex == index
-            val itemPressProgress = if (pressed || pressedStackIndex == null) pressProgress else 0f
-            val keyRect = RectF(stackRects[index])
+        val stack = stackViewport(keyIndex, bounds)
+        val touch = activeKeyTouches.values.lastOrNull { it.keyIndex == keyIndex && !it.stackDragged }
+        val pressedIndex = touch?.takeIf { rect.contains(it.currentX, it.currentY) }
+            ?.let { stack.indexAt(it.currentY - rect.top) }
+        canvas.save()
+        canvas.clipRect(rect)
+        for (index in stack.visible) {
+            val item = key.stack[index]
+            val itemPressProgress = if (pressedIndex == index) pressProgress else 0f
+            val top = rect.top + stack.top(index)
+            val keyRect = RectF(rect.left, top, rect.right, top + stack.itemHeight)
             if (itemPressProgress > 0f) {
                 keyRect.offset(0f, dp(1f) * itemPressProgress)
             }
@@ -4773,6 +4598,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             }
             canvas.drawText(label, keyRect.centerX(), keyRect.centerY() + textBaselineOffset(textPaint), textPaint)
         }
+        canvas.restore()
     }
 
     private fun keySurfaceColor(style: KeytaoKeyStyle, pressProgress: Float): Int {
@@ -4956,7 +4782,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             }
             if (!retained.contains(touch.currentX, touch.currentY)) return null
         }
-        val command = resolveCommand(key.spec, deltaY, key.rect, touch.currentY)
+        val command = resolveCommand(key.spec, deltaY)
         if (command.type !in setOf(KeyCommandTypes.INPUT, KeyCommandTypes.DIRECT_INPUT, KeyCommandTypes.RIME_INPUT)) {
             return null
         }
@@ -5016,12 +4842,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         drawKeyOutline(canvas, panel.rect, theme.key)
     }
 
-    private fun resolveCommand(key: KeySpec, deltaY: Float, rect: RectF? = null, releaseY: Float? = null): KeyCommand {
+    private fun resolveCommand(key: KeySpec, deltaY: Float): KeyCommand {
         val threshold = dp(config.swipeThresholdDp)
         val command = when {
             deltaY < -threshold -> resolveSwipeUpCommand(key)
             deltaY > threshold -> resolveSwipeDownCommand(key)
-            else -> stackCommandForPoint(key, rect, releaseY) ?: actionForMode(key)
+            else -> actionForMode(key)
         }
         return applyShift(command)
     }
@@ -5218,7 +5044,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         if (keyboardLayer != "letters") {
             return rows
         }
-        if (config.numberRowEnabled && (isEnglishMode || config.numberRowMode == "auto") && rows.isNotEmpty()) {
+        if (config.numberRowEnabled && config.supportsNumberRow(isEnglishMode) && rows.isNotEmpty()) {
             rows = listOf(persistentNumberRow()) + rows
         }
         val query = emojiSearchQuery ?: return rows
@@ -5453,44 +5279,10 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         return key.action
     }
 
-    private fun stackCommandForPoint(key: KeySpec, rect: RectF?, releaseY: Float?): KeyCommand? {
-        val stack = key.stack.takeIf { it.isNotEmpty() } ?: return null
-        val item = if (rect == null || releaseY == null || rect.height() <= 0f) {
-            stack.first()
-        } else {
-            stack[stackIndexAt(key, rect, releaseY)]
-        }
-        return actionForMode(item)
-    }
-
-    private fun pressedStackIndexFor(keyIndex: Int, keyRect: KeyRect): Int? {
-        val stack = keyRect.spec.stack
-        if (stack.isEmpty()) return null
-        val touch = activeKeyTouches.values.lastOrNull { it.keyIndex == keyIndex } ?: return null
-        if (!keyRect.rect.contains(touch.currentX, touch.currentY)) return null
-        return stackIndexAt(keyRect.spec, keyRect.rect, touch.currentY)
-    }
-
-    private fun stackIndexAt(key: KeySpec, rect: RectF, y: Float): Int {
-        val count = key.stack.size
-        if (count <= 1 || rect.height() <= 0f) return 0
-        val itemRects = stackItemRects(rect, count)
-        for ((index, itemRect) in itemRects.withIndex()) {
-            if (y >= itemRect.top && y <= itemRect.bottom) return index
-        }
-        val ratio = ((y - rect.top) / rect.height()).coerceIn(0f, 0.999f)
-        return (ratio * count).toInt().coerceIn(0, count - 1)
-    }
-
-    private fun stackItemRects(rect: RectF, count: Int): List<RectF> {
-        if (count <= 1) return listOf(RectF(rect))
-        val gap = min(keyboardVerticalGap(), dp(6f)).coerceAtLeast(0f)
-        val itemHeight = ((rect.height() - gap * (count - 1)) / count).coerceAtLeast(1f)
-        return List(count) { index ->
-            val top = rect.top + (itemHeight + gap) * index
-            RectF(rect.left, top, rect.right, top + itemHeight)
-        }
-    }
+    private fun stackViewport(index: Int, key: KeyRect) = KeyStackViewport(
+        key.spec.stack.size, key.rect.height(), min(keyboardVerticalGap(), dp(6f)).coerceAtLeast(0f),
+        key.spec.stackItemHeightDp?.let { dp(it) }, dp(24f), stackOffsets[index] ?: 0f,
+    )
 
     private fun actionForMode(item: KeyStackItem): KeyCommand {
         if (keyboardLayer.isSymbolLayer() && item.isTextInputItem()) {
@@ -6316,6 +6108,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private fun resetKeyboardScroll() {
+        stackOffsets.clear()
         symbolKeyboardScroller.abortAnimation()
         keyboardScrollY = 0f
         keyboardOverscrollY = 0f
@@ -6941,8 +6734,14 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         )
         val command = actionForMode(key.spec)
         performConfiguredKeyPress(command)
+        if (key.spec.stack.isNotEmpty()) {
+            touch.stackStartOffset = stackViewport(keyIndex, key).offset
+            activeKeyTouches.begin(pointerId, touch)
+            animateKeyPress(keyIndex, pressed = true)
+            return true
+        }
         val chordInput = state.chordComposer && !state.asciiMode && listener?.allowsChordInput() == true
-        val chordCommand = if (chordInput) resolveCommand(key.spec, 0f, key.rect, y) else command
+        val chordCommand = if (chordInput) resolveCommand(key.spec, 0f) else command
         // chord_composer rejects shifted letters; keep their normal tap fallback and Shift consumption.
         chordTouches.begin(pointerId, chordCommand, chordInput, state.asciiMode, isShiftActive())?.let { event ->
             touch.chordCommand = chordCommand
@@ -7029,6 +6828,10 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             val y = event.getY(pointerIndex)
             touch.currentX = x
             touch.currentY = y
+            if (touch.key.spec.stack.isNotEmpty()) {
+                updateStackDrag(touch, x, y)
+                continue
+            }
             if (touch.alternatePanel != null) {
                 updateAlternateSelection(touch, x, y)
                 continue
@@ -7070,6 +6873,15 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         if (activeKeyTouches.values.none { it.keyIndex == touch.keyIndex }) {
             animateKeyPress(touch.keyIndex, pressed = false)
         }
+        if (touch.key.spec.stack.isNotEmpty()) {
+            updateStackDrag(touch, x, y)
+            val rect = touch.key.rect
+            if (!touch.stackDragged && rect.contains(x, y)) {
+                val index = stackViewport(touch.keyIndex, touch.key).indexAt(y - rect.top)
+                if (index != null) dispatchKeyCommand(applyShift(actionForMode(touch.key.spec.stack[index])))
+            }
+            return true
+        }
         chordTouches.finish(pointerId)?.let { event ->
             listener?.onChordKey(event.text, event.released)
             touch.chordCommand?.let(::clearOneShotShiftAfter)
@@ -7103,11 +6915,19 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             activateKey(
                 touch.key,
                 deltaY = if (composingSpace) 0f else y - touch.downY,
-                releaseY = if (composingSpace) touch.key.rect.centerY() else y,
                 feedbackAlreadyDelivered = true,
             )
         }
         return true
+    }
+
+    private fun updateStackDrag(touch: KeyTouch, x: Float, y: Float) {
+        val distance = touch.downY - y
+        if (abs(distance) > touchSlop || abs(x - touch.downX) > touchSlop) touch.stackDragged = true
+        if (touch.stackDragged) {
+            val maxScroll = stackViewport(touch.keyIndex, touch.key).maxScroll
+            stackOffsets[touch.keyIndex] = (touch.stackStartOffset + distance).coerceIn(0f, maxScroll)
+        }
     }
 
     private fun settleBackspaceDeletionPreview() {
@@ -7158,10 +6978,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private fun activateKey(
         key: KeyRect,
         deltaY: Float = 0f,
-        releaseY: Float? = null,
         feedbackAlreadyDelivered: Boolean = false,
     ) {
-        val command = resolveCommand(key.spec, deltaY, key.rect, releaseY)
+        val command = resolveCommand(key.spec, deltaY)
         if (!feedbackAlreadyDelivered) {
             performConfiguredHaptic(soundEffect = keySoundEffect(command))
         } else if (isConfirmationCommand(command)) {
@@ -7403,7 +7222,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         ) {
             backspaceGestureCommand("deleteSegment")
         } else {
-            resolveCommand(key.spec, 0f, key.rect, key.rect.centerY())
+            resolveCommand(key.spec, 0f)
         }
         performConfiguredHaptic(soundEffect = keySoundEffect(command))
         clearRecentClipboardSuggestionForCommand(command)
@@ -7789,6 +7608,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         private const val accessibilityExpandedNodeBase = 3_000
         private const val accessibilityClipboardDeleteNodeBase = 4_000
         private const val accessibilityKeyNodeBase = 5_000
+        private const val accessibilityStackNodeBase = 100_000
         private val whitespaceRegex = Regex("\\s+")
         private val repeatableEditVerbs = setOf(
             "cursorLeft",

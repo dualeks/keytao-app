@@ -24,6 +24,33 @@ pub struct PackageSchema {
     pub selected: bool,
 }
 
+pub fn compiled_model_translators(root: &Path, key: &str, id: &str) -> Option<Vec<String>> {
+    crate::packages::validate_relative(id).ok()?;
+    if id.contains('/') {
+        return None;
+    }
+    let dirs = keytao_core::RuntimeDirs::for_package(root, root, key)?;
+    let build = dirs.staging_dir.strip_prefix(root).ok()?;
+    let relative = build.join(format!("{id}.schema.yaml"));
+    let path = crate::packages::safe_path(root, &relative.to_str()?.replace('\\', "/")).ok()?;
+    if !fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let schema: Value = serde_yaml::from_reader(BufReader::new(fs::File::open(path).ok()?)).ok()?;
+    if schema["schema"]["schema_id"].as_str()? != id {
+        return None;
+    }
+    let mut translators = BTreeSet::new();
+    for ticket in schema["engine"]["translators"].as_sequence()? {
+        let class = ticket.as_str()?.split('@').next()?.trim();
+        if class.is_empty() {
+            return None;
+        }
+        translators.insert(class.to_owned());
+    }
+    Some(translators.into_iter().collect())
+}
+
 pub(crate) fn default_schemas(files: &[(String, Vec<u8>)]) -> Result<Vec<String>, CoreError> {
     let mut ids = Vec::new();
     for name in ["default.yaml", "default-custom.yaml", "default.custom.yaml"] {
@@ -291,30 +318,16 @@ pub(crate) fn directory_schemas(root: &Path) -> Result<Vec<(String, Vec<u8>)>, C
 }
 
 pub fn package_schemas(core: &Core, key: &str) -> Result<Vec<PackageSchema>, CoreError> {
-    let store = PackageStore::new(core);
-    let _guard;
-    let (stored, paths) = if is_addon_package_key(key) {
-        _guard = crate::addon_store::operation();
-        store.recover_addon(key)?;
-        crate::addon_store::file_inventory(&store.checked_addon_path(key)?, key)?
-    } else {
-        _guard = core
-            .pending_package
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        PackageStore::file_inventory_at(&store.checked_package_path(key)?, key, false)?
-    };
-    let files = stored
-        .files
-        .into_iter()
-        .zip(paths)
-        .filter(|(file, _)| is_schema_config(&file.path))
-        .map(|(file, path)| {
-            let bytes = PackageStore::read_verified_file(&path, &file)?;
-            Ok((file.path, bytes))
-        })
-        .collect::<Result<Vec<_>, CoreError>>()?;
-    enumerate(key, &files, stored.selected_schemas.as_deref())
+    PackageStore::new(core).with_source_inventory(key, |stored, paths| {
+        let files = stored.files.into_iter().zip(paths)
+            .filter(|(file, _)| is_schema_config(&file.path))
+            .map(|(file, path)| {
+                let bytes = PackageStore::read_verified_file(&path, &file)?;
+                Ok((file.path, bytes))
+            })
+            .collect::<Result<Vec<_>, CoreError>>()?;
+        enumerate(key, &files, stored.selected_schemas.as_deref())
+    })
 }
 
 pub(crate) struct PackageWordSupport {
@@ -510,6 +523,35 @@ pub fn set_package_schemas(core: &Core, key: &str, ids: &[String]) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compiled_model_translators_uses_only_the_matching_published_schema() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let key = "builtin/keytao";
+        let runtime = keytao_core::RuntimeDirs::isolated_user_data_dir(root, key).unwrap();
+        let generation = ".keytao-build-42";
+        let build = runtime.join(generation);
+        fs::create_dir_all(&build).unwrap();
+        fs::write(runtime.join(".keytao-build-current"), generation).unwrap();
+        let path = build.join("demo.schema.yaml");
+        let detect = || compiled_model_translators(root, key, "demo");
+        assert_eq!(detect(), None);
+        fs::write(&path, "schema: {schema_id: demo}\nengine: {translators: [table_translator@user, table_translator, script_translator@pinyin]}\n").unwrap();
+        assert_eq!(detect().unwrap(), ["script_translator", "table_translator"]);
+        fs::write(&path, "schema: {schema_id: other}\nengine: {translators: []}\n").unwrap();
+        assert_eq!(detect(), None);
+        assert_eq!(compiled_model_translators(root, key, "../demo"), None);
+
+        #[cfg(unix)]
+        {
+            let outside = root.join("external.schema.yaml");
+            fs::write(&outside, "schema: {schema_id: demo}\nengine: {translators: []}\n").unwrap();
+            fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(outside, path).unwrap();
+            assert_eq!(detect(), None);
+        }
+    }
 
     #[test]
     fn metadata_checks_consumed_files_without_reading_unrelated_sources() {

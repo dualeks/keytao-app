@@ -121,7 +121,13 @@ pub fn pending_backup_notice(root: &Path) -> Result<Option<String>, CoreError> {
     if marker.version != RuntimeDirs::MIGRATION_VERSION || marker.notified {
         return Ok(None);
     }
-    Ok(marker.backup_dir.filter(|dir| !dir.trim().is_empty()))
+    Ok(marker.backup_dir.filter(|dir| {
+        let path = Path::new(dir);
+        path.parent() == Some(root.join(MIGRATIONS_DIR).as_path())
+            && path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+                safe_path(root, &format!("{MIGRATIONS_DIR}/{name}")).is_ok_and(|backup| backup.is_dir())
+            })
+    }))
 }
 
 pub fn dismiss_backup_notice(root: &Path) -> Result<(), CoreError> {
@@ -755,26 +761,74 @@ fn is_backup_timestamp(timestamp: &str) -> bool {
 
 pub(crate) fn completed_backups(root: &Path) -> Result<Vec<PathBuf>, CoreError> {
     let complete = safe_path(root, BACKUP_COMPLETE).map_err(CoreError::Other)?;
-    if !complete.is_file() {
-        return Ok(Vec::new());
-    }
-    let parent = safe_path(root, BACKUP_DIR).map_err(CoreError::Other)?;
     let mut backups = Vec::new();
+    if complete.is_file() {
+        let parent = safe_path(root, BACKUP_DIR).map_err(CoreError::Other)?;
+        collect_backup_dirs(&parent, is_backup_timestamp, &mut backups)?;
+    }
+    collect_migration_backups(root, &mut backups)?;
+    backups.sort();
+    Ok(backups)
+}
+
+fn collect_migration_backups(root: &Path, backups: &mut Vec<PathBuf>) -> Result<(), CoreError> {
+    let Ok(parent) = safe_path(root, MIGRATIONS_DIR) else { return Ok(()) };
+    if !parent.is_dir() { return Ok(()) }
+    let Ok(marker_path) = marker_path(root) else { return Ok(()) };
+    let marker = match fs::symlink_metadata(&marker_path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Ok(meta) if meta.is_file() && !crate::package_fs::is_link(&meta) => {
+            let Ok(bytes) = fs::read(marker_path) else { return Ok(()) };
+            let Ok(marker) = serde_json::from_slice::<MigrationMarker>(&bytes) else { return Ok(()) };
+            if marker.version != RuntimeDirs::MIGRATION_VERSION { return Ok(()) }
+            Some(marker)
+        }
+        _ => return Ok(()),
+    };
+    collect_backup_dirs(&parent, |name| {
+        is_package_backup(name) || marker.as_ref().is_some_and(|marker| {
+            !name.eq_ignore_ascii_case("uninstalled")
+                && (semver::Version::parse(name.strip_prefix('v').unwrap_or(name)).is_ok()
+                    || marker.backup_dir.as_deref().is_some_and(|path| Path::new(path) == parent.join(name)))
+        })
+    }, backups)
+}
+
+fn is_package_backup(name: &str) -> bool {
+    let Some(tail) = name.strip_prefix("removed-").or_else(|| name.strip_prefix("repair-")) else {
+        return false;
+    };
+    let Some((key, suffix)) = tail.rsplit_once('-') else { return false };
+    // unique_migration_dir appends a sequence number on a timestamp collision.
+    let (key, timestamp) = if suffix.len() < 3 && suffix.parse::<u8>().is_ok() {
+        let Some(pair) = key.rsplit_once('-') else { return false };
+        pair
+    } else {
+        (key, suffix)
+    };
+    !key.is_empty() && timestamp.len() == 13 && timestamp.bytes().all(|c| c.is_ascii_digit())
+}
+
+fn collect_backup_dirs(
+    parent: &Path,
+    accepts: impl Fn(&str) -> bool,
+    backups: &mut Vec<PathBuf>,
+) -> Result<(), CoreError> {
     let entries = match fs::read_dir(parent) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(backups),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
     };
     for entry in entries {
         let entry = entry?;
-        if entry.file_type()?.is_dir()
-            && entry.file_name().to_str().is_some_and(is_backup_timestamp)
+        if entry.file_name().to_str().is_some_and(|name| {
+            crate::packages::validate_relative(name).is_ok() && accepts(name)
+        }) && fs::symlink_metadata(entry.path()).is_ok_and(|meta| meta.is_dir() && !crate::package_fs::is_link(&meta))
         {
             backups.push(entry.path());
         }
     }
-    backups.sort();
-    Ok(backups)
+    Ok(())
 }
 
 fn checked_root(root: &Path) -> Result<PathBuf, CoreError> {

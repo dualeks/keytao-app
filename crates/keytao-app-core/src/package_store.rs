@@ -390,6 +390,23 @@ impl<'a> PackageStore<'a> {
         Ok(bytes)
     }
 
+    pub(crate) fn with_source_inventory<T>(
+        &self,
+        key: &str,
+        read: impl FnOnce(StoredPackage, Vec<PathBuf>) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        let _guard;
+        let (stored, paths) = if crate::package_schemas::is_addon_package_key(key) {
+            _guard = crate::addon_store::operation();
+            self.recover_addon(key)?;
+            crate::addon_store::file_inventory(&self.checked_addon_path(key)?, key)?
+        } else {
+            _guard = self.core.pending_package.lock().unwrap_or_else(|error| error.into_inner());
+            Self::file_inventory_at(&self.checked_package_path(key)?, key, false)?
+        };
+        read(stored, paths)
+    }
+
     pub(crate) fn verify_file(path: &Path, file: &PackageFile) -> Result<(), CoreError> {
         let input = fs::File::open(path).map_err(|error| context("打开文件", path, error))?;
         let mut input = BufReader::new(input.take(file.size.saturating_add(1)));
@@ -633,47 +650,72 @@ impl<'a> PackageStore<'a> {
         key: &str,
         delete: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> Result<(), CoreError> {
-        let _guard = self
-            .core
-            .pending_package
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let (_guard, _legacy_snow_guard) = loop {
+            let guard = self.core.pending_package.lock().unwrap_or_else(|error| error.into_inner());
+            if key != crate::rime_snow::SCHEMA_ID {
+                break (guard, None);
+            }
+            if let Some(addon) = crate::addon_store::try_snow_removal_lock() {
+                break (guard, Some(addon));
+            }
+            drop(guard);
+            drop(crate::addon_store::operation());
+        };
         let destination = self.checked_package_path(key)?;
-        let dictionary = keytao_core::libjd::dictionary_directory(&self.core.env().data_dir, key);
+        let dictionary = crate::libjd::converted_package_directory(&self.core.env().data_dir, key)
+            .map_err(CoreError::Other)?;
         let tombstone = self.stage()?;
-        let paths = [
+        let mut paths = vec![
             (destination.with_file_name(format!(".old-{key}")), "old"),
             (destination.clone(), "package"),
+            (dictionary, "converted"),
         ];
-        let dictionary = dictionary.as_deref().and_then(Path::parent);
+        if key == crate::rime_snow::SCHEMA_ID {
+            let addon = self.checked_addon_path(key)?;
+            let old = safe_path(addon.parent().unwrap(), &format!(".old-{key}"))
+                .map_err(CoreError::Other)?;
+            paths.extend([(addon, "legacy-addon"), (old, "old-legacy-addon")]);
+        }
         let mut moved = Vec::new();
-        for (path, name) in paths.iter().map(|(path, name)| (path.as_path(), *name))
-            .chain(dictionary.map(|path| (path, "converted"))) {
-            let staged = tombstone.0.join(name);
-            match package_fs::rename(path, &staged) {
-                Ok(()) => moved.push((path, staged)),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    for (original, staged) in moved.into_iter().rev() {
-                        if let Err(restore) = package_fs::rename(&staged, original) {
-                            let backup = tombstone.0.clone();
-                            std::mem::forget(tombstone);
-                            return Err(CoreError::Other(format!(
-                                "{error}; restore package: {restore}; backup: {}", backup.display()
-                            )));
-                        }
-                    }
-                    return Err(error.into());
+        let unpublish = (|| -> Result<(), CoreError> {
+            for (path, name) in &paths {
+                let staged = tombstone.0.join(name);
+                match package_fs::rename(path, &staged) {
+                    Ok(()) => moved.push((path, staged)),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
                 }
             }
+            sync_directory(&tombstone.0)?;
+            sync_directory(tombstone.0.parent().unwrap())?;
+            for (original, _) in &moved {
+                sync_directory(original.parent().unwrap())?;
+            }
+            self.core.update_state(|state| {
+                state.installed_packages.remove(key);
+                if state.active_scheme.as_deref() == Some(key) {
+                    state.active_scheme = None;
+                }
+            })
+        })();
+        if let Err(error) = unpublish {
+            for (original, staged) in moved.into_iter().rev() {
+                if let Err(restore) = package_fs::rename(&staged, original) {
+                    let backup = tombstone.0.clone();
+                    std::mem::forget(tombstone);
+                    return Err(CoreError::Other(format!(
+                        "{error}; restore package: {restore}; backup: {}", backup.display()
+                    )));
+                }
+            }
+            return Err(error);
         }
-        sync_directory(&tombstone.0)?;
-        sync_directory(tombstone.0.parent().unwrap())?;
-        if destination.parent().unwrap().exists() {
-            sync_directory(destination.parent().unwrap())?;
+        // The removal is committed. Drop and the startup sweep retry private staging cleanup.
+        if let Err(error) = delete(&tombstone.0)
+            .and_then(|()| sync_directory(tombstone.0.parent().unwrap()))
+        {
+            tracing::warn!(%error, package = key, "Package staging cleanup deferred");
         }
-        delete(&tombstone.0).map_err(|error| context("删除目录", &tombstone.0, error))?;
-        sync_directory(tombstone.0.parent().unwrap())?;
         Ok(())
     }
 
@@ -1610,6 +1652,39 @@ mod tests {
     }
 
     #[test]
+    fn scheme_zip_roundtrips_source_files_and_preserves_destination_on_failure() {
+        use crate::packages::{export_scheme_package_zip, import_local_scheme, inspect_local_scheme};
+
+        let directory = tempfile::tempdir().unwrap();
+        let core = core(directory.path());
+        let store = PackageStore::new(&core);
+        let bytes = archive(&[
+            ("example.schema.yaml", b"schema:\n  schema_id: example\n  name: Example\n"),
+            ("lua/entry.lua", b"return 1"),
+        ]);
+        let key = "keytao";
+        store.write_archive(Cursor::new(&bytes), &metadata(key, &bytes), None).unwrap();
+        let destination = directory.path().join("example.ZIP");
+        export_scheme_package_zip(&core, key, &destination).unwrap();
+        let valid = fs::read(&destination).unwrap();
+        let zip = zip::ZipArchive::new(Cursor::new(&valid)).unwrap();
+        assert_eq!(zip.len(), 2);
+        assert!(zip.index_for_name("lua/entry.lua").is_some());
+        let inspection = inspect_local_scheme(&core, &destination).unwrap();
+        assert_eq!(inspection.groups[0].primary_schema_id, "example");
+        let copy_key = import_local_scheme(&core, &destination, "Example copy", None).unwrap();
+        assert_ne!(copy_key, key);
+        let imported = BTreeMap::from_iter(store.read_files(&copy_key).unwrap().0);
+        for (name, contents) in store.read_files(key).unwrap().0 {
+            assert_eq!(imported.get(&name), Some(&contents));
+        }
+
+        fs::write(store.package_path(key).join("files/lua/entry.lua"), b"return 0").unwrap();
+        assert!(export_scheme_package_zip(&core, key, &destination).is_err());
+        assert_eq!(fs::read(destination).unwrap(), valid);
+    }
+
+    #[test]
     fn delete_removes_directory_and_ephemeral_archive_roundtrips() {
         let directory = tempfile::tempdir().unwrap();
         let core = core(directory.path());
@@ -1638,7 +1713,10 @@ mod tests {
         drop(temporary);
         store.remove("local-example").unwrap();
         assert!(!store.package_path("local-example").exists());
+        let converted = directory.path().join("engines/libjd/dictionaries/local-example");
+        fs::create_dir_all(converted.join(".old-libjd-dictionary")).unwrap();
         store.remove("local-example").unwrap();
+        assert!(!converted.exists());
     }
 
     #[test]
@@ -1667,13 +1745,69 @@ mod tests {
             );
             Err(std::io::Error::other("injected cleanup failure"))
         });
-        let error = result.unwrap_err().to_string();
-        assert!(error.contains("删除目录"));
-        assert!(error.contains(&store.root().join(".staging").display().to_string()));
-        assert!(error.contains("injected cleanup failure"));
+        result.unwrap();
         store.migrate().unwrap();
         assert!(!destination.exists());
         assert!(!old.exists());
+    }
+
+    #[test]
+    fn reinstall_after_removal_keeps_registration_and_published_sources_together() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let core = core(root);
+        let store = PackageStore::new(&core);
+        let install = |version: &str| {
+            let bytes = archive(&[("example.schema.yaml", version.as_bytes())]);
+            crate::packages::store_cloud_archive(&core, "keytao", Some(version), "official", None, &bytes, root).unwrap();
+        };
+        install("v1");
+        std::thread::scope(|scope| {
+            let (removed, start_install) = std::sync::mpsc::channel();
+            let (waiting, check_lock) = std::sync::mpsc::channel();
+            let pending = &core.pending_package;
+            let worker = scope.spawn(move || {
+                start_install.recv().unwrap();
+                assert!(pending.try_lock().is_err());
+                waiting.send(()).unwrap();
+                install("v2");
+            });
+            store.remove_with("keytao", |staged| {
+                assert!(!core.state().installed_packages.contains_key("keytao"));
+                assert!(!store.package_path("keytao").exists());
+                removed.send(()).unwrap();
+                check_lock.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                package_fs::remove_dir_all(staged)
+            }).unwrap();
+            worker.join().unwrap();
+        });
+        assert_eq!(core.state().installed_packages["keytao"].version.as_deref(), Some("v2"));
+        assert_eq!(store.read_files("keytao").unwrap().0[0].1, b"v2");
+    }
+
+    #[test]
+    fn failed_unregister_restores_sources_and_converted_dictionary() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let core = core(root);
+        let key = crate::rime_snow::SCHEMA_ID;
+        let bytes = archive(&[("example.schema.yaml", b"original")]);
+        crate::packages::store_cloud_archive(&core, key, Some("v1"), "official", None, &bytes, root).unwrap();
+        let store = PackageStore::new(&core);
+        let converted = crate::libjd::converted_package_directory(root, key).unwrap();
+        let legacy = store.checked_addon_path(key).unwrap();
+        fs::create_dir_all(&converted).unwrap();
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(converted.join("dictionary.bin"), b"current").unwrap();
+        fs::write(legacy.join("test"), b"legacy").unwrap();
+        let registry = root.join("app-state.json");
+        fs::rename(&registry, root.join("original-state.json")).unwrap();
+        fs::create_dir(&registry).unwrap();
+        assert!(store.remove(key).is_err());
+        assert_eq!(core.state().installed_packages[key].version.as_deref(), Some("v1"));
+        assert_eq!(store.read_files(key).unwrap().0[0].1, b"original");
+        assert_eq!(fs::read(converted.join("dictionary.bin")).unwrap(), b"current");
+        assert_eq!(fs::read(legacy.join("test")).unwrap(), b"legacy");
     }
 
     #[test]

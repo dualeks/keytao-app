@@ -8,6 +8,7 @@ import '../app/controller.dart';
 import '../rust/api/core.dart' as core;
 import '../rust/api/types.dart';
 import 'login.dart';
+import 'remix_icons.dart';
 import 'theme.dart';
 import 'user_words.dart';
 import 'widgets.dart';
@@ -694,7 +695,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
         : _account == null
         ? ActionButton(
             '登录或注册',
-            icon: FLucideIcons.logIn,
+            icon: RemixIcons.loginBoxLine,
             tooltip: '同步个人词库、创建公共草稿',
             onPress: _saving ? null : () => showAccountDialog(context, c),
           )
@@ -702,7 +703,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
             expanded: _showSync,
             child: ActionButton(
               _drafts.isEmpty ? '同步与草稿' : '同步与草稿 (${_drafts.length})',
-              icon: _showSync ? FLucideIcons.chevronUp : FLucideIcons.cloud,
+              icon: _showSync ? RemixIcons.arrowUpSLine : RemixIcons.cloudLine,
               onPress: () => setState(() => _showSync = !_showSync),
             ),
           );
@@ -747,7 +748,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
           children: [
             ActionButton(
               c.syncingDictionary ? '正在同步个人词库…' : '同步个人词库',
-              icon: FLucideIcons.refreshCw,
+              icon: RemixIcons.refreshLine,
               onPress: _saving || c.busy || c.syncingDictionary
                   ? null
                   : () async {
@@ -778,7 +779,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
                 title: Text('审核草稿 · ${(draft['items'] as List).length} 条'),
                 subtitle: Text((draft['items'] as List)
                     .map((item) => item['word']).take(6).join('、')),
-                suffix: const Icon(FLucideIcons.chevronRight, size: 16),
+                suffix: const Icon(RemixIcons.arrowRightSLine, size: 16),
                 enabled: !_saving,
                 onPress: _saving ? null : () => _review(draft),
               ),
@@ -794,7 +795,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
           label,
           compact: true,
           primary: value,
-          icon: value ? FLucideIcons.check : null,
+          icon: value ? RemixIcons.checkLine : null,
           onPress: _saving || _schema == null
               ? null
               : () {
@@ -811,7 +812,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
       prefixBuilder: (_, _, _) => Padding(
         padding: const EdgeInsets.only(left: 12),
         child: Icon(
-          FLucideIcons.search,
+          RemixIcons.searchLine,
           size: 16,
           color: AppPalette.of(context).muted,
         ),
@@ -973,7 +974,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
                     tooltip: '上一页',
                     color: palette.ink,
                     disabledColor: palette.unselected,
-                    icon: const Icon(FLucideIcons.chevronLeft, size: 18),
+                    icon: const Icon(RemixIcons.arrowLeftSLine, size: 18),
                     onPressed: _saving || _offset == 0
                         ? null
                         : () => _load(_offset - pageSize),
@@ -982,7 +983,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
                     tooltip: '下一页',
                     color: palette.ink,
                     disabledColor: palette.unselected,
-                    icon: const Icon(FLucideIcons.chevronRight, size: 18),
+                    icon: const Icon(RemixIcons.arrowRightSLine, size: 18),
                     onPressed: _saving || _offset + pageSize >= page.total
                         ? null
                         : () => _load(_offset + pageSize),
@@ -1071,7 +1072,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
                         IconButton(
                           tooltip: '返回',
                           color: palette.ink,
-                          icon: const Icon(FLucideIcons.arrowLeft),
+                          icon: const Icon(RemixIcons.arrowLeftLine),
                           onPressed: _saving
                               ? null
                               : () => Navigator.maybePop(context),
@@ -1087,14 +1088,14 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
                           IconButton(
                             tooltip: '打开方案词典目录',
                             color: palette.ink,
-                            icon: const Icon(FLucideIcons.folderOpen, size: 19),
+                            icon: const Icon(RemixIcons.folderOpenLine, size: 19),
                             onPressed: () => c.openSchemeDirectory(_package),
                           ),
                         if (width < 420)
                           IconButton(
                             tooltip: deploy,
                             color: palette.ink,
-                            icon: const Icon(FLucideIcons.refreshCw, size: 19),
+                            icon: const Icon(RemixIcons.refreshLine, size: 19),
                             onPressed: _saving || _schema == null
                                 ? null
                                 : redeploy,
@@ -1104,7 +1105,7 @@ class _DictionaryEditorState extends State<DictionaryEditor> {
                             deploy,
                             compact: !wide,
                             primary: _needsDeploy,
-                            icon: FLucideIcons.refreshCw,
+                            icon: RemixIcons.refreshLine,
                             onPress: _saving || _schema == null
                                 ? null
                                 : redeploy,
@@ -1209,7 +1210,7 @@ class _DictionaryLine extends StatelessWidget {
           width: 14,
           child: heading
               ? null
-              : Icon(FLucideIcons.chevronRight, size: 14, color: palette.muted),
+              : Icon(RemixIcons.arrowRightSLine, size: 14, color: palette.muted),
         ),
       ],
     );
@@ -1413,7 +1414,7 @@ class _ChainEditorState extends State<_ChainEditor> {
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: ActionButton('改码 · ${_recodeWord == word ? _newCode : widget.code}',
-              compact: true, icon: FLucideIcons.pencil, onPress: () => _input(recodeWord: word)),
+              compact: true, icon: RemixIcons.pencilLine, onPress: () => _input(recodeWord: word)),
           ),
       ]),
     );
@@ -1503,7 +1504,7 @@ class _ChainEditorState extends State<_ChainEditor> {
         constraints: const BoxConstraints(maxWidth: 420),
         actions: [
           ActionButton('取消', onPress: () => Navigator.pop(ctx)),
-          ActionButton('还原', icon: FLucideIcons.rotateCcw, onPress: () => Navigator.pop(ctx, true)),
+          ActionButton('还原', icon: RemixIcons.arrowGoBackLine, onPress: () => Navigator.pop(ctx, true)),
         ],
         child: const Text('将移除这个编码的本地新增、隐藏和排序覆盖。'),
       ),
@@ -1518,7 +1519,7 @@ class _ChainEditorState extends State<_ChainEditor> {
       FItemGroup(children: [
         if (index != 0)
           FItem(
-            prefix: const Icon(FLucideIcons.arrowUpToLine),
+            prefix: const Icon(RemixIcons.skipUpLine),
             title: const Text('置顶'),
             onPress: () {
               popover.hide();
@@ -1527,7 +1528,7 @@ class _ChainEditorState extends State<_ChainEditor> {
           ),
         if (widget.words.contains(word))
           FItem(
-            prefix: const Icon(FLucideIcons.pencil),
+            prefix: const Icon(RemixIcons.pencilLine),
             title: const Text('修改编码'),
             onPress: () {
               popover.hide();
@@ -1536,7 +1537,7 @@ class _ChainEditorState extends State<_ChainEditor> {
           ),
         if (!widget.insertAtCandidate || widget.focusWord != word)
         FItem(
-          prefix: const Icon(FLucideIcons.eyeOff),
+          prefix: const Icon(RemixIcons.eyeOffLine),
           title: const Text('隐藏此词'),
           onPress: () {
             popover.hide();
@@ -1554,7 +1555,7 @@ class _ChainEditorState extends State<_ChainEditor> {
     builder: (_, popover, _) => IconButton(
       tooltip: '编辑 $word',
       color: AppPalette.of(context).ink,
-      icon: const Icon(FLucideIcons.ellipsis, size: 18),
+      icon: const Icon(RemixIcons.moreLine, size: 18),
       onPressed: popover.toggle,
     ),
   );
@@ -1589,7 +1590,7 @@ class _ChainEditorState extends State<_ChainEditor> {
                       IconButton(
                         tooltip: standalone ? '关闭' : '返回',
                         color: palette.ink,
-                        icon: Icon(standalone ? FLucideIcons.x : FLucideIcons.arrowLeft),
+                        icon: Icon(standalone ? RemixIcons.closeLine : RemixIcons.arrowLeftLine),
                         onPressed: () => _finish(null),
                       ),
                       Expanded(
@@ -1631,8 +1632,8 @@ class _ChainEditorState extends State<_ChainEditor> {
                             spacing: 8,
                             runSpacing: 4,
                             children: [
-                              ActionButton('添加词条', icon: FLucideIcons.plus, onPress: _input),
-                              ActionButton('还原此编码', icon: FLucideIcons.rotateCcw, onPress: _restore),
+                              ActionButton('添加词条', icon: RemixIcons.addLine, onPress: _input),
+                              ActionButton('还原此编码', icon: RemixIcons.arrowGoBackLine, onPress: _restore),
                             ],
                           ),
                           if (widget.offerDraft)
@@ -1695,7 +1696,7 @@ class _ChainEditorState extends State<_ChainEditor> {
                                     index: index,
                                     child: SizedBox.square(
                                       dimension: 40,
-                                      child: Icon(FLucideIcons.gripVertical, size: 16, color: palette.muted, semanticLabel: '拖动排序'),
+                                      child: Icon(RemixIcons.draggable, size: 16, color: palette.muted, semanticLabel: '拖动排序'),
                                     ),
                                   ),
                                 SizedBox(width: 32, child: Center(child: rank)),
@@ -1713,7 +1714,7 @@ class _ChainEditorState extends State<_ChainEditor> {
                                     ),
                                   ),
                                 ),
-                                if (selected) Icon(FLucideIcons.check, size: 16, color: accent, semanticLabel: '当前候选'),
+                                if (selected) Icon(RemixIcons.checkLine, size: 16, color: accent, semanticLabel: '当前候选'),
                                 if (!widget.insertAtCandidate) _wordMenu(index, word),
                               ],
                             ),

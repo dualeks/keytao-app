@@ -9,23 +9,87 @@ pub(super) struct Settings {
     package_grammar_models: BTreeMap<String, String>,
     reranker_packages: BTreeSet<String>,
     schema_models: BTreeMap<String, BTreeMap<String, String>>,
-    reranker_schemas: BTreeMap<String, BTreeSet<String>>,
+    #[serde(deserialize_with = "read_reranker_schemas")]
+    reranker_schemas: SchemaModelMap,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    schema_model_parameters: BTreeMap<String, crate::grammar_models::SchemaModelParameters>,
     pending_model_deployments: BTreeSet<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    private_imported_model_links: bool,
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
+}
+
+fn read_reranker_schemas<'de, D: serde::Deserializer<'de>>(data: D) -> Result<SchemaModelMap, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Selections {
+        Models(BTreeMap<String, String>),
+        Legacy(BTreeSet<String>),
+    }
+    let packages = BTreeMap::<String, Selections>::deserialize(data)?;
+    Ok(packages.into_iter().map(|(key, selection)| {
+        let models = match selection {
+            Selections::Models(models) => models,
+            Selections::Legacy(ids) => ids.into_iter()
+                .map(|schema| (schema, crate::grammar_models::RERANKER_ID.into())).collect(),
+        };
+        (key, models)
+    }).collect())
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct ModelChoices {
     pub(crate) models: BTreeMap<String, String>,
-    pub(crate) rerankers: BTreeSet<String>,
+    pub(crate) rerankers: BTreeMap<String, String>,
+    pub(crate) parameters: crate::grammar_models::SchemaModelParameters,
+}
+
+impl ModelChoices {
+    pub(crate) fn parameters_for(
+        &self,
+        schema: &str,
+        model: &str,
+    ) -> Option<&crate::grammar_models::ModelParameters> {
+        self.parameters.get(schema)?.get(model)
+    }
+
+    fn needs_deploy(&self, next: &Self) -> bool {
+        let tuned = |schema: &str, model: &str| {
+            self.parameters_for(schema, model) != next.parameters_for(schema, model)
+        };
+        self.models != next.models
+            || self.rerankers != next.rerankers
+            || self
+                .models
+                .iter()
+                .chain(&self.rerankers)
+                .any(|(schema, model)| tuned(schema, model))
+    }
 }
 
 impl Settings {
+    fn migrate_imported_model_links(&mut self) -> bool {
+        if self.private_imported_model_links {
+            return false;
+        }
+        self.pending_model_deployments.extend(self.schema_models.iter()
+            .filter(|(key, models)| crate::scheme::is_local_scheme_key(key)
+                && models.values().any(|id| crate::grammar_models::find_spec(id).is_some()))
+            .map(|(key, _)| key.clone()));
+        self.private_imported_model_links = true;
+        true
+    }
+
     fn choices(&self, key: &str) -> ModelChoices {
         ModelChoices {
             models: self.schema_models.get(key).cloned().unwrap_or_default(),
             rerankers: self.reranker_schemas.get(key).cloned().unwrap_or_default(),
+            parameters: self
+                .schema_model_parameters
+                .get(key)
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 
@@ -54,7 +118,8 @@ impl Settings {
             self.reranker_schemas
                 .entry(key.into())
                 .or_default()
-                .insert(schema.into());
+                .entry(schema.into())
+                .or_insert_with(|| crate::grammar_models::RERANKER_ID.into());
         }
         if changed {
             self.pending_model_deployments.insert(key.into());
@@ -160,8 +225,9 @@ pub(crate) fn set_choices(
             conflict = true;
             return false;
         }
-        if settings.choices(key) == *choices {
-            return false;
+        let migrated = crate::scheme::is_local_scheme_key(key) && settings.migrate_imported_model_links();
+        if expected == choices {
+            return migrated;
         }
         if choices.models.is_empty() {
             settings.schema_models.remove(key);
@@ -177,7 +243,16 @@ pub(crate) fn set_choices(
                 .reranker_schemas
                 .insert(key.into(), choices.rerankers.clone());
         }
-        settings.pending_model_deployments.insert(key.to_owned());
+        if choices.parameters.is_empty() {
+            settings.schema_model_parameters.remove(key);
+        } else {
+            settings
+                .schema_model_parameters
+                .insert(key.into(), choices.parameters.clone());
+        }
+        if expected.needs_deploy(choices) {
+            settings.pending_model_deployments.insert(key.to_owned());
+        }
         true
     })?;
     if conflict {
@@ -187,7 +262,6 @@ pub(crate) fn set_choices(
 }
 
 pub(crate) type SchemaModelMap = BTreeMap<String, BTreeMap<String, String>>;
-pub(crate) type RerankerSchemaMap = BTreeMap<String, BTreeSet<String>>;
 
 pub(crate) fn pending_model_deployments(root: &Path) -> Result<BTreeSet<String>, CoreError> {
     Ok(read_settings(root)?.pending_model_deployments)
@@ -206,14 +280,11 @@ pub(crate) fn finish_model_migration(
 
 pub(crate) fn forget_uninstalled_model(root: &Path, model: &str) -> Result<(), CoreError> {
     edit_settings(root, |settings| {
-        if model == crate::grammar_models::RERANKER_ID {
-            let changed =
-                !settings.reranker_schemas.is_empty() || !settings.reranker_packages.is_empty();
-            settings.reranker_schemas.clear();
-            settings.reranker_packages.clear();
-            return changed;
-        }
         let mut changed = false;
+        if model == crate::grammar_models::RERANKER_ID {
+            changed = !settings.reranker_packages.is_empty();
+            settings.reranker_packages.clear();
+        }
         if model == crate::grammar_models::WANXIANG_HANS_ID {
             changed = !settings.wanxiang_grammar_packages.is_empty();
             settings.wanxiang_grammar_packages.clear();
@@ -222,7 +293,12 @@ pub(crate) fn forget_uninstalled_model(root: &Path, model: &str) -> Result<(), C
             changed |= id == model;
             id != model
         });
-        settings.schema_models.retain(|_, models| {
+        let selected = if crate::grammar_models::reranker_spec(model).is_some() {
+            &mut settings.reranker_schemas
+        } else {
+            &mut settings.schema_models
+        };
+        selected.retain(|_, models| {
             models.retain(|_, id| {
                 changed |= id == model;
                 id != model
@@ -237,8 +313,22 @@ pub(crate) fn forget_uninstalled_model(root: &Path, model: &str) -> Result<(), C
 pub(crate) fn resolve_model_settings(
     core: &Core,
     root: &Path,
-) -> Result<(SchemaModelMap, RerankerSchemaMap, Vec<String>), CoreError> {
-    let settings = read_settings(root)?;
+) -> Result<
+    (
+        SchemaModelMap,
+        SchemaModelMap,
+        BTreeMap<String, crate::grammar_models::SchemaModelParameters>,
+        Vec<String>,
+    ),
+    CoreError,
+> {
+    let mut settings = read_settings(root)?;
+    if !settings.private_imported_model_links
+        && settings.schema_models.keys().any(|key| crate::scheme::is_local_scheme_key(key))
+    {
+        edit_settings(root, Settings::migrate_imported_model_links)?;
+        settings = read_settings(root)?;
+    }
     let legacy: BTreeSet<_> = settings
         .wanxiang_grammar_packages
         .iter()
@@ -247,7 +337,12 @@ pub(crate) fn resolve_model_settings(
         .collect();
     let mut errors = Vec::new();
     if legacy.is_empty() {
-        return Ok((settings.schema_models, settings.reranker_schemas, errors));
+        return Ok((
+            settings.schema_models,
+            settings.reranker_schemas,
+            settings.schema_model_parameters,
+            errors,
+        ));
     }
     for key in legacy {
         let migrate = || -> Result<(), CoreError> {
@@ -265,7 +360,12 @@ pub(crate) fn resolve_model_settings(
         }
     }
     let settings = read_settings(root)?;
-    Ok((settings.schema_models, settings.reranker_schemas, errors))
+    Ok((
+        settings.schema_models,
+        settings.reranker_schemas,
+        settings.schema_model_parameters,
+        errors,
+    ))
 }
 
 pub fn all_package_grammar_models(root: &Path) -> Result<BTreeMap<String, String>, CoreError> {
@@ -282,7 +382,8 @@ pub fn all_package_grammar_models(root: &Path) -> Result<BTreeMap<String, String
             .as_deref()
             .and_then(keytao_core::current_schema_id_from_dir)
             .or_else(|| models.keys().next().cloned());
-        if let Some(model) = preferred.and_then(|id| models.get(&id)) {
+        if let Some(model) = preferred.and_then(|id| models.get(&id))
+            && model != crate::grammar_models::IMPORTED_MODEL_OFF {
             result.insert(key, model.clone());
         }
     }
@@ -303,9 +404,16 @@ pub(super) fn packages_with_model(root: &Path, model: &str) -> Result<BTreeSet<S
     if model == crate::grammar_models::WANXIANG_HANS_ID {
         keys.extend(settings.wanxiang_grammar_packages);
     }
+    if model == crate::grammar_models::RERANKER_ID {
+        keys.extend(settings.reranker_packages);
+    }
+    let selected = if crate::grammar_models::reranker_spec(model).is_some() {
+        settings.reranker_schemas
+    } else {
+        settings.schema_models
+    };
     keys.extend(
-        settings
-            .schema_models
+        selected
             .into_iter()
             .filter_map(|(key, ids)| ids.values().any(|id| id == model).then_some(key)),
     );
@@ -321,10 +429,7 @@ pub fn wanxiang_grammar_enabled(root: &Path, key: &str) -> Result<bool, CoreErro
 }
 
 pub(crate) fn reranker_packages(root: &Path) -> Result<BTreeSet<String>, CoreError> {
-    let settings = read_settings(root)?;
-    let mut keys = settings.reranker_packages;
-    keys.extend(settings.reranker_schemas.into_keys());
-    Ok(keys)
+    packages_with_model(root, crate::grammar_models::RERANKER_ID)
 }
 
 #[cfg(test)]
@@ -350,9 +455,54 @@ pub(crate) fn update_reranker(root: &Path, key: &str, enabled: bool) -> Result<b
     let mut choices = choices_for(root, key, std::slice::from_ref(&schema))?;
     let previous = choices.clone();
     if enabled {
-        choices.rerankers.insert(schema);
+        choices.rerankers.insert(schema, crate::grammar_models::RERANKER_ID.into());
     } else {
         choices.rerankers.remove(&schema);
     }
     set_choices(root, key, &previous, &choices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::grammar_models::{OCTAGRAM_HANS_ID, RERANKER_25M_ID, RERANKER_ID};
+
+    #[test]
+    fn legacy_rerankers_and_uninstall_preserve_other_schema_choices() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let path = root.join(RuntimeDirs::SETTINGS_FILE);
+        fs::write(&path, serde_json::json!({
+            "reranker_schemas": {"old": ["one"], "mixed": {"one": RERANKER_25M_ID}},
+            "reranker_packages": ["old", "mixed"],
+            "schema_models": {"old": {"one": OCTAGRAM_HANS_ID}},
+            "unrelated": true
+        }).to_string()).unwrap();
+        let ids = ["one".to_owned(), "two".to_owned()];
+        let previous = choices_for(root, "old", &ids[1..]).unwrap();
+        assert_eq!(previous.rerankers, BTreeMap::from([
+            ("one".into(), RERANKER_ID.into()), ("two".into(), RERANKER_ID.into()),
+        ]));
+        let mixed = choices_for(root, "mixed", &ids).unwrap();
+        assert_eq!(mixed.rerankers["one"], RERANKER_25M_ID);
+        let mut switched = previous.clone();
+        switched.rerankers.insert("one".into(), RERANKER_25M_ID.into());
+        let mut tuned = switched.clone();
+        let parameters = BTreeMap::from([("max_sentences".into(), 3)]);
+        tuned.parameters.entry("one".into()).or_default().insert(RERANKER_ID.into(), parameters.clone());
+        assert!(!switched.needs_deploy(&tuned));
+        tuned.parameters.get_mut("one").unwrap().insert(RERANKER_25M_ID.into(), parameters);
+        assert!(switched.needs_deploy(&tuned));
+        set_choices(root, "old", &previous, &switched).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["reranker_schemas"]["old"]["one"], RERANKER_25M_ID);
+        assert_eq!(saved["unrelated"], true);
+        assert_eq!(packages_with_model(root, RERANKER_ID).unwrap(), ["old".into()].into());
+        assert_eq!(packages_with_model(root, RERANKER_25M_ID).unwrap(), ["old".into(), "mixed".into()].into());
+        forget_uninstalled_model(root, RERANKER_ID).unwrap();
+        let remaining = choices_for(root, "old", &ids).unwrap();
+        assert_eq!(remaining.rerankers, BTreeMap::from([("one".into(), RERANKER_25M_ID.into())]));
+        assert_eq!(remaining.models["one"], OCTAGRAM_HANS_ID);
+        assert_eq!(choices_for(root, "mixed", &ids).unwrap().rerankers, mixed.rerankers);
+    }
 }

@@ -705,6 +705,82 @@ fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
     writer.finish().unwrap();
 }
 
+// A real solid LZMA2 block with an excluded 8 KiB build file before the schema.
+const WRAPPED_7Z: &[u8] = include_bytes!("local_import/fixtures/wrapped-solid.7z");
+
+#[test]
+fn local_7z_inspects_by_signature_and_imports_wrapped_schema() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = open_core(directory.path());
+    let archive = directory.path().join("incoming.data");
+    fs::write(&archive, WRAPPED_7Z).unwrap();
+    let inspection = inspect_local_scheme(&core, &archive).unwrap();
+    assert_eq!(inspection.groups[0].primary_schema_id, "demo");
+    let renamed = directory.path().join("Example.7Z");
+    fs::rename(archive, &renamed).unwrap();
+    let key = import_local_scheme(&core, &renamed, "Example.7Z", None).unwrap();
+    assert_eq!(key, "local-example");
+    let (files, meta) = PackageStore::new(&core).read_files(&key).unwrap();
+    assert_eq!(meta.display_name.as_deref(), Some("Example"));
+    let files = BTreeMap::from_iter(files);
+    assert!(files.contains_key("demo.schema.yaml"));
+    assert_eq!(files["lua/helper.lua"], b"return {}\n");
+    assert!(files["empty.txt"].is_empty());
+    assert!(!files.contains_key("build/discard.bin"));
+}
+
+#[test]
+fn local_7z_limits_solid_expansion_and_decoder_memory() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("data.7z");
+    fs::write(&path, WRAPPED_7Z).unwrap();
+    let out = directory.path().join("out");
+    // The selected schema and helper fit into 100 bytes. Reaching them in this
+    // block would also decompress the larger build file that is never written.
+    let error = seven_zip::extract_with_limits(fs::File::open(&path).unwrap(), &out, true, 100, 1024)
+        .unwrap_err();
+    assert!(error.to_string().contains("体积超过"), "{error}");
+    assert!(!out.exists());
+    let error = seven_zip::extract_with_limits(fs::File::open(&path).unwrap(), &out, true, 9000, 1)
+        .unwrap_err();
+    assert!(error.to_string().contains("MaxMemLimited"), "{error}");
+    assert!(!out.join("demo.schema.yaml").exists());
+}
+
+#[test]
+fn local_7z_rejects_oversized_compressed_directory() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("directory.7z");
+    // libarchive compressed 2,900 long file names into 2 KiB. The file list
+    // expands beyond 1 MiB and must not qualify for the small-header exception.
+    fs::write(&path, include_bytes!("local_import/fixtures/oversized-directory.7z")).unwrap();
+    let out = directory.path().join("out");
+    let error = extract_filtered_7z(fs::File::open(&path).unwrap(), &out, true).unwrap_err();
+    assert!(error.to_string().contains("MaxMemLimited"), "{error}");
+    assert!(!out.exists());
+}
+
+#[test]
+fn local_7z_rejects_corruption_and_symlinks() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = open_core(directory.path());
+    let archive = directory.path().join("broken.7z");
+    let mut corrupt = WRAPPED_7Z.to_owned();
+    *corrupt.last_mut().unwrap() ^= 1;
+    fs::write(&archive, corrupt).unwrap();
+    assert!(inspect_local_scheme(&core, &archive).is_err());
+    assert!(import_local_scheme(&core, &archive, "Broken", None).is_err());
+    assert!(!PackageStore::new(&core).metadata_path("local-broken").exists());
+    let link = include_bytes!("local_import/fixtures/with-link.7z");
+    fs::write(&archive, link).unwrap();
+    let error = inspect_local_scheme(&core, &archive).unwrap_err();
+    assert!(error.to_string().contains("符号链接"), "{error}");
+    let out = directory.path().join("without-links");
+    extract_filtered_7z(fs::File::open(&archive).unwrap(), &out, false).unwrap();
+    assert!(out.join("demo.schema.yaml").is_file());
+    assert!(!out.join("link.txt").exists());
+}
+
 #[test]
 fn local_import_filters_all_build_artifacts_including_orphan_bins() {
     let directory = tempfile::tempdir().unwrap();

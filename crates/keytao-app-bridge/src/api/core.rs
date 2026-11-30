@@ -88,17 +88,30 @@ pub fn complete_onboarding() -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-pub fn package_schemas(scheme_key: String) -> Result<Vec<PackageSchemaDto>, String> {
+pub fn package_schemas(
+    scheme_key: String,
+    include_model_translators: Option<bool>,
+) -> Result<Vec<PackageSchemaDto>, String> {
     let state = runtime::state()?;
-    if scheme_key == "builtin/keytao" {
-        return runtime::dto(keytao_app_core::dictionary_editor::package_schemas(
-            &state.core, &state.host.user_root()?, &scheme_key,
-        ).map_err(|error| error.to_string())?);
-    }
-    runtime::dto(
-        keytao_app_core::package_schemas::package_schemas(&state.core, &scheme_key)
+    let root = state.host.user_root()?;
+    let mut schemas: Vec<PackageSchemaDto> = runtime::dto(
+        keytao_app_core::dictionary_editor::package_schemas(&state.core, &root, &scheme_key)
             .map_err(|error| error.to_string())?,
-    )
+    )?;
+    if include_model_translators == Some(true) {
+        let imported = keytao_app_core::grammar_models::imported_model_defaults(&state.core, &scheme_key)
+            .map_err(|error| error.to_string())?;
+        for schema in schemas.iter_mut().filter(|schema| schema.selected) {
+            if let Some(defaults) = &imported {
+                schema.bundled_model_files = Some(defaults.files.clone().into_iter().collect());
+                schema.default_grammar_language = defaults.schema_languages.get(&schema.id).cloned();
+            }
+            schema.translators = keytao_app_core::package_schemas::compiled_model_translators(
+                &root, &scheme_key, &schema.id,
+            );
+        }
+    }
+    Ok(schemas)
 }
 
 pub async fn set_package_schemas(scheme_key: String, ids: Vec<String>) -> Result<bool, String> {
@@ -260,6 +273,23 @@ pub async fn inspect_local_scheme(
     .await
     .map_err(|error| format!("扫描方案失败：{error}"))??;
     runtime::dto(inspection)
+}
+
+pub async fn export_scheme_package_zip(
+    package_key: String,
+    destination: String,
+) -> Result<(), String> {
+    let core = runtime::state()?.core.clone();
+    tokio::task::spawn_blocking(move || {
+        keytao_app_core::packages::export_scheme_package_zip(
+            &core,
+            &package_key,
+            std::path::Path::new(&destination),
+        )
+        .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("导出方案失败：{error}"))?
 }
 
 pub async fn import_local_scheme(
@@ -2229,6 +2259,17 @@ pub async fn set_package_wanxiang_grammar(
 
 #[derive(serde::Deserialize)]
 #[flutter_rust_bridge::frb]
+pub struct GrammarModelParameterDto {
+    pub key: String,
+    pub label: String,
+    pub description: String,
+    pub min: i32,
+    pub max: i32,
+    pub default_value: i32,
+}
+
+#[derive(serde::Deserialize)]
+#[flutter_rust_bridge::frb]
 pub struct GrammarModelItemDto {
     pub id: String,
     pub name: String,
@@ -2238,6 +2279,7 @@ pub struct GrammarModelItemDto {
     pub installed: bool,
     pub version: String,
     pub size: u64,
+    pub parameters: Option<Vec<GrammarModelParameterDto>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -2248,7 +2290,9 @@ pub struct GrammarModelsOverviewDto {
     pub package_models: std::collections::HashMap<String, String>,
     pub reranker_packages: Option<Vec<String>>,
     pub schema_models: Option<std::collections::HashMap<String, std::collections::HashMap<String, String>>>,
+    pub schema_model_parameters: Option<std::collections::HashMap<String, std::collections::HashMap<String, std::collections::HashMap<String, std::collections::HashMap<String, i32>>>>>,
     pub reranker_schemas: Option<std::collections::HashMap<String, Vec<String>>>,
+    pub reranker_models: Option<std::collections::HashMap<String, std::collections::HashMap<String, String>>>,
     pub migration_errors: Option<Vec<String>>,
 }
 
@@ -2283,6 +2327,7 @@ pub async fn manage_grammar_model(
 pub async fn set_package_reranker(
     package_key: String,
     schema_id: Option<String>,
+    model_id: Option<String>,
     enabled: bool,
     android_deploy: impl Fn() -> DartFnFuture<String> + Send + Sync,
 ) -> Result<GrammarModelsOverviewDto, String> {
@@ -2290,10 +2335,10 @@ pub async fn set_package_reranker(
     let _guard = state.install_lock.lock().await;
     let host = InstallHost::new(state.host.clone(), android_deploy);
     use keytao_app_core::grammar_models;
-    let result = match schema_id {
-        Some(id) => grammar_models::set_schema_reranker(&state.core, &package_key, &id, enabled, &host).await,
-        None => grammar_models::set_package_reranker(&state.core, &package_key, enabled, &host).await,
-    };
+    let result = grammar_models::set_reranker_model(
+        &state.core, &package_key, schema_id.as_deref(),
+        model_id.as_deref().unwrap_or(grammar_models::RERANKER_ID), enabled, &host,
+    ).await;
     runtime::dto(result.map_err(|error| error.to_string())?)
 }
 
@@ -2312,6 +2357,25 @@ pub async fn set_package_grammar_model(
         None => grammar_models::set_package_model(&state.core, &package_key, model_id.as_deref(), &host).await,
     };
     runtime::dto(result.map_err(|error| error.to_string())?)
+}
+
+pub async fn set_schema_model_parameters(
+    package_key: String,
+    schema_id: String,
+    model_id: String,
+    parameters: std::collections::HashMap<String, i32>,
+    android_deploy: impl Fn() -> DartFnFuture<String> + Send + Sync,
+) -> Result<GrammarModelsOverviewDto, String> {
+    let state = runtime::state()?;
+    let _guard = state.install_lock.lock().await;
+    let host = InstallHost::new(state.host.clone(), android_deploy);
+    runtime::dto(
+        keytao_app_core::grammar_models::set_schema_model_parameters(
+            &state.core, &package_key, &schema_id, &model_id, parameters.into_iter().collect(), &host,
+        )
+        .await
+        .map_err(|error| error.to_string())?,
+    )
 }
 
 pub fn rime_ice_status() -> Result<AddonStatusDto, String> {

@@ -28,8 +28,13 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: RemixIcon
+      fonts:
+        - asset: assets/fonts/remixicon.ttf
   assets:
     - assets/logo.png
+    - assets/keytao_pinyin_t9.schema.yaml
     - assets/licenses/
     - third_party/webview_core/NOTICE
     - third_party/webview_core/LICENSE

@@ -631,6 +631,42 @@ fn real_librime_non_grammar_sentence_parity() {
 
 #[test]
 #[cfg(not(target_os = "ios"))]
+fn module_gate_resolves_nested_weights_inside_the_model_directory() {
+    let dir = scratch_dir();
+    let weights = dir.join("weights");
+    fs::create_dir(&weights).unwrap();
+    fs::write(weights.join("demo.gram"), b"fixture").unwrap();
+    let schema = dir.join("build/demo.schema.yaml");
+    let enabled = |language: &str| {
+        let config = serde_json::json!({
+            "schema": {"schema_id": "demo"}, "grammar": {"language": language},
+        });
+        fs::write(&schema, serde_yaml::to_string(&config).unwrap()).unwrap();
+        wanxiang_grammar_enabled(&dir)
+    };
+    assert!(enabled("weights/demo"));
+    for invalid in [
+        "weights/../weights/demo",
+        "./weights/demo",
+        "weights//demo",
+        "weights\\demo",
+        "C:/demo",
+    ] {
+        assert!(!super::valid_grammar_language(invalid), "{invalid}");
+        assert!(!enabled(invalid), "{invalid}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&weights, dir.join("linked")).unwrap();
+        std::os::unix::fs::symlink(weights.join("demo.gram"), dir.join("linked.gram")).unwrap();
+        assert!(!enabled("linked/demo"));
+        assert!(!enabled("linked"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[cfg(not(target_os = "ios"))]
 fn module_gate_accepts_any_deployed_grammar_schema_and_custom_model() {
     let dir = scratch_dir();
     fs::write(

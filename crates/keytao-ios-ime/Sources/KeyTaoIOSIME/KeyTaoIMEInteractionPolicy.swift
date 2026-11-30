@@ -401,6 +401,46 @@ enum KeyTaoBackspaceGesturePolicy {
     }
 }
 
+struct KeyTaoSymbolStackLayout {
+    let itemHeight: CGFloat
+    let gap: CGFloat
+    let maxOffset: CGFloat
+
+    init(height: CGFloat, count: Int, requested: CGFloat?, gap: CGFloat) {
+        let slots = CGFloat(max(1, min(count, 4)))
+        self.gap = gap
+        let automatic = (height - (slots - 1) * gap) / slots
+        itemHeight = requested.map { min(96, max(24, $0)) } ?? max(24, automatic)
+        maxOffset = max(0, CGFloat(count) * (itemHeight + gap) - gap - height)
+    }
+
+    func offset(_ value: CGFloat) -> CGFloat { min(max(0, value), maxOffset) }
+
+    func rect(for index: Int, viewport: CGRect, offset value: CGFloat) -> CGRect {
+        CGRect(x: viewport.minX, y: viewport.minY + CGFloat(index) * (itemHeight + gap) - offset(value),
+               width: viewport.width, height: itemHeight)
+    }
+
+    func index(at point: CGPoint, viewport: CGRect, offset value: CGFloat, count: Int) -> Int? {
+        guard viewport.contains(point) else { return nil }
+        let index = Int((point.y - viewport.minY + offset(value)) / (itemHeight + gap))
+        guard index < count, rect(for: index, viewport: viewport, offset: value).contains(point) else { return nil }
+        return index
+    }
+}
+
+struct KeyTaoSymbolStackDrag {
+    let start: CGPoint
+    let initialOffset: CGFloat
+    private(set) var moved = false
+
+    mutating func update(at point: CGPoint) -> CGFloat? {
+        let distance = CGPoint(x: point.x - start.x, y: point.y - start.y)
+        moved = moved || hypot(distance.x, distance.y) >= KeyTaoIMEInteractionTuning.candidateDragSlop
+        return moved ? initialOffset - distance.y : nil
+    }
+}
+
 struct KeyTaoInlineCandidateBarLayout {
     let previous: CGRect?
     private let nextFrame: CGRect?

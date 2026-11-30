@@ -347,6 +347,7 @@ fn normalize_config(raw: GitSchemeConfig) -> Result<(GitSchemeConfig, ParsedHost
 fn is_archive_asset_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     (lower.ends_with(".zip")
+        || lower.ends_with(".7z")
         || lower.ends_with(".tar.gz")
         || lower.ends_with(".tgz")
         || lower.ends_with(".tar.xz"))
@@ -768,6 +769,9 @@ fn extract_archive_to_dir(archive_path: &Path, dest: &Path) -> Result<(), CoreEr
     if read >= 4 && &magic[..2] == b"PK" && matches!(magic[2..4], [3, 4] | [5, 6]) {
         return extract_zip(file, dest);
     }
+    if read == 6 && magic == *b"7z\xbc\xaf\x27\x1c" {
+        return super::local_import::extract_filtered_7z(file, dest, false);
+    }
     if read >= 2 && magic[..2] == [0x1f, 0x8b] {
         let decoder = flate2::read::GzDecoder::new(BufReader::new(file));
         return extract_tar(decoder, dest);
@@ -777,7 +781,7 @@ fn extract_archive_to_dir(archive_path: &Path, dest: &Path) -> Result<(), CoreEr
         return extract_tar(decoder, dest);
     }
     Err(CoreError::Other(
-        "不支持的压缩包格式（仅支持 .zip、.tar.gz、.tar.xz）".into(),
+        "不支持的压缩包格式（支持 .zip、.7z、.tar.gz、.tar.xz）".into(),
     ))
 }
 

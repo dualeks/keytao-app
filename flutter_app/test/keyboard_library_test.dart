@@ -317,6 +317,55 @@ class _RecommendationCore extends FakeCore {
 }
 
 void main() {
+  testWidgets(
+    'a symbol strip scrolls without typing and taps the visible item',
+    (tester) async {
+      final controller = ViewController(BridgePlatform.android);
+      addTearDown(controller.dispose);
+      final theme = controller.resolveCandidatePanelPreview(
+        colorScheme: UiColorSchemeDto.light,
+        accentColor: '#3B73D9',
+        fontSize: 20,
+        systemDark: false,
+      );
+      final typed = <String>[];
+      await tester.pumpWidget(
+        _testApp(
+          MobileKeyboardPreview(
+            schemeName: 'Demo',
+            theme: theme,
+            fullHeight: true,
+            showToolbar: false,
+            layoutOverride: {
+              'rows': [
+                [
+                  {
+                    'label': 'strip',
+                    'stackItemHeight': 40,
+                    'stack': [
+                      for (var i = 0; i < 8; i++)
+                        {'label': 's$i', 'value': '$i'},
+                    ],
+                  },
+                  {'label': 'a'},
+                ],
+              ],
+            },
+            onStackItemTap: (item) => typed.add(item['value'] as String),
+          ),
+        ),
+      );
+      await tester.tap(find.text('s0'));
+      await tester.drag(
+        find.byKey(const ValueKey('keyboard-preview-key-strip')),
+        const Offset(0, -550),
+      );
+      await tester.pumpAndSettle();
+      expect(typed, ['0']);
+      await tester.tap(find.text('s7').hitTestable());
+      expect(typed, ['0', '7']);
+    },
+  );
   test(
     'switch keeps either recommended layout and only offers keydo for keydo',
     () async {
@@ -423,8 +472,13 @@ void main() {
       c.keyboards = _sixKeyboards(currentId: 'keytao.qwerty26');
       c.recommendedKeyboards = [c.keyboards[1], c.keyboards[2]];
       final keyboard = c.keyboards.firstWhere((item) => item.current);
+      final layout = jsonDecode(keyboard.previewLayoutJson) as Map<String, dynamic>;
+      (layout['rows'][1] as List).add({
+        'label': '⇧',
+        'action': {'type': 'shift'},
+      });
       c.documents[keyboard.id] = jsonEncode({
-        ...jsonDecode(keyboard.previewLayoutJson) as Map<String, dynamic>,
+        ...layout,
         'asciiRows': [
           [
             {'label': 'p', 'value': 'p'},
@@ -470,7 +524,20 @@ void main() {
         findsOneWidget,
       );
 
-      // Tap second key on row 0 ("w") to select it for editing.
+      // A function key's icon is edited independently of its input action.
+      await tester.tap(find.byKey(const ValueKey('keyboard-editable-key-1-2')));
+      await tester.pumpAndSettle();
+      final iconSelect = find.byKey(const ValueKey('key-icon-select'));
+      await tester.ensureVisible(iconSelect);
+      await tester.tap(iconSelect);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('实心').last);
+      await tester.pumpAndSettle();
+      await Scrollable.ensureVisible(
+        tester.element(find.byKey(const ValueKey('keyboard-editable-key-0-1'))),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('keyboard-editable-key-0-1')));
       await tester.pumpAndSettle();
       expect(find.textContaining('第 1 行 · 第 2 键'), findsOneWidget);
@@ -525,6 +592,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.savedDocuments.length, 1);
       expect(c.savedDocuments.first.$1, 'keytao.qwerty26');
+      expect(jsonDecode(c.savedDocuments.first.$2)['rows'][1][2]['icon'], 'filled');
       expect(jsonDecode(c.savedDocuments.first.$2), isNot(contains('asciiRows')));
       expect(tester.takeException(), isNull);
     },

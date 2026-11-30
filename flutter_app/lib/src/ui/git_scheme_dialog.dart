@@ -5,6 +5,7 @@ import '../app/controller.dart';
 import '../app/options.dart';
 import '../rust/api/types.dart';
 import 'progress.dart';
+import 'remix_icons.dart';
 import 'widgets.dart';
 
 void showGitSchemeDialog(
@@ -155,7 +156,7 @@ class _GitSchemeDialogState extends State<_GitSchemeDialog> {
           _isInstalled ? '保存并同步' : '下载并添加',
           key: const ValueKey('git-scheme-submit'),
           primary: true,
-          icon: FLucideIcons.download,
+          icon: RemixIcons.download2Line,
           onPress: canSubmit ? _submit : null,
         ),
       ],
@@ -206,7 +207,7 @@ class _GitSchemeDialogState extends State<_GitSchemeDialog> {
                     control: FTextFieldControl.managed(
                       controller: _assetController,
                     ),
-                    hint: '留空自动选择发布包，或填如 full.zip',
+                    hint: '留空自动选择发布包，或填写文件名，如 full.zip、full.7z',
                     enabled: !busy,
                     onSubmit: (_) {
                       if (canSubmit) _submit();

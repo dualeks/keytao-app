@@ -1,7 +1,7 @@
 {
-  "keyboardHeightDp": 246,
-  "candidateBarHeightDp": 52,
-  "keyboardBottomInsetDp": 48,
+  "keyboardHeightDp": 238,
+  "candidateBarHeightDp": 50,
+  "keyboardBottomInsetDp": 0,
   "symbolAutoReturn": false,
   "phrases": ["谢谢", "好的", "收到", "稍等", "我在路上"],
   "clipboardHistoryEnabled": true,
@@ -95,7 +95,13 @@
           { "label": "+", "value": "+" },
           { "label": "*", "value": "*" },
           { "label": "-", "value": "-" },
-          { "label": "/", "value": "/" }
+          { "label": "/", "value": "/" },
+          { "label": "=", "value": "=" },
+          { "label": "%", "value": "%" },
+          { "label": ".", "value": "." },
+          { "label": ",", "value": "," },
+          { "label": "(", "value": "(" },
+          { "label": ")", "value": ")" }
         ]
       },
       { "label": "1", "value": "1" },

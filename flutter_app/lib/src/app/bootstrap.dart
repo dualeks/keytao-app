@@ -69,15 +69,10 @@ BridgePlatform hostPlatform() => switch (Platform.operatingSystem) {
   ),
 };
 
-Future<({AppController controller, OnboardingDto onboarding})> bootstrap({
-  List<String> args = const [],
-  void Function()? onMigratingPackages,
-}) async {
+Future<BridgeInfo> initializeBridge(BridgePlatform platform) async {
   final stopwatch = Stopwatch()..start();
-  await RustLib.init();
+  if (!RustLib.instance.initialized) await RustLib.init();
   final rustLibInitUs = stopwatch.elapsedMicroseconds;
-  const android = AndroidHost();
-  final platform = hostPlatform();
   stopwatch.reset();
   final config = await bridgeConfig(platform);
   final bridgeConfigUs = stopwatch.elapsedMicroseconds;
@@ -91,30 +86,8 @@ Future<({AppController controller, OnboardingDto onboarding})> bootstrap({
     );
     enableAppOperationTiming();
   }
-  if (platform == BridgePlatform.android) await android.adoptAppLogger();
-  final controller = AppController(info: info, android: android);
-  try {
-    await measureAppOperation(
-      AppOperationName.connectEvents,
-      () => controller.connectEvents(args: args),
-    );
-    await measureAppOperation(
-      AppOperationName.startPackageMigration,
-      () => controller.startPackageMigration(onPending: onMigratingPackages),
-    );
-    final onboarding = await measureAppOperation(
-      AppOperationName.onboarding,
-      core.onboarding,
-    );
-    await measureAppOperation(
-      AppOperationName.refreshState,
-      controller.refreshState,
-    );
-    return (controller: controller, onboarding: onboarding);
-  } catch (_) {
-    controller.dispose();
-    rethrow;
-  }
+  if (platform == BridgePlatform.android) await const AndroidHost().adoptAppLogger();
+  return info;
 }
 
 Future<BridgeConfig> bridgeConfig(

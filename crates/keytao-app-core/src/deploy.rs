@@ -1510,7 +1510,7 @@ async fn finish_isolated_deploy(
     ))
 }
 
-fn isolated_plan_lock(root: &Path) -> Result<std::fs::File, String> {
+pub(crate) fn isolated_plan_lock(root: &Path) -> Result<std::fs::File, String> {
     std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
     let lock = crate::packages::safe_path(root, ".keytao-deploy-plan.lock")?;
     let lock = std::fs::File::options()

@@ -10,10 +10,12 @@ import '../app/options.dart';
 import '../app/uninstaller.dart';
 import '../rust/api/types.dart';
 import 'debug_page.dart';
+import 'remix_icons.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
 const _licenses = [
+  ('Remix Icon', 'Remix Icon License 1.0', ['assets/licenses/remixicon-LICENSE.txt']),
   ('librime', 'BSD-3-Clause', ['assets/licenses/librime-LICENSE.txt']),
   (
     'libjd-engine',
@@ -118,7 +120,7 @@ class AboutPage extends StatelessWidget {
             ActionButton('取消', onPress: () => Navigator.pop(context)),
             ActionButton(
               '继续',
-              icon: FLucideIcons.trash2,
+              icon: RemixIcons.deleteBin6Line,
               primary: true,
               onPress: () => Navigator.pop(context, true),
             ),
@@ -171,7 +173,7 @@ class AboutPage extends StatelessWidget {
               ActionButton('返回', onPress: () => Navigator.pop(context)),
               ActionButton(
                 '永久删除并卸载',
-                icon: FLucideIcons.trash2,
+                icon: RemixIcons.deleteBin6Line,
                 primary: true,
                 onPress: confirmed ? () => Navigator.pop(context, true) : null,
               ),
@@ -233,28 +235,38 @@ class AboutPage extends StatelessWidget {
       child: FButton.icon(
         variant: FButtonVariant.ghost,
         onPress: () => controller.open(url),
-        child: Icon(FLucideIcons.externalLink, size: 16, semanticLabel: label),
+        child: Icon(RemixIcons.externalLinkLine, size: 16, semanticLabel: label),
       ),
     );
   }
 
-  Widget _licenseRow(String name, VoidCallback onPress, {String? license}) =>
-      FButton.raw(
-        variant: FButtonVariant.ghost,
-        onPress: onPress,
-        child: SettingRow(
-          name,
-          keepInline: true,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 8,
-            children: [
-              if (license != null) Text(license),
-              const Icon(FLucideIcons.chevronRight, size: 16),
-            ],
+  Widget _licenseRow(
+    BuildContext context,
+    String name,
+    VoidCallback onPress, {
+    String? license,
+  }) => FButton.raw(
+    variant: FButtonVariant.ghost,
+    onPress: onPress,
+    child: Row(
+      spacing: 8,
+      children: [
+        Expanded(
+          flex: 2,
+          child: Text(
+            name,
+            style: context.theme.typography.body.sm.copyWith(
+              color: context.theme.colors.foreground,
+              fontWeight: FontWeight.w400,
+            ),
           ),
         ),
-      );
+        if (license != null)
+          Expanded(flex: 3, child: Text(license, textAlign: TextAlign.end)),
+        const Icon(RemixIcons.arrowRightSLine, size: 16),
+      ],
+    ),
+  );
 
   Future<String> _loadLicenseAssets(List<String> assets) async =>
       (await Future.wait(assets.map(rootBundle.loadString))).join('\n\n');
@@ -339,7 +351,7 @@ class AboutPage extends StatelessWidget {
             HairlineGridCell(
               child: Section(
                 title: AppStrings.about,
-                icon: FLucideIcons.info,
+                icon: RemixIcons.informationLine,
                 children: [
                   ValueRow(
                     AppStrings.keytaoVersion,
@@ -364,7 +376,7 @@ class AboutPage extends StatelessWidget {
                                     ),
                                   )
                                 : Icon(
-                                    FLucideIcons.refreshCw,
+                                    RemixIcons.refreshLine,
                                     size: 16,
                                     semanticLabel: checkUpdateLabel,
                                   ),
@@ -435,11 +447,13 @@ class AboutPage extends StatelessWidget {
                 children: [
                   for (final (name, license, assets) in _licenses)
                     _licenseRow(
+                      context,
                       name,
                       () => _showLicense(context, name, assets),
                       license: license,
                     ),
                   _licenseRow(
+                    context,
                     '全部开源许可',
                     () => showLicensePage(
                       context: context,
@@ -454,7 +468,7 @@ class AboutPage extends StatelessWidget {
               HairlineGridCell(
                 child: Section(
                   title: '应用卸载',
-                  icon: FLucideIcons.trash2,
+                  icon: RemixIcons.deleteBin6Line,
                   children: [
                     SettingRow(
                       '卸载 KeyTao',
@@ -462,7 +476,7 @@ class AboutPage extends StatelessWidget {
                       child: ActionButton(
                         '卸载应用',
                         key: const ValueKey('uninstall-keytao'),
-                        icon: FLucideIcons.trash2,
+                        icon: RemixIcons.deleteBin6Line,
                         onPress: c.busy || c.syncingDictionary
                             ? null
                             : () => _uninstall(context),

@@ -11,6 +11,7 @@ import 'package:keytao/src/app/options.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/ui/candidate_panel_preview.dart';
 import 'package:keytao/src/ui/color_picker.dart';
+import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/settings.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/theme_editor.dart';
@@ -463,7 +464,7 @@ void main() {
     for (final key in 'qwertyuiopasdfghjkl⇧zxcvbnm⌫'.split('')) {
       expect(find.byKey(ValueKey('keyboard-preview-key-$key')), findsOneWidget);
     }
-    for (final label in ['123', '，', '空格', '。', '↵']) {
+    for (final label in ['123', '，', '空格', '。', '换行']) {
       expect(
         find.byKey(ValueKey('keyboard-preview-key-$label')),
         findsOneWidget,
@@ -546,7 +547,7 @@ void main() {
       );
       await tester.tapAt(tester.getRect(space).topLeft + const Offset(8, 8));
       await tester.tap(find.text('KeyTao'));
-      await tester.tap(find.byIcon(FLucideIcons.grid2x2));
+      await tester.tap(find.byIcon(RemixIcons.gridLine));
       await show(highlighted: 'mobile.candidateBar.background');
       await tester.pumpAndSettle();
       await tester.tap(find.text('zhè'));
@@ -1088,7 +1089,7 @@ void main() {
       final picker = find.byType(BackgroundPicker);
       final custom = find.descendant(
         of: picker,
-        matching: find.byIcon(FLucideIcons.pipette),
+        matching: find.byIcon(RemixIcons.dropperLine),
       );
       Future<void> editBackground() async {
         await tester.ensureVisible(custom);
@@ -1142,7 +1143,7 @@ void main() {
 
       final reset = find.descendant(
         of: picker,
-        matching: find.byIcon(FLucideIcons.rotateCcw),
+        matching: find.byIcon(RemixIcons.arrowGoBackLine),
       );
       await tester.ensureVisible(reset);
       await tester.tap(reset);
@@ -1366,4 +1367,37 @@ void main() {
       }
     },
   );
+
+  testWidgets('candidate panel preview renders scheme-specific preedit', (
+    tester,
+  ) async {
+    final controller = ViewController(BridgePlatform.macOs);
+    addTearDown(controller.dispose);
+    final theme = controller.resolveCandidatePanelPreview(
+      colorScheme: UiColorSchemeDto.light,
+      accentColor: '#3B73D9',
+      fontSize: 20,
+      systemDark: false,
+    );
+    await tester.pumpWidget(
+      KeyTaoTheme(
+        platform: BridgePlatform.macOs,
+        home: FScaffold(
+          child: CandidatePanelPreview(
+            theme: theme,
+            showPreedit: true,
+            preedit: '2',
+            candidates: const [
+              (text: '啊', comment: 'a'),
+              (text: '爱', comment: 'ai'),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(_pcText('2'), findsWidgets);
+    expect(_pcText('啊'), findsOneWidget);
+  });
 }

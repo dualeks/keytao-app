@@ -7,6 +7,7 @@ import '../app/controller.dart';
 import '../app/operation_timing.dart';
 import '../rust/api/timing.dart' show AppOperationName;
 import '../rust/api/types.dart';
+import 'remix_icons.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -211,7 +212,7 @@ class _SystemFontPickerState extends State<SystemFontPicker> {
               ),
             ),
             if (widget.selected == family)
-              const Icon(FLucideIcons.check, size: 16, semanticLabel: '已选择'),
+              const Icon(RemixIcons.checkLine, size: 16, semanticLabel: '已选择'),
           ],
         ),
       ),

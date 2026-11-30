@@ -47,6 +47,7 @@ class CandidatePanel: NSPanel {
         hasShadow = false
         isMovable = false
         hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         rootView.wantsLayer = true
         rootView.layer?.backgroundColor = NSColor.clear.cgColor
@@ -290,7 +291,8 @@ class CandidatePanel: NSPanel {
             navX += navigationSize + gap
         }
 
-        if !isVisible { orderFront(nil) }
+        // The text client stays active while IMKit presents this nonactivating panel.
+        orderFrontRegardless()
     }
 
     private func apply(_ theme: ImeTheme) {

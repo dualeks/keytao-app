@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:keytao/src/rust/api/types.dart';
+import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
 import 'package:keytao/src/ui/theme.dart';
 
@@ -36,7 +37,7 @@ void main() {
       final txjx = find.byKey(const ValueKey('shelf-scheme-txjx'));
       final more = find.descendant(
         of: txjx,
-        matching: find.byIcon(FLucideIcons.ellipsis),
+        matching: find.byIcon(RemixIcons.moreLine),
       );
       await tester.drag(
         find.byKey(const ValueKey('scheme-shelf')),

@@ -41,6 +41,10 @@ pub(crate) mod tests {
 
     impl AddonHost {
         pub(crate) fn new(root: &Path) -> Self {
+            Self::for_platform(root, crate::Platform::MacOs)
+        }
+
+        pub(crate) fn for_platform(root: &Path, platform: crate::Platform) -> Self {
             struct Sink;
             impl crate::EventSink for Sink {
                 fn emit(&self, _: crate::CoreEvent) {}
@@ -53,7 +57,7 @@ pub(crate) mod tests {
                         cache_dir: root.join("cache"),
                         resource_dir: root.join("resources"),
                         app_version: "test".into(),
-                        platform: crate::Platform::MacOs,
+                        platform,
                     },
                     Arc::new(Sink),
                 )

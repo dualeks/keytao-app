@@ -66,6 +66,8 @@ class AndroidHost {
       _channel.invokeMapMethod<String, dynamic>('importLocalSchemeDirectory');
   Future<Map<String, dynamic>?> importLocalSchemeArchive() =>
       _channel.invokeMapMethod<String, dynamic>('importLocalSchemeArchive');
+  Future<bool> saveSchemeZip(String path) async =>
+      await _channel.invokeMethod<bool>('saveSchemeZip', {'path': path}) ?? false;
   Future<Map<String, dynamic>> smartExtractZipToPrivate(String zipPath) =>
       _map('smartExtractZipToPrivate', {'zipPath': zipPath});
   Future<Map<String, dynamic>> deployImeData() => _map('deployImeData');

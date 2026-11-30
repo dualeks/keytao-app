@@ -49,7 +49,17 @@ fn write_sync_snapshot(runtime: &Path) -> PathBuf {
 async fn removing_last_active_package_clears_marker_fallback_and_backs_up_learning_cleanly() {
     let (_directory, host) = fixture();
     let runtime = host.root.join("runtime/keytao");
-    let snapshot = write_sync_snapshot(&runtime);
+    write_sync_snapshot(&runtime);
+    let archive = archive_from_files(&[
+        ("keytao.schema.yaml".into(), b"schema: {schema_id: keytao, name: Updated}\nengine: {translators: [table_translator]}\ntranslator: {dictionary: keytao}\n".to_vec()),
+        ("keytao.dict.yaml".into(), "---\nname: keytao\nversion: '2'\n...\n过时\tgs\n".as_bytes().to_vec()),
+    ]).unwrap();
+    let edits = runtime.join(".keytao-dictionary/keytao/remove.txt");
+    fs::create_dir_all(edits.parent().unwrap()).unwrap();
+    fs::write(&edits, "过时\tgs\n").unwrap();
+    let user_words = runtime.join("keytao.user.dict.yaml");
+    let words = "---\nname: keytao.user\nversion: '1'\n...\n自造词\tzzci\n";
+    fs::write(&user_words, words).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -59,18 +69,7 @@ async fn removing_last_active_package_clears_marker_fallback_and_backs_up_learni
         .await
         .unwrap();
     assert!(paths.is_empty());
-    assert_eq!(fs::read(snapshot).unwrap(), b"sync snapshot");
-    assert!(!runtime.join("keytao.userdb").exists());
-    let backups: Vec<_> = fs::read_dir(host.root.join("migrations"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    assert_eq!(backups.len(), 1);
-    assert_eq!(
-        fs::read(backups[0].join("runtime/keytao/keytao.userdb/words")).unwrap(),
-        b"learned content"
-    );
-    assert!(!backups[0].join("runtime/keytao/sync").exists());
+    assert!(!runtime.exists());
     assert!(RuntimeDirs::active_package_key(&host.root).is_none());
     assert!(RuntimeDirs::migration_complete(&host.root));
     assert!(keytao_core::ReloadStamp::path(&host.root).is_file());
@@ -80,6 +79,61 @@ async fn removing_last_active_package_clears_marker_fallback_and_backs_up_learni
             .exists()
     );
     assert!(host.core.state().installed_packages.is_empty());
+    remove_scheme_package(&host.core, "keytao", &host).await.unwrap();
+    store_cloud_archive(&host.core, "keytao", Some("v2"), "official", None, &archive, &host.root).unwrap();
+    materialize(&host, "keytao");
+    assert_eq!(fs::read(runtime.join(SYNC_SNAPSHOT)).unwrap(), b"sync snapshot");
+    assert_eq!(fs::read(runtime.join("keytao.userdb/words")).unwrap(), b"learned content");
+    assert_eq!(fs::read_to_string(edits).unwrap(), "过时\tgs\n");
+    assert_eq!(fs::read_to_string(user_words).unwrap(), words);
+}
+
+fn materialize(host: &AddonHost, key: &str) {
+    host.write_bundled_keytao();
+    let shared = crate::deploy::deploy_shared_data_dir(&host.core, &host.root);
+    crate::runtime_materialize::materialize_installed_package(&host.core, &host.root, &shared, key).unwrap();
+}
+
+#[tokio::test]
+async fn removal_rejects_a_busy_deploy_or_unwritable_state_without_deactivating_the_package() {
+    let (_directory, host) = fixture();
+    let check = || {
+        assert_eq!(RuntimeDirs::active_package_key(&host.root).as_deref(), Some("keytao"));
+        assert!(PackageStore::new(&host.core).package_path("keytao").is_dir());
+        assert!(host.core.state().installed_packages.contains_key("keytao"));
+        assert_eq!(fs::read(host.root.join("runtime/keytao/keytao.userdb/words")).unwrap(), b"learned content");
+    };
+    let plan = crate::deploy::isolated_plan_lock(&host.root).unwrap();
+    assert!(remove_scheme_package(&host.core, "keytao", &host).await.is_err());
+    check();
+    drop(plan);
+    let state = host.core.env().data_dir.join("app-state.json");
+    fs::rename(&state, state.with_extension("saved")).unwrap();
+    fs::create_dir(&state).unwrap();
+    assert!(remove_scheme_package(&host.core, "keytao", &host).await.is_err());
+    check();
+}
+
+#[cfg(unix)]
+#[test]
+fn runtime_archive_rolls_back_failed_removal_and_does_not_follow_links() {
+    let (directory, host) = fixture();
+    let runtime = host.root.join("runtime/keytao");
+    let external = directory.path().join("source");
+    fs::create_dir_all(&external).unwrap();
+    fs::write(external.join("contents"), b"original").unwrap();
+    std::os::unix::fs::symlink(&external, runtime.join("build")).unwrap();
+    std::os::unix::fs::symlink(&external, runtime.join("external")).unwrap();
+    assert!(uninstall_runtime(&host.core, &host.root, "keytao", || Err("failure".into())).is_err());
+    assert!(runtime.join("build").is_symlink());
+    assert_eq!(fs::read(runtime.join("keytao.userdb/words")).unwrap(), b"learned content");
+
+    uninstall_runtime(&host.core, &host.root, "keytao", || Ok(())).unwrap();
+    assert!(!runtime.exists());
+    restore_uninstalled_runtime(&host.core, &host.root, "keytao").unwrap();
+    assert!(!runtime.join("build").is_symlink());
+    assert!(runtime.join("external").is_symlink());
+    assert_eq!(fs::read(external.join("contents")).unwrap(), b"original");
 }
 
 #[cfg(target_os = "macos")]
@@ -144,7 +198,7 @@ async fn removing_active_ime_jd_packages_skips_unconverted_fallbacks() {
 }
 
 #[tokio::test]
-async fn removing_local_scheme_never_retains_or_backs_up_modified_files() {
+async fn removing_local_scheme_restores_edits_only_for_its_original_import() {
     let (_directory, host) = fixture();
     let source = host.root.join("local-source");
     fs::create_dir_all(&source).unwrap();
@@ -163,7 +217,54 @@ async fn removing_local_scheme_never_retains_or_backs_up_modified_files() {
         .unwrap();
     assert!(paths.is_empty());
     assert!(!local_runtime.exists());
-    assert!(!host.root.join("migrations").exists());
+    assert!(source.join("my_local.schema.yaml").is_file());
+    let other = host.root.join("other/local-source");
+    fs::create_dir_all(&other).unwrap();
+    fs::copy(source.join("my_local.schema.yaml"), other.join("my_local.schema.yaml")).unwrap();
+    assert_eq!(import_local_scheme(&host.core, &other, "Other", None).unwrap(), local_key);
+    materialize(&host, &local_key);
+    assert!(!local_runtime.join("my_local.custom.yaml").exists());
+    remove_scheme_package(&host.core, &local_key, &host).await.unwrap();
+    assert_eq!(import_local_scheme(&host.core, &source, "Original", None).unwrap(), local_key);
+    materialize(&host, &local_key);
+    assert_eq!(fs::read(local_runtime.join("my_local.custom.yaml")).unwrap(), b"modified: true\n");
+}
+
+#[tokio::test]
+async fn mobile_picker_reinstalls_restore_edits_across_temporary_directories() {
+    for (platform, zip) in [(crate::Platform::Android, false), (crate::Platform::Ios, true)] {
+        let directory = tempfile::tempdir().unwrap();
+        let host = AddonHost::for_platform(directory.path(), platform);
+        let schema = b"schema: {schema_id: fixture, name: Fixture}\n";
+        let stage = |id| {
+            let parent = directory.path().join("cache").join(format!("local-scheme-{id}"));
+            fs::create_dir_all(&parent).unwrap();
+            if zip {
+                let source = parent.join("example.zip");
+                let bytes = archive_from_files(&[("fixture.schema.yaml".into(), schema.to_vec())]).unwrap();
+                fs::write(&source, bytes).unwrap();
+                source
+            } else {
+                let source = parent.join("example");
+                fs::create_dir(&source).unwrap();
+                fs::write(source.join("fixture.schema.yaml"), schema).unwrap();
+                source
+            }
+        };
+        let first = stage("c2e85ed3-6ae8-4399-bf7d-fd5ef7437789");
+        let key = import_local_scheme(&host.core, &first, "Example", None).unwrap();
+        materialize(&host, &key);
+        let runtime = host.root.join("runtime").join(&key);
+        let user = runtime.join("fixture.custom.yaml");
+        fs::write(&user, b"modified: true\n").unwrap();
+        remove_scheme_package(&host.core, &key, &host).await.unwrap();
+        assert!(!runtime.exists());
+
+        let second = stage("CB60CF37-059A-4583-8B5E-07ABDE3ACCC0");
+        assert_eq!(import_local_scheme(&host.core, &second, "Example", None).unwrap(), key);
+        materialize(&host, &key);
+        assert_eq!(fs::read(user).unwrap(), b"modified: true\n");
+    }
 }
 
 #[tokio::test]
@@ -178,7 +279,7 @@ async fn removing_local_scheme_with_malformed_installation_keeps_sync() {
     .unwrap();
     let key = import_local_scheme(&host.core, &source, "Fixture", None).unwrap();
     let runtime = host.root.join("runtime").join(&key);
-    let snapshot = write_sync_snapshot(&runtime);
+    write_sync_snapshot(&runtime);
     fs::write(runtime.join("installation.yaml"), b"sync_dir: [\n").unwrap();
     let custom = runtime.join("fixture.custom.yaml");
     fs::write(&custom, b"modified: true\n").unwrap();
@@ -186,12 +287,13 @@ async fn removing_local_scheme_with_malformed_installation_keeps_sync() {
     remove_scheme_package(&host.core, &key, &host)
         .await
         .unwrap();
-    assert_eq!(fs::read(snapshot).unwrap(), b"sync snapshot");
-    assert!(!runtime.join("installation.yaml").exists());
-    assert!(!custom.exists());
+    assert!(!runtime.exists());
     assert!(!PackageStore::new(&host.core).package_path(&key).exists());
     assert!(!host.core.state().installed_packages.contains_key(&key));
-    assert!(!host.root.join("migrations").exists());
+    assert_eq!(import_local_scheme(&host.core, &source, "Fixture", None).unwrap(), key);
+    materialize(&host, &key);
+    assert_eq!(fs::read(runtime.join(SYNC_SNAPSHOT)).unwrap(), b"sync snapshot");
+    assert_eq!(fs::read(custom).unwrap(), b"modified: true\n");
 }
 
 #[tokio::test]

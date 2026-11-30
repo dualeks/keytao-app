@@ -1,3 +1,4 @@
+import CoreText
 import UIKit
 
 protocol KeyTaoIOSKeyboardViewDelegate: AnyObject {
@@ -151,6 +152,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         var backspaceGestureUnits = 0
         var backspaceGestureConsumed = false
         var pressedStackIndex: Int?
+        var stackDrag: KeyTaoSymbolStackDrag?
         var alternatePanel: AlternatePanel?
         var longPressWorkItem: DispatchWorkItem?
         var repeatTimer: Timer?
@@ -297,6 +299,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var currentRimeSchemaID: String?
     private var englishSchemaID: String?
     private var lastLayoutWasEnglish = false
+    private var stackOffsets: [Int: CGFloat] = [:]
     private var isEnglishMode: Bool {
         let schemaID = state.schemaId.isEmpty ? currentRimeSchemaID : state.schemaId
         return hostTraits.bypassesRime || state.asciiMode || (englishSchemaID != nil && schemaID == englishSchemaID)
@@ -1159,15 +1162,17 @@ final class KeyTaoIOSKeyboardView: UIView {
             }
             return
         }
+        let hit = keyHitLayout.firstIndex(where: { isVisibleKey($0, at: point) && $0.rect.contains(point) })
+        let hitsStack = hit.flatMap { keyRects[$0].spec.stack }?.isEmpty == false
         if beginsKeyboardScrollTouch, keyboardDragging {
             return
         }
-        if beginsKeyboardScrollTouch, keyboardScrollTouchIdentifier == nil {
+        if beginsKeyboardScrollTouch, !hitsStack, keyboardScrollTouchIdentifier == nil {
             keyboardScrollTouchIdentifier = identifier
             beginKeyboardScrollTouch(identifier: identifier, at: point)
             return
         }
-        guard let keyIndex = keyHitLayout.firstIndex(where: { isVisibleKey($0, at: point) && $0.rect.contains(point) }) else {
+        guard let keyIndex = hit else {
             return
         }
         let key = keyRects[keyIndex]
@@ -1779,19 +1784,21 @@ final class KeyTaoIOSKeyboardView: UIView {
         keyIndex: Int,
         point: CGPoint
     ) {
+        let stack = key.spec.stack ?? []
+        if !stack.isEmpty, activeTouches.values.contains(where: { $0.keyIndex == keyIndex }) { return }
+        let offset = stackOffsets[keyIndex] ?? 0
         let chordEnabled: Bool
         // chord_composer rejects shifted letters; keep Shift on the normal input path.
-        if state.chordComposer && !isEnglishMode && shiftState == .off && !isEmojiSearching {
-            let command = resolveCommand(key.spec, deltaY: 0, rect: key.rect, releaseY: point.y)
+        if stack.isEmpty && state.chordComposer && !isEnglishMode && shiftState == .off && !isEmojiSearching {
+            let command = resolveCommand(key.spec, deltaY: 0)
             chordEnabled = [KeyTaoCommandType.input, KeyTaoCommandType.rimeInput].contains(command.type)
                 && delegate?.keyboardViewWillBeginChord(self) == true
         } else {
             chordEnabled = false
         }
-        let pressedStackIndex = key.spec.stack?.isEmpty == false && key.rect.contains(point)
-            ? stackIndex(in: key.rect, count: key.spec.stack?.count ?? 0, y: point.y)
-            : nil
-        let isBackspace = isBackspaceKey(key.spec)
+        let layout = stackLayout(key)
+        let pressedStackIndex = stack.isEmpty ? nil : layout.index(at: point, viewport: key.rect, offset: offset, count: stack.count)
+        let isBackspace = stack.isEmpty && isBackspaceKey(key.spec)
         let selectionBackspace = isBackspace && usesSelectionBackspaceGesture()
         activeTouches.begin(
             ActiveTouch(
@@ -1805,6 +1812,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 longPressConsumed: isBackspace && !selectionBackspace,
                 backspaceGestureUnits: isBackspace && !selectionBackspace ? 1 : 0,
                 pressedStackIndex: pressedStackIndex,
+                stackDrag: stack.isEmpty ? nil : KeyTaoSymbolStackDrag(start: point, initialOffset: layout.offset(offset)),
                 cursorGesture: isSpaceKey(key.spec) && !hasActiveComposition
                     ? KeyTaoCursorGestureTracker(startX: point.x)
                     : nil
@@ -1813,8 +1821,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         )
         animateKeyPress(keyIndex: keyIndex, pressed: true)
         performPressFeedback()
+        if !stack.isEmpty { return }
         if chordEnabled {
-            let command = resolveCommand(key.spec, deltaY: 0, rect: key.rect, releaseY: point.y)
+            let command = resolveCommand(key.spec, deltaY: 0)
             if let event = chordTouches.begin(
                 identifier,
                 text: command.value,
@@ -1837,6 +1846,18 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func updateKeyTouchMove(identifier: ObjectIdentifier, point: CGPoint) {
         guard let currentTouch = activeTouches[identifier] else {
+            return
+        }
+        if var drag = currentTouch.stackDrag {
+            if let offset = drag.update(at: point) {
+                stackOffsets[currentTouch.keyIndex] = stackLayout(currentTouch.key).offset(offset)
+                accessibilityElementsDirty = true
+                setNeedsDisplay(keyDrawingBounds(currentTouch.key.rect))
+            }
+            activeTouches.move(identifier) { touch in
+                touch.stackDrag = drag
+                if drag.moved { touch.pressedStackIndex = nil }
+            }
             return
         }
         let previousPreview = previewText(for: currentTouch)
@@ -1864,9 +1885,6 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         activeTouches.move(identifier) { touch in
             touch.currentTouchPoint = point
-            touch.pressedStackIndex = touch.key.spec.stack?.isEmpty == false && touch.key.rect.contains(point)
-                ? stackIndex(in: touch.key.rect, count: touch.key.spec.stack?.count ?? 0, y: point.y)
-                : nil
         }
         if let panel = currentTouch.alternatePanel {
             updateAlternateSelection(identifier: identifier, at: point)
@@ -1914,6 +1932,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func finishKeyTouch(identifier: ObjectIdentifier, point: CGPoint) {
         // Do not reintroduce release-time duration filtering; bounce suppression happens only on DOWN.
         guard let touch = activeTouches[identifier] else { return }
+        if touch.stackDrag != nil { updateKeyTouchMove(identifier: identifier, point: point) }
         invalidateKeyTouchFeedback(touch)
         activeTouches.move(identifier) { $0.currentTouchPoint = point }
         if activeTouches[identifier]?.backspaceGestureConsumed == true {
@@ -1926,14 +1945,17 @@ final class KeyTaoIOSKeyboardView: UIView {
         if !activeTouches.values.contains(where: { $0.keyIndex == finishedTouch.keyIndex }) {
             animateKeyPress(keyIndex: finishedTouch.keyIndex, pressed: false)
         }
+        if let drag = finishedTouch.stackDrag {
+            let key = finishedTouch.key
+            guard !drag.moved, let stack = key.spec.stack, let index = finishedTouch.pressedStackIndex,
+                  stackLayout(key).index(at: point, viewport: key.rect,
+                      offset: stackOffsets[finishedTouch.keyIndex] ?? 0, count: stack.count) == index else { return }
+            activateStackItem(stack[index])
+            return
+        }
         if let event = chordTouches.end(identifier) {
             delegate?.keyboardView(self, didTriggerChordKey: event)
-            clearOneShotShift(after: resolveCommand(
-                finishedTouch.key.spec,
-                deltaY: 0,
-                rect: finishedTouch.key.rect,
-                releaseY: finishedTouch.touchStart.y
-            ))
+            clearOneShotShift(after: resolveCommand(finishedTouch.key.spec, deltaY: 0))
             return
         }
         if var panel = finishedTouch.alternatePanel {
@@ -1972,9 +1994,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         let composingSpace = isSpaceKey(finishedTouch.key.spec) && hasActiveComposition
         let command = resolveCommand(
             finishedTouch.key.spec,
-            deltaY: composingSpace ? 0 : point.y - finishedTouch.touchStart.y,
-            rect: finishedTouch.key.rect,
-            releaseY: composingSpace ? finishedTouch.key.rect.midY : point.y
+            deltaY: composingSpace ? 0 : point.y - finishedTouch.touchStart.y
         )
         if isConfirmationCommand(command) {
             performMediumFeedback(playSound: false)
@@ -2404,9 +2424,41 @@ final class KeyTaoIOSKeyboardView: UIView {
             elements.append(query)
         }
         let viewport = CGRect(x: 0, y: keyboardScrollViewportTop, width: bounds.width, height: keyboardScrollViewportHeight)
-        for key in keyRects {
+        for (keyIndex, key) in keyRects.enumerated() {
             let visibleRect = key.sticky || !keyRectsCategorized ? key.rect : key.rect.intersection(viewport)
             guard !visibleRect.isEmpty else { continue }
+            if let stack = key.spec.stack, !stack.isEmpty {
+                let layout = stackLayout(key)
+                let offset = layout.offset(stackOffsets[keyIndex] ?? 0)
+                for (index, item) in stack.enumerated() {
+                    let frame = layout.rect(for: index, viewport: key.rect, offset: offset).intersection(visibleRect)
+                    guard !frame.isEmpty else { continue }
+                    let element = KeyTaoActivatingAccessibilityElement(accessibilityContainer: self)
+                    element.accessibilityFrameInContainerSpace = frame
+                    element.accessibilityTraits = [.button, .keyboardKey]
+                    element.accessibilityLabel = stackLabelForMode(item)
+                    element.activation = { [weak self] in
+                        guard let self else { return false }
+                        self.performPressFeedback()
+                        self.activateStackItem(item)
+                        return true
+                    }
+                    element.accessibilityCustomActions = [-1, 1].compactMap { direction in
+                        let next = layout.offset(offset + CGFloat(direction) * key.rect.height)
+                        guard next != offset else { return nil }
+                        return UIAccessibilityCustomAction(name: direction > 0 ? "后面的符号" : "前面的符号") { [weak self] _ in
+                            guard let self else { return false }
+                            self.stackOffsets[keyIndex] = next
+                            self.accessibilityElementsDirty = true
+                            self.setNeedsDisplay(key.rect)
+                            UIAccessibility.post(notification: .layoutChanged, argument: nil)
+                            return true
+                        }
+                    }
+                    elements.append(element)
+                }
+                continue
+            }
             let element = KeyTaoActivatingAccessibilityElement(accessibilityContainer: self)
             element.accessibilityFrameInContainerSpace = visibleRect
             element.accessibilityTraits = isUnsupportedEditKey(key.spec)
@@ -2512,12 +2564,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func activateAccessibilityKey(_ key: KeyRect) {
-        let command = resolveCommand(
-            key.spec,
-            deltaY: 0,
-            rect: key.rect,
-            releaseY: key.rect.midY
-        )
+        let command = resolveCommand(key.spec, deltaY: 0)
         performPressFeedback()
         dispatchKeyCommand(command)
         clearOneShotShift(after: command)
@@ -2808,6 +2855,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 drawKey(
                     key.spec,
                     rect: key.rect,
+                    keyIndex: index,
                     pressProgress: keyPressProgress(for: index, pressed: touchState.pressed),
                     pressedStackIndices: touchState.pressedStackIndices
                 )
@@ -2914,13 +2962,12 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func drawExpandButton(_ rect: CGRect) {
         let pressed = candidateExpandPressed
         drawToolbarSurface(rect, pressed: pressed, active: false, selected: false)
-        drawText(
-            candidatePanelExpanded ? "⌃" : "⌄",
+        drawRemix(
+            candidatePanelExpanded ? "\u{ea78}" : "\u{ea4e}",
             in: rect,
             color: pressed ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.candidateBar.foreground.uiColor,
             size: fontSize,
-            weight: theme.font.weight,
-            alignment: .center
+            fallback: candidatePanelExpanded ? "⌃" : "⌄"
         )
     }
 
@@ -3928,174 +3975,40 @@ final class KeyTaoIOSKeyboardView: UIView {
         secondary.draw(at: CGPoint(x: x2, y: y2), withAttributes: [.font: secondaryFont, .foregroundColor: secondaryColor])
     }
 
+    static let remixFont: UIFont? = {
+        guard let url = KeyTaoIOSBundle.url(forResource: "keytao_remix", withExtension: "ttf"),
+              let provider = CGDataProvider(url: url as CFURL), let face = CGFont(provider) else { return nil }
+        return CTFontCreateWithGraphicsFont(face, 20, nil, nil) as UIFont
+    }()
+
+    private func drawRemix(_ glyph: String, in rect: CGRect, color: UIColor, size: CGFloat, fallback: String) {
+        if let font = Self.remixFont {
+            drawText(glyph, in: rect, color: color, font: font.withSize(size), alignment: .center)
+        } else {
+            drawText(fallback, in: rect, color: color, size: size, weight: .regular, alignment: .center)
+        }
+    }
+
     private func drawToolbarIcon(_ icon: KeyTaoToolbarIcon, in rect: CGRect, color: UIColor) {
-        guard let context = UIGraphicsGetCurrentContext() else {
-            return
-        }
-        let size = max(14, min(21, rect.width - 16, rect.height - 11))
-        let iconRect = CGRect(x: rect.midX - size / 2, y: rect.midY - size / 2, width: size, height: size)
-        context.saveGState()
-        context.setStrokeColor(color.cgColor)
-        context.setFillColor(color.cgColor)
-        context.setLineWidth(max(1.7, size * 0.095))
-        context.setLineCap(.round)
-        context.setLineJoin(.round)
-
+        let glyph: String
         switch icon {
-        case .function:
-            drawGridIcon(in: iconRect)
-        case .selection:
-            drawSelectionIcon(in: iconRect)
-        case .clipboard:
-            drawClipboardIcon(in: iconRect)
-        case .emoji:
-            drawEmojiIcon(in: iconRect)
+        case .function: glyph = "\u{ea42}"
+        case .selection: glyph = "\u{ec0a}"
+        case .clipboard: glyph = "\u{eb91}"
+        case .emoji: glyph = "\u{ec8d}"
         case .layout:
-            drawLayoutIcon(in: iconRect)
-        case .back:
-            drawBackIcon(in: iconRect)
-        case .previousPage, .nextPage:
-            let direction: CGFloat = icon == .previousPage ? -1 : 1
-            let path = UIBezierPath()
-            path.move(to: CGPoint(x: iconRect.midX - direction * size * 0.16, y: iconRect.minY + size * 0.18))
-            path.addLine(to: CGPoint(x: iconRect.midX + direction * size * 0.18, y: iconRect.midY))
-            path.addLine(to: CGPoint(x: iconRect.midX - direction * size * 0.16, y: iconRect.maxY - size * 0.18))
-            path.stroke()
-        case .edit:
-            drawEditIcon(in: iconRect)
-        case .settings:
-            drawSettingsIcon(in: iconRect)
-        }
-        context.restoreGState()
-    }
-
-    private func drawGridIcon(in rect: CGRect) {
-        let cell = rect.width * 0.34
-        let gap = rect.width - cell * 2
-        for row in 0..<2 {
-            for column in 0..<2 {
-                let x = rect.minX + CGFloat(column) * (cell + gap)
-                let y = rect.minY + CGFloat(row) * (cell + gap)
-                UIBezierPath(
-                    roundedRect: CGRect(x: x, y: y, width: cell, height: cell),
-                    cornerRadius: cell * 0.22
-                ).stroke()
+            switch layoutPresentation.displayedMode {
+            case .oneHanded: glyph = layoutPresentation.side == .left ? "\u{ee94}" : "\u{ee9b}"
+            case .split: glyph = "\u{ee8d}"
+            case .full: glyph = "\u{ee75}"
             }
+        case .back: glyph = "\u{ea60}"
+        case .previousPage: glyph = "\u{ea64}"
+        case .nextPage: glyph = "\u{ea6e}"
+        case .edit: glyph = "\u{ec86}"
+        case .settings: glyph = "\u{f0e6}"
         }
-    }
-
-    private func drawLayoutIcon(in rect: CGRect) {
-        let window = CGRect(
-            x: rect.minX + rect.width * 0.06,
-            y: rect.minY + rect.height * 0.14,
-            width: rect.width * 0.88,
-            height: rect.height * 0.72
-        )
-        UIBezierPath(roundedRect: window, cornerRadius: rect.width * 0.10).stroke()
-        switch layoutPresentation.displayedMode {
-        case .oneHanded:
-            let width = window.width * 0.54
-            let x = layoutPresentation.side == .left ? window.minX : window.maxX - width
-            UIBezierPath(
-                roundedRect: CGRect(x: x, y: window.minY, width: width, height: window.height),
-                cornerRadius: rect.width * 0.07
-            ).stroke()
-        case .split:
-            let gap = window.width * 0.18
-            let width = (window.width - gap) / 2
-            UIBezierPath(
-                roundedRect: CGRect(x: window.minX, y: window.minY, width: width, height: window.height),
-                cornerRadius: rect.width * 0.07
-            ).stroke()
-            UIBezierPath(
-                roundedRect: CGRect(x: window.maxX - width, y: window.minY, width: width, height: window.height),
-                cornerRadius: rect.width * 0.07
-            ).stroke()
-        case .full:
-            break
-        }
-    }
-
-    private func drawSelectionIcon(in rect: CGRect) {
-        let path = UIBezierPath()
-        path.move(to: CGPoint(x: rect.minX + rect.width * 0.24, y: rect.minY + rect.height * 0.12))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.24, y: rect.maxY - rect.height * 0.14))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.42, y: rect.minY + rect.height * 0.66))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.54, y: rect.maxY - rect.height * 0.10))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.68, y: rect.maxY - rect.height * 0.18))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.56, y: rect.minY + rect.height * 0.58))
-        path.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.20, y: rect.minY + rect.height * 0.58))
-        path.close()
-        path.stroke()
-    }
-
-    private func drawClipboardIcon(in rect: CGRect) {
-        let body = CGRect(x: rect.minX + rect.width * 0.2, y: rect.minY + rect.height * 0.16, width: rect.width * 0.6, height: rect.height * 0.72)
-        UIBezierPath(roundedRect: body, cornerRadius: rect.width * 0.1).stroke()
-        let clip = CGRect(x: rect.minX + rect.width * 0.36, y: rect.minY + rect.height * 0.08, width: rect.width * 0.28, height: rect.height * 0.18)
-        UIBezierPath(roundedRect: clip, cornerRadius: rect.width * 0.06).stroke()
-        let line = UIBezierPath()
-        line.move(to: CGPoint(x: body.minX + body.width * 0.22, y: body.midY))
-        line.addLine(to: CGPoint(x: body.maxX - body.width * 0.22, y: body.midY))
-        line.stroke()
-    }
-
-    private func drawEmojiIcon(in rect: CGRect) {
-        UIBezierPath(ovalIn: rect.insetBy(dx: rect.width * 0.08, dy: rect.height * 0.08)).stroke()
-        UIBezierPath(ovalIn: CGRect(x: rect.minX + rect.width * 0.32, y: rect.minY + rect.height * 0.36, width: rect.width * 0.07, height: rect.height * 0.07)).fill()
-        UIBezierPath(ovalIn: CGRect(x: rect.maxX - rect.width * 0.39, y: rect.minY + rect.height * 0.36, width: rect.width * 0.07, height: rect.height * 0.07)).fill()
-        let smile = UIBezierPath()
-        smile.move(to: CGPoint(x: rect.minX + rect.width * 0.32, y: rect.minY + rect.height * 0.62))
-        smile.addQuadCurve(
-            to: CGPoint(x: rect.maxX - rect.width * 0.32, y: rect.minY + rect.height * 0.62),
-            controlPoint: CGPoint(x: rect.midX, y: rect.maxY - rect.height * 0.18)
-        )
-        smile.stroke()
-    }
-
-    private func drawBackIcon(in rect: CGRect) {
-        let path = UIBezierPath()
-        path.move(to: CGPoint(x: rect.maxX - rect.width * 0.15, y: rect.midY))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.18, y: rect.midY))
-        path.move(to: CGPoint(x: rect.minX + rect.width * 0.18, y: rect.midY))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.42, y: rect.minY + rect.height * 0.26))
-        path.move(to: CGPoint(x: rect.minX + rect.width * 0.18, y: rect.midY))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.42, y: rect.maxY - rect.height * 0.26))
-        path.stroke()
-    }
-
-    private func drawEditIcon(in rect: CGRect) {
-        let pencil = UIBezierPath()
-        pencil.move(to: CGPoint(x: rect.minX + rect.width * 0.18, y: rect.maxY - rect.height * 0.27))
-        pencil.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.25, y: rect.minY + rect.height * 0.16))
-        pencil.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.13, y: rect.minY + rect.height * 0.28))
-        pencil.addLine(to: CGPoint(x: rect.minX + rect.width * 0.29, y: rect.maxY - rect.height * 0.16))
-        pencil.addLine(to: CGPoint(x: rect.minX + rect.width * 0.15, y: rect.maxY - rect.height * 0.10))
-        pencil.close()
-        pencil.stroke()
-        let detail = UIBezierPath()
-        detail.move(to: CGPoint(x: rect.minX + rect.width * 0.18, y: rect.maxY - rect.height * 0.27))
-        detail.addLine(to: CGPoint(x: rect.minX + rect.width * 0.29, y: rect.maxY - rect.height * 0.16))
-        detail.stroke()
-    }
-
-    private func drawSettingsIcon(in rect: CGRect) {
-        let rows: [(CGFloat, CGFloat)] = [(0.28, 0.65), (0.5, 0.34), (0.72, 0.58)]
-        for (yRatio, knobRatio) in rows {
-            let y = rect.minY + rect.height * yRatio
-            let path = UIBezierPath()
-            path.move(to: CGPoint(x: rect.minX + rect.width * 0.14, y: y))
-            path.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.14, y: y))
-            path.stroke()
-            let knobRadius = rect.width * 0.085
-            let knob = CGRect(
-                x: rect.minX + rect.width * knobRatio - knobRadius,
-                y: y - knobRadius,
-                width: knobRadius * 2,
-                height: knobRadius * 2
-            )
-            UIBezierPath(ovalIn: knob).fill()
-        }
+        drawRemix(glyph, in: rect, color: color, size: max(14, min(23, rect.width - 12, rect.height - 8)), fallback: "•")
     }
 
     private func drawLogo(in rect: CGRect) {
@@ -4122,6 +4035,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func drawKey(
         _ key: KeyTaoKeySpec,
         rect: CGRect,
+        keyIndex: Int,
         pressProgress: CGFloat,
         pressedStackIndices: Set<Int> = []
     ) {
@@ -4148,6 +4062,8 @@ final class KeyTaoIOSKeyboardView: UIView {
                 stack,
                 style: style,
                 rect: rect,
+                layout: stackLayout(KeyRect(spec: key, rect: rect)),
+                offset: stackOffsets[keyIndex] ?? 0,
                 pressProgress: pressProgress,
                 pressedStackIndices: pressedStackIndices
             )
@@ -4177,20 +4093,26 @@ final class KeyTaoIOSKeyboardView: UIView {
             drawSlottedKeyLabel(label, slots: slots, rect: keyRect, color: color, font: font, style: style)
             return
         }
-        if key.action?.type == KeyTaoCommandType.keyboardPicker || key.action?.type == KeyTaoCommandType.dismissKeyboard {
-            let isGlobe = key.action?.type == KeyTaoCommandType.keyboardPicker
-            let configuration = UIImage.SymbolConfiguration(pointSize: font.pointSize, weight: .regular)
-            if let image = UIImage(systemName: isGlobe ? "globe" : "keyboard.chevron.compact.down", withConfiguration: configuration)?
-                .withTintColor(color, renderingMode: .alwaysOriginal) {
-                image.draw(in: CGRect(
-                    x: keyRect.midX - image.size.width / 2,
-                    y: keyRect.midY - image.size.height / 2,
-                    width: image.size.width,
-                    height: image.size.height
-                ))
+        let symbol: String?
+        switch actionForMode(key).type {
+        case KeyTaoCommandType.keyboardPicker: symbol = "\u{edcf}"
+        case KeyTaoCommandType.dismissKeyboard: symbol = "\u{ea4e}"
+        case KeyTaoCommandType.shift where key.icon != "label":
+            let filled = key.icon == "filled" || isShiftKeyHighlighted
+            if shiftState == .locked {
+                symbol = filled ? "\u{f2ea}" : "\u{f2eb}"
             } else {
-                drawText(isGlobe ? "🌐\u{FE0E}" : "收起", in: keyRect, color: color, font: font, alignment: .center)
+                symbol = filled ? "\u{ea75}" : "\u{ea76}"
             }
+        case KeyTaoCommandType.backspace where key.icon != "label":
+            symbol = key.icon == "filled" ? "\u{ec19}" : "\u{ec1a}"
+        case KeyTaoCommandType.enter where key.icon != "label" && ["↵", "↩", "⏎"].contains(label):
+            symbol = "\u{f307}"
+        default: symbol = nil
+        }
+        if let symbol {
+            drawRemix(symbol, in: keyRect, color: color,
+                      size: min(25 * style.fontScale, keyRect.height * 0.55, keyRect.width * 0.6), fallback: label)
         } else {
             drawText(label, in: keyRect, color: color, font: font, alignment: .center)
         }
@@ -4205,7 +4127,8 @@ final class KeyTaoIOSKeyboardView: UIView {
             ]
             let size = hint.size(withAttributes: attributes)
             hint.draw(
-                at: CGPoint(x: keyRect.maxX - size.width - 4, y: keyRect.minY + 1.5),
+                at: CGPoint(x: key.slots?.topRight == nil ? keyRect.minX + 4 : keyRect.maxX - size.width - 4,
+                            y: keyRect.minY + 1.5),
                 withAttributes: attributes
             )
         }
@@ -4313,14 +4236,17 @@ final class KeyTaoIOSKeyboardView: UIView {
         _ stack: [KeyTaoKeyStackItem],
         style: KeyTaoImeTheme.KeyStyle,
         rect: CGRect,
+        layout: KeyTaoSymbolStackLayout,
+        offset: CGFloat,
         pressProgress: CGFloat,
         pressedStackIndices: Set<Int>
     ) {
-        let itemRects = stackItemRects(in: rect, count: stack.count)
+        UIGraphicsGetCurrentContext()?.clip(to: rect)
         for (index, item) in stack.enumerated() {
             let pressed = pressedStackIndices.contains(index)
-            let itemPressProgress = pressed || pressedStackIndices.isEmpty ? pressProgress : 0
-            var itemRect = itemRects[index]
+            let itemPressProgress = pressed ? pressProgress : 0
+            var itemRect = layout.rect(for: index, viewport: rect, offset: offset)
+            guard itemRect.intersects(rect) else { continue }
             if itemPressProgress > 0 {
                 itemRect.origin.y += itemPressProgress
             }
@@ -4419,12 +4345,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 return nil
             }
         }
-        let command = resolveCommand(
-            key.spec,
-            deltaY: deltaY,
-            rect: key.rect,
-            releaseY: touch.currentTouchPoint.y
-        )
+        let command = resolveCommand(key.spec, deltaY: deltaY)
         guard [
             KeyTaoCommandType.input,
             KeyTaoCommandType.directInput,
@@ -5909,7 +5830,8 @@ final class KeyTaoIOSKeyboardView: UIView {
             rows.insert(contentsOf: recentRows, at: 1)
         }
         if layerMode == .letters {
-            if config.numberRowEnabled, isEnglishMode || config.numberRow == "auto", !rows.isEmpty {
+            if config.numberRowEnabled, config.numberRow != "hidden",
+               isEnglishMode || config.numberRow == "auto", !rows.isEmpty {
                 rows.insert(persistentNumberRow(), at: 0)
             }
         }
@@ -5986,13 +5908,7 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func insertingSystemKey(_ key: KeyTaoKeySpec, into row: [KeyTaoKeySpec], at index: Int) -> [KeyTaoKeySpec] {
         var next = row
-        let weight = keyWeight(key)
-        // Keep the row's total weight stable by taking the width out of the
-        // widest key (the space bar in every shipped layout).
-        if let widest = next.indices.max(by: { keyWeight(next[$0]) < keyWeight(next[$1]) }),
-           keyWeight(next[widest]) - weight >= 1 {
-            next[widest].weight = keyWeight(next[widest]) - weight
-        }
+        // The bottom row already scales all weights to fit the available width.
         next.insert(key, at: index)
         return next
     }
@@ -6486,6 +6402,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func resetKeyboardScroll() {
+        stackOffsets.removeAll()
         if verticalScrollSurface == .symbolKeyboard {
             stopVerticalScrollAnimation()
         }
@@ -6894,9 +6811,7 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func resolveCommand(
         _ key: KeyTaoKeySpec,
-        deltaY: CGFloat,
-        rect: CGRect? = nil,
-        releaseY: CGFloat? = nil
+        deltaY: CGFloat
     ) -> KeyTaoKeyCommand {
         let threshold = config.swipeThresholdDp
         let command: KeyTaoKeyCommand
@@ -6905,7 +6820,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         } else if deltaY > threshold {
             command = resolveSwipeDownCommand(key)
         } else {
-            command = stackCommandForPoint(key, rect: rect, releaseY: releaseY) ?? actionForMode(key)
+            command = actionForMode(key)
         }
         return applyShift(command)
     }
@@ -6996,18 +6911,10 @@ final class KeyTaoIOSKeyboardView: UIView {
         return unsupportedEditVerbs.contains(value)
     }
 
-    private func stackCommandForPoint(_ key: KeyTaoKeySpec, rect: CGRect?, releaseY: CGFloat?) -> KeyTaoKeyCommand? {
-        guard let stack = key.stack, !stack.isEmpty else {
-            return nil
-        }
-        let item: KeyTaoKeyStackItem
-        if let rect, let releaseY, rect.height > 0 {
-            let index = stackIndex(in: rect, count: stack.count, y: releaseY)
-            item = stack[index]
-        } else {
-            item = stack[0]
-        }
-        return actionForMode(item)
+    private func activateStackItem(_ item: KeyTaoKeyStackItem) {
+        let command = applyShift(actionForMode(item))
+        dispatchKeyCommand(command)
+        clearOneShotShift(after: command)
     }
 
     private func activeTouchState(
@@ -7082,28 +6989,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
     }
 
-    private func stackIndex(in rect: CGRect, count: Int, y: CGFloat) -> Int {
-        guard count > 1, rect.height > 0 else {
-            return 0
-        }
-        let itemRects = stackItemRects(in: rect, count: count)
-        if let index = itemRects.firstIndex(where: { y >= $0.minY && y <= $0.maxY }) {
-            return index
-        }
-        let ratio = max(CGFloat(0), min(CGFloat(0.999), (y - rect.minY) / rect.height))
-        return max(0, min(count - 1, Int(ratio * CGFloat(count))))
-    }
-
-    private func stackItemRects(in rect: CGRect, count: Int) -> [CGRect] {
-        guard count > 1 else {
-            return [rect]
-        }
-        let gap = max(CGFloat(0), min(keyboardVerticalGap(), 6))
-        let itemHeight = max(CGFloat(1), (rect.height - gap * CGFloat(count - 1)) / CGFloat(count))
-        return (0..<count).map { index in
-            let y = rect.minY + CGFloat(index) * (itemHeight + gap)
-            return CGRect(x: rect.minX, y: y, width: rect.width, height: itemHeight)
-        }
+    private func stackLayout(_ key: KeyRect) -> KeyTaoSymbolStackLayout {
+        KeyTaoSymbolStackLayout(height: key.rect.height, count: key.spec.stack?.count ?? 0,
+            requested: key.spec.stackItemHeight, gap: max(0, min(keyboardVerticalGap(), 6)))
     }
 
     private func actionForMode(_ item: KeyTaoKeyStackItem) -> KeyTaoKeyCommand {
@@ -7269,12 +7157,7 @@ final class KeyTaoIOSKeyboardView: UIView {
            KeyTaoBackspaceRepeatPolicy(profile: backspaceRepeatProfile()).granularity(at: holdDurationMs) == .segment {
             command = backspaceGestureCommand("deleteSegment")
         } else {
-            command = resolveCommand(
-                touch.key.spec,
-                deltaY: 0,
-                rect: touch.key.rect,
-                releaseY: touch.key.rect.midY
-            )
+            command = resolveCommand(touch.key.spec, deltaY: 0)
         }
         performConfiguredHaptic()
         delegate?.keyboardView(self, didTrigger: command)

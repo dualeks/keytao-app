@@ -6,6 +6,7 @@ import 'package:keytao/src/platform/ios_host.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/ui/input_page.dart';
 import 'package:keytao/src/ui/onboarding.dart';
+import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/theme.dart';
 
 import 'view_fixture.dart';
@@ -118,7 +119,7 @@ void main() {
         contains(done ? '已完成' : '待完成'),
       );
       expect(
-        find.descendant(of: nav, matching: find.byIcon(FLucideIcons.check)),
+        find.descendant(of: nav, matching: find.byIcon(RemixIcons.checkLine)),
         done ? findsOneWidget : findsNothing,
       );
       await tester.tap(nav);

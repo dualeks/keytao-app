@@ -310,6 +310,57 @@ pub(crate) fn archive_from_files(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>,
         .into_inner())
 }
 
+/// Export only the installed source files. Runtime data belongs to the user's input session.
+pub fn export_scheme_package_zip(
+    core: &Core,
+    key: &str,
+    destination: &Path,
+) -> Result<(), CoreError> {
+    use std::io::Write;
+
+    let store = PackageStore::new(core);
+    let parent = destination.parent()
+        .ok_or_else(|| CoreError::Other("请选择 ZIP 保存位置".into()))?;
+    if !destination.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) {
+        return Err(CoreError::Other("请使用 .zip 扩展名".into()));
+    }
+    let parent = parent.canonicalize()?;
+    if parent.starts_with(store.checked_root()?.canonicalize()?) {
+        return Err(CoreError::Other("请选择方案存储目录以外的保存位置".into()));
+    }
+    let mut output = tempfile::NamedTempFile::new_in(parent)?;
+    store.with_source_inventory(key, |stored, paths| {
+        let mut zip = zip::ZipWriter::new(output.as_file_mut());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        let mut buffer = [0u8; 64 * 1024];
+        for (entry, path) in stored.files.iter().zip(paths) {
+            zip.start_file(&entry.path, options)
+                .map_err(std::io::Error::other)?;
+            let mut source = fs::File::open(&path)?.take(entry.size.saturating_add(1));
+            let mut digest = Sha256::new();
+            let mut size = 0;
+            loop {
+                let n = source.read(&mut buffer)?;
+                if n == 0 {
+                    break;
+                }
+                zip.write_all(&buffer[..n])?;
+                digest.update(&buffer[..n]);
+                size += n as u64;
+            }
+            if size != entry.size || format!("{:x}", digest.finalize()) != entry.sha256 {
+                return Err(CoreError::Other(format!("方案文件校验失败：{}", entry.path)));
+            }
+        }
+        zip.finish().map_err(std::io::Error::other)?;
+        Ok(())
+    })?;
+    output.as_file().sync_all()?;
+    output.persist(destination).map_err(|error| error.error)?;
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) fn store_cloud_archive(
     core: &Core,
@@ -486,6 +537,7 @@ pub async fn remove_scheme_package(
     crate::package_migration::ensure_before_write(core, &root).await?;
     let store = PackageStore::new(core);
     store.checked_root()?;
+    let mut clear_active = false;
     if keytao_core::RuntimeDirs::active_package_key(&root).as_deref() == Some(scheme_key) {
         let mut installed: BTreeSet<_> = core.state().installed_packages.into_keys().collect();
         installed.extend(
@@ -500,22 +552,11 @@ pub async fn remove_scheme_package(
         if let Some(replacement) = installed.first() {
             host.switch_package(replacement).await.map_err(CoreError::Other)?;
         } else {
-            clear_active_package(&root, scheme_key)?;
+            clear_active = true;
         }
     }
-    keytao_core::isolated_deploy::with_isolated_package_lock(&root, || {
-        if keytao_core::RuntimeDirs::active_package_key(&root).as_deref() == Some(scheme_key) {
-            return Err("请先切换方案包".into());
-        }
+    with_uninstall_lock(&root, scheme_key, clear_active, || {
         let namespace = if scheme_key.starts_with("local-") { "local" } else { "cloud" };
-        let runtime_relative = format!("runtime/{scheme_key}");
-        let runtime = safe_path(&root, &runtime_relative)?;
-        let cleanup = if crate::scheme::is_local_scheme_key(scheme_key) {
-            RuntimeRemoval::Local(local_runtime_removal_entries(&runtime)?)
-        } else {
-            RuntimeRemoval::Cloud(runtime_backup_sources(&runtime, &runtime_relative)?)
-        };
-        crate::package_fs::clear_readonly(&runtime).map_err(|error| error.to_string())?;
         let projected = safe_path(&root, &format!("scheme-packages/{namespace}/{scheme_key}"))?;
         let owner = safe_path(&projected, ".keytao-source-projection")?;
         let source_backup = match fs::read(&owner) {
@@ -530,12 +571,9 @@ pub async fn remove_scheme_package(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.to_string()),
         };
-        let removed = (|| {
-            if scheme_key == crate::rime_snow::SCHEMA_ID {
-                crate::addon_store::AddonStore::new(core, &root, scheme_key)?.remove()?;
-            }
+        let removed = uninstall_runtime(core, &root, scheme_key, || {
             store.remove(scheme_key).map_err(|error| error.to_string())
-        })();
+        });
         if let Err(error) = removed {
             if let Some(backup) = source_backup
                 && let Err(restore) = crate::package_fs::rename(&backup.path().join("source"), &projected)
@@ -546,20 +584,6 @@ pub async fn remove_scheme_package(
                 ));
             }
             return Err(error);
-        }
-        core.update_state(|state| {
-            state.installed_packages.remove(scheme_key);
-            if state.active_scheme.as_deref() == Some(scheme_key) {
-                state.active_scheme = None;
-            }
-        })
-        .map_err(|error| error.to_string())?;
-        match cleanup {
-            RuntimeRemoval::Local(entries) => remove_local_runtime(&runtime, entries)?,
-            RuntimeRemoval::Cloud(sources) => {
-                backup_removed_runtime(&root, scheme_key, &runtime_relative, sources)?;
-                let _ = prune_runtime_dir(&runtime);
-            }
         }
         Ok(())
     })
@@ -597,7 +621,7 @@ fn unique_migration_dir(root: &Path, prefix: &str) -> Result<PathBuf, String> {
     Err(format!("无法在 {} 创建 {prefix} 备份目录", base.display()))
 }
 
-fn strip_ephemeral_runtime_artifacts(dir: &Path) {
+fn strip_ephemeral_runtime_artifacts(dir: &Path, preserve_user_manifest: bool) {
     #[derive(serde::Deserialize)]
     struct RuntimeManifest {
         #[serde(default)]
@@ -608,12 +632,16 @@ fn strip_ephemeral_runtime_artifacts(dir: &Path) {
         user_owned: BTreeMap<String, String>,
     }
 
-    let manifest_path = dir.join(keytao_core::RuntimeDirs::MANIFEST_FILE);
-    if let Ok(bytes) = fs::read(&manifest_path)
+    let mut keep_manifest = false;
+    let sync_dir = crate::runtime_materialize::legacy_sync_dir(dir).unwrap_or_else(|_| dir.join("sync"));
+    if let Ok(manifest_path) = safe_path(dir, keytao_core::RuntimeDirs::MANIFEST_FILE)
+        && let Ok(bytes) = fs::read(manifest_path)
         && let Ok(manifest) = serde_json::from_slice::<RuntimeManifest>(&bytes)
     {
+        keep_manifest = preserve_user_manifest && !manifest.user_owned.is_empty();
         for (relative, expected) in manifest.owned.into_iter().chain(manifest.generated) {
             if manifest.user_owned.contains_key(&relative)
+                || dir.join(&relative).starts_with(&sync_dir)
                 || Path::new(&relative)
                     .iter()
                     .next()
@@ -622,6 +650,7 @@ fn strip_ephemeral_runtime_artifacts(dir: &Path) {
                 continue;
             }
             if let Ok(path) = safe_path(dir, &relative)
+                && fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
                 && let Ok(file) = fs::File::open(&path)
                 && sha256_reader(file).is_ok_and(|actual| actual == expected)
             {
@@ -634,15 +663,16 @@ fn strip_ephemeral_runtime_artifacts(dir: &Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if name.eq_ignore_ascii_case("sync") {
+        if name.eq_ignore_ascii_case("sync") || sync_dir.starts_with(entry.path()) {
             continue;
         }
         let name_str = name.to_string_lossy();
         let path = entry.path();
-        if name_str == "build"
+        if name_str == "build" || name_str == "previous-build"
+            || name_str.starts_with(".keytao-build-")
             || name_str == ".keytao-materialize.lock"
             || name_str == crate::rime_sync::INSTALLATION_LOCK
-            || name_str == keytao_core::RuntimeDirs::MANIFEST_FILE
+            || (name_str == keytao_core::RuntimeDirs::MANIFEST_FILE && !keep_manifest)
             || name_str == ".keytao-runtime.pending.json"
             || name_str == ".keytao-runtime-manifest.json"
             || name_str == ".keytao-runtime-pending.json"
@@ -655,7 +685,9 @@ fn strip_ephemeral_runtime_artifacts(dir: &Path) {
             } else {
                 let _ = crate::package_fs::remove_file(&path);
             }
-        } else if path.is_dir() && !dir_has_any_file(&path) {
+        } else if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && !crate::package_fs::is_link(&m))
+            && !dir_has_any_file(&path)
+        {
             let _ = crate::package_fs::remove_dir_all(&path);
         }
     }
@@ -671,10 +703,13 @@ fn dir_has_any_file(dir: &Path) -> bool {
             return true;
         };
         let path = entry.path();
-        if entry.file_name().eq_ignore_ascii_case("sync") || path.is_file() {
+        let Ok(metadata) = fs::symlink_metadata(&path) else { return true };
+        if entry.file_name().eq_ignore_ascii_case("sync") || !metadata.is_dir()
+            || crate::package_fs::is_link(&metadata)
+        {
             return true;
         }
-        if path.is_dir() && dir_has_any_file(&path) {
+        if dir_has_any_file(&path) {
             return true;
         }
     }
@@ -682,11 +717,6 @@ fn dir_has_any_file(dir: &Path) -> bool {
 }
 
 type BackupSource = (PathBuf, PathBuf);
-
-enum RuntimeRemoval {
-    Local(Vec<(PathBuf, bool)>),
-    Cloud(Vec<BackupSource>),
-}
 
 fn runtime_entries_without_sync(runtime: &Path) -> Result<Vec<fs::DirEntry>, String> {
     let entries = match fs::read_dir(runtime) {
@@ -711,47 +741,6 @@ fn runtime_backup_sources(runtime: &Path, relative: &str) -> Result<Vec<BackupSo
         .collect())
 }
 
-fn local_runtime_removal_entries(runtime: &Path) -> Result<Vec<(PathBuf, bool)>, String> {
-    let entries = runtime_entries_without_sync(runtime)?;
-    if entries.is_empty() {
-        return Ok(Vec::new());
-    }
-    let sync_dir = match crate::runtime_materialize::legacy_sync_dir(runtime) {
-        Ok(path) => path,
-        Err(error) => {
-            tracing::warn!(%error, "Could not read local scheme sync settings during uninstall");
-            runtime.join("sync")
-        }
-    };
-    let sync_entry = sync_dir
-        .strip_prefix(runtime)
-        .ok()
-        .and_then(|relative| relative.iter().next());
-    entries
-        .into_iter()
-        .filter(|entry| !sync_entry.is_some_and(|name| name.eq_ignore_ascii_case(&entry.file_name())))
-        .map(|entry| {
-            let kind = entry.file_type().map_err(|error| error.to_string())?;
-            let is_dir = kind.is_dir();
-            #[cfg(windows)]
-            let is_dir = is_dir || std::os::windows::fs::FileTypeExt::is_symlink_dir(&kind);
-            Ok((entry.path(), is_dir))
-        })
-        .collect()
-}
-
-fn remove_local_runtime(runtime: &Path, entries: Vec<(PathBuf, bool)>) -> Result<(), String> {
-    for (path, is_dir) in entries {
-        let remove = if is_dir {
-            crate::package_fs::remove_dir_all
-        } else {
-            crate::package_fs::remove_file
-        };
-        remove(&path).map_err(|error| error.to_string())?;
-    }
-    prune_runtime_dir(runtime)
-}
-
 fn prune_runtime_dir(runtime: &Path) -> Result<(), String> {
     crate::package_fs::clear_readonly(runtime).map_err(|error| error.to_string())?;
     match fs::remove_dir(runtime) {
@@ -768,38 +757,104 @@ fn prune_runtime_dir(runtime: &Path) -> Result<(), String> {
     }
 }
 
-fn backup_removed_runtime(
-    root: &Path,
-    scheme_key: &str,
-    runtime_relative: &str,
-    sources: Vec<BackupSource>,
-) -> Result<(), String> {
-    if sources.is_empty() {
+fn mobile_picker_source(origin: &str) -> bool {
+    let Some(id) = Path::new(origin)
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("local-scheme-"))
+    else {
+        return false;
+    };
+    id.len() == 36 && id.bytes().enumerate().all(|(index, byte)| match index {
+        8 | 13 | 18 | 23 => byte == b'-',
+        _ => byte.is_ascii_hexdigit(),
+    })
+}
+
+fn uninstall_backup_path(core: &Core, base: &Path, key: &str) -> Result<PathBuf, String> {
+    if !crate::scheme::is_local_scheme_key(key) {
+        return Ok(base.to_owned());
+    }
+    // Local keys are allocated from the folder name and can be reused by an unrelated import.
+    let bytes = PackageStore::new(core).read_metadata_bytes(key).map_err(|e| e.to_string())?;
+    let stored: crate::package_store::StoredPackage =
+        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let mobile = matches!(core.env().platform, crate::Platform::Android | crate::Platform::Ios);
+    // Native pickers copy the selected directory or ZIP below a fresh local-scheme-<UUID>.
+    // The imported archive uses sorted paths and fixed timestamps on both platforms.
+    let source = stored.origin.as_deref().filter(|origin| !mobile || !mobile_picker_source(origin));
+    let origin = stored.meta.git.as_ref().map(|git| git.repo_url.as_str())
+        .or(source).unwrap_or(&stored.meta.zip_sha256);
+    let digest = sha256_reader(origin.as_bytes()).map_err(|e| e.to_string())?;
+    safe_path(base, &digest)
+}
+
+fn restore_runtime_backup(root: &Path, key: &str, backup: &Path, runtime: &Path) -> Result<(), String> {
+    if !backup.try_exists().map_err(|e| e.to_string())? {
         return Ok(());
     }
-    let backup_root = unique_migration_dir(root, &format!("removed-{scheme_key}"))?;
-    let mut moves = Vec::new();
-    for (source, relative) in sources {
-        let target = backup_root.join(relative);
-        match backup_repair_path(source, &target, crate::package_fs::rename) {
-            Ok(moved) => moves.push(moved),
-            Err(error) => {
-                let rollback_errors = restore_backup_moves(moves);
-                if rollback_errors.is_empty() {
-                    let _ = crate::package_fs::remove_dir_all(&backup_root);
-                    return Err(error.to_string());
-                }
-                return Err(format!(
-                    "{error}; restore runtime: {}; backup: {}",
-                    rollback_errors.join("; "),
-                    backup_root.display()
-                ));
+    fs::create_dir_all(runtime.parent().unwrap()).map_err(|e| e.to_string())?;
+    if !runtime.try_exists().map_err(|e| e.to_string())? {
+        return crate::package_fs::rename(backup, runtime).map_err(|e| e.to_string());
+    }
+    // Installation may have already created files. Keep live entries, including entire
+    // LevelDB directories, intact and retain any conflicting older copy as a recovery backup.
+    for entry in fs::read_dir(backup).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let target = runtime.join(entry.file_name());
+        match fs::symlink_metadata(&target) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                crate::package_fs::rename(&entry.path(), &target).map_err(|e| e.to_string())?;
             }
+            Err(e) => return Err(e.to_string()),
         }
     }
-    strip_ephemeral_runtime_artifacts(&backup_root.join(runtime_relative));
-    if !dir_has_any_file(&backup_root) {
-        let _ = crate::package_fs::remove_dir_all(&backup_root);
+    if fs::read_dir(backup).map_err(|e| e.to_string())?.next().is_some() {
+        let recovery = unique_migration_dir(root, &format!("removed-{key}"))?;
+        crate::package_fs::rename(backup, &recovery.join("conflicts")).map_err(|e| e.to_string())?;
+    } else {
+        fs::remove_dir(backup).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn restore_uninstalled_runtime(core: &Core, root: &Path, key: &str) -> Result<(), String> {
+    let base = safe_path(root, &format!("migrations/uninstalled/{key}"))?;
+    if !base.try_exists().map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    let backup = uninstall_backup_path(core, &base, key)?;
+    let runtime = safe_path(root, &format!("runtime/{key}"))?;
+    restore_runtime_backup(root, key, &backup, &runtime)
+}
+
+pub(crate) fn uninstall_runtime(
+    core: &Core, root: &Path, key: &str, remove_sources: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let runtime = safe_path(root, &format!("runtime/{key}"))?;
+    let remove = || crate::libjd::without_package_engine(root, key, remove_sources);
+    if !runtime.try_exists().map_err(|e| e.to_string())? {
+        return remove();
+    }
+    let base = safe_path(root, &format!("migrations/uninstalled/{key}"))?;
+    let backup = uninstall_backup_path(core, &base, key)?;
+    crate::package_fs::clear_readonly(&runtime).map_err(|e| e.to_string())?;
+    restore_runtime_backup(root, key, &backup, &runtime)?;
+    fs::create_dir_all(backup.parent().unwrap()).map_err(|e| e.to_string())?;
+    let lease = crate::runtime_materialize::lock_runtime(&runtime, false).map_err(|e| e.to_string())?;
+    crate::package_fs::rename(&runtime, &backup).map_err(|e| e.to_string())?;
+    drop(lease);
+    if let Err(error) = remove() {
+        crate::package_fs::rename(&backup, &runtime).map_err(|restore| {
+            format!("{error}; restore runtime: {restore}; backup: {}", backup.display())
+        })?;
+        return Err(error);
+    }
+    strip_ephemeral_runtime_artifacts(&backup, true);
+    if !dir_has_any_file(&backup) {
+        let _ = crate::package_fs::remove_dir_all(&backup);
     }
     Ok(())
 }
@@ -1222,7 +1277,7 @@ pub(crate) async fn repair_package_for_redeploy_with(
 
         for (runtime, relative) in runtimes {
             if let Some(path) = &backup_root {
-                strip_ephemeral_runtime_artifacts(&path.join(relative));
+                strip_ephemeral_runtime_artifacts(&path.join(relative), false);
             }
             let _ = prune_runtime_dir(&runtime);
         }
@@ -1246,24 +1301,39 @@ pub(crate) async fn repair_package_for_redeploy_with(
     }))
 }
 
-pub(crate) fn clear_active_package(root: &Path, key: &str) -> Result<(), CoreError> {
+pub(crate) fn with_uninstall_lock(
+    root: &Path,
+    key: &str,
+    clear_active: bool,
+    remove: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let _engine = crate::libjd::lock_engine_selection();
+    let _plan = crate::deploy::isolated_plan_lock(root)?;
     keytao_core::isolated_deploy::with_isolated_package_lock(root, || {
+        if keytao_core::RuntimeDirs::active_package_key(root).as_deref() != Some(key) {
+            return remove();
+        }
+        if !clear_active {
+            return Err("请先切换方案包".into());
+        }
         let Some((path, previous)) = clear_active_package_unlocked(root, &[key])? else {
-            return Ok(());
+            return remove();
         };
-        if let Err(error) = keytao_core::ReloadStamp::write(root) {
+        if let Err(error) = keytao_core::ReloadStamp::write(root).and_then(|_| remove()) {
             let rollback = match previous {
                 Some(bytes) => crate::scheme_files::write_file_atomic(&path, &bytes),
                 None => fs::remove_file(&path),
             };
             return Err(match rollback {
-                Ok(()) => error,
+                Ok(()) => {
+                    let _ = keytao_core::ReloadStamp::write(root);
+                    error
+                }
                 Err(rollback) => format!("{error}; restore active package manifest: {rollback}"),
             });
         }
         Ok(())
     })
-    .map_err(CoreError::Other)
 }
 
 pub(crate) fn validate_relative(relative: &str) -> Result<(), String> {

@@ -9,6 +9,7 @@ import '../rust/api/types.dart';
 import 'candidate_panel_preview.dart';
 import 'keyboard_editor_page.dart';
 import 'mobile_keyboard_preview.dart';
+import 'remix_icons.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -149,6 +150,7 @@ class _KeyboardLibrarySectionState extends State<KeyboardLibrarySection> {
                 userRoot: widget.controller.info.userRoot,
                 schemeName: widget.schemeName,
                 layoutJsonOverride: preview.previewLayoutJson,
+                spaceVoiceAvailable: _controller.previewSpaceVoiceAvailable,
                 mnemonicHintsOverride: preview.hasMnemonics,
                 showToolbar: false,
                 fullHeight: true,
@@ -223,26 +225,26 @@ class _KeyboardLibrarySectionState extends State<KeyboardLibrarySection> {
                 children: [
                   _action(
                     '粘贴导入',
-                    FLucideIcons.clipboardPaste,
+                    RemixIcons.clipboardLine,
                     _enabled ? _paste : null,
                   ),
                   _action(
                     '复制分享串',
-                    FLucideIcons.copy,
+                    RemixIcons.fileCopyLine,
                     _enabled && current != null
                         ? () => _export(current.id, copy: true)
                         : null,
                   ),
                   _action(
                     '导出文件',
-                    FLucideIcons.download,
+                    RemixIcons.download2Line,
                     _enabled && current != null
                         ? () => _export(current.id)
                         : null,
                   ),
                   _action(
                     '导入文件',
-                    FLucideIcons.upload,
+                    RemixIcons.upload2Line,
                     _enabled ? _openFile : null,
                   ),
                   FButton(
@@ -262,7 +264,7 @@ class _KeyboardLibrarySectionState extends State<KeyboardLibrarySection> {
         ),
         if (_busy) const FProgress(),
         if (keyboards.isEmpty)
-          StatusMessage('正在加载键盘方案…', icon: FLucideIcons.keyboard)
+          StatusMessage('正在加载键盘方案…', icon: RemixIcons.keyboardLine)
         else
           LayoutBuilder(
             key: const ValueKey('keyboard-profile-grid'),
@@ -299,7 +301,7 @@ class _KeyboardLibrarySectionState extends State<KeyboardLibrarySection> {
             },
           ),
         if (_status case final message?)
-          StatusMessage(message, icon: FLucideIcons.circleCheck),
+          StatusMessage(message, icon: RemixIcons.checkboxCircleLine),
         if (_error case final message?) ErrorMessage(message),
       ],
     );
@@ -359,7 +361,7 @@ class _CompactKeyboardCard extends StatelessWidget {
               if (isRecommended) _Badge('推荐', accent),
               if (active)
                 Icon(
-                  FLucideIcons.check,
+                  RemixIcons.checkLine,
                   size: 13,
                   color: accent,
                   semanticLabel: '当前键盘',
@@ -464,6 +466,7 @@ Future<String?> showRecommendedKeyboardDialog(
                 userRoot: controller.info.userRoot,
                 schemeName: schemeName,
                 layoutJsonOverride: selected.previewLayoutJson,
+                spaceVoiceAvailable: controller.previewSpaceVoiceAvailable,
                 mnemonicHintsOverride:
                     selected.hasMnemonics &&
                     (selected.id == 'keytao.keytao26' ||

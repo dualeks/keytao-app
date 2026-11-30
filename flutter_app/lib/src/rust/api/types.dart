@@ -1358,15 +1358,27 @@ class PackageSchemaDto {
   final String id;
   final String name;
   final bool selected;
+  final List<String>? translators;
+  final Map<String, BigInt>? bundledModelFiles;
+  final String? defaultGrammarLanguage;
 
   const PackageSchemaDto({
     required this.id,
     required this.name,
     required this.selected,
+    this.translators,
+    this.bundledModelFiles,
+    this.defaultGrammarLanguage,
   });
 
   @override
-  int get hashCode => id.hashCode ^ name.hashCode ^ selected.hashCode;
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      selected.hashCode ^
+      translators.hashCode ^
+      bundledModelFiles.hashCode ^
+      defaultGrammarLanguage.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1375,7 +1387,10 @@ class PackageSchemaDto {
           runtimeType == other.runtimeType &&
           id == other.id &&
           name == other.name &&
-          selected == other.selected;
+          selected == other.selected &&
+          translators == other.translators &&
+          bundledModelFiles == other.bundledModelFiles &&
+          defaultGrammarLanguage == other.defaultGrammarLanguage;
 }
 
 enum PanelOrientationDto { horizontal, vertical }

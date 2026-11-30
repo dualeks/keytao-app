@@ -10,7 +10,7 @@
 
 | 路径 | 职责 | 写入方 | 参与分享 |
 |---|---|---|---|
-| `crates/keytao-theme/keyboards/*.yaml` | 6 套内置键盘源（随应用编译内嵌） | 仓库维护 | 可导出 |
+| `crates/keytao-theme/keyboards/*.yaml` | 内置键盘布局（随应用编译内嵌） | 仓库维护 | 可导出 |
 | `<userRoot>/keyboards/<id>.yaml` | 用户导入或自定义的键盘源文件（YAML v2） | App / 导入器 | 是 |
 | `<userRoot>/keyboard.yaml` | 当前生效键盘的编译落盘文件（含 `keyboardId`、`keyboardHash`） | `keyboard_store::apply_keyboard` | 否 |
 | `<userRoot>/android_ime.json` / `ios_ime.json` | 本机交互与显示开关（如 `mnemonicHintsEnabled`、`numberRowEnabled`） | App / IME 面板 | 否 |
@@ -40,12 +40,12 @@ inheritsDefaultLayers: true       # 默认 true：未声明的 numberRows/symbol
 numberRow: auto                   # auto（跟随常驻数字行开关）| embedded（键盘自带顶部数字行）| hidden（隐藏开关）
 
 # 几何尺寸（可选，省略则继承默认；所有数值经 sanitize clamp）
-height: 266                       # 160–420
-candidateBarHeight: 52            # 36–96
+height: 238                       # Key area only, 160–420 dp
+candidateBarHeight: 50            # 36–96 dp
 bottomInset: 0                    # 0–80
 horizontalGap: 4                  # 0–24
-verticalGap: 5                    # 0–24
-outerInset: 5                     # 0–32
+verticalGap: 6                    # 0–24
+outerInset: 6                     # 0–32
 maxKeyHeight: 54                  # 36–84
 symbolAutoReturn: false
 phrases: ["谢谢", "好的", "收到", "稍等", "我在路上"]
@@ -78,10 +78,12 @@ layers:
 | `rimeValue` | `string?` | 发往 Rime 引擎的编码串（如三拼主键发送 `q`–`b`、符号键发送 `;k`） |
 | `weight` | `f32?` | 相对键宽（clamp `0.25..=8.0`，默认 `1.0`） |
 | `rowSpan` | `u8?` | 纵向跨行数（`1..=8`），与 `stack` 配合实现数字键盘或三拼左侧纵向符号列 |
-| `stack` | `MobileKeyStackItem[]` | 纵向堆叠子键列表 |
+| `stack` | `MobileKeyStackItem[]` | 常用符号列表，按数组顺序显示，超出可见区域时可上下滑动。轻点一项输入它的内容。 |
+| `stackItemHeight` | `f32?` | 每个符号项的高度，范围 24–96 dp（iOS 为 pt）。省略时按区域高度平均显示至多四项，每项至少 24。 |
 | `style` | `string?` | 兼容 v1 `"accent"` |
 | `group` | `string?` | 引用顶层 `keyGroups.<name>` 或内置语义组 |
-| `hint` | `string?` | 兼容 v1 右上角小字，等价于 `slots.topRight` |
+| `hint` | `string?` | 普通键的左上角提示。自定义位置使用 `slots`。 |
+| `icon` | `string?` | Shift 和回删键的键面样式。可选 `outline`（默认线框）、`filled`（实心）、`label`（显示键面文字）。 |
 | `slots` | `MobileKeySlots?` | 常规键面多区域小字（见 2.3） |
 | `mnemonic` | `MobileKeyMnemonic?` | 键盘助记数据（见 2.4） |
 | `action` / `asciiAction` | `MobileCommand?` | 点击命令 |
@@ -89,6 +91,20 @@ layers:
 | `swipeLeft` / `swipeRight` | `MobileCommand?` | 左滑 / 右滑命令（可选） |
 | `longPress` / `asciiLongPress` | `MobileCommand?` | 长按命令 |
 | `alternates` / `asciiAlternates` | `MobileKeyAlternate[]` | 长按候选弹窗 |
+
+九键拼音、三拼和数字键盘共用这套符号栏。用 `rowSpan` 调整整栏高度，增删 `stack` 条目即可改变数量。例如，数字层可用以下按键配置。
+
+```yaml
+label: "+"
+rowSpan: 3
+stackItemHeight: 40
+stack:
+  - { label: "+", value: "+" }
+  - { label: "−", value: "-" }
+  - { label: "×", value: "*" }
+  - { label: "÷", value: "/" }
+  - { label: "=", value: "=" }
+```
 
 ### 2.3 常规键面多槽位（`slots`）
 
@@ -144,7 +160,7 @@ mnemonic:
 
 ---
 
-## 3. 内置 6 套键盘方案
+## 3. 内置键盘布局
 
 | 编号 | ID | 名称 | 布局结构 | 含助记 | 推荐绑定方案 |
 |---|---|---|---|---|---|
@@ -154,6 +170,12 @@ mnemonic:
 | 4 | `keytao.keydo30` | 键道·我流 | Colemak-DH 30 键（10 / 10 / 9 / 6：`QWFPBJLUY;` / `ARSTGMNEIO` / `⇧ZXCDVKH⌫` / `数 / 空格 , . ↵`）+ 我流音形助记 | 是 | `keydo` |
 | 5 | `keytao.lssp_3x5` | 李氏三拼 3×5 | `numberRow: embedded`（顶部 1–0 行）+ 左侧 `rowSpan: 3` 常用符号栈列（`，。？！`）+ 3×5 声韵调主键区（黄/蓝/粉三行色组，发往 Rime `qwert/asdfg/zxcvb`）+ 右侧 `⌫/←/→` + 底行 | 否 | `triple_pinyin_lssp` |
 | 6 | `keytao.lssp_4x4` | 李氏三拼 4×4 | 左侧 `rowSpan: 3` 常用符号栈列 + 3×4 主键区 + 第 4 行 `!?#` / `zh z` / `ch c`(w2) / `sh s` / `,` + 底行 `中/En` / `李氏三拼`(w4) / `Enter` | 否 | `triple_pinyin_lssp` |
+| 7 | `keytao.calm26` | 静简26布局 | 四排 QWERTY，数字随字母显示，长按输入。空格显示方案名。 | 否 | 手动选择 |
+| 8 | `keytao.pinyin9` | 九键拼音键盘 | 中文九宫格，左列为标点，右列为回删、重输和 0；切到英文后使用标准 26 键。 | 否 | `keytao_pinyin_t9`、`t9` |
+
+在 Rime 模式下，从方案库添加并启用内置「九键拼音」，然后选用推荐的「九键拼音键盘」。每个拼音字母点一次所在的键，例如「你好」依次点 MNO、GHI、GHI、ABC、MNO（64426）。点「分词」可手动隔开两个音节，点「重输」清除正在输入的拼码。长按字母组可直接输入对应数字。
+
+在「皮肤与键盘」中可以分别选择「静简主题」和「静简26布局」。主题提供浅灰白与深灰两套配色，也可以搭配三拼、分号或其他布局。静简26在默认高度下，按键区 238 dp 加候选栏 50 dp，共 288 dp。要更换 Shift 或回删的外形，在键盘编辑器里点选对应按键，调整「功能键图标」。
 
 ---
 

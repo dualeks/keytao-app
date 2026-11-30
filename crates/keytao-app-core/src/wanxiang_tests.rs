@@ -691,7 +691,12 @@ async fn standalone_wanxiang_installs_deploys_and_uninstalls_without_a_main_sche
         .unwrap();
     assert!(!status.installed && !status.deployed);
     assert_ne!(RuntimeDirs::active_package_key(&root.path).as_deref(), Some(SCHEMA_ID));
-    assert!(!root.path.join("runtime/wanxiang/build/wanxiang.schema.yaml").exists());
+    assert!(!root.path.join("runtime/wanxiang").exists());
+    let reinstalled = manage_wanxiang_with(
+        &host.core, true, "base".into(), &host,
+        |receipt, variant| async move { Ok(install_variant_receipt(receipt, &variant)) },
+    ).await.unwrap();
+    assert!(reinstalled.installed && reinstalled.deployed);
     assert_eq!(fs::read(userdb.join("00001.log")).unwrap(), b"learned");
 }
 

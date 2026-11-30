@@ -18,6 +18,7 @@ import '../app/operation_timing.dart';
 import '../app/options.dart';
 import '../rust/api/core.dart' as core;
 import '../rust/api/timing.dart' show AppOperationName, AppOperationSpan;
+import 'remix_icons.dart';
 import 'widgets.dart';
 
 const _sessionPath = '/api/auth/app-webview-session';
@@ -455,11 +456,11 @@ class _WebsiteBrowserState extends State<_WebsiteBrowser> {
   Widget _toolbar(AppController controller) => LayoutBuilder(
     builder: (context, constraints) {
       final actions = [
-        ('返回上一页', FLucideIcons.arrowLeft, _goBack),
-        ('刷新网站', FLucideIcons.refreshCw, _reload),
+        ('返回上一页', RemixIcons.arrowLeftLine, _goBack),
+        ('刷新网站', RemixIcons.refreshLine, _reload),
         (
           '在浏览器中打开',
-          FLucideIcons.externalLink,
+          RemixIcons.externalLinkLine,
           () => controller.open(_currentUrl),
         ),
       ];
@@ -500,7 +501,7 @@ class _WebsiteBrowserState extends State<_WebsiteBrowser> {
                 ],
                 builder: (_, popover, _) => SizedBox.square(
                   dimension: 44,
-                  child: _action('网站操作', FLucideIcons.ellipsis, popover.toggle),
+                  child: _action('网站操作', RemixIcons.moreLine, popover.toggle),
                 ),
               )
             else

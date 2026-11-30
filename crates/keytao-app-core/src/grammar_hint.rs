@@ -12,9 +12,7 @@ pub(crate) const SCRIPT_PATH: &str = "lua/keytao_grammar_hint.lua";
 const MAX_INCLUDE_DEPTH: usize = 4;
 
 fn valid_language(language: &str) -> bool {
-    !language.is_empty()
-        && !matches!(language, "." | "..")
-        && !language.contains(['/', '\\', '\0'])
+    crate::packages::validate_relative(language).is_ok()
 }
 
 fn read_yaml(path: &Path) -> Result<Option<Value>, String> {
@@ -85,10 +83,10 @@ pub(crate) fn with_reference<T>(
 /// Returns `Some(Some(lang))` when a valid `grammar.language` is set,
 /// `Some(None)` when explicitly cleared to `""` or `null`, or `None` when not specified.
 fn extract_grammar_language(root: &Path, value: &Value, depth: usize) -> Option<Option<String>> {
-    grammar_language_in(root, value, value, depth, false)
+    grammar_language_in(root, value, value, depth, false, false)
 }
 
-fn grammar_language_in(root: &Path, document: &Value, value: &Value, depth: usize, in_grammar: bool) -> Option<Option<String>> {
+fn grammar_language_in(root: &Path, document: &Value, value: &Value, depth: usize, in_grammar: bool, in_patch: bool) -> Option<Option<String>> {
     if depth > MAX_INCLUDE_DEPTH { return None; }
     let mapping = value.as_mapping()?;
     let directive_language = |key: &str| {
@@ -99,37 +97,38 @@ fn grammar_language_in(root: &Path, document: &Value, value: &Value, depth: usiz
         };
         entries.iter().rev().find_map(|entry| {
             if let Some(reference) = entry.as_str() {
-                with_reference(root, document, reference, |doc, node| grammar_language_in(root, doc, node, depth + 1, in_grammar)).flatten()
+                with_reference(root, document, reference, |doc, node| grammar_language_in(root, doc, node, depth + 1, in_grammar, in_patch || key == "__patch")).flatten()
             } else {
-                grammar_language_in(root, document, entry, depth + 1, in_grammar)
+                grammar_language_in(root, document, entry, depth + 1, in_grammar, in_patch || key == "__patch")
             }
         })
     };
     let mut found = directive_language("__include");
     if in_grammar {
         return directive_language("__patch")
+            .or_else(|| mapping.get("language/=").and_then(parse_language_field))
             .or_else(|| mapping.get("language").and_then(parse_language_field))
             .or(found);
     }
 
-    if let Some(grammar) = mapping.get(Value::String("grammar".into())) {
-        if grammar.is_null() {
-            found = Some(None);
-        } else if let Some(language) = grammar_language_in(root, document, grammar, depth, true) {
+    for field in ["grammar", "grammar/+", "grammar/="] {
+        let Some(grammar) = mapping.get(field) else { continue; };
+        if let Some(language) = grammar_language_in(root, document, grammar, depth, true, in_patch) {
             found = Some(language);
+        } else if field == "grammar/=" || field == "grammar" && (in_patch || grammar.is_null()) {
+            found = Some(None);
         }
     }
 
-    if let Some(lang) = mapping
-        .get(Value::String("grammar/language".into()))
-        .and_then(parse_language_field)
-    {
-        found = Some(lang);
+    for field in ["grammar/language", "grammar/language/="] {
+        if let Some(lang) = mapping.get(field).and_then(parse_language_field) {
+            found = Some(lang);
+        }
     }
 
     for patch_key in ["patch", "patch/+"] {
         if let Some(patch) = mapping.get(Value::String(patch_key.into())) {
-            if let Some(lang) = grammar_language_in(root, document, patch, depth, false) {
+            if let Some(lang) = grammar_language_in(root, document, patch, depth, false, true) {
                 found = Some(lang);
             }
         }
@@ -144,6 +143,17 @@ fn resolve_schema_grammar_language(root: &Path, schema: &Value, custom: &Value) 
         language = override_lang;
     }
     language
+}
+
+pub(crate) fn imported_schema_language(root: &Path, id: &str) -> Result<Option<String>, String> {
+    let schema = read_yaml(&crate::packages::safe_path(root, &format!("{id}.schema.yaml"))?)?
+        .unwrap_or_default();
+    if schema.get("__patch").is_some() {
+        return Ok(extract_grammar_language(root, &schema, 0).flatten());
+    }
+    let custom = read_yaml(&crate::packages::safe_path(root, &format!("{id}.custom.yaml"))?)?
+        .unwrap_or_default();
+    Ok(resolve_schema_grammar_language(root, &schema, &custom))
 }
 
 pub(crate) fn shipped_grammar_languages(
@@ -168,16 +178,14 @@ pub(crate) fn ensure_grammar_model_for_schemas(
     root: &Path,
     schemas: &BTreeSet<String>,
     addon_defaults: Option<&BTreeMap<String, String>>,
-    models: &BTreeMap<String, String>,
+    imported_package: bool,
+    choices: &crate::runtime_materialize::ModelChoices,
 ) -> Result<bool, String> {
     let mut changed = false;
     for id in schemas {
         if id == crate::addon::EASY_EN_ADDON_ID {
             continue;
         }
-        let managed_patch = if cfg!(target_os = "ios") { None } else {
-            models.get(id).and_then(|model| crate::grammar_models::managed_patch_for(model))
-        };
         let result = (|| -> Result<(), String> {
             let schema_file = format!("{id}.schema.yaml");
             let schema_path = crate::packages::safe_path(root, &schema_file)?;
@@ -195,19 +203,31 @@ pub(crate) fn ensure_grammar_model_for_schemas(
                 crate::managed_custom::set_patch(&content, "wanxiang-grammar", None)?;
             let without_managed =
                 crate::managed_custom::set_patch(&without_wanxiang, "grammar-hint", None)?;
-            let custom: Value =
-                serde_yaml::from_str(&without_managed).map_err(|error| error.to_string())?;
+            let custom = crate::upload_bundle::read_rime_yaml(without_managed.as_bytes())
+                .map_err(|error| error.to_string())?;
+            let managed_patch = if cfg!(target_os = "ios") { None } else {
+                choices.models.get(id).and_then(|model| {
+                    let language = imported_package.then(|| crate::grammar_models::imported_override_language(model));
+                    crate::grammar_models::managed_patch_for_schema(model, language.as_deref().unwrap_or(model), choices.parameters_for(id, model), |class| {
+                        crate::runtime_materialize::translator_namespaces(root, &schema, &custom, class)
+                    })
+                })
+            };
             let (source, native_language) = match extract_grammar_language(root, &custom, 0) {
                 Some(language) => (&relative, language),
                 None => (&schema_file, extract_grammar_language(root, &schema, 0).flatten()),
             };
-            let patch = if let Some(defaults) = addon_defaults {
+            let patch = if choices.models.get(id).is_some_and(|model| model == crate::grammar_models::IMPORTED_MODEL_OFF) {
+                Some("{grammar/language: ''}")
+            } else if imported_package {
+                managed_patch.as_deref()
+            } else if let Some(defaults) = addon_defaults {
                 // An unrelated edit to the same file does not opt into its shipped model.
                 let shipped = native_language
                     .as_ref()
                     .is_some_and(|lang| defaults.get(source) == Some(lang));
                 let uses_sibling_link = native_language.as_ref()
-                    .is_some_and(|language| models.values().any(|chosen| chosen == language));
+                    .is_some_and(|language| choices.models.values().any(|chosen| chosen == language));
                 managed_patch.as_deref().or((shipped || uses_sibling_link).then_some("{grammar/language: ''}"))
             } else if native_language.is_none() {
                 managed_patch.as_deref()
@@ -220,6 +240,9 @@ pub(crate) fn ensure_grammar_model_for_schemas(
             Ok(())
         })();
         if let Err(error) = result {
+            if choices.models.contains_key(id) && !cfg!(target_os = "ios") {
+                return Err(format!("无法生成 {id} 的语法模型设置：{error}"));
+            }
             tracing::warn!(schema = id, %error, "Skipped managed grammar model patch");
         }
     }
@@ -292,6 +315,24 @@ pub(crate) fn ensure_for_schemas(root: &Path, schemas: &BTreeSet<String>) -> Res
 mod tests {
     use super::*;
 
+    #[test]
+    fn imported_grammar_map_operations_match_rime_patch_semantics() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("demo.schema.yaml"), "grammar: {language: original}\n").unwrap();
+        for (patch, expected) in [
+            ("grammar/+: {language: weights/demo}", Some("weights/demo")),
+            ("grammar/+: {rear_penalty: -2}", Some("original")),
+            ("grammar/=: {language: alternate}", Some("alternate")),
+            ("grammar/=: {rear_penalty: -2}", None),
+            ("grammar: {rear_penalty: -2}", None),
+            ("grammar/language/=: alternate", Some("alternate")),
+            ("grammar/+: {language/=: alternate}", Some("alternate")),
+        ] {
+            fs::write(root.path().join("demo.custom.yaml"), format!("patch: {{{patch}}}\n")).unwrap();
+            assert_eq!(imported_schema_language(root.path(), "demo").unwrap().as_deref(), expected, "{patch}");
+        }
+    }
+
     #[cfg(not(target_os = "ios"))]
     #[test]
     fn lssp_repeated_layout_patches_allow_grammar_selection() {
@@ -307,7 +348,11 @@ mod tests {
                 dir.path(),
                 &schemas,
                 Some(&defaults),
-                &BTreeMap::from([(id.to_owned(), crate::grammar_models::WANXIANG_HANS_ID.to_owned())]),
+                false,
+                &crate::runtime_materialize::ModelChoices {
+                    models: BTreeMap::from([(id.to_owned(), crate::grammar_models::WANXIANG_HANS_ID.to_owned())]),
+                    ..Default::default()
+                },
             )
             .unwrap()
         );

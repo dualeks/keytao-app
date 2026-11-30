@@ -606,8 +606,12 @@ async fn isolated_addon_update_rollback_and_uninstall_preserve_package_learning(
         assert!(public.iter().any(|(_, path)| path == Path::new(&format!("{}.schema.yaml", addon.id))));
         let status = addon.manage(&host.core, false, &host, |_| async { unreachable!() }).await.unwrap();
         assert!(!status.installed);
-        assert_eq!(fs::read_to_string(&learned).unwrap(), "learned");
+        assert!(!learned.parent().unwrap().exists());
         assert!(crate::addon_store::public_files(&host.core, addon.id).is_err());
+        prepare("third").finish().unwrap();
+        let shared = crate::deploy::deploy_shared_data_dir(&host.core, &host.root);
+        crate::runtime_materialize::materialize_installed_package(&host.core, &host.root, &shared, addon.id).unwrap();
+        assert_eq!(fs::read_to_string(&learned).unwrap(), "learned");
     }
 }
 

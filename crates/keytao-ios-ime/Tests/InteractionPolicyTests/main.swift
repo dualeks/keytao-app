@@ -6,6 +6,25 @@ import CoreGraphics
 var failures: [String] = []
 var checks = 0
 
+do {
+    let viewport = CGRect(x: 20, y: 8, width: 48, height: 132)
+    let four = KeyTaoSymbolStackLayout(height: 132, count: 4, requested: nil, gap: 4)
+    expect(four.itemHeight, 30, "small stacks share the viewport")
+    expect(four.maxOffset, 0, "four keys fit without scrolling")
+    let ten = KeyTaoSymbolStackLayout(height: 132, count: 10, requested: nil, gap: 4)
+    expect(ten.itemHeight, 30, "long stacks keep the first four keys legible")
+    expect(ten.offset(500), 204, "scrolling stops at the last key")
+    expect(ten.index(at: CGPoint(x: 30, y: 138), viewport: viewport, offset: 500, count: 10), 9, "tap selects the visible last key")
+    expect(ten.index(at: CGPoint(x: 30, y: 40), viewport: viewport, offset: 0, count: 10), nil, "gaps are not keys")
+    expect(ten.index(at: CGPoint(x: 30, y: 142), viewport: viewport, offset: 500, count: 10), nil, "clipped rows cannot be tapped")
+    expect(KeyTaoSymbolStackLayout(height: 90, count: 3, requested: 12, gap: 4).itemHeight, 24, "configured minimum")
+    expect(KeyTaoSymbolStackLayout(height: 90, count: 3, requested: 125, gap: 4).itemHeight, 96, "configured maximum")
+    var drag = KeyTaoSymbolStackDrag(start: CGPoint(x: 20, y: 70), initialOffset: 40)
+    expect(drag.update(at: CGPoint(x: 22, y: 71)), nil, "tap jitter does not scroll")
+    expect(drag.update(at: CGPoint(x: 20, y: 50)), 60, "finger and stack move together")
+    expect(drag.update(at: CGPoint(x: 20, y: 70)), 40, "returning to the starting position still cancels the tap")
+}
+
 func expect<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
     checks += 1
     if actual != expected {

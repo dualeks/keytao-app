@@ -6,6 +6,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../app/options.dart';
 import 'progress.dart';
+import 'remix_icons.dart';
 import 'scheme_page.dart';
 import 'widgets.dart';
 
@@ -309,7 +310,7 @@ class _OnboardingPageState extends State<OnboardingPage>
                                       onPress: () => _move(i),
                                       child: _done(steps[i])
                                           ? const Icon(
-                                              FLucideIcons.check,
+                                              RemixIcons.checkLine,
                                               size: 16,
                                             )
                                           : Text('${i + 1}'),
@@ -472,7 +473,7 @@ class _OnboardingPageState extends State<OnboardingPage>
                               children: [
                                 ActionButton(
                                   AppStrings.recheck,
-                                  icon: FLucideIcons.refreshCw,
+                                  icon: RemixIcons.refreshLine,
                                   onPress: c.busy ? null : c.refreshState,
                                 ),
                               ],

@@ -151,6 +151,7 @@ public struct KeyTaoKeyMnemonic: Codable, Equatable {
 
 public struct KeyTaoKeySpec: Codable, Equatable {
     public var label: String
+    public var icon: String?
     public var value: String?
     public var rimeValue: String?
     public var hint: String?
@@ -173,9 +174,11 @@ public struct KeyTaoKeySpec: Codable, Equatable {
     public var asciiAlternates: [KeyTaoKeyAlternate]?
     public var rowSpan: CGFloat?
     public var stack: [KeyTaoKeyStackItem]?
+    public var stackItemHeight: CGFloat?
 
     public init(
         label: String,
+        icon: String? = nil,
         value: String? = nil,
         rimeValue: String? = nil,
         hint: String? = nil,
@@ -197,9 +200,11 @@ public struct KeyTaoKeySpec: Codable, Equatable {
         alternates: [KeyTaoKeyAlternate]? = nil,
         asciiAlternates: [KeyTaoKeyAlternate]? = nil,
         rowSpan: CGFloat? = nil,
-        stack: [KeyTaoKeyStackItem]? = nil
+        stack: [KeyTaoKeyStackItem]? = nil,
+        stackItemHeight: CGFloat? = nil
     ) {
         self.label = label
+        self.icon = icon
         self.value = value
         self.rimeValue = rimeValue
         self.hint = hint
@@ -222,6 +227,7 @@ public struct KeyTaoKeySpec: Codable, Equatable {
         self.asciiAlternates = asciiAlternates
         self.rowSpan = rowSpan
         self.stack = stack
+        self.stackItemHeight = stackItemHeight
     }
 
     public func displayLabel(asciiMode: Bool, shiftState: KeyTaoShiftState) -> String {
@@ -888,7 +894,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
             screenHeight: screenHeight,
             keyboardHeight: effectiveKeyboardHeightDp,
             candidateBarHeight: candidateBarHeightDp,
-            rowCount: max(rows.count + (numberRowEnabled ? 1 : 0), numberRows.count, customRowCount),
+            rowCount: max(rows.count + (numberRowEnabled && numberRow != "hidden" ? 1 : 0), numberRows.count, customRowCount),
             verticalGap: verticalGapDp
         )
         let scale = heights.keyboard / effectiveKeyboardHeightDp
@@ -1117,12 +1123,12 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
     }
 
     public static let fallback = KeyTaoIOSImeConfig(
-        keyboardHeightDp: 266,
-        candidateBarHeightDp: 52,
+        keyboardHeightDp: 238,
+        candidateBarHeightDp: 50,
         keyboardBottomInsetDp: 0,
         horizontalGapDp: 4,
-        verticalGapDp: 5,
-        outerInsetDp: 5,
+        verticalGapDp: 6,
+        outerInsetDp: 6,
         maxKeyHeightDp: 54,
         floating: KeyTaoFloatingKeyboardConfig(),
         hapticsEnabled: true,
@@ -1165,7 +1171,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
                     label: "+",
                     value: "+",
                     rowSpan: 3,
-                    stack: ["+", "*", "-", "/"].map { KeyTaoKeyStackItem(label: $0, value: $0) }
+                    stack: ["+", "*", "-", "/", "=", "%", ".", ",", "(", ")"].map { KeyTaoKeyStackItem(label: $0, value: $0) }
                 ),
                 KeyTaoKeySpec(label: "1", value: "1"),
                 KeyTaoKeySpec(label: "2", value: "2"),

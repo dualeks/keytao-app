@@ -13,6 +13,7 @@ import '../rust/api/types.dart';
 import 'candidate_panel_preview.dart';
 import 'color_picker.dart';
 import 'mobile_keyboard_preview.dart' show themePreviewOutline;
+import 'remix_icons.dart';
 import 'system_font_picker.dart';
 import 'theme.dart';
 import 'theme_background_preview.dart';
@@ -502,7 +503,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
       variant: FButtonVariant.ghost,
       onPress: onPress,
       child: Icon(
-        FLucideIcons.rotateCcw,
+        RemixIcons.arrowGoBackLine,
         size: 14,
         semanticLabel: '$label：恢复默认',
       ),
@@ -689,7 +690,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
                   toggle();
                 }),
           child: Icon(
-            locked ? FLucideIcons.lock : FLucideIcons.lockOpen,
+            locked ? RemixIcons.lockLine : RemixIcons.lockUnlockLine,
             size: 15,
             color: locked && toggle != null ? ChromeAccent.of(context) : null,
           ),
@@ -824,7 +825,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
               variant: FButtonVariant.outline,
               size: FButtonSizeVariant.sm,
               mainAxisSize: MainAxisSize.min,
-              prefix: const Icon(FLucideIcons.folderOpen, size: 15),
+              prefix: const Icon(RemixIcons.folderOpenLine, size: 15),
               onPress: enabled ? () => _importImage(path) : null,
               child: const Text('导入图片'),
             ),
@@ -914,7 +915,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           onPress: _enabled && _supported(path)
               ? () => save(_textDrafts[id] ?? _value(path) as String? ?? '')
               : null,
-          child: Icon(FLucideIcons.check, size: 14, semanticLabel: '保存$label'),
+          child: Icon(RemixIcons.checkLine, size: 14, semanticLabel: '保存$label'),
         ),
       ),
     );
@@ -1564,6 +1565,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
               fontCatalog: _fonts,
               keyboard: true,
               keyboardSettings: _controller.androidSettings,
+              spaceVoiceAvailable: _controller.previewSpaceVoiceAvailable,
               showPreedit: false,
               keyboardSchemeName:
                   _controller.currentSchemaName ??
@@ -1587,6 +1589,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
                   theme: _resolved,
                   fontCatalog: _fonts,
                   showPreedit: true,
+                  preedit: _controller.candidatePreviewPreedit,
                   candidateCount: 3,
                   candidates: _controller.candidatePreviewCandidates,
                 ),

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io, path::Path};
 
 pub const RERANKER_ID: &str = "metasequoia-4m";
+pub const RERANKER_25M_ID: &str = "metasequoia-25m";
 const FILE: &str = ".keytao-library-usage.json";
 
 #[derive(Default, Deserialize, Serialize)]
@@ -89,9 +90,10 @@ pub(crate) fn activated(root: &Path, package: &str, schema: &str, rime: bool) {
             if let Some(id) = settings["schema_models"][package][schema].as_str() {
                 increment(&mut usage.models, id);
             }
-            if settings["reranker_schemas"][package]
-                .as_array()
-                .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(schema)))
+            let rerankers = &settings["reranker_schemas"][package];
+            if let Some(model) = rerankers[schema].as_str() {
+                increment(&mut usage.models, model);
+            } else if rerankers.as_array().is_some_and(|ids| ids.iter().any(|id| id == schema))
             {
                 increment(&mut usage.models, RERANKER_ID);
             }
@@ -117,7 +119,7 @@ mod tests {
         let root = fixture.path();
         let settings = serde_json::json!({
             "schema_models": {"keytao": {"sentence": "grammar"}},
-            "reranker_schemas": {"keytao": ["sentence"]}
+            "reranker_schemas": {"keytao": ["sentence"], "other": {"sentence": RERANKER_25M_ID}}
         });
         fs::write(root.join(RuntimeDirs::SETTINGS_FILE), settings.to_string()).unwrap();
         activated(root, "keytao", "sentence", true);
@@ -131,5 +133,6 @@ mod tests {
         assert_eq!(usage.schemes["other"], 1);
         assert_eq!(usage.models["grammar"], 2);
         assert_eq!(usage.models[RERANKER_ID], 1);
+        assert_eq!(usage.models[RERANKER_25M_ID], 1);
     }
 }

@@ -48,7 +48,7 @@ final class ModeIndicatorPanel: NSPanel {
         setFrame(NSRect(origin: origin, size: size), display: true, animate: false)
         containerView.frame = NSRect(origin: NSPoint(x: margin, y: margin), size: bodySize)
         rootView.layer?.shadowPath = CGPath(roundedRect: containerView.frame, cornerWidth: theme.modeHint.cornerRadius, cornerHeight: theme.modeHint.cornerRadius, transform: nil)
-        orderFront(nil)
+        orderFrontRegardless()
 
         hideTimer?.invalidate()
         hideTimer = nil
@@ -70,6 +70,7 @@ final class ModeIndicatorPanel: NSPanel {
         backgroundColor = .clear
         isMovable = false
         hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         containerView.wantsLayer = true
         containerView.layer?.masksToBounds = true

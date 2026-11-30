@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:forui/forui.dart';
 
 import '../rust/api/types.dart';
+import 'remix_icons.dart';
 import 'theme.dart';
 import 'theme_background_preview.dart';
 
@@ -85,10 +85,12 @@ class MobileKeyboardPreview extends StatelessWidget {
     this.layerName = 'letters',
     this.asciiMode = false,
     this.shifted = false,
+    this.spaceVoiceAvailable = false,
     this.selectedKey,
     this.selectedKeyColor,
     this.onKeyTap,
     this.onKeyGesture,
+    this.onStackItemTap,
     this.mnemonicHintsOverride,
     this.fontFamily,
     this.highlightPath,
@@ -110,9 +112,11 @@ class MobileKeyboardPreview extends StatelessWidget {
   final String layerName;
   final bool asciiMode;
   final bool shifted;
+  final bool spaceVoiceAvailable;
   final (int, int)? selectedKey;
   final Color? selectedKeyColor;
   final void Function(int row, int col)? onKeyTap;
+  final ValueChanged<Map<String, dynamic>>? onStackItemTap;
   final void Function(int row, int col, KeyboardPreviewGesture gesture)?
   onKeyGesture;
   final bool? mnemonicHintsOverride;
@@ -134,6 +138,7 @@ class MobileKeyboardPreview extends StatelessWidget {
   ];
   static const _width = 400.0;
   static const _punctuation = {'，', '。', ',', '.'};
+  static final _cjk = RegExp(r'[\u3400-\u9fff]');
   static final _layoutCache = Expando<Map<String, dynamic>>();
   static final _overrideLayoutCache = <String, Map<String, dynamic>>{};
 
@@ -150,9 +155,9 @@ class MobileKeyboardPreview extends StatelessWidget {
       _PreviewKey('123', action: 'keyboardMode', weight: 1.15),
       _PreviewKey('中/En', action: 'mode'),
       _PreviewKey('，', asciiLabel: ',', hint: '!'),
-      _PreviewKey('空格', action: 'space', weight: 4.6),
+      _PreviewKey('空格', action: 'space', weight: 4.2),
       _PreviewKey('。', asciiLabel: '.', hint: '?'),
-      _PreviewKey('↵', action: 'enter', weight: 1.45),
+      _PreviewKey('换行', asciiLabel: 'Return', action: 'enter', weight: 1.3),
     ],
   ];
 
@@ -290,19 +295,23 @@ class MobileKeyboardPreview extends StatelessWidget {
       ...letterRows,
     ];
     final barHeight = showToolbar
-        ? (keyboardSettings?.candidateBarHeightDp.toDouble() ?? 52.0)
+        ? (layoutOverride?['candidateBarHeight'] as num?)?.toDouble() ??
+              keyboardSettings?.candidateBarHeightDp.toDouble() ??
+              (layout?['candidateBarHeight'] as num?)?.toDouble() ??
+              50.0
         : 0.0;
     final heightScale = showToolbar
         ? (keyboardSettings?.keyboardHeightScale ?? 100) / 100
         : 1.0;
     final baseHeight =
-        (layout?['height'] as num?)?.toDouble() ??
+        (layoutOverride?['height'] as num?)?.toDouble() ??
         keyboardSettings?.keyboardHeightDp.toDouble() ??
-        266.0;
+        (layout?['height'] as num?)?.toDouble() ??
+        238.0;
     final configuredHeight =
         baseHeight * heightScale * rows.length / math.max(1, letterRows.length);
-    final outerInset = (layout?['outerInset'] as num?)?.toDouble() ?? 5.0;
-    final gapFloor = (layout?['verticalGap'] as num?)?.toDouble() ?? 5.0;
+    final outerInset = (layout?['outerInset'] as num?)?.toDouble() ?? 6.0;
+    final gapFloor = (layout?['verticalGap'] as num?)?.toDouble() ?? 6.0;
     final maxKeyHeight = (layout?['maxKeyHeight'] as num?)?.toDouble() ?? 54.0;
     final keyHeight = math.min(
       maxKeyHeight * heightScale,
@@ -486,10 +495,12 @@ class MobileKeyboardPreview extends StatelessWidget {
       final shiftOn =
           action == 'shift' &&
           (shifted || path == 'mobile.keyboard.keyStates.shiftOn.background');
-      final icon = switch (action) {
-        'enter' => FLucideIcons.cornerDownLeft,
-        'backspace' => FLucideIcons.delete,
-        'shift' => FLucideIcons.arrowBigUp,
+      final icon = switch ((action, spec.icon)) {
+        ('enter', _) when spec.label == '↵' => RemixIcons.cornerDownLeftLine,
+        ('backspace', 'label') || ('shift', 'label') => null,
+        ('backspace', 'filled') => RemixIcons.deleteBack2Fill,
+        ('backspace', _) => RemixIcons.deleteBack2Line,
+        ('shift', _) => RemixIcons.arrowUpLine,
         _ => null,
       };
       final style = {
@@ -515,6 +526,10 @@ class MobileKeyboardPreview extends StatelessWidget {
           ? _color(style, 'pressedForeground')
           : _parseHexColor(groupStyle?['foreground'] as String?) ??
                 _color(style, 'foreground');
+      Widget drawIcon(double size) =>
+          action == 'shift' && (spec.icon == 'filled' || shiftOn)
+          ? Icon(RemixIcons.arrowUpFill, color: foreground, size: size)
+          : Icon(icon, color: foreground, size: size);
       final hintColor =
           _parseHexColor(groupStyle?['hintForeground'] as String?) ??
           _color(style, 'hintForeground');
@@ -525,11 +540,19 @@ class MobileKeyboardPreview extends StatelessWidget {
           ? math.max(1.0, _metric(style, 'borderWidth'))
           : _metric(style, 'borderWidth');
       if (spec.stack.isNotEmpty) {
+        final itemHeight =
+            spec.stackItemHeight ??
+            math.max(
+              24.0,
+              (effectiveHeight - 2 * borderWidth) /
+                  math.min(4, spec.stack.length),
+            );
         return wrapInteractiveKey(
           Container(
             key: ValueKey('keyboard-preview-key-${spec.label}'),
             width: width,
             height: effectiveHeight,
+            clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
               color: bgColor,
               borderRadius: BorderRadius.circular(
@@ -547,26 +570,38 @@ class MobileKeyboardPreview extends StatelessWidget {
                 ),
               ],
             ),
-            child: Column(
-              children: [
-                for (final item in spec.stack)
-                  Expanded(
-                    child: Center(
-                      child: Text(
-                        item,
-                        textScaler: TextScaler.noScaling,
-                        style: textStyle(
-                          15 * fontScale,
-                          foreground,
-                          _weight(style['fontWeight']),
-                        ),
+            child: ListView.builder(
+              key: ValueKey((layout?['id'], layerName, layerRow, layerCol)),
+              primary: false,
+              padding: EdgeInsets.zero,
+              physics: const ClampingScrollPhysics(),
+              itemExtent: itemHeight,
+              itemCount: spec.stack.length,
+              itemBuilder: (_, index) {
+                final item = spec.stack[index];
+                final label =
+                    (asciiMode ? item['asciiLabel'] : null) ?? item['label'];
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onStackItemTap == null
+                      ? null
+                      : () => onStackItemTap!(item),
+                  child: Center(
+                    child: Text(
+                      label as String,
+                      textScaler: TextScaler.noScaling,
+                      style: textStyle(
+                        15 * fontScale,
+                        foreground,
+                        _weight(style['fontWeight']),
                       ),
                     ),
                   ),
-              ],
+                );
+              },
             ),
           ),
-          layerRow,
+          onStackItemTap == null ? layerRow : null,
           layerCol,
         );
       }
@@ -744,7 +779,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                               _weight(style['fontWeight']),
                             ),
                           )
-                        : Icon(icon, color: foreground, size: 20 * fontScale),
+                        : drawIcon(20 * fontScale),
                   ),
                 ),
               ),
@@ -780,7 +815,8 @@ class MobileKeyboardPreview extends StatelessWidget {
                               label,
                               textScaler: TextScaler.noScaling,
                               style: textStyle(
-                                (label.length > 2 ? 14 : 20) * fontScale,
+                                (label.length > 2 || _cjk.hasMatch(label) ? 15 : 20) *
+                                    fontScale,
                                 foreground,
                                 _weight(style['fontWeight']),
                               ),
@@ -790,24 +826,33 @@ class MobileKeyboardPreview extends StatelessWidget {
                         ),
                       )
                     : themePreviewOutline(
-                        Icon(icon, color: foreground, size: 24 * fontScale),
+                        drawIcon(24 * fontScale),
                         legend,
                       ),
                 '${target}foreground',
                 '$label 字色',
               ),
             ),
+            if (action == 'space' && spaceVoiceAvailable && !showCandidates &&
+                !spec.hasLongPressBinding && width >= 72)
+              Positioned.fill(
+                right: 8,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Icon(RemixIcons.micLine, size: 14, color: hintColor),
+                ),
+              ),
             if (hint != null)
               Positioned(
-                right: 7,
-                top: 4,
+                left: 4,
+                top: 2,
                 child: edit(
                   themePreviewOutline(
                     Text(
                       hint,
                       textScaler: TextScaler.noScaling,
                       style: textStyle(
-                        12 * _metric(style, 'hintFontScale'),
+                        10 * _metric(style, 'hintFontScale'),
                         hintColor,
                         _weight(style['fontWeight']),
                       ),
@@ -1002,8 +1047,8 @@ class MobileKeyboardPreview extends StatelessWidget {
       '工具栏按钮底色',
     );
     Widget toolbarIcon(IconData icon, String label, {bool active = false}) {
-      final activeSample = icon == FLucideIcons.grid2x2;
-      final plainSample = icon == FLucideIcons.panelLeft;
+      final activeSample = icon == RemixIcons.gridLine;
+      final plainSample = icon == RemixIcons.sideBarLine;
       return SizedBox(
         width: 46,
         child: tile(
@@ -1335,7 +1380,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                         width: 38,
                         child: tile(
                           Icon(
-                            FLucideIcons.chevronDown,
+                            RemixIcons.arrowDownSLine,
                             size: 22,
                             color: _color(toolbar, 'foreground'),
                           ),
@@ -1368,7 +1413,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                             spacing: 6,
                             children: [
                               toolbarIcon(
-                                FLucideIcons.grid2x2,
+                                RemixIcons.gridLine,
                                 '方案',
                                 active: true,
                               ),
@@ -1407,27 +1452,27 @@ class MobileKeyboardPreview extends StatelessWidget {
                                 ),
                               ),
                               toolbarIcon(
-                                FLucideIcons.mousePointer2,
+                                RemixIcons.cursorLine,
                                 '选择',
                                 active: true,
                               ),
                               if (keyboardSettings?.clipboardHistoryEnabled !=
                                   false)
                                 toolbarIcon(
-                                  FLucideIcons.clipboard,
+                                  RemixIcons.clipboardLine,
                                   '剪贴板',
                                   active: true,
                                 ),
                               toolbarIcon(
-                                FLucideIcons.smile,
+                                RemixIcons.emotionHappyLine,
                                 '表情',
                                 active: true,
                               ),
-                              toolbarIcon(FLucideIcons.panelLeft, '布局'),
+                              toolbarIcon(RemixIcons.sideBarLine, '布局'),
                               if (Theme.of(context).platform ==
                                   TargetPlatform.android)
                                 toolbarIcon(
-                                  FLucideIcons.pictureInPicture2,
+                                  RemixIcons.pictureInPicture2Line,
                                   '悬浮',
                                 ),
                             ],
@@ -1513,7 +1558,10 @@ class MobileKeyboardPreview extends StatelessWidget {
       );
     }
     final interactive =
-        onEditField != null || onKeyTap != null || onKeyGesture != null;
+        onEditField != null ||
+        onKeyTap != null ||
+        onKeyGesture != null ||
+        onStackItemTap != null;
     return Semantics(
       container: true,
       label: 'KeyTao 键盘预览，$schemeName${interactive ? '' : '，静态展示'}',
@@ -1691,10 +1739,13 @@ class _PreviewKey {
     this.hint,
     this.action,
     this.asciiAction,
+    this.icon,
+    this.hasLongPressBinding = false,
     this.weight = 1,
     this.accent = false,
     this.group,
     this.rowSpan = 1,
+    this.stackItemHeight,
     this.stack = const [],
     this.slots,
     this.mnemonic,
@@ -1711,15 +1762,25 @@ class _PreviewKey {
     action: (key['action'] as Map<String, dynamic>?)?['type'] as String?,
     asciiAction:
         (key['asciiAction'] as Map<String, dynamic>?)?['type'] as String?,
+    icon: key['icon'] as String?,
+    hasLongPressBinding:
+        key['longPress'] != null ||
+        key['asciiLongPress'] != null ||
+        (key['hint'] as String?)?.isNotEmpty == true ||
+        (key['alternates'] as List?)?.isNotEmpty == true ||
+        (key['asciiAlternates'] as List?)?.isNotEmpty == true,
     weight: math.max(0.25, (key['weight'] as num?)?.toDouble() ?? 1),
     accent: key['style'] == 'accent',
     group: key['group'] as String?,
     rowSpan: ((key['rowSpan'] as num?)?.toInt() ?? 1).clamp(1, 8),
+    stackItemHeight: (key['stackItemHeight'] as num?)?.toDouble().clamp(
+      24.0,
+      96.0,
+    ),
     stack: [
       if (key['stack'] is List)
         for (final item in key['stack'] as List)
-          if (item is Map<String, dynamic> && item['label'] is String)
-            item['label'] as String,
+          if (item is Map<String, dynamic> && item['label'] is String) item,
     ],
     slots: key['slots'] is Map<String, dynamic>
         ? _PreviewSlots.fromJson(key['slots'] as Map<String, dynamic>)
@@ -1734,11 +1795,14 @@ class _PreviewKey {
   final String? hint;
   final String? action;
   final String? asciiAction;
+  final String? icon;
+  final bool hasLongPressBinding;
   final double weight;
   final bool accent;
   final String? group;
   final int rowSpan;
-  final List<String> stack;
+  final double? stackItemHeight;
+  final List<Map<String, dynamic>> stack;
   final _PreviewSlots? slots;
   final _PreviewMnemonic? mnemonic;
 }

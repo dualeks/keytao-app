@@ -150,6 +150,8 @@ data class KeySpec(
     val asciiAlternates: List<KeyAlternate> = emptyList(),
     val rowSpan: Int = 1,
     val stack: List<KeyStackItem> = emptyList(),
+    val icon: String? = null,
+    val stackItemHeightDp: Float? = null,
 )
 
 data class FloatingKeyboardProfile(
@@ -232,12 +234,14 @@ data class KeytaoAndroidImeConfig(
     val keyboardHeightScaleFactor: Float
         get() = keyboardHeightScale / 100f
 
+    fun supportsNumberRow(english: Boolean) = numberRowMode == "auto" || (numberRowMode == "embedded" && english)
+
     fun visibleToolbarActionIds(actionIds: List<String>): List<String> {
         return actionIds.filter { clipboardHistoryEnabled || it != "clipboard" }
     }
 
     fun emojiSearchHeightDp(): Float {
-        val rowCount = rows.size + 2 + if (numberRowEnabled && rows.isNotEmpty()) 1 else 0
+        val rowCount = rows.size + 2 + if (numberRowEnabled && numberRowMode != "hidden" && rows.isNotEmpty()) 1 else 0
         return maxOf(effectiveKeyboardHeightDp, rowCount * 36f + (rowCount + 1) * verticalGapDp)
     }
 
@@ -313,11 +317,14 @@ data class KeytaoAndroidImeConfig(
         private const val keyboardHeightScaleStep = 5
         private const val keyboardHeightScaleDefault = 100
         private const val keyboardSeedFileName = ".keyboard.seed"
+        internal const val defaultKeyAreaHeightDp = 238
+        internal const val defaultCandidateBarHeightDp = 50
         private const val excludedToolbarActionId = "settings"
         internal val defaultToolbarActionOrder = listOf("rime", "language", "editor", "clipboard", "emoji", "layout")
         internal val defaultSymbolToolbarActionOrder = listOf("rime", "chinese", "english", "numbers", "letters", "layout")
         // All versions of crates/keytao-theme/default-keyboard.yaml in Git history.
         internal val historicalDefaultKeyboardHashes = setOf(
+            "d4bc138744096264fac805d286c96d92e0841339c0f78745dd71b1d41a273957",
             "3fc4b50a4ddf2a37f24d63671f788414e32776f78334ae741444eaaade513a66",
             "6f34882fe10e215dd0351c5e8e990e9b2ed40afb351668ca2104ab49e8da2549",
             "eeb40d355a81a536b3b3bb2d11b5ea889f0ea656220b956bda9e45f1e11caf31",
@@ -474,13 +481,13 @@ data class KeytaoAndroidImeConfig(
             val fallbackHaptics = fallbackRoot?.optJSONObject("haptics")
             val floating = parseFloatingConfig(root, fallbackRoot)
             return KeytaoAndroidImeConfig(
-                keyboardHeightDp = mergedInt(root, fallbackRoot, listOf("height", "heightDp", "keyboardHeightDp"), 246)
+                keyboardHeightDp = mergedInt(root, fallbackRoot, listOf("height", "heightDp", "keyboardHeightDp"), defaultKeyAreaHeightDp)
                     .coerceIn(160, 420),
                 candidateBarHeightDp = mergedInt(
                     root,
                     fallbackRoot,
                     listOf("candidateBarHeight", "candidateBarHeightDp"),
-                    52,
+                    defaultCandidateBarHeightDp,
                 ).coerceIn(36, 96),
                 clipboardRowHeightDp = mergedDouble(
                     root,
@@ -494,15 +501,15 @@ data class KeytaoAndroidImeConfig(
                     listOf("clipboardDeleteHitWidth", "clipboardDeleteHitWidthDp"),
                     44.0,
                 ).toFloat().coerceIn(44f, 44f),
-                keyboardBottomInsetDp = mergedInt(root, fallbackRoot, listOf("bottomInset", "bottomInsetDp", "keyboardBottomInsetDp"), 48)
+                keyboardBottomInsetDp = mergedInt(root, fallbackRoot, listOf("bottomInset", "bottomInsetDp", "keyboardBottomInsetDp"), 0)
                     .coerceIn(0, 80),
                 horizontalGapDp = mergedDouble(root, fallbackRoot, listOf("horizontalGap", "horizontalGapDp"), 4.0)
                     .toFloat()
                     .coerceIn(0f, 24f),
-                verticalGapDp = mergedDouble(root, fallbackRoot, listOf("verticalGap", "verticalGapDp"), 5.0)
+                verticalGapDp = mergedDouble(root, fallbackRoot, listOf("verticalGap", "verticalGapDp"), 6.0)
                     .toFloat()
                     .coerceIn(0f, 24f),
-                outerInsetDp = mergedDouble(root, fallbackRoot, listOf("outerInset", "outerInsetDp"), 5.0)
+                outerInsetDp = mergedDouble(root, fallbackRoot, listOf("outerInset", "outerInsetDp"), 6.0)
                     .toFloat()
                     .coerceIn(0f, 32f),
                 maxKeyHeightDp = mergedDouble(root, fallbackRoot, listOf("maxKeyHeight", "maxKeyHeightDp"), 54.0)
@@ -1267,6 +1274,9 @@ data class KeytaoAndroidImeConfig(
                 asciiAlternates = parseAlternates(json.optJSONArray("asciiAlternates")),
                 rowSpan = json.optInt("rowSpan", 1).coerceIn(1, 8),
                 stack = parseKeyStack(json.optJSONArray("stack")),
+                stackItemHeightDp = (json.opt("stackItemHeight") as? Number)?.toFloat()
+                    ?.takeIf { it.isFinite() }?.coerceIn(24f, 96f),
+                icon = json.optString("icon").takeIf { it.isNotBlank() && it != "null" },
             )
         }
 
@@ -1430,7 +1440,7 @@ data class KeytaoAndroidImeConfig(
                     label = "+",
                     value = "+",
                     rowSpan = 3,
-                    stack = listOf("+", "*", "-", "/").map { KeyStackItem(label = it, value = it) },
+                    stack = listOf("+", "*", "-", "/", "=", "%", ".", ",", "(", ")").map { KeyStackItem(label = it, value = it) },
                 ),
                 KeySpec(label = "1", value = "1"),
                 KeySpec(label = "2", value = "2"),

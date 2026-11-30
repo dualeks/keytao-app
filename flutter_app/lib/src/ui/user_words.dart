@@ -9,6 +9,7 @@ import '../app/controller.dart';
 import '../app/options.dart';
 import '../rust/api/core.dart' as core;
 import '../rust/api/types.dart';
+import 'remix_icons.dart';
 import 'widgets.dart';
 
 bool _hasConflict(UserWordComparisonDto comparison) =>
@@ -329,11 +330,11 @@ class UserWordsNotice extends StatelessWidget {
         title: c.userWordsReportScheme == null
             ? '自造词'
             : '${c.packageDisplayName(c.userWordsReportScheme!)} · 自造词',
-        icon: FLucideIcons.bookOpen,
+        icon: RemixIcons.bookOpenLine,
         trailing: FButton.icon(
           variant: FButtonVariant.ghost,
           onPress: c.dismissUserWordsReport,
-          child: const Icon(FLucideIcons.x, size: 16, semanticLabel: '关闭'),
+          child: const Icon(RemixIcons.closeLine, size: 16, semanticLabel: '关闭'),
         ),
         children: [
           if (report != null) ...[
@@ -1145,7 +1146,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
                     variant: FButtonVariant.ghost,
                     onPress: () => Navigator.pop(context),
                     child: const Icon(
-                      FLucideIcons.arrowLeft,
+                      RemixIcons.arrowLeftLine,
                       semanticLabel: '返回',
                     ),
                   ),
@@ -1160,7 +1161,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
                   ),
                   ActionButton(
                     '添加',
-                    icon: FLucideIcons.plus,
+                    icon: RemixIcons.addLine,
                     onPress: editingBlocked ? null : _edit,
                   ),
                 ],
@@ -1240,7 +1241,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
                                 ActionButton('生成公共草稿', onPress: cloudBlocked ? null : _draftSelected),
                               ActionButton(
                                 c.syncingDictionary ? '同步中…' : '同步',
-                                icon: FLucideIcons.refreshCw,
+                                icon: RemixIcons.refreshLine,
                                 onPress: cloudBlocked ? null : _sync,
                               ),
                               if (canContribute)
@@ -1413,7 +1414,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
                                             ? null
                                             : () => _delete(entry),
                                         child: Icon(
-                                          FLucideIcons.trash2,
+                                          RemixIcons.deleteBin6Line,
                                           size: 16,
                                           semanticLabel: '删除 ${entry.word}',
                                         ),

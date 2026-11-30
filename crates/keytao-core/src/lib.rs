@@ -745,6 +745,10 @@ pub fn octagram_available() -> bool {
 const WANXIANG_GRAMMAR_FILE: &str = "wanxiang-lts-zh-hans.gram";
 const SENTENCE_MODEL_FILE: &str = "sentence-model.safetensors";
 pub const MANAGED_SENTENCE_MODEL_FILE: &str = ".keytao-sentence-model.safetensors";
+pub const MANAGED_SENTENCE_25M_MODEL_FILE: &str = ".keytao-sentence-model-25m.safetensors";
+const SENTENCE_MODEL_FILES: [&str; 3] = [
+    SENTENCE_MODEL_FILE, MANAGED_SENTENCE_MODEL_FILE, MANAGED_SENTENCE_25M_MODEL_FILE,
+];
 
 /// Register the optional candidate filter without opening any model or session.
 pub fn ime_lm_available() -> bool {
@@ -773,9 +777,37 @@ pub fn ime_lm_available() -> bool {
 const NEUTRAL_GRAMMAR_PENALTY: f64 = -13.815510557964274;
 
 fn valid_grammar_language(language: &str) -> bool {
-    !language.is_empty()
-        && !matches!(language, "." | "..")
-        && !language.contains(['/', '\\', '\0'])
+    !language.contains(['\\', ':'])
+        && language.split('/').all(|part| {
+            !part.is_empty()
+                && !part.ends_with(['.', ' '])
+                && !part.chars().any(char::is_control)
+        })
+}
+
+// Stop at an unsafe candidate before trying a lower-priority resolver root.
+fn grammar_model_at(root: &Path, file_name: &str) -> std::io::Result<PathBuf> {
+    let mut path = root.to_path_buf();
+    let mut parts = file_name.split('/').peekable();
+    while let Some(part) = parts.next() {
+        path.push(part);
+        let metadata = std::fs::symlink_metadata(&path)?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+        }
+        if metadata.is_symlink()
+            || (parts.peek().is_some() && !metadata.is_dir())
+            || (parts.peek().is_none() && !metadata.is_file())
+        {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+    }
+    Ok(path)
 }
 
 fn deployed_grammar_model_files(user_dir: &Path) -> Vec<PathBuf> {
@@ -818,10 +850,13 @@ fn deployed_grammar_model_files(user_dir: &Path) -> Vec<PathBuf> {
         };
         let file_name = format!("{language}.gram");
         for dir in search_dirs {
-            let candidate = dir.join(&file_name);
-            if candidate.is_file() {
-                models.insert(candidate);
-                break;
+            match grammar_model_at(dir, &file_name) {
+                Ok(candidate) => {
+                    models.insert(candidate);
+                    break;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => break,
             }
         }
     }
@@ -1443,9 +1478,8 @@ mod desktop {
             let mut watched = vec![
                 dirs.prebuilt_data_dir.clone(),
                 runtime.user_data_dir.join(WANXIANG_GRAMMAR_FILE),
-                runtime.user_data_dir.join(SENTENCE_MODEL_FILE),
-                runtime.user_data_dir.join(MANAGED_SENTENCE_MODEL_FILE),
             ];
+            watched.extend(SENTENCE_MODEL_FILES.map(|name| runtime.user_data_dir.join(name)));
             for model in deployed_grammar_model_files(&runtime.user_data_dir) {
                 if !watched.contains(&model) {
                     watched.push(model);
@@ -1498,36 +1532,56 @@ mod desktop {
             }
             select_schema_checked(&session, schema_id)?;
         }
-        unsafe {
+        let clear = unsafe {
             let api = rime_get_api();
             let set =
                 rime_api_member!(api, set_option).ok_or("preview options API is unavailable")?;
             set(session.session_id, c"ascii_mode".as_ptr(), 0);
-        }
-        session.process_key(key_event(u32::from(b'f'), 0));
-        let context = session.context().ok_or("read preview context failed")?;
-        let configured = u8::try_from(context.menu().page_size)
-            .ok()
-            .filter(|size| *size > 0)
-            .ok_or("invalid deployed candidate page size")?;
-        let page_size = request.page_size.unwrap_or(configured);
-        let candidates = extract_all_candidates(&session, usize::from(page_size))
-            .ok_or("candidate preview iterator is unavailable")?
-            .into_iter()
-            .map(|candidate| PreviewCandidate {
-                text: candidate.text,
-                comment: candidate.comment.unwrap_or_default(),
-            })
-            .collect();
-        unsafe {
-            let api = rime_get_api();
-            let clear = rime_api_member!(api, clear_composition)
-                .ok_or("preview clear API is unavailable")?;
-            clear(session.session_id);
+            rime_api_member!(api, clear_composition).ok_or("preview clear API is unavailable")?
+        };
+        let mut page_size = request.page_size;
+        let mut candidates = Vec::new();
+        let mut preedit = None;
+        for probe_key in [b'f', b'a', b'h', b'w', b'2', b'g'] {
+            session.process_key(key_event(u32::from(probe_key), 0));
+            let context = session.context().ok_or("read preview context failed")?;
+            let configured = u8::try_from(context.menu().page_size)
+                .ok()
+                .filter(|size| *size > 0)
+                .ok_or("invalid deployed candidate page size")?;
+            let effective_page_size = request.page_size.unwrap_or(configured);
+            page_size = Some(effective_page_size);
+            let probed: Vec<PreviewCandidate> =
+                extract_all_candidates(&session, usize::from(effective_page_size))
+                    .ok_or("candidate preview iterator is unavailable")?
+                    .into_iter()
+                    .map(|candidate| PreviewCandidate {
+                        text: candidate.text,
+                        comment: candidate.comment.unwrap_or_default(),
+                    })
+                    .collect();
+            let probed_preedit = context
+                .composition()
+                .preedit
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| (probe_key as char).to_string());
+            unsafe {
+                clear(session.session_id);
+            }
+            if !probed.is_empty() {
+                candidates = probed;
+                preedit = Some(probed_preedit);
+                break;
+            }
+            if preedit.is_none() {
+                preedit = Some(probed_preedit);
+            }
         }
         Ok(CandidatePreview {
             candidates,
-            page_size,
+            page_size: page_size.ok_or("invalid deployed candidate page size")?,
+            preedit,
         })
     }
 
@@ -2560,7 +2614,7 @@ mod desktop {
             modules.push(module_octagram.as_ptr());
         }
         if !deployer_only
-            && [MANAGED_SENTENCE_MODEL_FILE, SENTENCE_MODEL_FILE]
+            && SENTENCE_MODEL_FILES
                 .iter()
                 .any(|name| grammar_user_dir.join(name).is_file())
             && unsafe { require_ime_lm_module() }
@@ -6840,6 +6894,25 @@ impl ImeRuntime {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     pub fn preview_candidates(&self, page_size: Option<u8>) -> Result<CandidatePreview, String> {
         let dirs = self.data_dirs()?;
+        let needs_reload = {
+            let initialized = lock_ignore_poison(&PROCESS_RIME.initialized);
+            if initialized.is_none() {
+                false
+            } else if initialized.as_ref() != Some(&dirs) {
+                true
+            } else {
+                let applied = lock_ignore_poison(&PROCESS_RIME.package_reload);
+                applied.as_ref().is_none_or(|(root, signature, generation)| {
+                    *generation != self.generation()
+                        || *root != dirs.user
+                        || ReloadStamp::current_signature(&dirs.user).as_deref()
+                            != Some(signature.as_str())
+                })
+            }
+        };
+        if needs_reload {
+            let _ = self.reload_without_deploy_changed();
+        }
         let initialized = lock_ignore_poison(&PROCESS_RIME.initialized);
         let _barrier = PROCESS_RIME
             .reload_barrier
@@ -6857,7 +6930,7 @@ impl ImeRuntime {
             return Err("candidate preview runtime is not initialized".into());
         }
         let schema = deployed_schema_id_from_dir(&dirs.user).ok_or("no active deployed schema")?;
-        desktop::preview_session(&schema, &PreviewRequest { page_size }, false)
+        desktop::preview_session(&schema, &PreviewRequest { page_size }, true)
     }
 
     pub fn reload_without_deploy(&self) -> Result<(), String> {

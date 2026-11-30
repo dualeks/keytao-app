@@ -11,6 +11,16 @@ import java.nio.file.Files
 
 class KeytaoAndroidImeConfigTest {
     @Test
+    fun `hidden number rows apply in both languages while embedded layouts allow an English number row`() {
+        val hidden = KeytaoAndroidImeConfig.parse("""{"numberRow":"hidden","numberRowEnabled":true}""")
+        assertFalse(hidden.supportsNumberRow(false))
+        assertFalse(hidden.supportsNumberRow(true))
+        val embedded = hidden.copy(numberRowMode = "embedded")
+        assertFalse(embedded.supportsNumberRow(false))
+        assertTrue(embedded.supportsNumberRow(true))
+    }
+
+    @Test
     fun `English uses standard letter rows with ASCII punctuation and preserves scheme rows`() {
         val bundled = JSONObject(java.io.File("src/main/res/raw/keytao_android_ime.json").readText())
         val scheme = JSONObject("""{"rows":[[{"label":"zh","value":"t"}]],"numberRow":"embedded"}""")
@@ -27,6 +37,35 @@ class KeytaoAndroidImeConfigTest {
             assertEquals("zh", config.rowsForLayer("letters").single().single().label)
             assertEquals(config.numberRows, config.rowsForLayer("numbers", english = true))
         }
+    }
+
+    @Test
+    fun `symbol stacks share the same clipped geometry for rendering and taps`() {
+        fun viewport(count: Int, size: Float?, offset: Float) = KeyStackViewport(count, 120f, 4f, size, 24f, offset)
+        val first = viewport(10, null, -100f)
+        assertEquals(0..3, first.visible)
+        assertEquals(27f, first.itemHeight, 0f)
+        assertEquals(null, first.indexAt(29f))
+        val last = viewport(10, null, 1000f)
+        assertEquals(6..9, last.visible)
+        assertEquals(9, last.indexAt(119f))
+        assertEquals(null, last.indexAt(120f))
+        assertEquals(58f, viewport(2, null, 0f).itemHeight, 0f)
+        assertEquals(40f, viewport(2, 40f, 0f).itemHeight, 0f)
+        assertEquals(null, viewport(2, 40f, 0f).indexAt(100f))
+    }
+
+    @Test
+    fun `symbol stack height parsing and defaults`() {
+        val config = KeytaoAndroidImeConfig.parse("""{"rows":[[
+            {"label":"L","stackItemHeight":10,"stack":[{"label":"a","value":"x"},{"label":"b","action":{"type":"enter"}}]},
+            {"label":"R","stackItemHeight":100},
+            {"label":"S"}
+        ]]}""")
+        assertEquals(listOf(24f, 96f, null), config.rows.single().map { it.stackItemHeightDp })
+        assertEquals("x", config.rows[0][0].stack[0].value)
+        assertEquals(KeyCommandTypes.ENTER, config.rows[0][0].stack[1].action?.type)
+        assertEquals(listOf("+", "*", "-", "/", "=", "%", ".", ",", "(", ")"), config.numberRows.first().first().stack.map { it.label })
     }
 
     @Test

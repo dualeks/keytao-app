@@ -10,9 +10,11 @@ import '../app/options.dart';
 import '../rust/api/core.dart' show GrammarModelItemDto;
 import '../rust/api/types.dart' show BridgePlatform, PackageSchemaDto;
 import 'git_scheme_dialog.dart';
+import 'model_parameter_dialog.dart';
 import 'progress.dart';
 import 'package_orphans.dart';
 import 'package_schema_selection.dart';
+import 'remix_icons.dart';
 import 'settings.dart' show SchemaSwitchesSection, showCloudPackageTransfer;
 import 'theme.dart';
 import 'user_words.dart';
@@ -50,7 +52,7 @@ void _showLocalSchemeImportDialog(
             '去选择',
             key: const ValueKey('import-local-source-button'),
             primary: true,
-            icon: FLucideIcons.folderOpen,
+            icon: RemixIcons.folderOpenLine,
             onPress: () {
               Navigator.pop(dialogContext);
               startImport();
@@ -65,7 +67,7 @@ void _showLocalSchemeImportDialog(
                 children: [
                   FItem(
                     key: const ValueKey('import-local-folder-item'),
-                    prefix: const Icon(FLucideIcons.folderOpen, size: 15),
+                    prefix: const Icon(RemixIcons.folderOpenLine, size: 15),
                     title: const Text('选择 Rime 文件夹'),
                     onPress: () {
                       Navigator.pop(dialogContext);
@@ -74,8 +76,8 @@ void _showLocalSchemeImportDialog(
                   ),
                   FItem(
                     key: const ValueKey('import-local-zip-item'),
-                    prefix: const Icon(FLucideIcons.fileArchive, size: 15),
-                    title: const Text('选择 .zip 压缩包'),
+                    prefix: const Icon(RemixIcons.fileZipLine, size: 15),
+                    title: const Text('选择 ZIP 或 7z 压缩包'),
                     onPress: () {
                       Navigator.pop(dialogContext);
                       startImport(fromArchive: true);
@@ -88,7 +90,7 @@ void _showLocalSchemeImportDialog(
               '去选择',
               key: const ValueKey('import-local-source-button'),
               primary: true,
-              icon: FLucideIcons.folderOpen,
+              icon: RemixIcons.folderOpenLine,
               onPress: controller.toggle,
             ),
           ),
@@ -98,13 +100,13 @@ void _showLocalSchemeImportDialog(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '请导入纯 Rime 文件夹或 Rime 方案 .zip 压缩包，选择 .zip 压缩包后将自动解压。',
+            '请选择纯 Rime 文件夹，或选择 ZIP、7z 方案压缩包自动解压导入。',
             style: dialogContext.theme.typography.body.sm,
           ),
           const SizedBox(height: 10),
           Text(
             '系统会自动过滤 build、sync、log 等运行目录。导入后的方案上限为 512 MB 和 10,000 个文件。'
-            '${c.isMobile ? '手机端选取的 ZIP 文件另有 1 GB 上限。' : ''}',
+            '${c.isMobile ? '手机端选取的压缩包另有 1 GB 上限。' : ''}',
             style: dialogContext.theme.typography.body.sm.copyWith(
               color: AppPalette.of(dialogContext).muted,
             ),
@@ -155,7 +157,7 @@ class SchemePage extends StatelessWidget {
           HairlineGridCell(
             child: StatusMessage(
               warning,
-              icon: FLucideIcons.triangleAlert,
+              icon: RemixIcons.alertLine,
               color: warningColor(context),
             ),
           ),
@@ -177,10 +179,10 @@ class SchemePage extends StatelessWidget {
                 StatusMessage(
                   '$status${c.localSchemaIds == null ? '' : ' ${c.localSchemaIds}'}',
                   icon: c.local!.deployed
-                      ? FLucideIcons.circleCheck
+                      ? RemixIcons.checkboxCircleLine
                       : c.local!.installed
-                      ? FLucideIcons.triangleAlert
-                      : FLucideIcons.info,
+                      ? RemixIcons.alertLine
+                      : RemixIcons.informationLine,
                   color: c.local!.deployed
                       ? successColor(context)
                       : c.local!.installed
@@ -194,18 +196,18 @@ class SchemePage extends StatelessWidget {
                   if (!c.prefersLibjd)
                     ActionButton(
                       c.isDeploying ? AppStrings.deploying : AppStrings.deploy,
-                      icon: FLucideIcons.play,
+                      icon: RemixIcons.playLine,
                       tooltip: c.deployTooltip,
                       onPress: c.canDeploy ? c.deploy : null,
                     ),
                   ActionButton(
                     AppStrings.checkLocal,
-                    icon: FLucideIcons.refreshCw,
+                    icon: RemixIcons.refreshLine,
                     onPress: c.busy ? null : c.refreshState,
                   ),
                   ActionButton(
                     AppStrings.openDirectory,
-                    icon: FLucideIcons.folderOpen,
+                    icon: RemixIcons.folderOpenLine,
                     onPress: c.isAndroid || c.busy
                         ? null
                         : c.openActiveSchemeDirectory,
@@ -382,7 +384,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                     ActionButton(
                       '导入本地方案',
                       key: const ValueKey('add-local-scheme'),
-                      icon: FLucideIcons.folderOpen,
+                      icon: RemixIcons.folderOpenLine,
                       onPress: c.busy
                           ? null
                           : () => open(
@@ -393,7 +395,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                     ActionButton(
                       '从 Git 添加',
                       key: const ValueKey('add-custom-scheme'),
-                      icon: FLucideIcons.gitBranch,
+                      icon: RemixIcons.gitBranchLine,
                       onPress: c.busy
                           ? null
                           : () =>
@@ -409,7 +411,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                         ActionButton(
                           c.packageDisplayName(key),
                           key: ValueKey('add-hidden-scheme-$key'),
-                          icon: FLucideIcons.eye,
+                          icon: RemixIcons.eyeLine,
                           onPress: c.busy
                               ? null
                               : () => c.setSchemeHidden(key, false),
@@ -427,7 +429,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                           key: ValueKey(
                             'add-remembered-git-scheme-${package.schemeKey}',
                           ),
-                          icon: FLucideIcons.gitBranch,
+                          icon: RemixIcons.gitBranchLine,
                           onPress: c.busy
                               ? null
                               : () => open(
@@ -446,7 +448,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                   children: [
                     ActionButton(
                       '清理残留文件',
-                      icon: FLucideIcons.trash2,
+                      icon: RemixIcons.deleteBin6Line,
                       onPress: c.busy
                           ? null
                           : () =>
@@ -465,7 +467,9 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
   @override
   Widget build(BuildContext context) =>
       FutureBuilder<List<BundledSchemeChoice>>(
-        future: _bundled ??= widget.controller.listBundledSchemes(),
+        future: widget.controller.startupStatus == null && widget.controller.startupError == null
+            ? (_bundled ??= widget.controller.listBundledSchemes())
+            : null,
         builder: (context, result) => _library(context, result),
       );
 
@@ -564,7 +568,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                 key: const ValueKey('scheme-update-button'),
                 tooltip: '检查新版本并刷新本地',
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(FLucideIcons.refreshCw, size: 18),
+                icon: const Icon(RemixIcons.refreshLine, size: 18),
                 onPressed: c.busy || c.schemeUpdatesLoading
                     ? null
                     : c.refreshSchemeLibrary,
@@ -574,7 +578,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                 key: const ValueKey('add-scheme-button'),
                 compact: true,
                 primary: true,
-                icon: FLucideIcons.plus,
+                icon: RemixIcons.addLine,
                 onPress: _showAddSchemes,
               ),
             ],
@@ -589,7 +593,21 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
           ),
           if (c.showModelLibrary) ...[
             const SizedBox(height: 22),
-            _ModelsSection(controller: c),
+            _ModelsSection(
+              controller: c,
+              packageKeys:
+                  {
+                        if (c.activeSchemeDownloaded) c.activeSchemeKey,
+                        for (final package in c.installedPackages)
+                          if (package.hasPackageZip) package.schemeKey,
+                        for (final package in c.isolatedPackages)
+                          package.packageKey,
+                        ...installedAddons,
+                      }
+                      .map((key) => key.replaceFirst(RegExp(r'^builtin/'), ''))
+                      .where((key) => key != 'easy_en')
+                      .toSet(),
+            ),
           ],
           if (result.hasError && result.connectionState == ConnectionState.done)
             ActionRow(
@@ -598,7 +616,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                 ActionButton(
                   '重试加载内置方案',
                   key: const ValueKey('retry-bundled-schemes'),
-                  icon: FLucideIcons.refreshCw,
+                  icon: RemixIcons.refreshLine,
                   onPress: () => setState(_resetBundled),
                 ),
               ],
@@ -653,7 +671,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
           ),
           ActionButton(
             _addingBundled == choice.packageKey ? AppStrings.installing : '添加',
-            icon: FLucideIcons.plus,
+            icon: RemixIcons.addLine,
             onPress: widget.controller.busy || _addingBundled != null
                 ? null
                 : () => _addBundled(choice),
@@ -677,7 +695,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
         ),
         ActionButton(
           AppStrings.download,
-          icon: FLucideIcons.download,
+          icon: RemixIcons.download2Line,
           onPress: c.busy
               ? null
               : () => showCloudPackageTransfer(
@@ -780,7 +798,7 @@ class _CardShelfState extends State<_CardShelf> {
                   }
                 : null,
             icon: Icon(
-              dir < 0 ? FLucideIcons.chevronLeft : FLucideIcons.chevronRight,
+              dir < 0 ? RemixIcons.arrowLeftSLine : RemixIcons.arrowRightSLine,
               size: 18,
             ),
           );
@@ -982,10 +1000,27 @@ class _SchemeMoreButton extends StatelessWidget {
           },
         ),
       ),
-      child: const Icon(FLucideIcons.ellipsis, semanticLabel: '更多操作'),
+      child: const Icon(RemixIcons.moreLine, semanticLabel: '更多操作'),
     ),
   );
 }
+
+FItem _exportSchemeZipItem(
+  AppController controller,
+  String key,
+  FPopoverController popover,
+) => FItem(
+  key: ValueKey('export-scheme-$key'),
+  title: const Text('导出方案 ZIP'),
+  prefix: const Icon(RemixIcons.fileZipLine),
+  enabled: !controller.busy,
+  onPress: controller.busy
+      ? null
+      : () {
+          popover.hide();
+          controller.exportSchemeZip(key);
+        },
+);
 
 FItem _hideSchemeMenuItem(
   AppController controller,
@@ -997,7 +1032,7 @@ FItem _hideSchemeMenuItem(
   subtitle: Text(
     controller.isSchemeDeployed(schemeKey) ? '已部署的方案不能隐藏' : '可从「添加方案」恢复',
   ),
-  prefix: const Icon(FLucideIcons.eyeOff),
+  prefix: const Icon(RemixIcons.eyeOffLine),
   enabled: controller.canHideScheme(schemeKey),
   onPress: controller.canHideScheme(schemeKey)
       ? () {
@@ -1166,7 +1201,7 @@ class SchemePackageRow extends StatelessWidget {
             '更新',
             compact: mobile && !compact,
             primary: !needsDeploy,
-            icon: FLucideIcons.arrowUpCircle,
+            icon: RemixIcons.arrowUpCircleLine,
             onPress: c.busy ? null : () => c.updateSchemePackage(schemeKey),
           ),
         if (installingDownload)
@@ -1179,7 +1214,7 @@ class SchemePackageRow extends StatelessWidget {
                       ? '${AppStrings.installing} $installPercent%'
                       : AppStrings.installing),
             compact: mobile && !compact,
-            icon: c.canCancelDownload ? FLucideIcons.x : null,
+            icon: c.canCancelDownload ? RemixIcons.closeLine : null,
             onPress: c.canCancelDownload ? c.cancelDownload : null,
           )
         else if (deployLabel != null)
@@ -1189,7 +1224,7 @@ class SchemePackageRow extends StatelessWidget {
             '下载',
             compact: mobile && !compact,
             primary: false,
-            icon: FLucideIcons.download,
+            icon: RemixIcons.download2Line,
             onPress: c.busy ? null : () => c.installSchemePackage(schemeKey),
           )
         else if (mobile && inUse)
@@ -1204,7 +1239,7 @@ class SchemePackageRow extends StatelessWidget {
             primary: !inUse && (needsDeploy || update == null),
             compact: mobile && !compact,
             success: inUse,
-            icon: inUse ? FLucideIcons.check : FLucideIcons.play,
+            icon: inUse ? RemixIcons.checkLine : RemixIcons.playLine,
             onPress: c.busy || inUse
                 ? null
                 : needsDeploy
@@ -1215,7 +1250,7 @@ class SchemePackageRow extends StatelessWidget {
           ActionButton(
             '下载',
             compact: mobile && !compact,
-            icon: FLucideIcons.download,
+            icon: RemixIcons.download2Line,
             onPress: c.busy ? null : () => c.downloadSchemePackage(schemeKey),
           ),
         if (!isLocal || package != null)
@@ -1229,7 +1264,7 @@ class SchemePackageRow extends StatelessWidget {
                   if (changelogBody != null)
                     FItem(
                       title: const Text(AppStrings.changelog),
-                      prefix: const Icon(FLucideIcons.scrollText),
+                      prefix: const Icon(RemixIcons.fileList3Line),
                       onPress: () {
                         popover.hide();
                         showChangelog(context, c, changelogBody);
@@ -1239,7 +1274,7 @@ class SchemePackageRow extends StatelessWidget {
                       case final url?)
                     FItem(
                       title: const Text('仓库地址'),
-                      prefix: const Icon(FLucideIcons.externalLink),
+                      prefix: const Icon(RemixIcons.externalLinkLine),
                       enabled: true,
                       onPress: () {
                         popover.hide();
@@ -1253,7 +1288,7 @@ class SchemePackageRow extends StatelessWidget {
                     if (legacyDownload)
                       FItem(
                         title: const Text('下载'),
-                        prefix: const Icon(FLucideIcons.download),
+                        prefix: const Icon(RemixIcons.download2Line),
                         onPress: c.busy
                             ? null
                             : () {
@@ -1264,7 +1299,7 @@ class SchemePackageRow extends StatelessWidget {
                     if (active && !c.prefersLibjd)
                       FItem(
                         title: const Text('重新部署'),
-                        prefix: const Icon(FLucideIcons.refreshCw),
+                        prefix: const Icon(RemixIcons.refreshLine),
                         onPress: c.canDeploy
                             ? () {
                                 popover.hide();
@@ -1277,7 +1312,7 @@ class SchemePackageRow extends StatelessWidget {
                             c.packageDeployError(schemeKey) != null))
                       FItem(
                         title: Text(isLocal ? '修复并重新部署' : '备份并重下修复'),
-                        prefix: const Icon(FLucideIcons.wrench),
+                        prefix: const Icon(RemixIcons.toolsLine),
                         onPress: c.busy
                             ? null
                             : () {
@@ -1292,7 +1327,7 @@ class SchemePackageRow extends StatelessWidget {
                               ? selectConversionSchemaLabel
                               : AppStrings.selectSchemas,
                         ),
-                        prefix: const Icon(FLucideIcons.listChecks),
+                        prefix: const Icon(RemixIcons.listCheck3),
                         onPress: c.busy
                             ? null
                             : () {
@@ -1308,18 +1343,23 @@ class SchemePackageRow extends StatelessWidget {
                     if (!c.isMobile)
                       FItem(
                         title: const Text('打开方案目录'),
-                        prefix: const Icon(FLucideIcons.folderOpen),
+                        prefix: const Icon(RemixIcons.folderOpenLine),
                         onPress: () {
                           popover.hide();
                           c.openSchemeDirectory(schemeKey);
                         },
                       ),
-                    if (!c.prefersLibjd && c.showModelLibrary)
+                    if (package.hasPackageZip)
+                      _exportSchemeZipItem(c, schemeKey, popover),
+                    if (!c.prefersLibjd &&
+                        (c.showModelLibrary ||
+                            (package.hasPackageZip &&
+                                (isLocal || package.git != null))))
                       _schemaModelMenuItem(context, c, schemeKey, popover),
                     if (package.supportsUserWords)
                       FItem(
                         title: const Text('自造词'),
-                        prefix: const Icon(FLucideIcons.bookOpen),
+                        prefix: const Icon(RemixIcons.bookOpenLine),
                         onPress: c.busy
                             ? null
                             : () {
@@ -1330,7 +1370,7 @@ class SchemePackageRow extends StatelessWidget {
                     if (active && c.accountUser != null)
                       FItem(
                         title: const Text('上传'),
-                        prefix: const Icon(FLucideIcons.upload),
+                        prefix: const Icon(RemixIcons.upload2Line),
                         enabled: !c.busy && package.hasPackageZip,
                         onPress: c.busy || !package.hasPackageZip
                             ? null
@@ -1346,7 +1386,7 @@ class SchemePackageRow extends StatelessWidget {
                     if (package.git != null) ...[
                       FItem(
                         title: const Text('同步更新'),
-                        prefix: const Icon(FLucideIcons.download),
+                        prefix: const Icon(RemixIcons.download2Line),
                         onPress: c.busy
                             ? null
                             : () {
@@ -1356,7 +1396,7 @@ class SchemePackageRow extends StatelessWidget {
                       ),
                       FItem(
                         title: const Text('配置 Git 来源'),
-                        prefix: const Icon(FLucideIcons.slidersHorizontal),
+                        prefix: const Icon(RemixIcons.equalizerLine),
                         onPress: c.busy
                             ? null
                             : () {
@@ -1371,7 +1411,7 @@ class SchemePackageRow extends StatelessWidget {
                     ] else if (isLocal)
                       FItem(
                         title: const Text('重新导入'),
-                        prefix: const Icon(FLucideIcons.folderOpen),
+                        prefix: const Icon(RemixIcons.folderOpenLine),
                         onPress: c.busy
                             ? null
                             : () {
@@ -1388,7 +1428,7 @@ class SchemePackageRow extends StatelessWidget {
                         title: const Text('随账号同步'),
                         semanticsChecked: c.syncedSchemes.contains(schemeKey),
                         suffix: c.syncedSchemes.contains(schemeKey)
-                            ? const Icon(FLucideIcons.check)
+                            ? const Icon(RemixIcons.checkLine)
                             : null,
                         onPress: c.busy
                             ? null
@@ -1423,7 +1463,7 @@ class SchemePackageRow extends StatelessWidget {
                     FItem(
                       title: const Text(AppStrings.uninstall),
                       variant: FItemVariant.destructive,
-                      prefix: const Icon(FLucideIcons.trash2),
+                      prefix: const Icon(RemixIcons.deleteBin6Line),
                       enabled: !c.busy,
                       onPress: c.busy
                           ? null
@@ -1462,7 +1502,7 @@ class SchemePackageRow extends StatelessWidget {
         onSecondaryPress: menu.show,
         suffix: xmjdVariant == null
             ? null
-            : const Icon(FLucideIcons.chevronDown, size: 14),
+            : const Icon(RemixIcons.arrowDownSLine, size: 14),
         child: Flexible(
           child: Text(
             xmjdVariant != null && package?.displayName == null
@@ -1496,7 +1536,7 @@ class SchemePackageRow extends StatelessWidget {
                       title: Text(label),
                       semanticsChecked: key == schemeKey,
                       suffix: key == schemeKey
-                          ? const Icon(FLucideIcons.check)
+                          ? const Icon(RemixIcons.checkLine)
                           : null,
                       onPress: () {
                         popover.hide();
@@ -1736,7 +1776,7 @@ class _SchemeSource extends StatelessWidget {
                   title: Text(entry.value),
                   semanticsChecked: c.source == entry.key,
                   suffix: c.source == entry.key
-                      ? const Icon(FLucideIcons.check)
+                      ? const Icon(RemixIcons.checkLine)
                       : null,
                   onPress: c.busy
                       ? null
@@ -1839,7 +1879,7 @@ class SchemeSelection extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 10),
-        StatusMessage(c.schemeSelectionText, icon: FLucideIcons.download),
+        StatusMessage(c.schemeSelectionText, icon: RemixIcons.download2Line),
       ],
     );
   }
@@ -1899,7 +1939,7 @@ class VersionPicker extends StatelessWidget {
                   variant: FButtonVariant.ghost,
                   onPress: c.releaseLoading ? null : c.refreshRelease,
                   child: const Icon(
-                    FLucideIcons.refreshCw,
+                    RemixIcons.refreshLine,
                     size: 16,
                     semanticLabel: AppStrings.checkUpdate,
                   ),
@@ -1958,7 +1998,7 @@ FItem _checkSchemeUpdateItem(
   final enabled = !c.busy && !checking;
   return FItem(
     title: Text(checking ? AppStrings.checking : AppStrings.checkUpdate),
-    prefix: const Icon(FLucideIcons.refreshCw),
+    prefix: const Icon(RemixIcons.refreshLine),
     enabled: enabled,
     onPress: enabled
         ? () {
@@ -1973,11 +2013,16 @@ FItem _schemaModelMenuItem(
   BuildContext context,
   AppController c,
   String key,
-  FPopoverController popover,
-) => FItem(
-  key: ValueKey('schema-model-settings-$key'),
-  title: const Text('输入方案模型设置'),
-  prefix: const Icon(FLucideIcons.cpu),
+  FPopoverController popover, {
+  bool showPackageName = false,
+}) => FItem(
+  key: ValueKey(
+    showPackageName ? 'model-shelf-package-$key' : 'schema-model-settings-$key',
+  ),
+  title: Text(
+    showPackageName ? c.packageDisplayName(key) : AppStrings.grammarModelMenu,
+  ),
+  prefix: const Icon(RemixIcons.cpuLine),
   enabled: !c.busy,
   onPress: c.busy
       ? null
@@ -2010,12 +2055,12 @@ class _SchemaModelDialog extends StatefulWidget {
 
 class _SchemaModelDialogState extends State<_SchemaModelDialog> {
   late Future<List<PackageSchemaDto>> _schemas = widget.controller
-      .packageSchemas(widget.packageKey);
+      .packageSchemas(widget.packageKey, includeModelTranslators: true);
   String? _editing;
 
   @override
   Widget build(BuildContext context) => AppDialog(
-    title: '输入方案模型设置',
+    title: AppStrings.grammarModelMenu,
     animation: widget.animation,
     actions: [
       ActionButton('完成', primary: true, onPress: () => Navigator.pop(context)),
@@ -2032,6 +2077,7 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
                 onPress: () => setState(() {
                   _schemas = widget.controller.packageSchemas(
                     widget.packageKey,
+                    includeModelTranslators: true,
                   );
                 }),
               ),
@@ -2063,10 +2109,44 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
         schemas.where((s) => s.id == (_editing ?? active)).firstOrNull ??
         schemas.first;
     final model = c.grammarModelForSchema(key, schema.id);
-    final reranker = c.rerankerModel;
-    final enabled = c.rerankerEnabledForSchema(key, schema.id);
+    final files = schema.bundledModelFiles;
+    final language = schema.defaultGrammarLanguage;
+    final hasPackageDefault =
+        files != null || language != null || model == '@off';
+    final defaultPath = language == null ? null : '$language.gram';
+    final defaultSize = files?[defaultPath];
+    final canChooseGrammar = c.canToggleWanxiangGrammarOnPackages;
+    final referenceLabel = canChooseGrammar ? '默认开启' : '默认引用';
+    final defaultDescription = switch ((defaultPath, defaultSize)) {
+      (null, _) => '默认关闭 · 此输入方案未引用语法模型',
+      (final path?, null) => '缺少模型文件 · $path',
+      (final path?, final size?) =>
+        '$referenceLabel · $path · ${formatLogBytes(size)}',
+    };
+    final off = model == '@off' || (!hasPackageDefault && model == null);
+    final unreferenced = [
+      for (final file in (files ?? const <String, BigInt>{}).entries)
+        if (file.key != defaultPath) file,
+    ]..sort((a, b) => a.key.compareTo(b.key));
+    final rerankers = c.rerankerModels;
+    final selectedReranker = c.rerankerModelForSchema(key, schema.id);
     String name(PackageSchemaDto item) =>
         item.name.isEmpty ? item.id : item.name;
+    Widget parameters(GrammarModelItemDto option) => ActionButton(
+      '参数',
+      key: ValueKey('model-parameters-${option.id}'),
+      compact: true,
+      tooltip: '查看${option.shortName}参数',
+      onPress: c.busy
+          ? null
+          : () => showModelParameterDialog(
+              context,
+              c,
+              packageKey: key,
+              schema: schema,
+              model: option,
+            ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
@@ -2101,26 +2181,51 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
                 ),
             ],
           ),
-        if (c.canToggleWanxiangGrammarOnPackages) ...[
-          Text('语法模型', style: context.theme.typography.body.sm),
+        if (canChooseGrammar) ...[
+          Text('整句组词（单选）', style: context.theme.typography.body.sm),
           FItemGroup(
             children: [
+              if (hasPackageDefault)
+                FItem(
+                  key: ValueKey('grammar-model-option-$key-default'),
+                  title: const Text('跟随方案默认'),
+                  subtitle: Text(defaultDescription),
+                  semanticsChecked: model == null,
+                  prefix: Icon(
+                    model == null
+                        ? RemixIcons.checkboxCircleLine
+                        : RemixIcons.checkboxBlankCircleLine,
+                  ),
+                  enabled: !c.busy,
+                  onPress: c.busy || model == null
+                      ? null
+                      : () =>
+                            c.setSchemaGrammarModel(key, schema.id, '@default'),
+                ),
               FItem(
                 key: ValueKey('grammar-model-option-$key-off'),
                 title: const Text(AppStrings.grammarModelOff),
-                semanticsChecked: model == null,
-                suffix: model == null ? const Icon(FLucideIcons.check) : null,
+                semanticsChecked: off,
+                prefix: Icon(
+                  off
+                      ? RemixIcons.checkboxCircleLine
+                      : RemixIcons.checkboxBlankCircleLine,
+                ),
                 enabled: !c.busy,
-                onPress: c.busy || model == null
+                onPress: c.busy || off
                     ? null
                     : () => c.setSchemaGrammarModel(key, schema.id, null),
               ),
               for (final option in c.effectiveGrammarModels.where(
-                (m) => m.id != AppController.rerankerModelId,
+                (m) => !AppController.rerankerModelIds.contains(m.id),
               ))
                 FItem(
                   key: ValueKey('grammar-model-option-$key-${option.id}'),
-                  title: Text(option.name),
+                  title: Text(
+                    option.installed
+                        ? option.shortName
+                        : '${option.shortName} · 未下载',
+                  ),
                   subtitle: Text(
                     option.description,
                     maxLines: 2,
@@ -2128,10 +2233,13 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
                   ),
                   semanticsChecked: model == option.id,
                   enabled: !c.busy && option.installed,
-                  suffix: model == option.id
-                      ? const Icon(FLucideIcons.check)
-                      : !option.installed
-                      ? const Text('未下载')
+                  prefix: Icon(
+                    model == option.id
+                        ? RemixIcons.checkboxCircleLine
+                        : RemixIcons.checkboxBlankCircleLine,
+                  ),
+                  suffix: option.parameters?.isNotEmpty == true
+                      ? parameters(option)
                       : null,
                   onPress: c.busy || !option.installed || model == option.id
                       ? null
@@ -2141,17 +2249,49 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
             ],
           ),
         ],
-        if (reranker != null)
+        if (!canChooseGrammar && hasPackageDefault)
+          Text('$defaultDescription\n当前平台未加载语法模型插件。')
+        else if (!c.showModelLibrary)
+          const Text('此输入方案未声明语法模型，也没有随包的 .gram 文件。'),
+        if (unreferenced.isNotEmpty)
+          FAccordion(
+            key: ValueKey('bundled-grammar-files-${schema.id}'),
+            children: [
+              FAccordionItem(
+                title: Text('随包但此方案未引用的模型（${unreferenced.length}）'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 6,
+                  children: [
+                    for (final file in unreferenced)
+                      Text('${file.key} · ${formatLogBytes(file.value)}'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        if (rerankers.isNotEmpty)
+          Text('候选重排（单选）', style: context.theme.typography.body.sm),
+        for (final reranker in rerankers)
           SwitchSetting(
-            '水杉候选重排',
-            key: const ValueKey('schema-reranker'),
-            value: enabled,
+            reranker.shortName,
+            key: ValueKey('schema-reranker-${reranker.id}'),
+            value: selectedReranker == reranker.id,
+            action: reranker.parameters?.isNotEmpty == true
+                ? parameters(reranker)
+                : null,
             hint: reranker.installed
                 ? reranker.description
-                : '请先在「语法模型」中下载水杉模型。',
-            onChanged: c.busy || (!reranker.installed && !enabled)
+                : '请先在「语法模型」中下载${reranker.shortName}。',
+            onChanged: c.busy ||
+                    (!reranker.installed && selectedReranker != reranker.id)
                 ? null
-                : (value) => c.setSchemaReranker(key, schema.id, value),
+                : (enabled) => c.setSchemaReranker(
+                    key,
+                    schema.id,
+                    enabled,
+                    modelId: reranker.id,
+                  ),
           ),
         if (c.busy) const LinearProgressIndicator(),
         if (c.wanxiangGrammarError case final failure?) ErrorMessage(failure),
@@ -2161,15 +2301,15 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
 }
 
 class _ModelsSection extends StatelessWidget {
-  const _ModelsSection({required this.controller});
+  const _ModelsSection({required this.controller, this.packageKeys = const {}});
   final AppController controller;
+  final Set<String> packageKeys;
 
   @override
   Widget build(BuildContext context) {
     final c = controller;
     final models = c.effectiveGrammarModels.where(
-      (model) =>
-          model.id == AppController.rerankerModelId || c.showWanxiangGrammar,
+      (model) => c.supportsGrammarModel(model.id),
     );
     return Column(
       key: const ValueKey('addon-models'),
@@ -2180,6 +2320,34 @@ class _ModelsSection extends StatelessWidget {
           id: 'model',
           title: '语法模型',
           noun: '模型',
+          actions: [
+            if (!c.prefersLibjd && packageKeys.isNotEmpty)
+              FPopoverMenu(
+                menuAnchor: Alignment.topRight,
+                childAnchor: Alignment.bottomRight,
+                menuBuilder: (_, popover, _) => [
+                  FItemGroup(
+                    children: [
+                      for (final key in packageKeys)
+                        _schemaModelMenuItem(
+                          context,
+                          c,
+                          key,
+                          popover,
+                          showPackageName: true,
+                        ),
+                    ],
+                  ),
+                ],
+                builder: (_, popover, _) => ActionButton(
+                  '按方案设置',
+                  key: const ValueKey('model-shelf-settings'),
+                  icon: RemixIcons.equalizerLine,
+                  compact: true,
+                  onPress: c.busy ? null : popover.toggle,
+                ),
+              ),
+          ],
           children: [
             for (final model in _libraryOrder(
               models,
@@ -2229,7 +2397,7 @@ class _ModelsSection extends StatelessWidget {
           Row(
             spacing: 8,
             children: [
-              _CardStamp(icon: FLucideIcons.cpu),
+              _CardStamp(icon: RemixIcons.cpuLine),
               Expanded(
                 child: Text(
                   sizeText,
@@ -2269,13 +2437,13 @@ class _ModelsSection extends StatelessWidget {
                       : (pct > 0
                             ? '${AppStrings.deploying} $pct%'
                             : AppStrings.deploying),
-                  icon: canCancel ? FLucideIcons.x : null,
+                  icon: canCancel ? RemixIcons.closeLine : null,
                   onPress: canCancel ? c.cancelWanxiangGrammarDownload : null,
                 )
               else
                 ActionButton(
                   installed ? AppStrings.uninstall : AppStrings.download,
-                  icon: installed ? FLucideIcons.trash2 : FLucideIcons.download,
+                  icon: installed ? RemixIcons.deleteBin6Line : RemixIcons.download2Line,
                   onPress: c.canManageGrammarModel(model)
                       ? () => c.manageGrammarModel(id, !installed)
                       : null,
@@ -2288,7 +2456,7 @@ class _ModelsSection extends StatelessWidget {
                     children: [
                       FItem(
                         title: const Text('仓库地址'),
-                        prefix: const Icon(FLucideIcons.externalLink),
+                        prefix: const Icon(RemixIcons.externalLinkLine),
                         onPress: () {
                           popover.hide();
                           c.open(model.repoUrl);
@@ -2493,7 +2661,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                     label,
                     compact: mobile,
                     primary: installed,
-                    icon: FLucideIcons.download,
+                    icon: RemixIcons.download2Line,
                     tooltip: tooltip,
                     onPress: install,
                   ),
@@ -2510,7 +2678,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                     compact: mobile,
                     primary: !inUse,
                     success: inUse && deployLabel == null,
-                    icon: inUse ? FLucideIcons.check : FLucideIcons.play,
+                    icon: inUse ? RemixIcons.checkLine : RemixIcons.playLine,
                     onPress: c.busy || inUse || deployLabel != null
                         ? null
                         : () => c.switchPackage(packageKey),
@@ -2526,7 +2694,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                           FSubmenuItem(
                             key: const ValueKey('wanxiang-variant-submenu'),
                             title: const Text('版本切换'),
-                            prefix: const Icon(FLucideIcons.layers),
+                            prefix: const Icon(RemixIcons.stackLine),
                             suffix: Row(
                               mainAxisSize: MainAxisSize.min,
                               spacing: 4,
@@ -2543,7 +2711,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                                             .mutedForeground,
                                       ),
                                 ),
-                                const Icon(FLucideIcons.chevronRight, size: 14),
+                                const Icon(RemixIcons.arrowRightSLine, size: 14),
                               ],
                             ),
                             enabled: !c.busy,
@@ -2564,7 +2732,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                                           entry.key,
                                       suffix:
                                           c.selectedWanxiangVariant == entry.key
-                                          ? const Icon(FLucideIcons.check)
+                                          ? const Icon(RemixIcons.checkLine)
                                           : null,
                                       onPress: c.busy
                                           ? null
@@ -2582,7 +2750,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                         if (installed && !c.prefersLibjd)
                           FItem(
                             title: const Text('重新部署'),
-                            prefix: const Icon(FLucideIcons.refreshCw),
+                            prefix: const Icon(RemixIcons.refreshLine),
                             onPress: c.canDeploy
                                 ? () {
                                     popover.hide();
@@ -2597,7 +2765,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                                   ? selectConversionSchemaLabel
                                   : AppStrings.selectSchemas,
                             ),
-                            prefix: const Icon(FLucideIcons.listChecks),
+                            prefix: const Icon(RemixIcons.listCheck3),
                             enabled: !c.busy,
                             onPress: c.busy
                                 ? null
@@ -2614,7 +2782,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                         if (installed && !c.isMobile)
                           FItem(
                             title: const Text('打开方案目录'),
-                            prefix: const Icon(FLucideIcons.folderOpen),
+                            prefix: const Icon(RemixIcons.folderOpenLine),
                             enabled: !c.busy,
                             onPress: c.busy
                                 ? null
@@ -2623,6 +2791,8 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                                     c.openSchemeDirectory(packageKey);
                                   },
                           ),
+                        if (installed)
+                          _exportSchemeZipItem(c, packageKey, popover),
                         if (!isEnglish &&
                             installed &&
                             !c.prefersLibjd &&
@@ -2632,7 +2802,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                           _checkSchemeUpdateItem(c, packageKey, popover),
                         FItem(
                           title: const Text('仓库地址'),
-                          prefix: const Icon(FLucideIcons.externalLink),
+                          prefix: const Icon(RemixIcons.externalLinkLine),
                           onPress: () {
                             popover.hide();
                             c.open(repositoryUrl);
@@ -2642,7 +2812,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                           FItem(
                             title: const Text(AppStrings.uninstall),
                             variant: FItemVariant.destructive,
-                            prefix: const Icon(FLucideIcons.trash2),
+                            prefix: const Icon(RemixIcons.deleteBin6Line),
                             enabled: uninstall != null,
                             onPress: uninstall == null
                                 ? null

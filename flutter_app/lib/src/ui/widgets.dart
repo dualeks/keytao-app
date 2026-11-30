@@ -10,6 +10,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../app/options.dart';
 import '../rust/api/types.dart';
+import 'remix_icons.dart';
 import 'theme.dart';
 
 class SchemaLogo extends StatelessWidget {
@@ -989,12 +990,14 @@ class SwitchSetting extends StatelessWidget {
     required this.value,
     this.onChanged,
     this.hint,
+    this.action,
     this.compact = false,
   });
   final String label;
   final bool value;
   final ValueChanged<bool>? onChanged;
   final String? hint;
+  final Widget? action;
   final bool compact;
 
   @override
@@ -1006,22 +1009,29 @@ class SwitchSetting extends StatelessWidget {
       description: hint,
       keepInline: true,
       compact: compact,
-      child: FSwitch(
-        semanticsLabel: AppStrings.toggle(label),
-        value: value,
-        enabled: onChanged != null,
-        onChange: onChanged,
-        style: FSwitchStyleDelta.delta(
-          trackColor: FVariants(
-            colors.secondary,
-            variants: {
-              [FSwitchVariant.selected]: accent,
-              [FSwitchVariant.disabled]: colors.disable(colors.secondary),
-              [FSwitchVariant.selected.and(FSwitchVariant.disabled)]: colors
-                  .disable(accent),
-            },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 8,
+        children: [
+          ?action,
+          FSwitch(
+            semanticsLabel: AppStrings.toggle(label),
+            value: value,
+            enabled: onChanged != null,
+            onChange: onChanged,
+            style: FSwitchStyleDelta.delta(
+              trackColor: FVariants(
+                colors.secondary,
+                variants: {
+                  [FSwitchVariant.selected]: accent,
+                  [FSwitchVariant.disabled]: colors.disable(colors.secondary),
+                  [FSwitchVariant.selected.and(FSwitchVariant.disabled)]: colors
+                      .disable(accent),
+                },
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -1426,19 +1436,19 @@ class AppUpdateBanner extends StatelessWidget {
     final (label, icon) = switch (action) {
       AppUpdateAction.download => (
         AppStrings.downloadAppUpdatePackage(locale),
-        FLucideIcons.download,
+        RemixIcons.download2Line,
       ),
       AppUpdateAction.openPackage => (
         AppStrings.openAppUpdatePackage(locale),
-        FLucideIcons.packageOpen,
+        RemixIcons.archiveStackLine,
       ),
       AppUpdateAction.restart => (
         AppStrings.restartForAppUpdate(locale),
-        FLucideIcons.refreshCw,
+        RemixIcons.refreshLine,
       ),
       AppUpdateAction.openLink => (
         AppStrings.downloadAppUpdate(locale),
-        FLucideIcons.externalLink,
+        RemixIcons.externalLinkLine,
       ),
     };
     final progress = controller.appUpdateProgress;
@@ -1450,7 +1460,7 @@ class AppUpdateBanner extends StatelessWidget {
       children: [
         FTile(
           prefix: Icon(
-            FLucideIcons.arrowUpCircle,
+            RemixIcons.arrowUpCircleLine,
             size: context.platformVariant.touch ? 18 : 16,
           ),
           title: Text(
@@ -1479,7 +1489,7 @@ class AppUpdateBanner extends StatelessWidget {
         if (action == AppUpdateAction.restart)
           FTile(
             title: Text(AppStrings.openAppUpdatePackage(locale)),
-            suffix: const Icon(FLucideIcons.packageOpen, size: 16),
+            suffix: const Icon(RemixIcons.archiveStackLine, size: 16),
             onPress: controller.canRunAppUpdate
                 ? () => controller.openAppUpdate(interactive: true)
                 : null,
@@ -1515,7 +1525,7 @@ class AppUpdateBanner extends StatelessWidget {
               action == AppUpdateAction.openPackage)
             FTile(
               title: Text(AppStrings.redownloadAppUpdatePackage(locale)),
-              suffix: const Icon(FLucideIcons.download, size: 16),
+              suffix: const Icon(RemixIcons.download2Line, size: 16),
               onPress: controller.canDownloadAppUpdate
                   ? () => _download(redownload: true)
                   : null,
@@ -1545,7 +1555,7 @@ class SchemeUpdateBanner extends StatelessWidget {
             Row(
               children: [
                 Icon(
-                  FLucideIcons.arrowUpCircle,
+                  RemixIcons.arrowUpCircleLine,
                   size: context.platformVariant.touch ? 18 : 16,
                 ),
                 const SizedBox(width: 8),
@@ -1565,7 +1575,7 @@ class SchemeUpdateBanner extends StatelessWidget {
                         ? null
                         : () => controller.dismissSchemeUpdate(update),
                     child: const Icon(
-                      FLucideIcons.x,
+                      RemixIcons.closeLine,
                       size: 16,
                       semanticLabel: AppStrings.close,
                     ),
@@ -1649,7 +1659,7 @@ class StatusMessage extends StatelessWidget {
   const StatusMessage(
     this.message, {
     super.key,
-    this.icon = FLucideIcons.info,
+    this.icon = RemixIcons.informationLine,
     this.color,
   });
   final String message;
@@ -1691,7 +1701,7 @@ class ErrorMessage extends StatelessWidget {
   Widget build(BuildContext context) => message?.isNotEmpty == true
       ? StatusMessage(
           message!,
-          icon: FLucideIcons.circleAlert,
+          icon: RemixIcons.errorWarningLine,
           color: context.theme.colors.destructive,
         )
       : const SizedBox.shrink();

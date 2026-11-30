@@ -8,6 +8,7 @@ import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
 import 'package:keytao/src/settings/android_settings.dart';
 import 'package:keytao/src/ui/color_picker.dart';
+import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/theme_library.dart';
 import 'package:keytao/src/ui/widgets.dart';
@@ -292,7 +293,7 @@ void main() {
       await _pump(tester, c, size);
       final more = find.descendant(
         of: find.byKey(const ValueKey('scheme-package-keytao')),
-        matching: find.byIcon(FLucideIcons.ellipsis),
+        matching: find.byIcon(RemixIcons.moreLine),
       );
       await tester.ensureVisible(more);
       await tester.tap(more);
@@ -327,7 +328,7 @@ void main() {
     await _pump(tester, c, const Size(720, 520));
     final picker = find.descendant(
       of: find.byType(AccentPicker),
-      matching: find.byIcon(FLucideIcons.pipette),
+      matching: find.byIcon(RemixIcons.dropperLine),
     );
     await tester.ensureVisible(picker);
     await tester.tap(picker);

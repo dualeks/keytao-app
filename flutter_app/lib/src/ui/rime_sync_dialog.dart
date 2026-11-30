@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../app/strings.dart';
 import '../rust/api/types.dart';
+import 'remix_icons.dart';
 import 'widgets.dart';
 
 void showRimeSyncDialog(BuildContext context, AppController controller) {
@@ -239,7 +240,7 @@ class _RimeSyncDialogState extends State<_RimeSyncDialog> {
                       : AppStrings.syncNow(locale),
                   key: const ValueKey('rime-sync-now'),
                   primary: true,
-                  icon: FLucideIcons.refreshCw,
+                  icon: RemixIcons.refreshLine,
                   onPress: enabled ? _sync : null,
                 ),
               ],

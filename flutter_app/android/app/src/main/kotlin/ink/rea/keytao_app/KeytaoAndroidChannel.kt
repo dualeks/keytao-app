@@ -48,6 +48,9 @@ class KeytaoAndroidChannel(
     private var pendingDirectoryPick: Reply? = null
     private var pendingDirectoryImport = false
     private var pendingArchivePick: Reply? = null
+    private var pendingSchemeExport: Pair<Reply, File>? = null
+    private val documentPickerOpen: Boolean
+        get() = pendingDirectoryPick != null || pendingArchivePick != null || pendingSchemeExport != null
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         val reply = Reply(result, mainHandler)
@@ -79,6 +82,7 @@ class KeytaoAndroidChannel(
                 }
                 "importLocalSchemeDirectory" -> pickDirectory(reply, importLocalScheme = true)
                 "importLocalSchemeArchive" -> pickArchive(reply)
+                "saveSchemeZip" -> saveSchemeZip(call, reply)
                 "smartExtractZipToPrivate" -> smartExtractZipToPrivate(call, reply)
                 "prepareRimeData" -> prepareRimeData(reply)
                 "deployImeData" -> deployImeData(reply)
@@ -671,7 +675,7 @@ class KeytaoAndroidChannel(
     }
 
     private fun pickDirectory(reply: Reply, importLocalScheme: Boolean = false) {
-        if (pendingDirectoryPick != null || pendingArchivePick != null) {
+        if (documentPickerOpen) {
             return reply.error("文件选择器已打开")
         }
         pendingDirectoryPick = reply
@@ -686,7 +690,7 @@ class KeytaoAndroidChannel(
     }
 
     private fun pickArchive(reply: Reply) {
-        if (pendingDirectoryPick != null || pendingArchivePick != null) {
+        if (documentPickerOpen) {
             return reply.error("文件选择器已打开")
         }
         pendingArchivePick = reply
@@ -699,6 +703,7 @@ class KeytaoAndroidChannel(
                     arrayOf(
                         "application/zip",
                         "application/x-zip-compressed",
+                        "application/x-7z-compressed",
                         "multipart/x-zip",
                         "application/octet-stream",
                     ),
@@ -711,7 +716,50 @@ class KeytaoAndroidChannel(
         }
     }
 
+    private fun saveSchemeZip(call: MethodCall, reply: Reply) {
+        if (documentPickerOpen) return reply.error("文件选择器已打开")
+        val source = File(requireNotNull(call.argument<String>("path"))).canonicalFile
+        require(
+            source.isFile && source.extension == "zip" &&
+                source.parentFile?.name?.startsWith("keytao-scheme-export-") == true,
+        ) { "方案导出文件无效" }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, source.name)
+        }
+        pendingSchemeExport = reply to source
+        try {
+            activity.startActivityForResult(intent, schemeExportRequestCode)
+        } catch (ex: Exception) {
+            pendingSchemeExport = null
+            throw ex
+        }
+    }
+
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == schemeExportRequestCode) {
+            val (reply, source) = pendingSchemeExport ?: return false
+            pendingSchemeExport = null
+            val destination = data?.data
+            if (resultCode != Activity.RESULT_OK) {
+                reply.success(false)
+            } else if (destination == null) {
+                reply.error("未返回保存位置")
+            } else {
+                Thread {
+                    try {
+                        val output = activity.contentResolver.openOutputStream(destination, "wt")
+                            ?: error("无法写入所选位置")
+                        output.use { target -> source.inputStream().use { it.copyTo(target) } }
+                        reply.success(true)
+                    } catch (ex: Exception) {
+                        reply.error(ex.message ?: "保存方案失败")
+                    }
+                }.start()
+            }
+            return true
+        }
         if (requestCode == archivePickRequestCode) {
             val reply = pendingArchivePick ?: return false
             pendingArchivePick = null
@@ -769,15 +817,15 @@ class KeytaoAndroidChannel(
                             val count = source.read(buffer)
                             if (count < 0) break
                             check(count.toLong() <= maxStagingBytes - copiedBytes) {
-                                "方案压缩包过大（单包暂不支持超过 1 GB，解压过滤 build 目录后上限为 512 MB）。请导入纯 Rime 文件夹或 Rime 方案 .zip 压缩包"
+                                "方案压缩包过大（单包暂不支持超过 1 GB，解压过滤 build 目录后上限为 512 MB）。请选择纯 Rime 文件夹或 ZIP、7z 方案压缩包"
                             }
                             copiedBytes += count
                             target.write(buffer, 0, count)
                         }
                     }
                 }
-                val displayName = if (fileName.lowercase(Locale.ROOT).endsWith(".zip") && fileName.length > 4) {
-                    fileName.dropLast(4)
+                val displayName = if (output.extension.lowercase(Locale.ROOT) in setOf("zip", "7z")) {
+                    output.nameWithoutExtension.ifEmpty { fileName }
                 } else {
                     fileName
                 }
@@ -865,7 +913,7 @@ class KeytaoAndroidChannel(
                                 val count = source.read(buffer)
                                 if (count < 0) break
                                 check(count.toLong() <= 512L * 1024 * 1024 - copiedBytes) {
-                                    "方案体积超过 512 MB 限制（在 $name 处超出）。请导入纯 Rime 文件夹或 Rime 方案 .zip 压缩包（系统会自动过滤 build 目录）"
+                                    "方案体积超过 512 MB 限制（在 $name 处超出）。请选择纯 Rime 文件夹或 ZIP、7z 方案压缩包（系统会自动过滤 build 目录）"
                                 }
                                 copiedBytes += count
                                 target.write(buffer, 0, count)
@@ -956,6 +1004,7 @@ class KeytaoAndroidChannel(
         private const val directoryPickRequestCode = 0x4B55
         private const val archivePickRequestCode = 0x4B56
         private const val voicePermissionRequestCode = 0x4B57
+        private const val schemeExportRequestCode = 0x4B58
         private const val voicePermissionPreferencesName = "keytao-voice-permission"
         private const val voicePermissionRequestedKey = "requested"
         private const val voicePermissionPermanentlyDeniedKey = "permanently_denied"

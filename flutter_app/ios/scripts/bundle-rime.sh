@@ -47,7 +47,7 @@ if [ -z "$core_version" ]; then
 fi
 required=("$RIME_DATA_DIR/default.yaml")
 if [ "${PRODUCT_NAME:?}" = "KeyTaoKeyboard" ]; then
-    required+=("$CONFIG_DIR/keytao_ios_ime.json" "$CONFIG_DIR/keytao-logo.png")
+    required+=("$CONFIG_DIR/keytao_ios_ime.json" "$CONFIG_DIR/keytao-logo.png" "$CONFIG_DIR/keytao_remix.ttf")
     required+=("$KEYBOARD_RESOURCES_DIR/emoji-keywords-zh.json" "$KEYBOARD_RESOURCES_DIR/LICENSE-UNICODE.txt")
 else
     required+=("$KEYBOARD_YAML")
@@ -69,7 +69,7 @@ rm -rf "$RESOURCES_DIR/rime-data" "$RESOURCES_DIR/addon-schemas"
 ditto "$RIME_DATA_DIR" "$RESOURCES_DIR/rime-data"
 printf '%s' "$core_version" > "$RESOURCES_DIR/keytao-core-version"
 if [ "$PRODUCT_NAME" = "KeyTaoKeyboard" ]; then
-    cp "$CONFIG_DIR/keytao_ios_ime.json" "$CONFIG_DIR/keytao-logo.png" "$RESOURCES_DIR/"
+    cp "$CONFIG_DIR/keytao_ios_ime.json" "$CONFIG_DIR/keytao-logo.png" "$CONFIG_DIR/keytao_remix.ttf" "$RESOURCES_DIR/"
     cp "$KEYBOARD_RESOURCES_DIR/emoji-keywords-zh.json" "$KEYBOARD_RESOURCES_DIR/LICENSE-UNICODE.txt" "$RESOURCES_DIR/"
 else
     cp "$KEYBOARD_YAML" "$RESOURCES_DIR/default-keyboard.yaml"

@@ -24,7 +24,7 @@
 - 输入法 bundle：`/Library/Input Methods/KeyTao.app`
 - bundle id：`ink.rea.inputmethod.keytao`
 - 主输入源 id：`ink.rea.inputmethod.keytao.Hans`
-- IMK connection name：`KeyTao_Connection`
+- IMK connection name：`ink.rea.inputmethod.keytao_Connection`
 - controller/delegate class：`KeyTaoIME.KeyTaoInputController`
 - 用户数据目录：默认 `~/Library/keytao`
 
@@ -441,8 +441,7 @@ macOS 前端要尽量模拟 Linux/X11 传给 librime 的事件形状：
 9. 鼠标点击组字区外自动提交未接  
    见「Composition 与提交」：需要在 `recognizedEvents` 加 `leftMouseDown` 并在真实客户端上实测 `IMKMouseHandling` 回调确实到达，才谈得上恢复。
 
-10. 面板的 `collectionBehavior` 未设置  
-    候选窗/模式提示没有声明 `canJoinAllSpaces` / `fullScreenAuxiliary`。Squirrel 同样没有设置，Apple 也无硬性要求，需要在跨 Space、全屏场景实测确认确实失效后再加。
+10. 候选窗和模式提示通过 `orderFrontRegardless()` 显示，并声明 `canJoinAllSpaces` 和 `fullScreenAuxiliary`，以便在宿主应用所在的桌面和全屏空间展示。
 
 11. `macos_ime_status` 未返回 IME bundle 版本  
     bundle 版本现在随 workspace 版本写入 Info.plist，但 App 侧的 `macos_ime_status`（`crates/keytao-app-core/src/ime_status/macos.rs`）仍只检查可执行文件是否存在，无法用它发现主 App 与 IME bundle 的版本偏斜。该文件不在本 crate 的所有权范围内。

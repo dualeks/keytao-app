@@ -204,15 +204,28 @@ enum CandidateQuickAction {
 
 class AppController extends ChangeNotifier {
   AppController({
-    required this.info,
+    required this._info,
+    this._initializeBridge,
+    this.launchArgs = const [],
     this.quickAddWindow = false,
     this.android = const AndroidHost(),
     this.pickDesktopDirectory = getDirectoryPath,
-    this.pickDesktopArchive = _pickDesktopZip,
+    this.pickDesktopArchive = _pickDesktopArchive,
     this.pickDesktopLocalSource = _pickMacosLocalSchemeSource,
     this.runDesktopOpen = Process.run,
   });
-  final BridgeInfo info;
+  BridgeInfo _info;
+  BridgeInfo get info => _info;
+  Future<BridgeInfo> Function()? _initializeBridge;
+  bool get bridgeReady => _initializeBridge == null && startupError == null;
+  final List<String> launchArgs;
+  bool _startupInFlight = false;
+  bool? initialOnboardingCompleted;
+  String? _startupStage;
+  String? get startupStatus =>
+      _startupStage ??
+      (_initializeBridge != null && startupError == null ? '正在读取本机配置' : null);
+  String? startupError;
   final bool quickAddWindow;
 
   Future<void> prepareQuickAddWindow() async {
@@ -249,14 +262,21 @@ class AppController extends ChangeNotifier {
         'ink.rea.keytao/window',
       ).invokeMethod<String>('pickLocalSchemeSource');
 
-  static Future<String?> _pickDesktopZip() async {
+  static Future<String?> _pickDesktopArchive() async {
     final file = await openFile(
       acceptedTypeGroups: const [
         XTypeGroup(
           label: 'Rime 方案压缩包',
-          extensions: ['zip'],
-          uniformTypeIdentifiers: ['public.zip-archive'],
-          mimeTypes: ['application/zip', 'application/x-zip-compressed'],
+          extensions: ['zip', '7z'],
+          uniformTypeIdentifiers: [
+            'public.zip-archive',
+            'org.7-zip.7-zip-archive',
+          ],
+          mimeTypes: [
+            'application/zip',
+            'application/x-zip-compressed',
+            'application/x-7z-compressed',
+          ],
         ),
       ],
     );
@@ -278,6 +298,8 @@ class AppController extends ChangeNotifier {
       busyWithoutPendingUserWordDeletes || _pendingUserWordDeletes.isNotEmpty;
   bool get busyWithoutPendingUserWordDeletes =>
       _busy ||
+      _initializeBridge != null ||
+      startupError != null ||
       windowsRegistrationBusy ||
       _installingAppUpdate ||
       (isMobile && savingTheme);
@@ -387,19 +409,10 @@ class AppController extends ChangeNotifier {
   bool _refreshOnResumeWhenIdle = false;
   bool _manuallySelectedScheme = false;
   bool _startupStarted = false;
-  bool _packageMigrationFailed = false;
-  bool get packageMigrationFailed => _packageMigrationFailed;
+  String? migrationError;
+  bool get packageMigrationFailed => migrationError != null;
   bool _migrationDuringOperation = false;
   String? migrationBackupDir;
-  String? _pendingMigrationFailureToast;
-  bool _migrationFailureToastShown = false;
-  bool get hasPendingMigrationFailureToast =>
-      _pendingMigrationFailureToast != null;
-  String? takeMigrationFailureToast() {
-    final message = _pendingMigrationFailureToast;
-    _pendingMigrationFailureToast = null;
-    return message;
-  }
 
   static const libjdRepositoryUrl = 'https://github.com/hronro/ime-jd';
   String? _pendingToast;
@@ -471,10 +484,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _recordMigrationFailure(String message) {
-    _packageMigrationFailed = true;
-    if (_migrationFailureToastShown) return;
-    _migrationFailureToastShown = true;
-    _pendingMigrationFailureToast = message;
+    migrationError = message;
   }
 
   final Set<String> _iosUpgradeDeploymentAttempts = {};
@@ -546,6 +556,9 @@ class AppController extends ChangeNotifier {
   bool releaseLoading = false;
   bool logsLoading = false;
   bool onboardingCompleted = false;
+  static const Duration appUpdateCheckInterval = Duration(hours: 6);
+  static const Duration appUpdateRetryInterval = Duration(minutes: 5);
+
   late bool _appUpdatePrereleases = info.appUpdatePrereleases;
   bool get appUpdatePrereleases => _appUpdatePrereleases;
   AppUpdateDto? appUpdate;
@@ -557,6 +570,11 @@ class AppController extends ChangeNotifier {
   String? _appUpdateDownloadedVersion;
   String? _appUpdateMissingPackageVersion;
   String _androidAppUpdateSource = 'link';
+  DateTime? _lastAppUpdateSuccess;
+  DateTime? _lastAppUpdateAttempt;
+  Timer? _appUpdateTimer;
+  Timer? _appUpdateRetryTimer;
+  DateTime Function() appUpdateClock = DateTime.now;
 
   AppUpdateAction get appUpdateAction {
     final update = appUpdate;
@@ -696,6 +714,7 @@ class AppController extends ChangeNotifier {
   ImeUiSettingsDto? uiSettings;
   int? candidatePageSize;
   List<({String text, String comment})> candidatePreviewCandidates = [];
+  String? candidatePreviewPreedit;
   int? candidatePreviewPageSize;
   int _candidatePreviewRequest = 0;
   Future<void>? _candidatePreviewRefresh;
@@ -1413,9 +1432,14 @@ class AppController extends ChangeNotifier {
   bool get isManagingWanxiang => operation == OperationKind.wanxiang;
   static const wanxiangHansModelId = 'wanxiang-lts-zh-hans';
   static const rerankerModelId = 'metasequoia-4m';
-  core.GrammarModelItemDto? get rerankerModel =>
-      grammarModels?.models.where((m) => m.id == rerankerModelId).firstOrNull;
-  bool get showModelLibrary => showWanxiangGrammar || rerankerModel != null;
+  static const rerankerModelIds = {rerankerModelId, 'metasequoia-25m'};
+  Iterable<core.GrammarModelItemDto> get rerankerModels =>
+      grammarModels?.models.where((model) => rerankerModelIds.contains(model.id)) ??
+      const [];
+  bool get showModelLibrary => showWanxiangGrammar || rerankerModels.isNotEmpty;
+  bool supportsGrammarModel(String id) => rerankerModelIds.contains(id)
+      ? rerankerModels.any((model) => model.id == id)
+      : showWanxiangGrammar;
 
   List<core.GrammarModelItemDto> get effectiveGrammarModels {
     final live = grammarModels?.models;
@@ -1487,7 +1511,7 @@ class AppController extends ChangeNotifier {
       (!prefersLibjd || wanxiangGrammar?.installed == true);
   bool canManageGrammarModel(core.GrammarModelItemDto model) =>
       !busy &&
-      (model.id == rerankerModelId ? rerankerModel != null : showWanxiangGrammar) &&
+      supportsGrammarModel(model.id) &&
       (!prefersLibjd || model.installed);
   bool get canToggleWanxiangGrammarOnPackages =>
       !isIos &&
@@ -1513,8 +1537,14 @@ class AppController extends ChangeNotifier {
   String? grammarModelForSchema(String key, String schemaId) =>
       grammarModels?.schemaModels?[key]?[schemaId];
 
-  bool rerankerEnabledForSchema(String key, String schemaId) =>
-      grammarModels?.rerankerSchemas?[key]?.contains(schemaId) ?? false;
+  Map<String, int> modelParametersForSchema(String key, String schemaId, String modelId) =>
+      grammarModels?.schemaModelParameters?[key]?[schemaId]?[modelId] ?? const {};
+
+  String? rerankerModelForSchema(String key, String schemaId) =>
+      grammarModels?.rerankerModels?[key]?[schemaId] ??
+      (grammarModels?.rerankerSchemas?[key]?.contains(schemaId) == true
+          ? rerankerModelId
+          : null);
 
   bool isWanxiangGrammarEnabledFor(String packageKey) =>
       grammarModelForPackage(packageKey) == wanxiangHansModelId;
@@ -1913,12 +1943,23 @@ class AppController extends ChangeNotifier {
         _changed();
       },
       onError: (Object failure) {
-        if (!ready.isCompleted) ready.completeError(failure);
-        error = errorText(failure);
+        if (!ready.isCompleted) {
+          ready.completeError(failure);
+        } else {
+          error = errorText(failure);
+        }
         _changed();
       },
     );
-    await ready.future.timeout(const Duration(seconds: 10));
+    try {
+      await ready.future.timeout(const Duration(seconds: 10));
+    } catch (_) {
+      await _events?.cancel();
+      _events = null;
+      await _androidProgress?.cancel();
+      _androidProgress = null;
+      rethrow;
+    }
     final remainingArgs = <String>[];
     for (final arg in args) {
       if (!handleLuaActionUrl(arg)) remainingArgs.add(arg);
@@ -2017,7 +2058,7 @@ class AppController extends ChangeNotifier {
         if (message.isNotEmpty) {
           _recordMigrationFailure(message);
         } else {
-          _packageMigrationFailed = false;
+          migrationError = null;
         }
         _changed();
         return;
@@ -2059,6 +2100,12 @@ class AppController extends ChangeNotifier {
     }
     _packageDeployProgress[value.packageKey] = value;
     final heading = '正在部署 ${value.packageName}（${value.index}/${value.total}）';
+    if (_startupInFlight) {
+      _startupStage = heading;
+      if (value.step == DeployStepDto.done) {
+        addOperationLogs(['[DEPLOY] ${value.packageName} 部署完成']);
+      }
+    }
     final step = switch (value.step) {
       DeployStepDto.skip || DeployStepDto.done => DeployStep(
         value.packageName,
@@ -2111,6 +2158,7 @@ class AppController extends ChangeNotifier {
   }
 
   void selectPage(AppPage page) {
+    if (!bridgeReady) return;
     if (page == AppPage.scheme) {
       page = AppPage.input;
     }
@@ -2194,7 +2242,11 @@ class AppController extends ChangeNotifier {
       if (migrationError) {
         _recordMigrationFailure(message);
       }
-      error = migrationError || _isInlineError(message) ? null : message;
+      if (_startupInFlight) {
+        startupError = message;
+      } else {
+        error = migrationError || _isInlineError(message) ? null : message;
+      }
       return false;
     } finally {
       _migrationDuringOperation = false;
@@ -2614,8 +2666,66 @@ class AppController extends ChangeNotifier {
     if (refreshPreview) unawaited(refreshCandidatePreview());
   }
 
-  Future<bool> refreshState() async {
+  Future<void> retryStartup() async {
+    if (_startupInFlight ||
+        _busy ||
+        _disposed ||
+        (_startupStarted && startupError == null)) {
+      return;
+    }
+    _startupInFlight = true;
+    startupError = null;
+    _startupStage = '正在读取本机配置';
+    _changed();
+    try {
+      if (_initializeBridge case final initialize?) {
+        final configured = await initialize();
+        if (_disposed) return;
+        _info = configured;
+        _initializeBridge = null;
+        _websiteHidden.value = configured.websiteHidden;
+        websiteOrigin = keytaoWebsiteOrigins.contains(configured.websiteOrigin)
+            ? configured.websiteOrigin!
+            : keytaoWebsiteOrigins.first;
+        _reduceMotion.value = configured.reduceMotion;
+        _appUpdatePrereleases = configured.appUpdatePrereleases;
+      }
+      await _refreshState(initializeWorkspace: true);
+    } catch (failure) {
+      startupError = errorText(failure);
+    } finally {
+      _startupInFlight = false;
+      _startupStage = null;
+      _changed();
+    }
+  }
+
+  Future<bool> refreshState() => _refreshState();
+
+  Future<bool> _refreshState({bool initializeWorkspace = false}) async {
     final result = await run(() async {
+      if (initializeWorkspace) {
+        await measureAppOperation(
+          AppOperationName.connectEvents,
+          () => connectEvents(args: launchArgs),
+        );
+        final onboarding = await measureAppOperation(
+          AppOperationName.onboarding,
+          core.onboarding,
+        );
+        initialOnboardingCompleted = onboarding.completed;
+        _startupStage = '正在检查方案部署';
+        _changed();
+        await measureAppOperation(
+          AppOperationName.startPackageMigration,
+          () => startPackageMigration(onPending: () {
+            _startupStage = AppStrings.migratingPackageDirs;
+            _changed();
+          }),
+        );
+        _startupStage = '正在读取输入方案';
+        _changed();
+      }
       _attemptedAutoDeployKey = null;
       String? startupImeError;
       if (!_platformStarted) {
@@ -2642,26 +2752,31 @@ class AppController extends ChangeNotifier {
           }
         }
       }
-      await _readState();
+      if (initializeWorkspace) {
+        await measureAppOperation(AppOperationName.refreshState, _readState);
+      } else {
+        await _readState();
+      }
       await _deployIosUpgradeIfNeeded();
       if (startupImeError != null) {
         if (isWindows) windowsImeError = startupImeError;
         if (isLinux) linuxImeError = startupImeError;
       }
     });
+    if (!result) return false;
     if (!_startupStarted && !_disposed) {
       _startupStarted = true;
       unawaited(_loadAccount());
-      unawaited(_checkAppUpdate(silent: true));
+      _startAppUpdateSchedule(checkNow: true);
       if (!_refreshingSchemeLibrary) {
         unawaited(refreshSchemeUpdates(retryMissingAddonVersions: false));
       }
       unawaited(refreshRelease());
     }
-    if (result && !_disposed && !_refreshingSchemeLibrary) {
+    if (!_disposed && !_refreshingSchemeLibrary) {
       unawaited(_checkAddonUpdates());
     }
-    return result;
+    return true;
   }
 
   Future<void> _deployIosUpgradeIfNeeded() async {
@@ -2806,6 +2921,8 @@ class AppController extends ChangeNotifier {
       appUpdateActionError = null;
       _appUpdateDownloadedVersion = null;
       _appUpdateMissingPackageVersion = null;
+      _lastAppUpdateSuccess = null;
+      _lastAppUpdateAttempt = null;
       return true;
     } catch (failure) {
       if (!_disposed) {
@@ -2825,8 +2942,51 @@ class AppController extends ChangeNotifier {
 
   Future<AppUpdateDto?> checkAppUpdateNow() => _checkAppUpdate();
 
+  bool _shouldAutoCheckAppUpdate() {
+    if (_disposed || !_foreground || checkingAppUpdate || appUpdateBusy) {
+      return false;
+    }
+    final now = appUpdateClock();
+    if (_lastAppUpdateSuccess != null) {
+      return now.difference(_lastAppUpdateSuccess!) >= appUpdateCheckInterval;
+    }
+    if (_lastAppUpdateAttempt != null) {
+      return now.difference(_lastAppUpdateAttempt!) >= appUpdateRetryInterval;
+    }
+    return true;
+  }
+
+  void _startAppUpdateSchedule({bool checkNow = false}) {
+    _appUpdateTimer?.cancel();
+    _appUpdateTimer = null;
+    if (_disposed || !_foreground) return;
+    if (checkNow && _shouldAutoCheckAppUpdate()) {
+      unawaited(_checkAppUpdate(silent: true));
+    }
+    _appUpdateTimer = Timer.periodic(appUpdateCheckInterval, (_) {
+      if (_shouldAutoCheckAppUpdate()) {
+        unawaited(_checkAppUpdate(silent: true));
+      }
+    });
+  }
+
+  void _scheduleAppUpdateRetry() {
+    _appUpdateRetryTimer?.cancel();
+    _appUpdateRetryTimer = null;
+    if (_disposed || !_foreground) return;
+    _appUpdateRetryTimer = Timer(appUpdateRetryInterval, () {
+      _appUpdateRetryTimer = null;
+      if (_shouldAutoCheckAppUpdate()) {
+        unawaited(_checkAppUpdate(silent: true));
+      }
+    });
+  }
+
   Future<AppUpdateDto?> _checkAppUpdate({bool silent = false}) async {
     if (_disposed || checkingAppUpdate || appUpdateBusy) return null;
+    _appUpdateRetryTimer?.cancel();
+    _appUpdateRetryTimer = null;
+    _lastAppUpdateAttempt = appUpdateClock();
     checkingAppUpdate = true;
     appUpdateError = null;
     _changed();
@@ -2842,6 +3002,7 @@ class AppController extends ChangeNotifier {
         }
       }
       if (_disposed) return null;
+      _lastAppUpdateSuccess = appUpdateClock();
       if (appUpdate?.latestVersion != update.latestVersion) {
         appUpdateActionError = null;
       }
@@ -2849,7 +3010,10 @@ class AppController extends ChangeNotifier {
       appUpdate = silent && !update.hasUpdate ? null : update;
       return update;
     } catch (failure) {
-      if (!_disposed && !silent) appUpdateError = errorText(failure);
+      if (!_disposed) {
+        if (!silent) appUpdateError = errorText(failure);
+        if (silent) _scheduleAppUpdateRetry();
+      }
       return null;
     } finally {
       checkingAppUpdate = false;
@@ -3008,10 +3172,14 @@ class AppController extends ChangeNotifier {
 
   void onResume() {
     _foreground = true;
+    if (_initializeBridge != null || _startupInFlight || startupError != null) return;
     // An IME-launched window may have saved a word while the app was inactive.
     userWordsRevision++;
     _changed();
     _startUserDictionaryPull(resumed: true);
+    if (_startupStarted) {
+      _startAppUpdateSchedule(checkNow: true);
+    }
     unawaited(pollPendingLuaAction());
     if (isMobile && busy) {
       _refreshOnResumeWhenIdle = true;
@@ -3048,6 +3216,10 @@ class AppController extends ChangeNotifier {
     _foreground = false;
     _dictionaryPullTimer?.cancel();
     _dictionarySyncDebounce?.cancel();
+    _appUpdateTimer?.cancel();
+    _appUpdateTimer = null;
+    _appUpdateRetryTimer?.cancel();
+    _appUpdateRetryTimer = null;
   }
 
   void _startUserDictionaryPull({bool resumed = false}) {
@@ -3458,6 +3630,52 @@ class AppController extends ChangeNotifier {
     });
   }
 
+  Future<bool> exportSchemeZip(String packageKey) => run(() async {
+    final name = packageDisplayName(packageKey)
+        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_')
+        .trim()
+        .replaceFirst(RegExp(r'[. ]+$'), '');
+    final fileName = '${name.isEmpty ? 'scheme' : name}.zip';
+    if (!isMobile) {
+      final location = await getSaveLocation(
+        suggestedName: fileName,
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'ZIP',
+            extensions: ['zip'],
+            uniformTypeIdentifiers: ['public.zip-archive'],
+            mimeTypes: ['application/zip'],
+          ),
+        ],
+      );
+      if (location == null) return;
+      showToast('正在导出方案…');
+      await core.exportSchemePackageZip(
+        packageKey: packageKey,
+        destination: location.path,
+      );
+      showToast('方案已导出');
+      return;
+    }
+    final directory = await Directory.systemTemp.createTemp(
+      'keytao-scheme-export-',
+    );
+    try {
+      final path = '${directory.path}/$fileName';
+      showToast('正在导出方案…');
+      await core.exportSchemePackageZip(
+        packageKey: packageKey,
+        destination: path,
+      );
+      final saved = isAndroid
+          ? await android.saveSchemeZip(path)
+          : await const IosHost().saveSchemeZip(path);
+      showToast(saved ? '方案已导出' : '已取消导出');
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  });
+
   Future<bool> importLocalScheme({
     String? schemeKey,
     bool? fromArchive,
@@ -3501,39 +3719,29 @@ class AppController extends ChangeNotifier {
               selected['path'] as String;
           sourcePath = selected['path'] as String;
           displayName = selected['name'] as String;
-        } else if (fromArchive == null &&
-            info.platform == BridgePlatform.macOs) {
-          final selected = await pickDesktopLocalSource();
-          if (selected == null) return;
-          sourcePath = selected;
-          final segments = selected
-              .split(RegExp(r'[/\\]'))
-              .where((segment) => segment.isNotEmpty);
-          final rawName = segments.isEmpty ? 'local-scheme' : segments.last;
-          displayName =
-              rawName.toLowerCase().endsWith('.zip') && rawName.length > 4
-              ? rawName.substring(0, rawName.length - 4)
-              : rawName;
-        } else if (fromArchive == true) {
-          final selected = await pickDesktopArchive();
-          if (selected == null) return;
-          sourcePath = selected;
-          final segments = selected
-              .split(RegExp(r'[/\\]'))
-              .where((segment) => segment.isNotEmpty);
-          final rawName = segments.isEmpty ? 'local-scheme' : segments.last;
-          displayName =
-              rawName.toLowerCase().endsWith('.zip') && rawName.length > 4
-              ? rawName.substring(0, rawName.length - 4)
-              : rawName;
         } else {
-          final selected = await pickDesktopDirectory();
+          final unifiedPicker =
+              fromArchive == null && supportsUnifiedLocalSchemePicker;
+          final selected = unifiedPicker
+              ? await pickDesktopLocalSource()
+              : fromArchive == true
+              ? await pickDesktopArchive()
+              : await pickDesktopDirectory();
           if (selected == null) return;
           sourcePath = selected;
           final segments = selected
               .split(RegExp(r'[/\\]'))
               .where((segment) => segment.isNotEmpty);
-          displayName = segments.isEmpty ? 'local-scheme' : segments.last;
+          final rawName = segments.isEmpty ? 'local-scheme' : segments.last;
+          final isArchive =
+              fromArchive == true ||
+              (unifiedPicker && await FileSystemEntity.isFile(selected));
+          displayName = isArchive
+              ? rawName.replaceFirst(
+                  RegExp(r'(?<=.)\.(zip|7z)$', caseSensitive: false),
+                  '',
+                )
+              : rawName;
         }
         if (selectedSchemas == null &&
             schemeKey == null &&
@@ -3728,8 +3936,13 @@ class AppController extends ChangeNotifier {
     return switchPackage(key);
   }
 
-  Future<List<PackageSchemaDto>> packageSchemas(String key) =>
-      core.packageSchemas(schemeKey: key);
+  Future<List<PackageSchemaDto>> packageSchemas(
+    String key, {
+    bool includeModelTranslators = false,
+  }) => core.packageSchemas(
+    schemeKey: key,
+    includeModelTranslators: includeModelTranslators,
+  );
 
   Future<bool> setPackageSchemas(
     String key,
@@ -3852,16 +4065,20 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> startPackageMigration({VoidCallback? onPending}) async {
-    _packageMigrationFailed = false;
+    migrationError = null;
+    var migrating = false;
     try {
-      if (await core.packageMigrationPending()) {
+      migrating = await core.packageMigrationPending();
+      if (migrating) {
+        addOperationLogs(['[MIGRATE] ${AppStrings.migratingPackageDirs}']);
         onPending?.call();
         if (isAndroid) await android.prepareRimeData();
       }
       final warning = await core.migrateToIsolated(androidDeploy: _androidDeploy);
+      if (migrating) addOperationLogs(['[MIGRATE] 方案目录迁移完成']);
       if (warning != null) {
         addonError = warning;
-        addOperationLogs(['[WARN] $warning']);
+        addOperationLogs(['[DEPLOY ERROR] $warning']);
       }
       try {
         migrationBackupDir = await core.pendingMigrationBackupDir();
@@ -3870,7 +4087,7 @@ class AppController extends ChangeNotifier {
     } catch (failure) {
       final text = errorText(failure);
       _recordMigrationFailure(text);
-      addOperationLogs(['[ERROR] $text']);
+      addOperationLogs(['[MIGRATE] $text']);
       _changed();
     }
   }
@@ -5204,7 +5421,7 @@ class AppController extends ChangeNotifier {
       wanxiangGrammarError = null;
       wanxiangGrammarProgress = null;
       try {
-        if (modelId == rerankerModelId ? rerankerModel == null : !showWanxiangGrammar) {
+        if (!supportsGrammarModel(modelId)) {
           throw StateError(AppStrings.wanxiangGrammarUnavailable);
         }
         if (isAndroid) await _requireStorage();
@@ -5235,27 +5452,60 @@ class AppController extends ChangeNotifier {
   Future<bool> setPackageWanxiangGrammar(String key, bool enabled) =>
       setPackageGrammarModel(key, enabled ? wanxiangHansModelId : null);
 
-  Future<bool> setPackageGrammarModel(String key, String? modelId) =>
-      _setPackageModel(key, modelId);
+  Future<bool> setPackageGrammarModel(String key, String? modelId, {String? schemaId}) =>
+      _deployModelChange(key, () => core.setPackageGrammarModel(
+        packageKey: key,
+        schemaId: schemaId,
+        modelId: modelId,
+        androidDeploy: _androidDeploy,
+      ));
 
-  Future<bool> setPackageReranker(String key, bool enabled) =>
-      _setPackageModel(key, null, reranker: enabled);
+  Future<bool> setPackageReranker(
+    String key,
+    bool enabled, {
+    String? schemaId,
+    String? modelId,
+  }) => _deployModelChange(
+    key,
+    () => core.setPackageReranker(
+      packageKey: key,
+      schemaId: schemaId,
+      enabled: enabled,
+      modelId: modelId,
+      androidDeploy: _androidDeploy,
+    ),
+  );
 
   Future<bool> setSchemaGrammarModel(
     String key,
     String schemaId,
     String? modelId,
-  ) => _setPackageModel(key, modelId, schemaId: schemaId);
+  ) => setPackageGrammarModel(key, modelId, schemaId: schemaId);
 
-  Future<bool> setSchemaReranker(String key, String schemaId, bool enabled) =>
-      _setPackageModel(key, null, schemaId: schemaId, reranker: enabled);
-
-  Future<bool> _setPackageModel(
+  Future<bool> setSchemaReranker(
     String key,
-    String? modelId, {
-    String? schemaId,
-    bool? reranker,
-  }) {
+    String schemaId,
+    bool enabled, {
+    String? modelId,
+  }) => setPackageReranker(key, enabled, schemaId: schemaId, modelId: modelId);
+
+  Future<bool> setSchemaModelParameters(
+    String key,
+    String schemaId,
+    String modelId,
+    Map<String, int> values,
+  ) => _deployModelChange(key, () => core.setSchemaModelParameters(
+    packageKey: key,
+    schemaId: schemaId,
+    modelId: modelId,
+    parameters: values,
+    androidDeploy: _androidDeploy,
+  ));
+
+  Future<bool> _deployModelChange(
+    String key,
+    Future<core.GrammarModelsOverviewDto> Function() save,
+  ) {
     if (!requireRimeEngine()) return Future.value(false);
     return run(() async {
       deployingSchemeKey = key;
@@ -5267,19 +5517,7 @@ class AppController extends ChangeNotifier {
       );
       try {
         if (isAndroid) await _requireStorage();
-        grammarModels = reranker == null
-            ? await core.setPackageGrammarModel(
-                packageKey: key,
-                schemaId: schemaId,
-                modelId: modelId,
-                androidDeploy: _androidDeploy,
-              )
-            : await core.setPackageReranker(
-                packageKey: key,
-                schemaId: schemaId,
-                enabled: reranker,
-                androidDeploy: _androidDeploy,
-              );
+        grammarModels = await save();
         try {
           wanxiangGrammar = isIos ? null : await core.wanxiangGrammarStatus();
         } catch (_) {}
@@ -5646,6 +5884,7 @@ class AppController extends ChangeNotifier {
       request = _candidatePreviewRequest;
       if (!inputEngineEnabled) {
         candidatePreviewCandidates = [];
+        candidatePreviewPreedit = null;
         candidatePreviewPageSize = null;
         _candidatePreviewTarget = null;
         _changed();
@@ -5658,6 +5897,7 @@ class AppController extends ChangeNotifier {
         final result =
             jsonDecode(await core.previewCandidates(size: size)) as Map;
         final pageSize = result['page_size'] as int;
+        final preedit = result['preedit'] as String?;
         final candidates = [
           for (final candidate in result['candidates'] as List)
             (
@@ -5675,6 +5915,8 @@ class AppController extends ChangeNotifier {
           continue;
         }
         candidatePreviewCandidates = candidates;
+        candidatePreviewPreedit =
+            (preedit != null && preedit.isNotEmpty) ? preedit : null;
         candidatePreviewPageSize = pageSize;
         _candidatePreviewTarget = target;
         _changed();
@@ -5686,6 +5928,7 @@ class AppController extends ChangeNotifier {
             _candidatePreviewTarget != null &&
             _candidatePreviewTarget != target) {
           candidatePreviewCandidates = [];
+          candidatePreviewPreedit = null;
           candidatePreviewPageSize = null;
           _candidatePreviewTarget = null;
           _changed();
@@ -6344,6 +6587,8 @@ class AppController extends ChangeNotifier {
     _dictionarySyncDebounce?.cancel();
     _dictionaryPullTimer?.cancel();
     _dictionaryPullCooldown?.cancel();
+    _appUpdateTimer?.cancel();
+    _appUpdateRetryTimer?.cancel();
     for (final timer in _userWordsDeployTimers.values) {
       timer.cancel();
     }

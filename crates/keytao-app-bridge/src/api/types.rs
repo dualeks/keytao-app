@@ -117,6 +117,9 @@ pub struct PackageSchemaDto {
     pub id: String,
     pub name: String,
     pub selected: bool,
+    pub translators: Option<Vec<String>>,
+    pub bundled_model_files: Option<std::collections::HashMap<String, u64>>,
+    pub default_grammar_language: Option<String>,
 }
 
 #[derive(serde::Deserialize)]

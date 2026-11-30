@@ -18,6 +18,7 @@ import 'keyboard_library.dart';
 import 'library_page.dart';
 import 'login.dart';
 import 'progress.dart';
+import 'remix_icons.dart';
 import 'skin_page.dart';
 import 'theme.dart';
 import 'website_page.dart';
@@ -42,13 +43,13 @@ extension PageIcon on AppPage {
   };
 
   IconData get icon => switch (this) {
-    AppPage.input => FLucideIcons.keyboard,
-    AppPage.scheme => FLucideIcons.download,
-    AppPage.settings => FLucideIcons.settings,
-    AppPage.skin => FLucideIcons.palette,
-    AppPage.library => FLucideIcons.library,
-    AppPage.about => FLucideIcons.info,
-    AppPage.website => FLucideIcons.globe,
+    AppPage.input => RemixIcons.keyboardLine,
+    AppPage.scheme => RemixIcons.download2Line,
+    AppPage.settings => RemixIcons.settings3Line,
+    AppPage.skin => RemixIcons.paletteLine,
+    AppPage.library => RemixIcons.bookShelfLine,
+    AppPage.about => RemixIcons.informationLine,
+    AppPage.website => RemixIcons.globalLine,
   };
 }
 
@@ -325,22 +326,24 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             onSelect: select,
             children: {
               AppPage.input: InputPage(controller: c),
-              AppPage.skin: SkinPage(controller: c),
-              AppPage.library: LibraryPage(controller: c),
-              AppPage.settings: InputSettingsPage(controller: c),
-              AppPage.about: AboutPage(controller: c),
-              if (!c.websiteHidden)
-                AppPage.website: WebsitePage(
-                  controller: c,
-                  active: c.activePage == AppPage.website,
-                  title: heading(AppPage.website),
-                  account: wide ? null : _AccountButton(controller: c),
-                  mobileToolbarVisible: !hideHeaderForKeyboard,
-                  mobileToolbarFraction: _mobileChrome,
-                  onScrollOffset: c.isMobile
-                      ? (offset) => _mobileScrolled(AppPage.website, offset)
-                      : null,
-                ),
+              if (c.bridgeReady) ...{
+                AppPage.skin: SkinPage(controller: c),
+                AppPage.library: LibraryPage(controller: c),
+                AppPage.settings: InputSettingsPage(controller: c),
+                AppPage.about: AboutPage(controller: c),
+                if (!c.websiteHidden)
+                  AppPage.website: WebsitePage(
+                    controller: c,
+                    active: c.activePage == AppPage.website,
+                    title: heading(AppPage.website),
+                    account: wide ? null : _AccountButton(controller: c),
+                    mobileToolbarVisible: !hideHeaderForKeyboard,
+                    mobileToolbarFraction: _mobileChrome,
+                    onScrollOffset: c.isMobile
+                        ? (offset) => _mobileScrolled(AppPage.website, offset)
+                        : null,
+                  ),
+              },
             },
             onScrollOffset: c.isMobile ? _mobileScrolled : null,
           );
@@ -456,7 +459,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             ),
                           const FBottomNavigationBarItem(
                             key: ValueKey('nav-more'),
-                            icon: Icon(FLucideIcons.menu),
+                            icon: Icon(RemixIcons.menuLine),
                             label: Text('更多'),
                           ),
                         ],
@@ -961,8 +964,10 @@ class _AccountButton extends StatelessWidget {
               ),
             ),
           ),
-          onPress: () => showAccountDialog(context, controller),
-          prefix: const Icon(FLucideIcons.user, size: 18),
+          onPress: controller.bridgeReady
+              ? () => showAccountDialog(context, controller)
+              : null,
+          prefix: const Icon(RemixIcons.userLine, size: 18),
           child: showName
               ? Flexible(
                   child: Text(

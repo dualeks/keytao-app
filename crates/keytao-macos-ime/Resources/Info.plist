@@ -36,7 +36,7 @@
     <true/>
 
     <key>InputMethodConnectionName</key>
-    <string>KeyTao_Connection</string>
+    <string>ink.rea.inputmethod.keytao_Connection</string>
     <key>KeyTaoSupportsInputMethodShutdown</key>
     <true/>
     <key>InputMethodServerControllerClass</key>

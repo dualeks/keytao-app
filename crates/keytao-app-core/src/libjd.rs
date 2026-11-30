@@ -53,6 +53,11 @@ pub fn imported_package_ready(core: &Core, key: &str) -> bool {
     bundled_library().is_some() && libjd::imported_dictionary(&core.env().data_dir, key).is_some()
 }
 
+// The source may already have been withdrawn when an uninstall is retried.
+pub(crate) fn converted_package_directory(data: &Path, key: &str) -> Result<PathBuf, String> {
+    crate::packages::safe_path(data, &format!("engines/libjd/dictionaries/{key}"))
+}
+
 fn engine_settings(root: &Path) -> Result<(PathBuf, Option<Vec<u8>>), CoreError> {
     let path = crate::packages::safe_path(root, keytao_core::english_mode::SETTINGS_FILE)
         .map_err(CoreError::Other)?;
@@ -70,13 +75,17 @@ fn update_settings(
     activate: impl FnOnce() -> Result<(), CoreError>,
 ) -> Result<(), CoreError> {
     let (path, previous) = engine_settings(root)?;
-    let mut settings = previous
+    let settings = previous
         .as_deref()
         .map(serde_json::from_slice)
         .transpose()?
-        .unwrap_or_default();
-    update(&mut settings)?;
-    crate::scheme_files::write_file_atomic(&path, &serde_json::to_vec_pretty(&settings)?)?;
+        .unwrap_or_else(serde_json::Map::new);
+    let mut updated = settings.clone();
+    update(&mut updated)?;
+    if updated == settings {
+        return activate();
+    }
+    crate::scheme_files::write_file_atomic(&path, &serde_json::to_vec_pretty(&updated)?)?;
     if let Err(error) = activate() {
         let restore = match previous {
             Some(bytes) => crate::scheme_files::write_file_atomic(&path, &bytes),
@@ -166,14 +175,25 @@ fn converted_engines(
 }
 
 pub(crate) fn clear_package_engine(root: &Path, key: &str) -> Result<(), CoreError> {
+    without_package_engine(root, key, || Ok(())).map_err(CoreError::Other)
+}
+
+pub(crate) fn without_package_engine(
+    root: &Path,
+    key: &str,
+    remove: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     update_settings(
         root,
         |settings| {
-            converted_engines(settings)?.remove(key);
+            if settings.contains_key("engines") {
+                converted_engines(settings)?.remove(key);
+            }
             Ok(())
         },
-        || Ok(()),
+        || remove().map_err(CoreError::Other),
     )
+    .map_err(|error| error.to_string())
 }
 
 pub async fn import_package(
@@ -216,9 +236,6 @@ async fn build_package(
     }
     let library = bundled_library()
         .ok_or_else(|| CoreError::Unsupported("当前安装包不包含 ime-jd 引擎".into()))?;
-    let data = &core.env().data_dir;
-    let destination = libjd::dictionary_directory(data, key)
-        .ok_or_else(|| CoreError::Other("请先下载或导入此 Rime 方案".into()))?;
     let core = Arc::clone(core);
     let root = root.to_path_buf();
     let key = key.to_owned();
@@ -231,6 +248,16 @@ async fn build_package(
         );
         let conversion = AppOperation::start("convert_libjd_dictionary");
         emit_progress(&core, "converting", 0, "正在准备转换词库…");
+        let backup = crate::packages::safe_path(&root, &format!("migrations/uninstalled/{key}"))
+            .map_err(CoreError::Other)?;
+        if backup.try_exists()? {
+            let _plan = crate::deploy::isolated_plan_lock(&root).map_err(CoreError::Other)?;
+            if libjd::dictionary_directory(&core.env().data_dir, &key).is_none() {
+                return Err(CoreError::Other("请先下载或导入此 Rime 方案".into()));
+            }
+            crate::packages::restore_uninstalled_runtime(&core, &root, &key)
+                .map_err(CoreError::Other)?;
+        }
         let converted = crate::libjd_dictionary::convert(
             &core,
             &root,
@@ -246,11 +273,16 @@ async fn build_package(
                 );
             },
         )?;
-        let parent = destination.parent().unwrap();
-        fs::create_dir_all(parent)?;
-        let stage = tempfile::Builder::new()
-            .prefix(".libjd-")
-            .tempdir_in(parent)?;
+        let (destination, stage) = {
+            // Uninstall may have removed the package while conversion read its source.
+            let _engine_selection = lock_engine_selection();
+            let destination = libjd::dictionary_directory(&core.env().data_dir, &key)
+                .ok_or_else(|| CoreError::Other("请先下载或导入此 Rime 方案".into()))?;
+            let parent = destination.parent().unwrap();
+            fs::create_dir_all(parent)?;
+            let stage = tempfile::Builder::new().prefix(".libjd-").tempdir_in(parent)?;
+            (destination, stage)
+        };
         emit_progress(&core, "converting", 92, "正在编译并校验 ime-jd 词库…");
         build_dictionary(&library, &converted.text, stage.path())?;
         drop(conversion);
@@ -526,6 +558,39 @@ mod tests {
         assert_eq!(session.state().schema_id, "xmjd6");
         drop(session);
         runtime.shutdown().unwrap();
+
+        let host = crate::scheme_host::tests::AddonHost {
+            core: Arc::clone(&core),
+            ..crate::scheme_host::tests::AddonHost::new(root)
+        };
+        let converted = converted_package_directory(root, "xmjd").unwrap();
+        assert!(converted.join("libjd-dictionary/dictionary.bin").is_file());
+        let edits = root.join("runtime/xmjd/.keytao-dictionary/xmjd6");
+        fs::create_dir_all(&edits).unwrap();
+        fs::write(edits.join("override.dict.yaml"), "---\nname: overrides\ncolumns: [text, code, weight]\n...\n恢复词条\tf\t1000\n").unwrap();
+        crate::packages::remove_scheme_package(&core, "xmjd", &host)
+            .await
+            .unwrap();
+        assert!(!converted.exists());
+        assert!(!root.join("runtime/xmjd").exists());
+        assert!(!root.join("scheme-packages/cloud/xmjd").exists());
+        assert_eq!(engine_choice::configured(root, Some("xmjd")), PackageEngine::Rime);
+
+        assert!(import_package(&core, root, "xmjd", Some("xmjd6")).await.is_err());
+        assert!(!root.join("runtime/xmjd").exists());
+        crate::packages::store_cloud_archive(&core, "xmjd", None, "official", None, &archive, root)
+            .unwrap();
+        import_package(&core, root, "xmjd", Some("xmjd6")).await.unwrap();
+        let (dictionary, schema) = libjd::imported_dictionary(root, "xmjd").unwrap();
+        let library = bundled_library().unwrap();
+        let candidates = unsafe {
+            keytao_core::jd_backend::JdBackend::load_dictionary(&library, &dictionary, 5, schema)
+        }.unwrap().preview_candidates();
+        assert!(candidates.candidates.iter().any(|item| item.text == "恢复词条"));
+        let dirs = RuntimeDirs::for_package_in_store(
+            root, &crate::deploy::deploy_shared_data_dir(&core, root), root, "xmjd",
+        ).unwrap();
+        assert!(!keytao_core::isolated_deploy::rime_package_build_ready(root, &dirs));
     }
 
     #[test]
@@ -587,5 +652,27 @@ mod tests {
             PackageEngine::LibjdEngine
         );
         assert_eq!(crate::ime_settings::read_candidate_page_size(root), Some(7));
+    }
+
+    #[test]
+    fn uninstall_changes_only_the_removed_package_engine_after_success() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let (path, _) = engine_settings(root).unwrap();
+        without_package_engine(root, "keytao", || Ok(())).unwrap();
+        assert!(!path.exists());
+        let original = br#"{"engine":"libjd_engine","engines":{"keytao":"libjd_engine","xmjd":"libjd_engine"},"candidatePageSize":9}"#;
+        fs::write(&path, original).unwrap();
+        let failure = without_package_engine(root, "keytao", || {
+            assert_eq!(engine_choice::configured(root, Some("keytao")), PackageEngine::Rime);
+            Err("uninstall failed".into())
+        });
+        assert_eq!(failure.unwrap_err(), "uninstall failed");
+        assert_eq!(fs::read(&path).unwrap(), original);
+        without_package_engine(root, "keytao", || Ok(())).unwrap();
+        assert_eq!(engine_choice::configured(root, Some("keytao")), PackageEngine::Rime);
+        assert_eq!(engine_choice::configured(root, Some("xmjd")), PackageEngine::LibjdEngine);
+        assert_eq!(engine_choice::preferred(root), PackageEngine::LibjdEngine);
+        assert_eq!(crate::ime_settings::read_candidate_page_size(root), Some(9));
     }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -7,9 +8,9 @@ import 'src/app/app.dart';
 import 'src/app/bootstrap.dart';
 import 'src/app/controller.dart';
 import 'src/rust/api/core.dart' as core;
+import 'src/rust/api/types.dart' show BridgeInfo;
 import 'src/rust/frb_generated.dart';
 import 'src/ui/dictionary_editor.dart';
-import 'src/ui/startup.dart';
 import 'src/ui/theme.dart';
 import 'src/ui/user_words.dart';
 import 'src/ui/widgets.dart';
@@ -25,18 +26,17 @@ Future<void> main(List<String> args) async {
     await Future.wait([stdout.flush(), stderr.flush()]);
     exit(status);
   }
-  runApp(AppStartup(platform: hostPlatform()));
-  try {
-    final session = await bootstrap(args: args);
-    runApp(
-      KeyTaoApp(
-        controller: session.controller,
-        initialOnboarding: session.onboarding,
-      ),
-    );
-  } catch (error) {
-    runApp(AppStartup(platform: hostPlatform(), error: errorText(error)));
-  }
+  final platform = hostPlatform();
+  final controller = AppController(
+    info: BridgeInfo(platform: platform, appVersion: appVersion, userRoot: ''),
+    initializeBridge: () => initializeBridge(platform),
+    launchArgs: args,
+  );
+  runApp(KeyTaoApp(controller: controller));
+  // Paint the workspace before initializing native libraries or touching package files.
+  WidgetsBinding.instance.addPostFrameCallback(
+    (_) => unawaited(controller.retryStartup()),
+  );
 }
 
 @pragma('vm:entry-point')

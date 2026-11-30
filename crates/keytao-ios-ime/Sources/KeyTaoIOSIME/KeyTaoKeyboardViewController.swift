@@ -1116,8 +1116,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             "candidateFontScale": 1.0,
             "keyHintVisible": true,
             "mnemonicHintsEnabled": false,
-            "keyboardHeightDp": 266,
-            "candidateBarHeightDp": 52,
+            "keyboardHeightDp": KeyTaoIOSImeConfig.fallback.keyboardHeightDp,
+            "candidateBarHeightDp": KeyTaoIOSImeConfig.fallback.candidateBarHeightDp,
             "numberRowEnabled": false,
             "haptics.enabled": true,
             "haptics.intensity": 42,
@@ -2825,12 +2825,12 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             height: size
         )
         let destination: KeyTaoIOSKeyboardSide = layoutState.side.opposite
-        button.setImage(
-            UIImage(systemName: destination == .left ? "chevron.left" : "chevron.right"),
-            for: .normal
-        )
+        let iconFont = KeyTaoIOSKeyboardView.remixFont
+        let arrow = destination == .left ? "\u{ea64}" : "\u{ea6e}"
+        button.titleLabel?.font = iconFont?.withSize(22) ?? .systemFont(ofSize: 22)
+        button.setTitle(iconFont == nil ? (destination == .left ? "‹" : "›") : arrow, for: .normal)
         button.accessibilityLabel = destination == .left ? "切换到左侧单手键盘" : "切换到右侧单手键盘"
-        button.tintColor = currentTheme.mobile.keyboard.key.foreground.uiColor
+        button.setTitleColor(currentTheme.mobile.keyboard.key.foreground.uiColor, for: .normal)
         button.backgroundColor = currentTheme.mobile.keyboard.key.background.uiColor
         button.layer.cornerRadius = currentTheme.mobile.keyboard.key.cornerRadius
         button.layer.borderWidth = currentTheme.mobile.keyboard.key.borderWidth

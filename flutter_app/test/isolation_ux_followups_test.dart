@@ -13,6 +13,7 @@ import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
 import 'package:keytao/src/ui/input_page.dart';
 import 'package:keytao/src/ui/package_orphans.dart';
+import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/scheme_page.dart' show SchemePackageRow;
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
@@ -222,12 +223,16 @@ class _FollowupsCore extends FakeCore {
   @override
   Future<List<PackageSchemaDto>> crateApiCorePackageSchemas({
     required String schemeKey,
+    bool? includeModelTranslators,
   }) => schemeKey == 'xmjd'
       ? Future.value(const [
           PackageSchemaDto(id: 'xmjd6', name: '星猫键道', selected: true),
           PackageSchemaDto(id: 'xmjd_alt', name: '星猫备用方案', selected: false),
         ])
-      : super.crateApiCorePackageSchemas(schemeKey: schemeKey);
+      : super.crateApiCorePackageSchemas(
+          schemeKey: schemeKey,
+          includeModelTranslators: includeModelTranslators,
+        );
 
   @override
   Future<int> crateApiCoreImportLibjdPackage({
@@ -365,6 +370,11 @@ class _OrphanController extends ViewController {
         sha256: 'sha-ds',
         size: BigInt.from(64),
       ),
+      PackageOrphanFileDto(
+        path: 'migrations/retained',
+        sha256: 'sha-backup',
+        size: BigInt.zero,
+      ),
     ],
     keptBackups: const [
       PackageKeptBackupDto(
@@ -401,8 +411,16 @@ class _OrphanController extends ViewController {
   }
 }
 
-class _AppTestController extends ViewController {
-  _AppTestController() : super(BridgePlatform.macOs);
+class _AppTestController extends _OrphanController {
+  _AppTestController(this.userRoot);
+
+  final String userRoot;
+  @override
+  BridgeInfo get info => BridgeInfo(
+    platform: super.info.platform,
+    appVersion: super.info.appVersion,
+    userRoot: userRoot,
+  );
 
   final openedPaths = <String>[];
   int dismissedCount = 0;
@@ -499,15 +517,38 @@ void main() {
         '/store/backups/abc/JD6_userdata/JD6_overrides.tsv',
         '/rime/.keytao-rime-user-0.lua',
       ]);
-      expect(find.text('没有发现残留文件。'), findsOneWidget);
+      expect(find.text('迁移备份'), findsOneWidget);
+      expect(c.report.files.single.path, 'migrations/retained');
+      expect(find.text('全选'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
   testWidgets(
-    'migration failure shows 5s toast once without top bar and backup notice opens directory',
+    'live migration stays on the workbench and backup actions live in cleanup',
     (tester) async {
-      final c = _AppTestController();
+      final root = Directory.systemTemp.createTempSync('keytao-migration-ui-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      const backupName = '1.2.15 #1';
+      final backup = Directory.fromUri(
+        root.uri.resolveUri(Uri(pathSegments: ['migrations', backupName])),
+      );
+      final c = _AppTestController(root.path);
+      c.report = PackageOrphanReportDto(
+        files: [
+          PackageOrphanFileDto(
+            path: 'migrations/$backupName',
+            sha256: 'sha-selected',
+            size: BigInt.zero,
+          ),
+          PackageOrphanFileDto(
+            path: 'migrations/other',
+            sha256: 'sha-other',
+            size: BigInt.zero,
+          ),
+        ],
+        keptBackups: const [],
+      );
       addTearDown(c.dispose);
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1200, 900);
@@ -541,10 +582,7 @@ void main() {
       addTearDown(real.dispose);
 
       await real.startPackageMigration();
-      expect(real.takeMigrationFailureToast(), contains('方案目录迁移失败'));
-      // Second failure does not emit another toast.
-      await real.startPackageMigration();
-      expect(real.takeMigrationFailureToast(), isNull);
+      expect(real.migrationError, contains('方案目录迁移失败'));
 
       api.migrationFailure = null;
       api.englishRepairWarning = 'Easy English 自动部署失败';
@@ -552,20 +590,54 @@ void main() {
       expect(real.packageMigrationFailed, isFalse);
       expect(real.addonError, api.englishRepairWarning);
 
-      c.migrationBackupDir = '/rime/migrations/1.2.15-alpha.7';
+      c.migrationBackupDir = backup.path;
       c.notifyListeners();
       await tester.pumpAndSettle();
 
-      expect(find.text('方案目录已更新'), findsOneWidget);
-      expect(find.text('/rime/migrations/1.2.15-alpha.7'), findsOneWidget);
-      expect(find.text('打开备份文件目录'), findsOneWidget);
-
-      await tester.tap(find.text('打开备份文件目录'));
+      expect(find.byType(AppDialog), findsNothing);
+      expect(find.text('方案目录已更新，旧文件已备份。'), findsOneWidget);
+      expect(find.text(backup.path), findsNothing);
+      expect(find.text('查看备份'), findsOneWidget);
+      expect(c.dismissedCount, 0);
+      await tester.ensureVisible(find.text('知道了'));
+      await tester.tap(find.text('知道了'));
       await tester.pumpAndSettle();
-
-      expect(c.openedPaths, ['/rime/migrations/1.2.15-alpha.7']);
       expect(c.dismissedCount, 1);
-      expect(find.text('方案目录已更新'), findsNothing);
+      expect(find.text('方案目录已更新，旧文件已备份。'), findsNothing);
+      expect(find.text('部署与迁移记录'), findsNothing);
+      final addScheme = find.byKey(const ValueKey('add-scheme-button'));
+      await tester.ensureVisible(addScheme);
+      await tester.tap(addScheme);
+      await tester.pumpAndSettle();
+      expect(find.text(backup.path), findsNothing);
+      expect(find.text('部署与迁移记录'), findsNothing);
+      expect(find.text('清理残留文件'), findsOneWidget);
+      await tester.tap(find.text('清理残留文件'));
+      await tester.pumpAndSettle();
+      expect(find.text(backup.path), findsOneWidget);
+      expect(find.text('没有发现残留文件。'), findsNothing);
+      expect(find.text('全选'), findsNothing);
+      final row = find.ancestor(
+        of: find.text(backup.path), matching: find.byType(Column),
+      ).first;
+      await tester.tap(find.descendant(of: row, matching: find.text('打开目录')));
+      await tester.pumpAndSettle();
+      expect(c.openedPaths, [backup.path]);
+      final delete = find.descendant(of: row, matching: find.text('删除'));
+      await tester.tap(delete);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('移到废纸篓？\n${backup.path}'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(c.trashedFiles, isEmpty);
+      await tester.tap(delete);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移到废纸篓'));
+      await tester.pumpAndSettle();
+      expect(c.trashedFiles, ['migrations/$backupName']);
+      expect(c.trashedBackups, isEmpty);
+      expect(find.text(backup.path), findsNothing);
+      expect(c.report.files.single.path, 'migrations/other');
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -938,7 +1010,7 @@ void main() {
         of: find.byWidgetPredicate(
           (widget) => widget is SchemePackageRow && widget.schemeKey == 'xmjd',
         ),
-        matching: find.byIcon(FLucideIcons.ellipsis),
+        matching: find.byIcon(RemixIcons.moreLine),
       );
       await tester.ensureVisible(xmjdMenu);
       await tester.tap(xmjdMenu);
@@ -1122,7 +1194,7 @@ void main() {
       );
       final more = find.descendant(
         of: find.byKey(const ValueKey('scheme-package-local-git-demo')),
-        matching: find.byIcon(FLucideIcons.ellipsis),
+        matching: find.byIcon(RemixIcons.moreLine),
       );
       await tester.ensureVisible(more);
       await tester.tap(more);

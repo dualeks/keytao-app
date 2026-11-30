@@ -1,9 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
 import '../app/strings.dart';
 import '../rust/api/types.dart';
+import 'remix_icons.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 class PackageOrphanDirectory {
@@ -34,6 +39,12 @@ class PackageOrphanDirectory {
     return selectedCount == count ? true : null;
   }
 }
+
+bool _isMigrationBackup(PackageOrphanFileDto file) =>
+    switch (file.path.split('/')) {
+      ['migrations', final name] => name.isNotEmpty,
+      _ => false,
+    };
 
 PackageOrphanDirectory buildPackageOrphanTree(
   Iterable<PackageOrphanFileDto> files,
@@ -91,7 +102,8 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
   int get _selectedCount => _selected.length + _selectedBackups.length;
 
   int _availableCount(PackageOrphanReportDto report) =>
-      report.files.length + report.keptBackups.length;
+      report.files.where((file) => !_isMigrationBackup(file)).length +
+      report.keptBackups.length;
 
   bool _allSelected(PackageOrphanReportDto report) {
     final total = _availableCount(report);
@@ -105,7 +117,9 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
     } else {
       _selected
         ..clear()
-        ..addAll(report.files.map((file) => file.path));
+        ..addAll(
+          report.files.where((f) => !_isMigrationBackup(f)).map((f) => f.path),
+        );
       _selectedBackups
         ..clear()
         ..addAll(report.keptBackups.map((backup) => backup.backup));
@@ -124,9 +138,10 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
       if (!mounted) return;
       setState(() {
         _report = report;
-        _selected.clear();
-        _selectedBackups.clear();
-        _expanded.clear();
+        _selected.retainAll(report.files.map((f) => f.path).toSet());
+        _selectedBackups.retainAll(
+          report.keptBackups.map((b) => b.backup).toSet(),
+        );
       });
     } catch (failure) {
       if (mounted) setState(() => _error = failure.toString());
@@ -135,20 +150,30 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
     }
   }
 
-  Future<void> _move() async {
-    final files = _report!.files
-        .where((file) => _selected.contains(file.path))
-        .toList();
-    final backups = _report!.keptBackups
-        .where((backup) => _selectedBackups.contains(backup.backup))
-        .toList();
+  Future<void> _move({PackageOrphanFileDto? migration}) async {
+    if (_moving || _report == null) return;
+    final files = migration != null
+        ? [migration]
+        : _report!.files
+              .where((file) => _selected.contains(file.path))
+              .toList();
+    final backups = migration != null
+        ? const <PackageKeptBackupDto>[]
+        : _report!.keptBackups
+              .where((backup) => _selectedBackups.contains(backup.backup))
+              .toList();
     final total = files.length + backups.length;
     setState(() {
       _moving = true;
       _error = null;
       _notice = null;
     });
-    final ok = await widget.controller.trashPackageOrphans(files, backups);
+    final c = widget.controller;
+    final migrationPath = migration == null ? null : _backupPath(migration);
+    final ok = await c.trashPackageOrphans(files, backups);
+    if (ok && migrationPath != null && migrationPath == c.migrationBackupDir) {
+      await c.dismissMigrationBackupNotice();
+    }
     if (!mounted) return;
     setState(() {
       _notice = ok ? '已移到废纸篓（$total 项）' : null;
@@ -156,6 +181,78 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
     });
     await _load();
     if (mounted) setState(() => _moving = false);
+  }
+
+  String _backupPath(PackageOrphanFileDto file) =>
+      Directory(widget.controller.info.userRoot).uri
+          .resolveUri(Uri(pathSegments: file.path.split('/')))
+          .toFilePath();
+
+  Future<void> _confirmDelete(PackageOrphanFileDto file, String path) async {
+    final confirmed = await showFDialog<bool>(
+      context: context,
+      builder: (context, _, animation) => AppDialog(
+        title: '删除迁移备份',
+        animation: animation,
+        actions: [
+          ActionButton('取消', onPress: () => Navigator.pop(context, false)),
+          ActionButton(
+            '移到废纸篓',
+            primary: true,
+            onPress: () => Navigator.pop(context, true),
+          ),
+        ],
+        child: SelectableText('将下列备份目录及其内容移到废纸篓？\n$path'),
+      ),
+    );
+    if (confirmed == true && mounted) await _move(migration: file);
+  }
+
+  Widget _migrationBackup(PackageOrphanFileDto file) {
+    final c = widget.controller;
+    final path = _backupPath(file);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 6,
+      children: [
+        SelectableText(path, style: context.theme.typography.body.xs),
+        ActionRow(
+          children: [
+            if (c.isMobile)
+              ActionButton(
+                '复制目录',
+                compact: true,
+                icon: RemixIcons.fileCopyLine,
+                onPress: _moving
+                    ? null
+                    : () async {
+                        await Clipboard.setData(ClipboardData(text: path));
+                        if (mounted) c.showToast('已复制备份目录');
+                      },
+              )
+            else
+              ActionButton(
+                '打开目录',
+                compact: true,
+                icon: RemixIcons.folderOpenLine,
+                onPress: _moving
+                    ? null
+                    : () async {
+                        if (!await c.open(path) && mounted) {
+                          setState(() => _error = c.error ?? '无法打开备份目录。');
+                        }
+                      },
+              ),
+            ActionButton(
+              '删除',
+              compact: true,
+              icon: RemixIcons.deleteBin6Line,
+              onPress: _moving ? null : () => _confirmDelete(file, path),
+            ),
+          ],
+        ),
+      ],
+    );
   }
 
   Iterable<Widget> _treeRows(
@@ -215,8 +312,8 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
                 }),
                 child: Icon(
                   expanded
-                      ? FLucideIcons.chevronDown
-                      : FLucideIcons.chevronRight,
+                      ? RemixIcons.arrowDownSLine
+                      : RemixIcons.arrowRightSLine,
                   size: 16,
                 ),
               ),
@@ -265,6 +362,15 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
   Widget build(BuildContext context) {
     final report = _report;
     final hasItems = report != null && _availableCount(report) > 0;
+    final migrations = report?.files.where(_isMigrationBackup).toList() ?? [];
+    final logs = widget.controller.operationLogs.reversed
+        .where(
+          (line) =>
+              line.contains('[DEPLOY]') ||
+              line.contains('[DEPLOY ERROR]') ||
+              line.contains('[MIGRATE]'),
+        )
+        .take(8);
     return PopScope(
       canPop: !_moving,
       child: AppDialog(
@@ -282,12 +388,15 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
             AppStrings.close,
             onPress: _moving ? null : () => Navigator.pop(context),
           ),
-          ActionButton(
-            '移到废纸篓 ($_selectedCount)',
-            icon: FLucideIcons.trash2,
-            primary: true,
-            onPress: _loading || _moving || _selectedCount == 0 ? null : _move,
-          ),
+          if (hasItems)
+            ActionButton(
+              '移到废纸篓 ($_selectedCount)',
+              icon: RemixIcons.deleteBin6Line,
+              primary: true,
+              onPress: _loading || _moving || _selectedCount == 0
+                  ? null
+                  : _move,
+            ),
         ],
         child: SizedBox(
           width: 560,
@@ -299,8 +408,13 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
               if (_error case final error?) ErrorMessage(error),
               if (_notice case final notice?) Text(notice),
               if (report != null) ...[
-                if (!hasItems) const Text('没有发现残留文件。'),
-                ..._treeRows(context, buildPackageOrphanTree(report.files)),
+                if (!hasItems && migrations.isEmpty) const Text('没有发现残留文件。'),
+                ..._treeRows(
+                  context,
+                  buildPackageOrphanTree(
+                    report.files.where((f) => !_isMigrationBackup(f)).toList(),
+                  ),
+                ),
                 if (report.keptBackups.isNotEmpty) ...[
                   if (report.files.isNotEmpty) const SizedBox(height: 16),
                   const Text('已保留的文件备份'),
@@ -335,11 +449,57 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
                       ),
                     ),
                 ],
+                if (migrations.isNotEmpty) ...[
+                  if (hasItems) const SizedBox(height: 16),
+                  const EyebrowLabel('迁移备份'),
+                  for (final file in migrations)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: _migrationBackup(file),
+                    ),
+                ],
+              ],
+              if (logs.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                const EyebrowLabel('部署与迁移记录'),
+                for (final line in logs) _RecentOperation(line),
               ],
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _RecentOperation extends StatelessWidget {
+  const _RecentOperation(this.line);
+  final String line;
+
+  @override
+  Widget build(BuildContext context) {
+    final log = parseOperationLog(line);
+    final palette = AppPalette.of(context);
+    final failed = operationLogKind(line) == LogLineKind.error;
+    final style = context.theme.typography.body.sm.copyWith(
+      color: failed ? palette.error : palette.ink,
+    );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 12,
+      children: [
+        if (log.time case final time?)
+          SizedBox(
+            width: 44,
+            child: Text(
+              time,
+              style: style.copyWith(
+                color: failed ? palette.error : palette.muted,
+              ),
+            ),
+          ),
+        Expanded(child: Text(log.message, style: style)),
+      ],
     );
   }
 }

@@ -212,6 +212,10 @@ if [ "$IME_BUNDLE_ID" != "ink.rea.inputmethod.keytao" ]; then
     echo "ERROR: unexpected IME bundle id: $IME_BUNDLE_ID" >&2
     exit 1
 fi
+if [[ "$(plist_value "$IME_APP/Contents/Info.plist" InputMethodConnectionName)" != "${IME_BUNDLE_ID}_Connection" ]]; then
+    echo "ERROR: the IMKit connection name must match the IME bundle identifier" >&2
+    exit 1
+fi
 
 PKG_VERSION="$(sed -n 's/.*<pkg-info[^>]*[[:space:]]version="\([^"]*\)".*/\1/p' "$PACKAGE_INFO" | head -1)"
 echo "pkg version: $PKG_VERSION"

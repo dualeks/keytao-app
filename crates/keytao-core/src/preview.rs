@@ -12,6 +12,8 @@ pub struct PreviewCandidate {
 pub struct CandidatePreview {
     pub candidates: Vec<PreviewCandidate>,
     pub page_size: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preedit: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

@@ -39,6 +39,33 @@ fn put(root: &Path, relative: &str, bytes: &[u8]) {
 }
 
 #[test]
+fn removing_withdrawn_addon_removes_only_its_converted_dictionaries() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path());
+    let root = directory.path().join("rime");
+    fs::create_dir_all(&root).unwrap();
+    let store = AddonStore::new(&core, &root, "rime_ice").unwrap();
+    put(&store.destination, "files/rime_ice.schema.yaml", b"schema");
+    let converted = directory.path().join("engines/libjd/dictionaries");
+    put(&converted, "rime_ice/libjd-dictionary/dictionary.bin", b"current");
+    put(&converted, "rime_ice/.old-libjd-dictionary/dictionary.bin", b"previous");
+    put(&converted, "keytao/libjd-dictionary/dictionary.bin", b"other");
+
+    let _withdrawn = store.withdraw_isolated().unwrap();
+    store.remove().unwrap();
+    store.remove().unwrap();
+    assert!(!converted.join("rime_ice").exists());
+    assert_eq!(fs::read(converted.join("keytao/libjd-dictionary/dictionary.bin")).unwrap(), b"other");
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(converted.join("keytao"), converted.join("rime_ice")).unwrap();
+        assert!(store.remove().is_err());
+        assert!(converted.join("keytao/libjd-dictionary/dictionary.bin").is_file());
+    }
+}
+
+#[test]
 fn android_downloaded_addon_does_not_publish_trime_assets() {
     let directory = tempfile::tempdir().unwrap();
     let core = core(directory.path());

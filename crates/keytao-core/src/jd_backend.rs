@@ -488,9 +488,11 @@ impl JdBackend {
     /// Generate the same sample as the Rime preview in a disposable context.
     pub fn preview_candidates(self) -> crate::CandidatePreview {
         let page_size = lock_ignore_poison(&self.session).page_size as u8;
-        let candidates = self
-            .process_key_result(u32::from(b'f'), 0)
-            .state
+        let state = self.process_key_result(u32::from(b'f'), 0).state;
+        let preedit = (!state.preedit.is_empty())
+            .then_some(state.preedit)
+            .or_else(|| Some("f".into()));
+        let candidates = state
             .candidates
             .into_iter()
             .map(|candidate| crate::PreviewCandidate {
@@ -501,6 +503,7 @@ impl JdBackend {
         crate::CandidatePreview {
             candidates,
             page_size,
+            preedit,
         }
     }
 

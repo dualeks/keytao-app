@@ -11,6 +11,7 @@ import 'package:keytao/src/app/options.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
 import 'package:keytao/src/ui/candidate_panel_preview.dart';
+import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/shell.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
@@ -638,7 +639,7 @@ void main() {
               final hide = find.byKey(const ValueKey('hide-scheme-keydo'));
               final more = find.descendant(
                 of: find.byKey(const ValueKey('shelf-scheme-keydo')),
-                matching: find.byIcon(FLucideIcons.ellipsis),
+                matching: find.byIcon(RemixIcons.moreLine),
               );
               await tester.ensureVisible(more);
               await tester.pumpAndSettle();

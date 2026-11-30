@@ -1,0 +1,8 @@
+version: 2
+meta:
+  id: keytao.calm26
+  name: 静简26布局
+  author: KeyTao
+  description: 四排 26 键，数字在字母左上角，长按输入。
+inheritsDefaultLayers: true
+numberRow: hidden

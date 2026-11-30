@@ -1,0 +1,42 @@
+version: 2
+meta:
+  id: keytao.pinyin9
+  name: 九键拼音键盘
+  author: KeyTao
+  description: 搭配九键拼音方案使用。点按字母组拼音，长按输入数字，切英文使用标准 26 键。
+  recommendedSchemas: [keytao_pinyin_t9, t9]
+
+inheritsDefaultLayers: true
+numberRow: hidden
+rows:
+  - - label: "，"
+      weight: 0.70
+      rowSpan: 3
+      stack:
+        - { label: "，", value: "，" }
+        - { label: "。", value: "。" }
+        - { label: "？", value: "？" }
+        - { label: "：", value: "：" }
+        - { label: "！", value: "！" }
+        - { label: "、", value: "、" }
+        - { label: "；", value: "；" }
+        - { label: "…", value: "…" }
+        - { label: "（", value: "（" }
+        - { label: "）", value: "）" }
+    - { label: 分词, value: "'", rimeValue: "'", slots: { bottomCenter: "1" }, longPress: { type: directInput, value: "1" } }
+    - { label: ABC, value: "2", rimeValue: "2", slots: { bottomCenter: "2" }, longPress: { type: directInput, value: "2" } }
+    - { label: DEF, value: "3", rimeValue: "3", slots: { bottomCenter: "3" }, longPress: { type: directInput, value: "3" } }
+    - { label: "⌫", weight: 0.72, action: { type: backspace } }
+  - - { label: GHI, value: "4", rimeValue: "4", slots: { bottomCenter: "4" }, longPress: { type: directInput, value: "4" } }
+    - { label: JKL, value: "5", rimeValue: "5", slots: { bottomCenter: "5" }, longPress: { type: directInput, value: "5" } }
+    - { label: MNO, value: "6", rimeValue: "6", slots: { bottomCenter: "6" }, longPress: { type: directInput, value: "6" } }
+    - { label: 重输, weight: 0.72, action: { type: reset } }
+  - - { label: PQRS, value: "7", rimeValue: "7", slots: { bottomCenter: "7" }, longPress: { type: directInput, value: "7" } }
+    - { label: TUV, value: "8", rimeValue: "8", slots: { bottomCenter: "8" }, longPress: { type: directInput, value: "8" } }
+    - { label: WXYZ, value: "9", rimeValue: "9", slots: { bottomCenter: "9" }, longPress: { type: directInput, value: "9" } }
+    - { label: "0", weight: 0.72, slots: { bottomCenter: "." }, action: { type: directInput, value: "0" }, longPress: { type: directInput, value: "." } }
+  - - { label: 符, weight: 0.70, action: { type: keyboardMode, value: "symbols:last" } }
+    - { label: "123", weight: 0.70, action: { type: keyboardMode, value: numbers } }
+    - { label: 空格, weight: 2.15, action: { type: space } }
+    - { label: 中/英, weight: 0.82, action: { type: mode, value: toggle } }
+    - { label: "↵", weight: 0.72, action: { type: enter } }

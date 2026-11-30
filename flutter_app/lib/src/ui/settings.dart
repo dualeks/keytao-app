@@ -11,6 +11,7 @@ import 'candidate_panel_preview.dart';
 import 'color_picker.dart';
 import 'keyboard_library.dart';
 import 'login.dart';
+import 'remix_icons.dart';
 import 'rime_sync_dialog.dart';
 import 'system_font_picker.dart';
 import 'theme.dart';
@@ -179,7 +180,7 @@ class _CloudPackageTransferDialogState
               if (_succeeded)
                 StatusMessage(
                   _upload ? '上传成功' : '下载成功',
-                  icon: FLucideIcons.circleCheck,
+                  icon: RemixIcons.checkboxCircleLine,
                   color: successColor(context),
                 ),
               if (_transferring || _succeeded) ...[
@@ -436,7 +437,7 @@ class _SettingsCardState extends State<SettingsCard> {
         borderRadius: BorderRadius.circular(16),
       );
       final accent = ChromeAccent.of(context);
-      final scheme = DecoratedBox(
+      DecoratedBox schemeCard([Widget? child]) => DecoratedBox(
         key: const ValueKey('workbench-current-card'),
         decoration: panel.copyWith(
           border: Border.all(
@@ -451,15 +452,18 @@ class _SettingsCardState extends State<SettingsCard> {
             ],
           ),
         ),
-        child: hero,
+        child: child,
       );
-      final trial = Container(
+      DecoratedBox trialCard([Widget? child]) => DecoratedBox(
         key: const ValueKey('workbench-trial-card'),
         decoration: panel,
+        child: child,
+      );
+      final trial = Padding(
         padding: const EdgeInsets.all(16),
         child: Section(
           title: '输入试打',
-          icon: FLucideIcons.keyboard,
+          icon: RemixIcons.keyboardLine,
           children: [
             const FTextField(
               key: ValueKey('workbench-trial-input'),
@@ -483,14 +487,24 @@ class _SettingsCardState extends State<SettingsCard> {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 12,
-                children: [scheme, trial],
+                children: [schemeCard(hero), trialCard(trial)],
               );
             }
-            return Table(
-              defaultVerticalAlignment: TableCellVerticalAlignment.intrinsicHeight,
-              columnWidths: const {1: FixedColumnWidth(16)},
+            // Both cards share the tallest background while their contents can grow independently.
+            return Stack(
               children: [
-                TableRow(children: [scheme, const SizedBox.shrink(), trial]),
+                Positioned.fill(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 16,
+                    children: [Expanded(child: schemeCard()), Expanded(child: trialCard())],
+                  ),
+                ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 16,
+                  children: [Expanded(child: hero), Expanded(child: trial)],
+                ),
               ],
             );
           },
@@ -699,7 +713,7 @@ class _SettingsCardState extends State<SettingsCard> {
                     }
                   : null,
               child: const Icon(
-                FLucideIcons.rotateCcw,
+                RemixIcons.arrowGoBackLine,
                 size: 14,
                 semanticLabel: '候选条最大宽度：恢复自动',
               ),
@@ -733,7 +747,7 @@ class _SettingsCardState extends State<SettingsCard> {
                   ? () => _savePreview(resetCornerRadius: true)
                   : null,
               child: const Icon(
-                FLucideIcons.rotateCcw,
+                RemixIcons.arrowGoBackLine,
                 size: 14,
                 semanticLabel: '圆角：恢复默认',
               ),
@@ -747,6 +761,7 @@ class _SettingsCardState extends State<SettingsCard> {
     UiColorSchemeDto? appearance,
   }) {
     final c = controller;
+    if (c.startupStatus != null || c.startupError != null) return const SizedBox.shrink();
     final s = c.uiSettings;
     final accent =
         _previewAccent ??
@@ -781,12 +796,14 @@ class _SettingsCardState extends State<SettingsCard> {
           ? null
           : _previewMaxWidth ?? s?.candidatePanelMaxWidth,
       showPreedit: !keyboard && !s!.effectiveEmbeddedComposition,
+      preedit: c.candidatePreviewPreedit,
       candidateCount: c.candidatePageSize ?? c.candidatePreviewPageSize ?? 6,
       candidates: c.candidatePreviewCandidates,
       keyboard: keyboard,
       showKeyboardCandidates: keyboard && (widget.appearance || widget.hero != null),
       editorPreview: keyboard && (widget.appearance || widget.hero != null),
       keyboardSettings: keyboard ? c.androidSettings : null,
+      spaceVoiceAvailable: c.previewSpaceVoiceAvailable,
       keyboardSchemeName:
           c.currentSchemaName ??
           c.installedPackageFor(c.activeSchemeKey)?.displayName ??
@@ -1162,7 +1179,7 @@ class _SettingsCardState extends State<SettingsCard> {
             title: Text(label),
             subtitle: component.isEmpty ? null : Text(component),
             selected: checked,
-            suffix: checked ? const Icon(FLucideIcons.check) : null,
+            suffix: checked ? const Icon(RemixIcons.checkLine) : null,
             onPress: () => Navigator.pop(context, component),
           );
         }
@@ -1200,7 +1217,7 @@ class _SettingsCardState extends State<SettingsCard> {
     if (c.isIos) {
       return Section(
         title: AppStrings.voiceInput,
-        icon: FLucideIcons.mic,
+        icon: RemixIcons.micLine,
         children: [
           Text(
             AppStrings.voiceIosHint,
@@ -1260,7 +1277,7 @@ class _SettingsCardState extends State<SettingsCard> {
 
     return Section(
       title: AppStrings.voiceInput,
-      icon: FLucideIcons.mic,
+      icon: RemixIcons.micLine,
       trailing: status == null
           ? null
           : StatusPill(
@@ -1288,13 +1305,13 @@ class _SettingsCardState extends State<SettingsCard> {
         if (guidance != null)
           StatusMessage(
             guidance,
-            icon: FLucideIcons.triangleAlert,
+            icon: RemixIcons.alertLine,
             color: warningColor(context),
           )
         else if (status != null && enabled && ready)
           StatusMessage(
             '长按键盘空格键即可开始语音输入。',
-            icon: FLucideIcons.circleCheck,
+            icon: RemixIcons.checkboxCircleLine,
             color: successColor(context),
           ),
         ActionRow(
@@ -1374,7 +1391,7 @@ class AccountCard extends StatelessWidget {
       label: '数据管理',
       child: Section(
         title: '账号与同步',
-        icon: FLucideIcons.database,
+        icon: RemixIcons.database2Line,
         trailing: ActionButton(
           c.accountUser == null ? AppStrings.login : '我的',
           onPress: () => showAccountDialog(context, c),
@@ -1419,7 +1436,7 @@ class AccountCard extends StatelessWidget {
                   variant: FButtonVariant.ghost,
                   onPress: c.busy ? null : c.refreshCloudPackages,
                   child: Icon(
-                    FLucideIcons.refreshCw,
+                    RemixIcons.refreshLine,
                     size: context.platformVariant.touch ? 18 : 16,
                     semanticLabel: '刷新云端方案',
                   ),
@@ -1485,7 +1502,7 @@ class SchemaSwitchesSection extends StatelessWidget {
     if (c.schemaSwitchError case final error?) {
       return Section(
         title: '方案开关',
-        icon: FLucideIcons.slidersHorizontal,
+        icon: RemixIcons.equalizerLine,
         children: [
           ErrorMessage(error),
           ActionRow(
@@ -1528,7 +1545,7 @@ class SchemaSwitchesSection extends StatelessWidget {
         );
         return Section(
           title: '方案开关',
-          icon: FLucideIcons.slidersHorizontal,
+          icon: RemixIcons.equalizerLine,
           children: [
             for (var index = 0; index < switches.length; index += 2)
               Table(

@@ -1114,6 +1114,7 @@ impl InstallReceipt {
     ) -> Result<(), String> {
         let root = self.root.clone();
         let active = || RuntimeDirs::active_package_key(&root).as_deref() == Some(id);
+        let mut clear_active = false;
         if active() {
             let ime_jd = crate::libjd::input_engine(&root)
                 == keytao_core::engine_choice::PackageEngine::LibjdEngine;
@@ -1135,13 +1136,10 @@ impl InstallReceipt {
             {
                 host.switch_package("builtin/keytao").await?;
             } else {
-                crate::packages::clear_active_package(&root, id).map_err(|error| error.to_string())?;
+                clear_active = true;
             }
         }
-        keytao_core::isolated_deploy::with_isolated_package_lock(&root, || {
-            if active() {
-                return Err("请先切换到其他方案包".into());
-            }
+        crate::packages::with_uninstall_lock(&root, id, clear_active, || {
             let relative = format!("scheme-packages/addons/{id}");
             let projection = crate::packages::safe_path(&root, &relative)?;
             let marker = crate::packages::safe_path(&projection, ".keytao-source-projection")?;
@@ -1150,7 +1148,7 @@ impl InstallReceipt {
             if moved {
                 fs::rename(&projection, &backup).map_err(|error| error.to_string())?;
             }
-            if let Err(error) = self.commit_store(false) {
+            if let Err(error) = crate::packages::uninstall_runtime(core, &root, id, || self.commit_store(false)) {
                 if moved {
                     if let Err(restore) = fs::rename(&backup, &projection) {
                         self.pending = false;
@@ -1161,9 +1159,6 @@ impl InstallReceipt {
                     }
                 }
                 return Err(error);
-            }
-            if let Err(error) = crate::package_orphans::prune_runtime_build(&root, id) {
-                tracing::warn!(package = id, %error, "failed to prune uninstalled add-on runtime build");
             }
             Ok(())
         })?;

@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../app/options.dart';
 import 'candidate_panel_preview.dart';
+import 'remix_icons.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -225,7 +226,7 @@ class AccentPicker extends StatelessWidget {
                     size: touch ? 26 : 24,
                     child: custom || isSelected
                         ? Icon(
-                            custom ? FLucideIcons.pipette : FLucideIcons.check,
+                            custom ? RemixIcons.dropperLine : RemixIcons.checkLine,
                             size: 14,
                             color: swatchColor.computeLuminance() > .179
                                 ? Colors.black
@@ -267,7 +268,7 @@ class AccentPicker extends StatelessWidget {
                     onPress: canSave && selected.isNotEmpty
                         ? () => _save('')
                         : null,
-                    child: Icon(FLucideIcons.rotateCcw, size: touch ? 16 : 14),
+                    child: Icon(RemixIcons.arrowGoBackLine, size: touch ? 16 : 14),
                   ),
                 ),
             ],

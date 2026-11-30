@@ -33,6 +33,15 @@ pub(crate) fn operation() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|error| error.into_inner())
 }
 
+// The legacy Snow migrator may already own this lock and be waiting for pending_package.
+pub(crate) fn try_snow_removal_lock() -> Option<MutexGuard<'static, ()>> {
+    match STORE_OPERATION.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(std::sync::TryLockError::Poisoned(error)) => Some(error.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ManifestFile {
     pub path: String,
@@ -463,19 +472,21 @@ impl AddonStore {
     pub(crate) fn remove(&self) -> Result<(), String> {
         let _guard = operation();
         PackageStore::recover_addon_at(&self.destination, &self.id).map_err(|e| e.to_string())?;
-        if !self.destination.try_exists().map_err(|e| e.to_string())? {
+        let installed = self.destination.try_exists().map_err(|e| e.to_string())?;
+        let dictionary = crate::libjd::converted_package_directory(&self.data_dir, &self.id)?;
+        if !installed && !dictionary.try_exists().map_err(|e| e.to_string())? {
             return Ok(());
         }
         fs::create_dir_all(&self.staging).map_err(|e| e.to_string())?;
         let stage = tempfile::tempdir_in(&self.staging).map_err(|e| e.to_string())?;
-        let dictionary = keytao_core::libjd::dictionary_directory(&self.data_dir, &self.id);
         let removed = stage.path().join("removed");
-        fs::rename(&self.destination, &removed).map_err(|e| e.to_string())?;
-        if let Some(path) = dictionary.as_deref().and_then(Path::parent)
-            && let Err(error) = fs::rename(path, stage.path().join("converted"))
+        if installed {
+            fs::rename(&self.destination, &removed).map_err(|e| e.to_string())?;
+        }
+        if let Err(error) = fs::rename(&dictionary, stage.path().join("converted"))
             && error.kind() != std::io::ErrorKind::NotFound
         {
-            if let Err(restore) = fs::rename(&removed, &self.destination) {
+            if installed && let Err(restore) = fs::rename(&removed, &self.destination) {
                 return Err(format!("{error}; restore add-on: {restore}; backup: {}", stage.keep().display()));
             }
             return Err(error.to_string());
@@ -822,9 +833,12 @@ pub(crate) fn migrate_snow_package(core: &Core) -> Result<(), CoreError> {
     }
     // Package finalization can hold pending_package while entering the addon store.
     drop(_guard);
-    let meta = store
-        .read_meta(key)?
-        .ok_or_else(|| CoreError::Other("Snow package metadata is missing".into()))?;
+    let _package = core.pending_package.lock().unwrap_or_else(|e| e.into_inner());
+    let metadata = store.checked_metadata_path(key).map_err(std::io::Error::other)?;
+    let Some(meta) = PackageStore::read_meta_at(&metadata, key)? else {
+        // An uninstall completed after the legacy source was migrated.
+        return Ok(());
+    };
     core.update_state(|state| {
         state.installed_packages.insert(
             key.into(),
