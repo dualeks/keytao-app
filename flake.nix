@@ -75,10 +75,10 @@
       let
         version = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version;
         # Update after each release with scripts/update-nix-release.sh.
-        releaseVersion = "2.0.1";
+        releaseVersion = "2.0.2-alpha.1";
         releaseHashes = {
-          x86_64-linux = "sha256-D84QYvO3dHi+iuhieTwCzuCVlZ5AWmzIXkHa/i8A2JQ=";
-          aarch64-linux = "sha256-KSIPENXGrhcwjqZrZQW50DMMz4Dp6ymlZYqIW+tuZuc=";
+          x86_64-linux = "sha256-vdpjDu8DFNYyHHKP4ZmhXig1PJ2+cEZpN9CPEh9s0ww=";
+          aarch64-linux = "sha256-e0ej+QJ57e3pzLwq9OmJvJeWA1k9sekMd8FdwxyrYW8=";
         };
       in
       let
