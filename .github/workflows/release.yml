@@ -147,8 +147,18 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          choco install 7zip llvm nsis -y --no-progress
-          if ($LASTEXITCODE -notin @(0, 3010)) { throw "Windows dependency installation failed" }
+          $nsisBin = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          $installed = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            choco install 7zip llvm nsis -y --no-progress
+            if ($LASTEXITCODE -in @(0, 3010) -and (Test-Path $nsisBin)) {
+              $installed = $true
+              break
+            }
+            Write-Warning "Chocolatey attempt $attempt failed or NSIS missing (exit $LASTEXITCODE); retrying..."
+            Start-Sleep -Seconds (5 * $attempt)
+          }
+          if (-not $installed) { throw "Windows dependency installation failed (missing $nsisBin)" }
           $llvmBin = "C:\Program Files\LLVM\bin"
           $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "LIBCLANG_PATH=$llvmBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append

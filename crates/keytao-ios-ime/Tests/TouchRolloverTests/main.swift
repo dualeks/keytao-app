@@ -133,6 +133,7 @@ struct ActiveTouch {
     var longPressConsumed: Bool
     var backspaceGestureUnits: Int
     var pressedStackIndex: Int?
+    var stackDrag: KeyTaoSymbolStackDrag? = nil
     var cursorGesture: KeyTaoCursorGestureTracker?
     var backspaceGestureConsumed = false
 }
@@ -157,15 +158,19 @@ final class KeyTaoIOSKeyboardView {
     var longPressPending: Set<ObjectIdentifier> = []
     var delegate: TouchDelegate? = TouchDelegate()
     var pressedToolbar: Int?
+    var stackOffsets: [Int: CGFloat] = [:]
     var hasActiveComposition = false
     func invalidateLayoutAndDisplay() {}
     func update(state: KeyTaoImeState) { self.state = state }
-    func resolveCommand(_ key: TouchKeySpec, deltaY: CGFloat, rect: CGRect?, releaseY: CGFloat?) -> KeyTaoKeyCommand { applyShift(key.command) }
+    func resolveCommand(_ key: TouchKeySpec, deltaY: CGFloat, rect: CGRect? = nil, releaseY: CGFloat? = nil) -> KeyTaoKeyCommand { applyShift(key.command) }
     func actionForMode(_ key: TouchKeySpec) -> KeyTaoKeyCommand { key.command }
     func isBackspaceKey(_ key: TouchKeySpec) -> Bool { false }
     func isSpaceKey(_ key: TouchKeySpec) -> Bool { false }
     func usesSelectionBackspaceGesture() -> Bool { false }
     func stackIndex(in rect: CGRect, count: Int, y: CGFloat) -> Int { 0 }
+    func stackLayout(_ key: KeyRect) -> KeyTaoSymbolStackLayout {
+        KeyTaoSymbolStackLayout(height: key.rect.height, count: key.spec.stack?.count ?? 0, requested: nil, gap: 0)
+    }
     func animateKeyPress(keyIndex: Int, pressed: Bool) {}
     func performPressFeedback() {}
     func backspaceGestureCommand(_ action: String) -> KeyTaoKeyCommand { .input(action) }
