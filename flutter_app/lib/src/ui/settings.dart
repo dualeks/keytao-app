@@ -425,7 +425,9 @@ class _SettingsCardState extends State<SettingsCard> {
     final c = controller;
     final s = c.uiSettings;
     final preview = c.isMobile
-        ? _preview(context, keyboard: true)
+        ? c.isAndroid && !c.storageReady
+              ? null
+              : _preview(context, keyboard: true)
         : s != null && !s.hideCandidatePanel
         ? _preview(context)
         : null;
@@ -437,7 +439,7 @@ class _SettingsCardState extends State<SettingsCard> {
         borderRadius: BorderRadius.circular(16),
       );
       final accent = ChromeAccent.of(context);
-      DecoratedBox schemeCard([Widget? child]) => DecoratedBox(
+      DecoratedBox schemeCard(Widget child) => DecoratedBox(
         key: const ValueKey('workbench-current-card'),
         decoration: panel.copyWith(
           border: Border.all(
@@ -454,7 +456,7 @@ class _SettingsCardState extends State<SettingsCard> {
         ),
         child: child,
       );
-      DecoratedBox trialCard([Widget? child]) => DecoratedBox(
+      DecoratedBox trialCard(Widget child) => DecoratedBox(
         key: const ValueKey('workbench-trial-card'),
         decoration: panel,
         child: child,
@@ -490,20 +492,16 @@ class _SettingsCardState extends State<SettingsCard> {
                 children: [schemeCard(hero), trialCard(trial)],
               );
             }
-            // Both cards share the tallest background while their contents can grow independently.
-            return Stack(
+            return Table(
+              defaultVerticalAlignment: TableCellVerticalAlignment.intrinsicHeight,
+              columnWidths: const {1: FixedColumnWidth(16)},
               children: [
-                Positioned.fill(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 16,
-                    children: [Expanded(child: schemeCard()), Expanded(child: trialCard())],
-                  ),
-                ),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 16,
-                  children: [Expanded(child: hero), Expanded(child: trial)],
+                TableRow(
+                  children: [
+                    schemeCard(hero),
+                    const SizedBox.shrink(),
+                    trialCard(trial),
+                  ],
                 ),
               ],
             );
@@ -677,14 +675,11 @@ class _SettingsCardState extends State<SettingsCard> {
     return SliderSetting(
       key: const ValueKey('pc-candidate-panel-max-width'),
       label: AppStrings.candidatePanelMaxWidth,
-      value: configured ?? candidatePanelMaxWidthDefaultPreview,
+      value: configured ?? candidatePanelMaxWidthDefault,
       min: candidatePanelMaxWidthMin,
       max: candidatePanelMaxWidthMax,
       divisions: candidatePanelMaxWidthDivisions,
       unit: 'px',
-      valueText: configured == null
-          ? AppStrings.candidatePanelMaxWidthAuto
-          : null,
       onPreview: (value) => _schedulePreview(() {
         _previewMaxWidth = value;
         _resetMaxWidth = false;
@@ -715,7 +710,7 @@ class _SettingsCardState extends State<SettingsCard> {
               child: const Icon(
                 RemixIcons.arrowGoBackLine,
                 size: 14,
-                semanticLabel: '候选条最大宽度：恢复自动',
+                semanticLabel: '候选条最大宽度：恢复默认',
               ),
             ),
     );
@@ -793,8 +788,10 @@ class _SettingsCardState extends State<SettingsCard> {
       maxPanelWidth: keyboard
           ? null
           : _resetMaxWidth
-          ? null
-          : _previewMaxWidth ?? s?.candidatePanelMaxWidth,
+          ? candidatePanelMaxWidthDefault
+          : _previewMaxWidth ??
+                s?.candidatePanelMaxWidth ??
+                candidatePanelMaxWidthDefault,
       showPreedit: !keyboard && !s!.effectiveEmbeddedComposition,
       preedit: c.candidatePreviewPreedit,
       candidateCount: c.candidatePageSize ?? c.candidatePreviewPageSize ?? 6,

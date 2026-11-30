@@ -40,7 +40,7 @@ rows:
       { label: "r", hint: "|←", value: "r", swipeUp: { type: edit, value: lineStart }, longPress: { type: edit, value: lineStart }, mnemonic: { bottomLines: ["eng"], tone: outer, group: outer } },
       { label: "s", hint: "→|", value: "s", swipeUp: { type: edit, value: lineEnd }, longPress: { type: edit, value: lineEnd }, mnemonic: { bottomLines: ["a ia"], tone: outer, group: outer } },
       { label: "t", hint: "?", value: "t", swipeUp: { type: input, value: "?" }, longPress: { type: input, value: "?" }, mnemonic: { bottomLines: ["uan"], tone: outer, group: outer } },
-      { label: "g", hint: "反", value: "g", swipeUp: { type: input, value: "`" }, longPress: { type: input, value: "`" }, mnemonic: { bottomLines: ["ing uai"], tone: outer, group: outer } },
+      { label: "g", hint: "`", value: "g", swipeUp: { type: input, value: "`" }, longPress: { type: input, value: "`" }, mnemonic: { bottomLines: ["ing uai"], tone: outer, group: outer } },
       { label: "m", hint: "⇥", value: "m", swipeUp: { type: edit, value: cursorRight }, longPress: { type: edit, value: cursorRight }, mnemonic: { bottomLines: ["ian uang"], tone: outer, group: outer } },
       { label: "n", hint: "✓", value: "n", swipeUp: { type: edit, value: toggleSelection }, longPress: { type: edit, value: toggleSelection }, mnemonic: { bottomLines: ["en"], tone: outer, group: outer } },
       { label: "e", hint: "[", value: "e", swipeUp: { type: input, value: "[" }, longPress: { type: input, value: "[" }, mnemonic: { top: "sh", bottomLines: ["e"], tone: outer, group: outer } },

@@ -88,7 +88,7 @@ Future<void> _pumpInputPage(
 
 void main() {
   testWidgets(
-    'desktop shows candidate panel max width setting and supports reset to auto',
+    'desktop shows candidate panel max width setting and resets to 640px',
     (tester) async {
       final controller = _SettingsFeatureController(BridgePlatform.macOs);
       await _pumpInputPage(tester, controller);
@@ -98,13 +98,13 @@ void main() {
       );
       expect(sliderFinder, findsOneWidget);
       expect(find.text(AppStrings.candidatePanelMaxWidth), findsOneWidget);
-      expect(find.descendant(of: sliderFinder, matching: find.text(AppStrings.candidatePanelMaxWidthAuto)), findsOneWidget);
+      expect(find.descendant(of: sliderFinder, matching: find.text('640px')), findsOneWidget);
 
       await controller.saveCandidatePanelMaxWidth(560);
       await tester.pumpAndSettle();
       expect(find.text('560px'), findsOneWidget);
 
-      final reset = find.bySemanticsLabel('候选条最大宽度：恢复自动');
+      final reset = find.bySemanticsLabel('候选条最大宽度：恢复默认');
       expect(reset, findsOneWidget);
       await tester.ensureVisible(reset);
       await tester.tap(reset);
@@ -112,7 +112,7 @@ void main() {
 
       expect(controller.savedMaxWidths, [560.0, null]);
       expect(controller.uiSettings!.candidatePanelMaxWidth, isNull);
-      expect(find.descendant(of: sliderFinder, matching: find.text(AppStrings.candidatePanelMaxWidthAuto)), findsOneWidget);
+      expect(find.descendant(of: sliderFinder, matching: find.text('640px')), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),

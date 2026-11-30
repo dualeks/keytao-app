@@ -197,6 +197,7 @@ class SchemePage extends StatelessWidget {
                     ActionButton(
                       c.isDeploying ? AppStrings.deploying : AppStrings.deploy,
                       icon: RemixIcons.playLine,
+                      loading: c.isDeploying,
                       tooltip: c.deployTooltip,
                       onPress: c.canDeploy ? c.deploy : null,
                     ),
@@ -562,14 +563,20 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
             id: 'scheme',
             title: '方案库',
             noun: '方案',
+            twoRows: c.isMobile,
             actions: [
               _SchemeSource(controller: c),
               IconButton(
                 key: const ValueKey('scheme-update-button'),
                 tooltip: '检查新版本并刷新本地',
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(RemixIcons.refreshLine, size: 18),
-                onPressed: c.busy || c.schemeUpdatesLoading
+                icon: c.schemeLibraryRefreshing
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(RemixIcons.refreshLine, size: 18),
+                onPressed: c.busy || c.schemeLibraryRefreshing
                     ? null
                     : c.refreshSchemeLibrary,
               ),
@@ -579,6 +586,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                 compact: true,
                 primary: true,
                 icon: RemixIcons.addLine,
+                iconOnly: c.isMobile,
                 onPress: _showAddSchemes,
               ),
             ],
@@ -588,6 +596,11 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                   key: ValueKey('shelf-scheme-$key'),
                   active: key == activeKey && c.hasUsableBuild,
                   child: cardFor(key),
+                ),
+              for (final entry in linkedSchemeRepositories.entries)
+                _ShelfCard(
+                  key: ValueKey('shelf-repository-${entry.value}'),
+                  child: _repositoryCard(context, entry.key, entry.value),
                 ),
             ],
           ),
@@ -622,7 +635,6 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
               ],
             ),
           if (_bundleError case final error?) ErrorMessage(error),
-          if (c.schemeUpdatesLoading) const FProgress(),
           if (c.installError != null ||
               c.schemeSyncError != null ||
               c.packageError != null ||
@@ -672,9 +684,33 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
           ActionButton(
             _addingBundled == choice.packageKey ? AppStrings.installing : '添加',
             icon: RemixIcons.addLine,
+            iconOnly: widget.controller.isMobile,
+            loading: _addingBundled == choice.packageKey,
             onPress: widget.controller.busy || _addingBundled != null
                 ? null
                 : () => _addBundled(choice),
+          ),
+        ],
+      );
+
+  Widget _repositoryCard(BuildContext context, String name, String url) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 9,
+        children: [
+          const _CardStamp(icon: RemixIcons.gitBranchLine),
+          Text(
+            name,
+            style: context.theme.typography.body.lg.copyWith(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          ActionButton(
+            '仓库地址',
+            icon: RemixIcons.externalLinkLine,
+            iconOnly: widget.controller.isMobile,
+            onPress: () => widget.controller.open(url),
           ),
         ],
       );
@@ -696,6 +732,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
         ActionButton(
           AppStrings.download,
           icon: RemixIcons.download2Line,
+          iconOnly: c.isMobile,
           onPress: c.busy
               ? null
               : () => showCloudPackageTransfer(
@@ -736,6 +773,7 @@ class _CardShelf extends StatefulWidget {
     required this.title,
     required this.noun,
     this.actions = const [],
+    this.twoRows = false,
     required this.children,
   });
   final String id;
@@ -743,6 +781,7 @@ class _CardShelf extends StatefulWidget {
   final String noun;
   final List<Widget> actions;
   final List<Widget> children;
+  final bool twoRows;
 
   @override
   State<_CardShelf> createState() => _CardShelfState();
@@ -765,8 +804,10 @@ class _CardShelfState extends State<_CardShelf> {
           ? (widget.id == 'model' ? (width * .76).clamp(198.0, 268.0) : 198.0)
           : (width * .244).clamp(210.0, 278.0);
       const gap = 12.0;
+      final rowCount = widget.twoRows && widget.children.length > 1 ? 2 : 1;
+      final columns = (widget.children.length + rowCount - 1) ~/ rowCount;
       final maxOffset =
-          ((cardWidth + gap) * widget.children.length - gap - width).clamp(
+          ((cardWidth + gap) * columns - gap - width).clamp(
             0.0,
             double.infinity,
           );
@@ -828,6 +869,18 @@ class _CardShelfState extends State<_CardShelf> {
         ] else
           paging,
       ];
+      Widget cardRow(int row) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: gap,
+        children: [
+          for (var i = row; i < widget.children.length; i += rowCount)
+            SizedBox(
+              key: ValueKey(widget.children[i].key),
+              width: cardWidth,
+              child: widget.children[i],
+            ),
+        ],
+      );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -860,18 +913,34 @@ class _CardShelfState extends State<_CardShelf> {
             primary: false,
             controller: _scroll,
             scrollDirection: Axis.horizontal,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: gap,
-              children: [
-                for (final card in widget.children)
-                  SizedBox(
-                    key: ValueKey(card.key),
-                    width: cardWidth,
-                    child: card,
+            child: widget.id == 'model' && widget.children.isNotEmpty
+                ? Table(
+                    defaultColumnWidth: FixedColumnWidth(cardWidth),
+                    defaultVerticalAlignment:
+                        TableCellVerticalAlignment.intrinsicHeight,
+                    columnWidths: {
+                      for (var i = 1; i < columns * 2 - 1; i += 2)
+                        i: const FixedColumnWidth(gap),
+                    },
+                    children: [
+                      TableRow(
+                        children: [
+                          for (final (i, card) in widget.children.indexed) ...[
+                            if (i > 0) const SizedBox.shrink(),
+                            card,
+                          ],
+                        ],
+                      ),
+                    ],
+                  )
+                : rowCount == 1
+                ? cardRow(0)
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: gap,
+                    children: [cardRow(0), cardRow(1)],
                   ),
-              ],
-            ),
           ),
         ],
       );
@@ -1202,6 +1271,7 @@ class SchemePackageRow extends StatelessWidget {
             compact: mobile && !compact,
             primary: !needsDeploy,
             icon: RemixIcons.arrowUpCircleLine,
+            iconOnly: mobile,
             onPress: c.busy ? null : () => c.updateSchemePackage(schemeKey),
           ),
         if (installingDownload)
@@ -1215,16 +1285,23 @@ class SchemePackageRow extends StatelessWidget {
                       : AppStrings.installing),
             compact: mobile && !compact,
             icon: c.canCancelDownload ? RemixIcons.closeLine : null,
+            loading: !c.canCancelDownload,
             onPress: c.canCancelDownload ? c.cancelDownload : null,
           )
         else if (deployLabel != null)
-          ActionButton(deployLabel, primary: true, compact: mobile && !compact)
+          ActionButton(
+            deployLabel,
+            primary: true,
+            compact: mobile && !compact,
+            loading: deploying,
+          )
         else if (!isLocal && package == null)
           ActionButton(
             '下载',
             compact: mobile && !compact,
             primary: false,
             icon: RemixIcons.download2Line,
+            iconOnly: mobile,
             onPress: c.busy ? null : () => c.installSchemePackage(schemeKey),
           )
         else if (mobile && inUse)
@@ -1240,6 +1317,7 @@ class SchemePackageRow extends StatelessWidget {
             compact: mobile && !compact,
             success: inUse,
             icon: inUse ? RemixIcons.checkLine : RemixIcons.playLine,
+            iconOnly: mobile,
             onPress: c.busy || inUse
                 ? null
                 : needsDeploy
@@ -1251,6 +1329,7 @@ class SchemePackageRow extends StatelessWidget {
             '下载',
             compact: mobile && !compact,
             icon: RemixIcons.download2Line,
+            iconOnly: mobile,
             onPress: c.busy ? null : () => c.downloadSchemePackage(schemeKey),
           ),
         if (!isLocal || package != null)
@@ -1724,9 +1803,6 @@ class SchemePackageRow extends StatelessWidget {
             fraction: c.installFraction,
             message: c.progress,
           ),
-        ] else if (c.scheme == schemeKey && c.releaseLoading) ...[
-          const SizedBox(height: 8),
-          const FProgress(),
         ],
         if (c.scheme == schemeKey && c.releaseError != null) ...[
           const SizedBox(height: 8),
@@ -1938,11 +2014,13 @@ class VersionPicker extends StatelessWidget {
                 child: FButton.icon(
                   variant: FButtonVariant.ghost,
                   onPress: c.releaseLoading ? null : c.refreshRelease,
-                  child: const Icon(
-                    RemixIcons.refreshLine,
-                    size: 16,
-                    semanticLabel: AppStrings.checkUpdate,
-                  ),
+                  semanticsLabel: AppStrings.checkUpdate,
+                  child: c.releaseLoading
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: FCircularProgress(),
+                        )
+                      : const Icon(RemixIcons.refreshLine, size: 16),
                 ),
               ),
               if (c.changelogBody != null)
@@ -1954,7 +2032,6 @@ class VersionPicker extends StatelessWidget {
             ],
           ),
         ),
-        if (c.releaseLoading) ...[const SizedBox(height: 8), const FProgress()],
         if (c.releaseError case final error?) ...[
           const SizedBox(height: 8),
           ErrorMessage(error),
@@ -2057,6 +2134,7 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
   late Future<List<PackageSchemaDto>> _schemas = widget.controller
       .packageSchemas(widget.packageKey, includeModelTranslators: true);
   String? _editing;
+  String? _savingChoice;
 
   @override
   Widget build(BuildContext context) => AppDialog(
@@ -2147,6 +2225,46 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
               model: option,
             ),
     );
+    FItem choice({
+      required String id,
+      required String title,
+      required bool selected,
+      required Future<bool> Function() save,
+      String? description,
+      bool available = true,
+      GrammarModelItemDto? option,
+    }) => FItem(
+      key: ValueKey(id),
+      title: Text(title),
+      subtitle: description == null
+          ? null
+          : Text(description, maxLines: 2, overflow: TextOverflow.ellipsis),
+      semanticsChecked: selected,
+      semanticsInMutuallyExclusiveGroup: true,
+      enabled: available && !c.busy && _savingChoice == null,
+      prefix: _savingChoice == id
+          ? const SizedBox.square(
+              dimension: 16,
+              child: FCircularProgress(semanticsLabel: AppStrings.deploying),
+            )
+          : Icon(
+              selected
+                  ? RemixIcons.checkboxCircleLine
+                  : RemixIcons.checkboxBlankCircleLine,
+            ),
+      suffix: option != null && option.parameters?.isNotEmpty == true
+          ? parameters(option)
+          : null,
+      onPress: () async {
+        if (selected || _savingChoice != null) return;
+        setState(() => _savingChoice = id);
+        try {
+          await save();
+        } finally {
+          if (mounted) setState(() => _savingChoice = null);
+        }
+      },
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
@@ -2163,7 +2281,7 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
           FSelect<String>.rich(
             key: const ValueKey('model-schema-selector'),
             label: const Text('编辑输入方案'),
-            enabled: !c.busy,
+            enabled: !c.busy && _savingChoice == null,
             control: FSelectControl.lifted(
               value: schema.id,
               onChange: (id) {
@@ -2186,65 +2304,32 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
           FItemGroup(
             children: [
               if (hasPackageDefault)
-                FItem(
-                  key: ValueKey('grammar-model-option-$key-default'),
-                  title: const Text('跟随方案默认'),
-                  subtitle: Text(defaultDescription),
-                  semanticsChecked: model == null,
-                  prefix: Icon(
-                    model == null
-                        ? RemixIcons.checkboxCircleLine
-                        : RemixIcons.checkboxBlankCircleLine,
-                  ),
-                  enabled: !c.busy,
-                  onPress: c.busy || model == null
-                      ? null
-                      : () =>
-                            c.setSchemaGrammarModel(key, schema.id, '@default'),
+                choice(
+                  id: 'grammar-model-option-$key-default',
+                  title: '跟随方案默认',
+                  description: defaultDescription,
+                  selected: model == null,
+                  save: () => c.setSchemaGrammarModel(key, schema.id, '@default'),
                 ),
-              FItem(
-                key: ValueKey('grammar-model-option-$key-off'),
-                title: const Text(AppStrings.grammarModelOff),
-                semanticsChecked: off,
-                prefix: Icon(
-                  off
-                      ? RemixIcons.checkboxCircleLine
-                      : RemixIcons.checkboxBlankCircleLine,
-                ),
-                enabled: !c.busy,
-                onPress: c.busy || off
-                    ? null
-                    : () => c.setSchemaGrammarModel(key, schema.id, null),
+              choice(
+                id: 'grammar-model-option-$key-off',
+                title: AppStrings.grammarModelOff,
+                selected: off,
+                save: () => c.setSchemaGrammarModel(key, schema.id, null),
               ),
               for (final option in c.effectiveGrammarModels.where(
                 (m) => !AppController.rerankerModelIds.contains(m.id),
               ))
-                FItem(
-                  key: ValueKey('grammar-model-option-$key-${option.id}'),
-                  title: Text(
-                    option.installed
-                        ? option.shortName
-                        : '${option.shortName} · 未下载',
-                  ),
-                  subtitle: Text(
-                    option.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  semanticsChecked: model == option.id,
-                  enabled: !c.busy && option.installed,
-                  prefix: Icon(
-                    model == option.id
-                        ? RemixIcons.checkboxCircleLine
-                        : RemixIcons.checkboxBlankCircleLine,
-                  ),
-                  suffix: option.parameters?.isNotEmpty == true
-                      ? parameters(option)
-                      : null,
-                  onPress: c.busy || !option.installed || model == option.id
-                      ? null
-                      : () =>
-                            c.setSchemaGrammarModel(key, schema.id, option.id),
+                choice(
+                  id: 'grammar-model-option-$key-${option.id}',
+                  title: option.installed
+                      ? option.shortName
+                      : '${option.shortName} · 未下载',
+                  description: option.description,
+                  selected: model == option.id,
+                  available: option.installed,
+                  option: option,
+                  save: () => c.setSchemaGrammarModel(key, schema.id, option.id),
                 ),
             ],
           ),
@@ -2270,30 +2355,41 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
               ),
             ],
           ),
-        if (rerankers.isNotEmpty)
+        if (rerankers.isNotEmpty) ...[
           Text('候选重排（单选）', style: context.theme.typography.body.sm),
-        for (final reranker in rerankers)
-          SwitchSetting(
-            reranker.shortName,
-            key: ValueKey('schema-reranker-${reranker.id}'),
-            value: selectedReranker == reranker.id,
-            action: reranker.parameters?.isNotEmpty == true
-                ? parameters(reranker)
-                : null,
-            hint: reranker.installed
-                ? reranker.description
-                : '请先在「语法模型」中下载${reranker.shortName}。',
-            onChanged: c.busy ||
-                    (!reranker.installed && selectedReranker != reranker.id)
-                ? null
-                : (enabled) => c.setSchemaReranker(
+          FItemGroup(
+            children: [
+              choice(
+                id: 'schema-reranker-off',
+                title: AppStrings.grammarModelOff,
+                selected: selectedReranker == null,
+                save: () => c.setSchemaReranker(
+                  key,
+                  schema.id,
+                  false,
+                  modelId: selectedReranker,
+                ),
+              ),
+              for (final reranker in rerankers)
+                choice(
+                  id: 'schema-reranker-${reranker.id}',
+                  title: reranker.installed
+                      ? reranker.shortName
+                      : '${reranker.shortName} · 未下载',
+                  description: reranker.description,
+                  selected: selectedReranker == reranker.id,
+                  available: reranker.installed,
+                  option: reranker,
+                  save: () => c.setSchemaReranker(
                     key,
                     schema.id,
-                    enabled,
+                    true,
                     modelId: reranker.id,
                   ),
+                ),
+            ],
           ),
-        if (c.busy) const LinearProgressIndicator(),
+        ],
         if (c.wanxiangGrammarError case final failure?) ErrorMessage(failure),
       ],
     );
@@ -2343,6 +2439,7 @@ class _ModelsSection extends StatelessWidget {
                   '按方案设置',
                   key: const ValueKey('model-shelf-settings'),
                   icon: RemixIcons.equalizerLine,
+                  iconOnly: c.isMobile,
                   compact: true,
                   onPress: c.busy ? null : popover.toggle,
                 ),
@@ -2419,14 +2516,15 @@ class _ModelsSection extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: MediaQuery.textScalerOf(context).scale(14) * 1.5 * 3,
+          Flexible(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: Text(model.description, style: descriptionStyle),
             ),
-            child: Text(model.description, style: descriptionStyle),
           ),
           const SizedBox(height: 16),
           ActionRow(
+            keepPairTogether: true,
             children: [
               if (managing)
                 ActionButton(
@@ -2438,12 +2536,17 @@ class _ModelsSection extends StatelessWidget {
                             ? '${AppStrings.deploying} $pct%'
                             : AppStrings.deploying),
                   icon: canCancel ? RemixIcons.closeLine : null,
+                  compact: true,
+                  loading: !canCancel,
                   onPress: canCancel ? c.cancelWanxiangGrammarDownload : null,
                 )
               else
                 ActionButton(
                   installed ? AppStrings.uninstall : AppStrings.download,
-                  icon: installed ? RemixIcons.deleteBin6Line : RemixIcons.download2Line,
+                  icon: installed
+                      ? RemixIcons.deleteBin6Line
+                      : RemixIcons.download2Line,
+                  iconOnly: c.isMobile,
                   onPress: c.canManageGrammarModel(model)
                       ? () => c.manageGrammarModel(id, !installed)
                       : null,
@@ -2654,7 +2757,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                         ? '下载中 $progressPercent%'
                         : AppStrings.installing,
                     compact: mobile,
-                    onPress: null,
+                    loading: true,
                   )
                 else if (showInstall && label != AppStrings.deploy)
                   ActionButton(
@@ -2662,6 +2765,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                     compact: mobile,
                     primary: installed,
                     icon: RemixIcons.download2Line,
+                    iconOnly: mobile,
                     tooltip: tooltip,
                     onPress: install,
                   ),
@@ -2679,6 +2783,10 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                     primary: !inUse,
                     success: inUse && deployLabel == null,
                     icon: inUse ? RemixIcons.checkLine : RemixIcons.playLine,
+                    iconOnly: mobile && deployLabel == null,
+                    loading:
+                        deployLabel == AppStrings.packageDeploying ||
+                        deployLabel == AppStrings.deploying,
                     onPress: c.busy || inUse || deployLabel != null
                         ? null
                         : () => c.switchPackage(packageKey),

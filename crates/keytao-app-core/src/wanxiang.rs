@@ -338,6 +338,12 @@ pub(crate) fn migrate_isolated_grammar(core: &Core, root: &Path) -> Result<(), S
     if selected && cached.is_some() {
         return Ok(());
     }
+    #[cfg(target_os = "android")]
+    let _lease = match stage_lease(root) {
+        Ok(lease) => lease,
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
     let receipt = read_shared_grammar_manifest(root)?;
     let legacy_owner = stored_manifest(core, root)?.and_then(|manifest| manifest.grammar);
     // A runtime-only model from an old uninstall can still have its shared receipt.
@@ -401,15 +407,17 @@ pub(crate) fn link_or_copy_grammar(source: &Path, destination: &Path) -> Result<
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(_) => {
             let parent = destination.parent().unwrap_or_else(|| Path::new("."));
-            let temp = tempfile::Builder::new()
+            let mut temp = tempfile::Builder::new()
                 .prefix(".keytao-wanxiang-gram-")
                 .tempfile_in(parent)
                 .map_err(|error| error.to_string())?;
-            fs::copy(source, temp.path()).map_err(|error| error.to_string())?;
-            match temp.persist_noclobber(destination) {
-                Ok(_) => Ok(()),
-                Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-                Err(error) => Err(error.error.to_string()),
+            let input = fs::File::open(source).map_err(|error| error.to_string())?;
+            io::copy(&mut io::BufReader::new(input), &mut temp).map_err(|error| error.to_string())?;
+            temp.as_file().sync_all().map_err(|error| error.to_string())?;
+            match crate::package_fs::persist_new_file(temp, destination) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+                Err(error) => Err(crate::package_fs::context("发布模型", destination, error).to_string()),
             }
         }
     }
@@ -859,7 +867,7 @@ fn stage_owner_exited(pid: u32) -> bool {
     }
 }
 
-fn stage_lease(root: &Path) -> io::Result<File> {
+pub(crate) fn stage_lease(root: &Path) -> io::Result<File> {
     let metadata = fs::symlink_metadata(root)?;
     if !metadata.is_dir() || is_link(&metadata) {
         return Err(io::Error::other("invalid add-on staging root"));

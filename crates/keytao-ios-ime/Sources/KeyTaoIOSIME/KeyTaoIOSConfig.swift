@@ -1158,7 +1158,6 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
             [
                 KeyTaoKeySpec(label: "🌐", value: nil, rimeValue: nil, hint: nil, weight: 1.05, style: nil, action: KeyTaoKeyCommand(type: KeyTaoCommandType.keyboardPicker, value: nil, fallbackValue: nil), swipeUp: nil, swipeDown: nil, longPress: nil, asciiLongPress: nil, asciiLabel: nil, asciiValue: nil, asciiAction: nil),
                 KeyTaoKeySpec(label: "123", value: nil, rimeValue: nil, hint: nil, weight: 1.15, style: nil, action: KeyTaoKeyCommand(type: KeyTaoCommandType.keyboardMode, value: "numbers", fallbackValue: nil), swipeUp: nil, swipeDown: nil, longPress: nil, asciiLongPress: nil, asciiLabel: nil, asciiValue: nil, asciiAction: nil),
-                KeyTaoKeySpec(label: "中", action: KeyTaoKeyCommand(type: KeyTaoCommandType.mode, value: "toggle")),
                 KeyTaoKeySpec(label: "，", value: "，", asciiLabel: ",", asciiValue: ","),
                 KeyTaoKeySpec(label: "空格", value: nil, rimeValue: nil, hint: nil, weight: 4.6, style: nil, action: KeyTaoKeyCommand(type: KeyTaoCommandType.space, value: nil, fallbackValue: nil), swipeUp: nil, swipeDown: nil, longPress: nil, asciiLongPress: nil, asciiLabel: nil, asciiValue: nil, asciiAction: nil),
                 KeyTaoKeySpec(label: "。", value: "。", asciiLabel: ".", asciiValue: "."),

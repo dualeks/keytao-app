@@ -154,7 +154,6 @@ abstract final class AppStrings {
   static const dark = '夜间';
   static const candidateFontSize = '候选字号';
   static const candidatePanelMaxWidth = '候选条最大宽度';
-  static const candidatePanelMaxWidthAuto = '自动';
   static const voiceInput = '语音输入';
   static const voiceInputEnabled = '启用长按空格语音输入';
   static const voiceInputEnabledHint = '关闭后空格键不再显示话筒图标，也不会在长按空格时启动语音输入。';

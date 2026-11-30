@@ -25,6 +25,12 @@ const schemeRepositoryUrls = {
   'rime_frost': 'https://github.com/gaboolic/rime-frost',
   'rime_lssp': 'https://github.com/arsenali/rime-triple-pinyin-lssp',
 };
+const linkedSchemeRepositories = {
+  '五笔 86': 'https://github.com/rime/rime-wubi',
+  '五笔 98': 'https://github.com/lotem/rime-wubi98',
+  '新世纪五笔': 'https://github.com/CNMan/rime-data',
+  '小鹤双拼': 'https://github.com/rime/rime-double-pinyin',
+};
 // 星猫键道在同一个 release 里发两个包：顶功版 xmjd6.zip、非顶版 feiding-xmjd6.zip。
 // 选中「星猫键道」后再列一次具体文件；键名直接作为后端 scheme 参数，值即 asset 名。
 const xmjdVariantSchemes = {
@@ -104,7 +110,7 @@ const candidateFontDivisions = 26;
 const candidatePanelMaxWidthMin = 240.0;
 const candidatePanelMaxWidthMax = 1600.0;
 const candidatePanelMaxWidthDivisions = 68;
-const candidatePanelMaxWidthDefaultPreview = 640.0;
+const candidatePanelMaxWidthDefault = 640.0;
 
 enum AppPage {
   input('ime', AppStrings.input),

@@ -210,13 +210,10 @@ void main() {
         size: BigInt.one,
         parameters: rerankerParameters,
       );
-  Finder rerankerSwitch(String id) => find.descendant(
-    of: find.byKey(ValueKey('schema-reranker-$id')),
-    matching: find.byType(FSwitch),
-  );
+  Finder rerankerChoice(String id) => find.byKey(ValueKey('schema-reranker-$id'));
 
   testWidgets(
-    'the iOS reranker has its own shelf and per-scheme switch without Octagram',
+    'the iOS reranker has its own shelf and per-scheme choices without Octagram',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(375, 812);
@@ -243,14 +240,13 @@ void main() {
         find.byKey(const ValueKey('shelf-model-wanxiang-lts-zh-hans')),
         findsNothing,
       );
-      for (final (id, action, install) in [
-        ('metasequoia-4m', '卸载', false),
-        ('metasequoia-25m', '下载', true),
+      for (final (id, action, icon, install) in [
+        ('metasequoia-4m', '卸载', RemixIcons.deleteBin6Line, false),
+        ('metasequoia-25m', '下载', RemixIcons.download2Line, true),
       ]) {
-        final button = find.descendant(
-          of: find.byKey(ValueKey('shelf-model-$id')),
-          matching: find.widgetWithText(ActionButton, action),
-        );
+        final card = find.byKey(ValueKey('shelf-model-$id'));
+        final button = find.descendant(of: card, matching: find.byIcon(icon));
+        expect(find.descendant(of: card, matching: find.text(action)), findsNothing);
         await tester.ensureVisible(button);
         await tester.tap(button);
         expect(c.actions.last, 'model:$id:$install');
@@ -266,25 +262,22 @@ void main() {
         find.byKey(const ValueKey('schema-model-settings-wanxiang')),
       );
       await tester.pumpAndSettle();
-      final toggle = rerankerSwitch('metasequoia-4m');
+      final option = rerankerChoice('metasequoia-4m');
       expect(
-        tester.widget<FSwitch>(rerankerSwitch('metasequoia-25m')).enabled,
+        tester.widget<FItem>(rerankerChoice('metasequoia-25m')).enabled,
         false,
       );
-      expect(tester.widget<FSwitch>(toggle).value, true);
-      await tester.ensureVisible(toggle);
-      await tester.tap(toggle);
+      expect(tester.widget<FItem>(option).semanticsChecked, true);
+      final off = rerankerChoice('off');
+      await tester.ensureVisible(off);
+      await tester.tap(off);
       await tester.pumpAndSettle();
       expect(c.actions.last, 'rerank:wanxiang:wanxiang:metasequoia-4m:false');
 
       final parameters = find.byKey(
         const ValueKey('model-parameters-metasequoia-4m'),
       );
-      expect(
-        tester.getRect(parameters).right,
-        lessThan(tester.getRect(toggle).left),
-      );
-      expect(tester.getCenter(parameters).dy, tester.getCenter(toggle).dy);
+      expect(tester.getRect(option).contains(tester.getCenter(parameters)), true);
       final range = find.byKey(const ValueKey('model-parameter-max_sentences'));
       Future<void> openParameters() async {
         await tester.ensureVisible(parameters);
@@ -381,8 +374,12 @@ void main() {
       const ValueKey('grammar-model-option-wanxiang-$gram'),
     );
     void expectSelection(String? id) {
-      expect(tester.widget<FSwitch>(rerankerSwitch(small)).value, id == small);
-      expect(tester.widget<FSwitch>(rerankerSwitch(large)).value, id == large);
+      for (final choice in [small, large, 'off']) {
+        expect(
+          tester.widget<FItem>(rerankerChoice(choice)).semanticsChecked,
+          choice == (id ?? 'off'),
+        );
+      }
       expect(tester.widget<FItem>(gramOption).semanticsChecked, true);
     }
 
@@ -402,20 +399,17 @@ void main() {
     );
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    for (final (pressed, selected) in [
-      (small, small),
-      (large, large),
-      (large, null),
+    for (final (pressed, model, enabled) in [
+      (small, small, true),
+      (large, large, true),
+      ('off', large, false),
     ]) {
-      final toggle = rerankerSwitch(pressed);
-      await tester.ensureVisible(toggle);
-      await tester.tap(toggle);
+      final choice = rerankerChoice(pressed);
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
       await tester.pumpAndSettle();
-      expect(
-        c.actions.last,
-        'rerank:wanxiang:wanxiang:$pressed:${selected != null}',
-      );
-      expectSelection(selected);
+      expect(c.actions.last, 'rerank:wanxiang:wanxiang:$model:$enabled');
+      expectSelection(enabled ? model : null);
     }
   });
 
@@ -574,12 +568,14 @@ void main() {
         stage == 'wanxiang-grammar-download' ? '取消 40%' : '部署中… 40%',
       );
       expect(button.onPress != null, stage == 'wanxiang-grammar-download');
+      expect(button.loading, stage == 'wanxiang-grammar-deploy');
       // Inline button progress never increases card height.
       expect(tester.getSize(row).height, idleHeight);
       if (button.onPress != null) await tester.tap(find.byWidget(button));
     }
     expect(c.actions.last, 'cancel');
-    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 100));
     expect(tester.takeException(), isNull);
   });
 
@@ -747,7 +743,7 @@ void main() {
       await tester.tap(find.text('关闭').last);
       await tester.pumpAndSettle();
       expect(c.actions, isEmpty);
-      final reranker = rerankerSwitch('metasequoia-4m');
+      final reranker = rerankerChoice('metasequoia-4m');
       await tester.tap(reranker);
       await tester.pumpAndSettle();
       expect(c.actions.last, 'rerank:keytao:keytao-yjl:metasequoia-4m:true');
@@ -768,7 +764,7 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('edit-model-schema-keytao')));
       await tester.pumpAndSettle();
-      expect(tester.widget<FSwitch>(reranker).value, false);
+      expect(tester.widget<FItem>(reranker).semanticsChecked, false);
       await tester.tap(
         find.byKey(const ValueKey('model-parameters-metasequoia-4m')),
       );
@@ -1059,8 +1055,8 @@ void main() {
         find.byKey(const ValueKey('grammar-model-option-$key-off')),
         findsNothing,
       );
-      expect(rerankerSwitch('metasequoia-4m'), findsNothing);
-      expect(rerankerSwitch('metasequoia-25m'), findsNothing);
+      expect(rerankerChoice('metasequoia-4m'), findsNothing);
+      expect(rerankerChoice('metasequoia-25m'), findsNothing);
       expect(
         find.descendant(of: find.byType(AppDialog), matching: find.text('下载')),
         findsNothing,
@@ -1141,7 +1137,7 @@ void main() {
     }
   });
 
-  testWidgets('model shelf reports live catalogue size before download', (
+  testWidgets('model shelf aligns cards and reports live catalogue size', (
     tester,
   ) async {
     final c = _GrammarController(BridgePlatform.macOs)
@@ -1158,12 +1154,28 @@ void main() {
             version: '',
             size: BigInt.from(1048576),
           ),
+          GrammarModelItemDto(
+            id: AppController.rerankerModelId,
+            name: 'Reranker',
+            shortName: 'Reranker',
+            description: 'This model uses context to rank complete suggestions. '
+                'It preserves the order of exact dictionary matches and can run '
+                'alongside sentence composition.',
+            repoUrl: '',
+            installed: true,
+            version: '1',
+            size: BigInt.one,
+          ),
         ],
         packageModels: const {},
       );
     addTearDown(c.dispose);
     await _pump(tester, c);
     final model = find.byKey(rowKey);
+    final reranker = find.byKey(
+      const ValueKey('grammar-model-${AppController.rerankerModelId}'),
+    );
+    expect(tester.getSize(model).height, tester.getSize(reranker).height);
     expect(
       find.descendant(
         of: model,
@@ -1175,6 +1187,11 @@ void main() {
       of: model,
       matching: find.widgetWithText(ActionButton, AppStrings.download),
     );
+    final uninstall = find.descendant(
+      of: reranker,
+      matching: find.widgetWithText(ActionButton, AppStrings.uninstall),
+    );
+    expect(tester.getRect(download).bottom, tester.getRect(uninstall).bottom);
     await tester.ensureVisible(download);
     await tester.tap(download);
     await tester.pumpAndSettle();

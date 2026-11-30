@@ -539,10 +539,12 @@ fn adopt_flat_entry(root: &Path, target: &Path, name: &str) -> Result<Option<Pat
         let mut copy = tempfile::NamedTempFile::new_in(parent)?;
         std::io::copy(&mut fs::File::open(source)?, &mut copy)?;
         copy.as_file().sync_all()?;
-        match copy.persist_noclobber(&destination) {
-            Ok(_) => {}
-            Err(e) if e.error.kind() == ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e.error.into()),
+        match crate::package_fs::persist_new_file(copy, &destination) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(crate::package_fs::context("迁移方案文件", &destination, error).into());
+            }
         }
     } else if metadata.is_dir() {
         // Keep a live LevelDB directory together, including any open file handles.

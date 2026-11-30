@@ -83,6 +83,7 @@ Future<void> showModelParameterDialog(
                 ActionButton(
                   saving ? '正在保存…' : '保存',
                   primary: true,
+                  loading: saving,
                   onPress: !editable || mapEquals(saved, draft)
                       ? null
                       : () async {

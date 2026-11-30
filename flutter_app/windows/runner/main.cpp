@@ -60,7 +60,7 @@ class AppWindows {
         [this](const flutter::EncodableMap& request, FlutterWindow::OpenResult result) {
           OpenQuick(request, std::move(result));
         });
-    if (main_->Create(L"KeyTao", {10, 10}, {800, 700})) return true;
+    if (main_->Create(L"KeyTao", {10, 10}, {1100, 700})) return true;
     main_.reset();
     return false;
   }

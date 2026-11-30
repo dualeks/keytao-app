@@ -393,11 +393,11 @@ impl PanelRenderer {
                 .map_or(0.0, |shadow| (shadow.margin * scale).ceil() * 2.0))
         .floor()
         .max(1.0);
-        let max_width = theme
+        let width_limit = theme
             .ui
             .candidate_panel_max_width
-            .map(|limit| screen_max_width.min((limit * scale).floor().max(1.0)))
-            .unwrap_or(screen_max_width);
+            .unwrap_or(keytao_theme::DEFAULT_CANDIDATE_PANEL_MAX_WIDTH);
+        let max_width = screen_max_width.min((width_limit * scale).floor().max(1.0));
         let inner_width = (max_width - panel_pad_left - panel_pad_right).max(0.0);
         let navigation_space = |candidate_count| {
             if nav_count == 0 {
@@ -1639,7 +1639,7 @@ mod tests {
     }
 
     #[test]
-    fn long_candidates_and_comments_are_limited_only_by_available_width() {
+    fn long_candidates_and_comments_respect_panel_and_screen_widths() {
         let renderer = PanelRenderer::new(Arc::new(FontSet {
             family: String::new(),
             fonts: Vec::new(),
@@ -1671,6 +1671,10 @@ mod tests {
                 for scale in [1.0, 2.0] {
                     let panel = renderer.render(&model, scale, theme.clone(), 1920.0, None);
                     assert!(panel.width > 320);
+                    assert!(
+                        panel.width as f32
+                            <= keytao_theme::DEFAULT_CANDIDATE_PANEL_MAX_WIDTH * scale
+                    );
                     assert_eq!(
                         panel.pixels.len(),
                         (panel.width * panel.height * 4) as usize

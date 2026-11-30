@@ -1020,7 +1020,8 @@ mod tests {
         let calm: Value =
             serde_json::from_str(&by_id("keytao.calm26").preview_layout_json).unwrap();
         assert_eq!(calm["numberRow"], "hidden");
-        assert_eq!(calm["rows"][3][3]["weight"].as_f64().unwrap() as f32, 4.2);
+        assert_eq!(calm["rows"][3][2]["action"]["type"], "space");
+        assert_eq!(calm["rows"][3][2]["weight"].as_f64().unwrap() as f32, 4.2);
         assert!(!by_id("keytao.qwerty26").has_mnemonics);
         assert!(by_id("keytao.keytao30").has_mnemonics);
         assert!(by_id("keytao.keytao26").has_mnemonics);
@@ -1095,22 +1096,14 @@ mod tests {
         assert_eq!(k30.rows.len(), 4);
         assert_eq!(k30.rows[3][0].label, "数");
         assert!(k30.rows[3].iter().all(|k| k.label != "键"));
-        let reverse_lookup = k30.rows[1].iter().find(|k| k.label == "g").unwrap();
-        assert_eq!(reverse_lookup.hint.as_deref(), Some("反"));
-        assert_eq!(
-            reverse_lookup
-                .swipe_up
-                .as_ref()
-                .and_then(|c| c.value.as_deref()),
-            Some("`")
-        );
-        assert_eq!(
-            reverse_lookup
-                .long_press
-                .as_ref()
-                .and_then(|c| c.value.as_deref()),
-            Some("`")
-        );
+        let keydo = resolve_mobile_layout_from_yaml(include_str!("../keyboards/keydo30.yaml"));
+        for layout in [k30, keydo] {
+            let reverse_lookup = layout.rows[1].iter().find(|k| k.label == "g").unwrap();
+            assert_eq!(reverse_lookup.hint.as_deref(), Some("`"));
+            for command in [&reverse_lookup.swipe_up, &reverse_lookup.long_press] {
+                assert_eq!(command.as_ref().and_then(|c| c.value.as_deref()), Some("`"));
+            }
+        }
 
         // Verify lssp_3x5 has embedded numberRow and rowSpan=3 stacked left symbol column.
         let l35 = resolve_mobile_layout_from_yaml(

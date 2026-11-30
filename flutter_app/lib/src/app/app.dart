@@ -122,10 +122,16 @@ class _KeyTaoAppState extends State<KeyTaoApp> {
     if (_completed == null &&
         c.startupStatus == null &&
         c.startupError == null &&
-        c.migrationError == null &&
+        (c.isAndroid || c.migrationError == null) &&
         !c.busy &&
         c.initialOnboardingCompleted != null) {
-      setState(() => _completed = c.initialOnboardingCompleted);
+      final androidSetupMissing =
+          c.isAndroid &&
+          c.ime?['enabled'] == false &&
+          c.storage?['granted'] == false;
+      setState(
+        () => _completed = !androidSetupMissing && c.initialOnboardingCompleted!,
+      );
     }
   }
 

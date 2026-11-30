@@ -1064,14 +1064,19 @@ class KeytaoAndroidChannel(
 
     private fun resolveStoragePermissionStatus(): Map<String, Any?> {
         val granted = KeytaoAndroidPaths.hasStorageAccess(activity)
-        val writable = KeytaoAndroidPaths.userRootOrNull(activity) != null
+        val root = if (granted) KeytaoAndroidPaths.userRootOrNull(activity) else null
+        val writable = root != null && KeytaoAndroidPaths.isWritable(root)
         return mutableMapOf<String, Any?>().apply {
             put("path", "/sdcard/keytao")
             put("granted", granted)
             put("writable", writable)
             put("requiresManageAllFiles", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
             put("canOpenSettings", true)
-            put("message", if (granted) "" else "需要文件访问权限")
+            put("message", when {
+                !granted -> "需要文件访问权限"
+                !writable -> "文件访问权限已授权，但暂时无法写入 /sdcard/keytao"
+                else -> ""
+            })
         }
     }
 

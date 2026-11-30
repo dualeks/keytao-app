@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
 import 'package:keytao/src/ui/input_page.dart';
+import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/theme.dart';
 
 import 'view_fixture.dart';
@@ -34,6 +35,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           final current = finderRect(tester, 'current-schema-selector');
+          final actions = finderRect(tester, 'current-scheme-actions');
           final trial = finderRect(tester, 'workbench-trial-input');
           final schemeCard = finderRect(tester, 'workbench-current-card');
           final trialCard = finderRect(tester, 'workbench-trial-card');
@@ -44,10 +46,18 @@ void main() {
             expect(trial.left, greaterThan(current.right));
             expect(schemeCard.top, trialCard.top);
             expect(schemeCard.bottom, trialCard.bottom);
+            expect(schemeCard.bottom - actions.bottom, closeTo(16, .01));
           }
           final shelf = find.byType(SchemeLibrarySections);
           expect(shelf, findsOneWidget);
           expect(tester.getTopLeft(shelf).dy, greaterThan(trial.bottom));
+          expect(
+            find.descendant(
+              of: find.byKey(const ValueKey('input-deploy-button')),
+              matching: find.byIcon(RemixIcons.playLine),
+            ),
+            findsOneWidget,
+          );
           expect(find.text('输入试打'), findsOneWidget);
           expect(tester.takeException(), isNull);
         }

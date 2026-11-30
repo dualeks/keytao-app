@@ -58,6 +58,40 @@ class _SetupController extends ViewController {
 void main() {
   unifiedGateCases(BridgePlatform.android);
 
+  testWidgets('Android first-run setup survives a deferred workspace migration', (
+    tester,
+  ) async {
+    final c = _SetupController(BridgePlatform.android)
+      ..detectedAndroid(enabled: false, selected: false, writable: false);
+    addTearDown(c.dispose);
+    await tester.pumpWidget(KeyTaoApp(controller: c));
+
+    c.initialOnboardingCompleted = false;
+    c.migrationError = 'I/O error: Permission denied (os error 13)';
+    c.detectedAndroid(enabled: false, selected: false, writable: false);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('setup-enable')), findsOneWidget);
+    expect(find.byKey(const PageStorageKey('ime')), findsNothing);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('Android reopens setup when restored state has neither permission nor IME', (
+    tester,
+  ) async {
+    final c = _SetupController(BridgePlatform.android)
+      ..detectedAndroid(enabled: false, selected: false, writable: false);
+    addTearDown(c.dispose);
+    await tester.pumpWidget(KeyTaoApp(controller: c));
+
+    c.initialOnboardingCompleted = true;
+    c.detectedAndroid(enabled: false, selected: false, writable: false);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('setup-enable')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('Android detected setup advances and opens schemes', (
     tester,
   ) async {

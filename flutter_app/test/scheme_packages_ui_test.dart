@@ -1166,10 +1166,11 @@ void main() {
         .first;
     final position = tester.state<ScrollableState>(scrollable).position;
     final sourceButton = find.byKey(const ValueKey('add-scheme-button'));
-    final label = find
-        .descendant(of: sourceButton, matching: find.byType(Text))
-        .first;
-    Focus.of(tester.element(label)).requestFocus();
+    final icon = find.descendant(
+      of: sourceButton,
+      matching: find.byIcon(RemixIcons.addLine),
+    );
+    Focus.of(tester.element(icon)).requestFocus();
     await tester.pumpAndSettle();
     position.jumpTo(60);
     await tester.pumpAndSettle();
@@ -1252,7 +1253,9 @@ void main() {
     await tester.pumpAndSettle();
     position.jumpTo(60);
     await tester.pumpAndSettle();
-    final activate = find.widgetWithText(ActionButton, '使用').first;
+    final activate = find
+        .byWidgetPredicate((widget) => widget is ActionButton && widget.label == '使用')
+        .first;
     await Scrollable.ensureVisible(tester.element(activate), alignment: .5);
     await tester.pumpAndSettle();
     final beforeActivation = position.pixels;
@@ -1976,18 +1979,21 @@ void main() {
         final modelShelf = find.byKey(const ValueKey('model-shelf'));
         double left(String key) =>
             tester.getTopLeft(find.byKey(ValueKey(key))).dx;
-        expect(
-          left('shelf-scheme-keytao'),
-          lessThan(left('shelf-scheme-local-custom')),
-        );
-        expect(
-          left('shelf-scheme-local-git'),
-          lessThan(left('shelf-scheme-txjx')),
-        );
-        expect(
-          left('shelf-scheme-rime_mint'),
-          lessThan(left('shelf-scheme-txjx')),
-        );
+        void expectSchemeBefore(String first, String second) {
+          Offset position(String key) => tester.getTopLeft(
+            find.byKey(ValueKey('shelf-scheme-$key')),
+          );
+          final a = position(first);
+          final b = position(second);
+          expect(
+            a.dx < b.dx || (a.dx == b.dx && a.dy < b.dy),
+            true,
+            reason: '$first should precede $second',
+          );
+        }
+        expectSchemeBefore('keytao', 'local-custom');
+        expectSchemeBefore('local-git', 'txjx');
+        expectSchemeBefore('rime_mint', 'txjx');
         final models = c.effectiveGrammarModels;
         final installed = models.last;
         c.grammarModels = GrammarModelsOverviewDto(
@@ -2024,10 +2030,7 @@ void main() {
         c.usage[installed.id] = 4;
         c.rebuild();
         await tester.pumpAndSettle();
-        expect(
-          left('shelf-scheme-local-git'),
-          lessThan(left('shelf-scheme-keytao')),
-        );
+        expectSchemeBefore('local-git', 'keytao');
         expect(
           left('shelf-model-${installed.id}'),
           lessThan(left('shelf-model-${models.first.id}')),
@@ -2103,7 +2106,7 @@ void main() {
         );
         final install = find.descendant(
           of: optional,
-          matching: find.widgetWithText(ActionButton, '下载'),
+          matching: find.byIcon(RemixIcons.download2Line),
         );
         await tester.ensureVisible(install);
         await tester.pumpAndSettle();

@@ -734,7 +734,7 @@ mod tests {
                 .iter()
                 .any(|key| key.label == chinese && key.ascii_value.as_deref() == Some(english)));
         }
-        assert!(bottom.iter().any(|key| key
+        assert!(!bottom.iter().any(|key| key
             .action
             .as_ref()
             .is_some_and(

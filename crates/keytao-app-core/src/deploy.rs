@@ -152,6 +152,9 @@ async fn deploy_isolated_android<F: std::future::Future<Output = String>>(
     let active_before = RuntimeDirs::active_package_key(root);
     match deploy_isolated_android_once(core, root, mode, &mut deploy).await {
         Ok(()) => Ok(()),
+        Err(failure) if android_deploy_access_denied(&failure.error) => {
+            Err(format!("无法读写方案部署所需的文件。\n{}", failure.error))
+        }
         Err(failure) if !failure.failed_packages.is_empty() => {
             if let Err(repair_err) =
                 repair_failed_packages(core, root, &failure.failed_packages).await
@@ -168,6 +171,11 @@ async fn deploy_isolated_android<F: std::future::Future<Output = String>>(
         }
         Err(failure) => Err(failure.error),
     }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn android_deploy_access_denied(error: &str) -> bool {
+    error.contains("Permission denied") || error.contains("Operation not permitted")
 }
 
 #[cfg(target_os = "android")]
@@ -1556,6 +1564,13 @@ pub(crate) async fn rime_deploy_default_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn android_access_errors_do_not_indicate_a_corrupt_source() {
+        assert!(android_deploy_access_denied("I/O error: Permission denied (os error 13)"));
+        assert!(android_deploy_access_denied("publish model: Operation not permitted (os error 1)"));
+        assert!(!android_deploy_access_denied("Runtime source fingerprint mismatch"));
+    }
 
     #[cfg(target_os = "macos")]
     #[tokio::test]

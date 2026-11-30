@@ -10,12 +10,13 @@ import 'package:keytao/src/rust/frb_generated.dart';
 import 'package:keytao/src/ui/onboarding.dart';
 import 'package:keytao/src/ui/shell.dart';
 
-import 'controller_parity_test.dart' show FakeCore;
+import 'controller_parity_test.dart' show FakeAndroid, FakeCore;
 
 class _StartupCore extends FakeCore {
   final migration = Completer<String?>();
   final migrating = Completer<void>();
   bool migrationPending = true;
+  int migrationChecks = 0;
   int migrations = 0;
 
   @override
@@ -23,7 +24,10 @@ class _StartupCore extends FakeCore {
       const OnboardingDto(completed: false);
 
   @override
-  Future<bool> crateApiCorePackageMigrationPending() async => migrationPending;
+  Future<bool> crateApiCorePackageMigrationPending() async {
+    migrationChecks++;
+    return migrationPending;
+  }
 
   @override
   Future<String?> crateApiCoreMigrateToIsolated({
@@ -40,6 +44,7 @@ class _StartupCore extends FakeCore {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   const placeholder = BridgeInfo(
     platform: BridgePlatform.ios,
     appVersion: 'test',
@@ -88,6 +93,37 @@ void main() {
       },
     );
   }
+
+  test('Android startup defers workspace migration until storage is writable', () async {
+    final root = Directory.systemTemp.createTempSync('keytao-android-startup-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final api = _StartupCore()..migrationPending = false;
+    final android = FakeAndroid(api.calls)
+      ..permission = {'granted': false, 'writable': false};
+    RustLib.initMock(api: api);
+    final c = AppController(
+      info: BridgeInfo(platform: BridgePlatform.android, appVersion: 'test', userRoot: root.path),
+      android: android,
+    );
+    addTearDown(() async {
+      c.dispose();
+      await api.events.close();
+      await android.progress.close();
+      RustLib.dispose();
+    });
+
+    await c.retryStartup();
+    expect(c.initialOnboardingCompleted, isFalse);
+    expect(c.migrationError, isNull);
+    expect(api.migrationChecks, 0);
+
+    android.permission = {'granted': true, 'writable': true};
+    await c.refreshState();
+    expect(c.storageReady, isTrue);
+    expect(api.migrationChecks, 1);
+    await c.refreshState();
+    expect(api.migrationChecks, 1);
+  });
 
   test(
     'a retry keeps migration exclusive and reports repair progress and results',

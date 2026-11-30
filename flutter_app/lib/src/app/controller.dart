@@ -220,6 +220,7 @@ class AppController extends ChangeNotifier {
   bool get bridgeReady => _initializeBridge == null && startupError == null;
   final List<String> launchArgs;
   bool _startupInFlight = false;
+  bool _androidStartupMigrationPending = false;
   bool? initialOnboardingCompleted;
   String? _startupStage;
   String? get startupStatus =>
@@ -608,6 +609,8 @@ class AppController extends ChangeNotifier {
   final _latestSchemeVersions = <String, String>{};
   Map<String, String> dismissedSchemeUpdates = {};
   bool schemeUpdatesLoading = false;
+  bool get schemeLibraryRefreshing =>
+      _refreshingSchemeLibrary || schemeUpdatesLoading;
   final Set<String> userWordsPendingDeploy = {};
   int userWordsRevision = 0;
   final Set<String> _pendingUserWordDeletes = {};
@@ -2576,6 +2579,13 @@ class AppController extends ChangeNotifier {
           voiceInput = await android.voiceInputStatus();
         }),
       ]);
+      if (storageReady && _androidStartupMigrationPending) {
+        if (_resumeRefreshInFlight) {
+          await run(_migrateStartupWorkspace);
+        } else {
+          await _migrateStartupWorkspace();
+        }
+      }
     } else if (isIos) {
       iosKeyboardEnabled = false;
       iosKeyboardFullAccess = null;
@@ -2716,15 +2726,13 @@ class AppController extends ChangeNotifier {
         initialOnboardingCompleted = onboarding.completed;
         _startupStage = '正在检查方案部署';
         _changed();
-        await measureAppOperation(
-          AppOperationName.startPackageMigration,
-          () => startPackageMigration(onPending: () {
-            _startupStage = AppStrings.migratingPackageDirs;
-            _changed();
-          }),
-        );
-        _startupStage = '正在读取输入方案';
-        _changed();
+        if (isAndroid) {
+          _androidStartupMigrationPending = true;
+          _startupStage = '正在读取输入方案';
+          _changed();
+        } else {
+          await _migrateStartupWorkspace();
+        }
       }
       _attemptedAutoDeployKey = null;
       String? startupImeError;
@@ -3108,7 +3116,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> refreshSchemeLibrary() async {
-    if (_disposed || busy || schemeUpdatesLoading || _refreshingSchemeLibrary) {
+    if (_disposed || busy || schemeLibraryRefreshing) {
       return false;
     }
     _refreshingSchemeLibrary = true;
@@ -3117,6 +3125,7 @@ class AppController extends ChangeNotifier {
       return !_disposed && await refreshState();
     } finally {
       _refreshingSchemeLibrary = false;
+      _changed();
     }
   }
 
@@ -4062,6 +4071,22 @@ class AppController extends ChangeNotifier {
       afterSuccessfulDeploy: !prefersLibjd,
     );
     unawaited(refreshCandidatePreview());
+  }
+
+  Future<void> _migrateStartupWorkspace() async {
+    _androidStartupMigrationPending = false;
+    await measureAppOperation(
+      AppOperationName.startPackageMigration,
+      () => startPackageMigration(onPending: () {
+        if (!_startupInFlight) return;
+        _startupStage = AppStrings.migratingPackageDirs;
+        _changed();
+      }),
+    );
+    if (_startupInFlight) {
+      _startupStage = '正在读取输入方案';
+      _changed();
+    }
   }
 
   Future<void> startPackageMigration({VoidCallback? onPending}) async {

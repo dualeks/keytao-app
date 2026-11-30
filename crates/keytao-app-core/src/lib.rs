@@ -220,7 +220,8 @@ impl Core {
             return Ok(());
         };
         let _operation = AppOperation::start("initialize_onboarding");
-        let installed = scheme::check_local_schema(self, Some(local_schema_dir))?.installed;
+        let installed = self.env.platform != Platform::Android
+            && scheme::check_local_schema(self, Some(local_schema_dir))?.installed;
         let mut state = self.lock_state();
         if state.onboarding_initialized {
             return Ok(());

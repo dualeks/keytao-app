@@ -774,23 +774,26 @@ class _CurrentSchemeHero extends StatelessWidget {
         ),
       ],
     );
+    final deploying = c.isDeploying || (c.busy && c.hasPackageDeployProgress);
     return Padding(
-      padding: EdgeInsets.all(desktop ? 20 : 14),
+      padding: EdgeInsets.symmetric(
+        horizontal: desktop ? 20 : 14,
+        vertical: desktop ? 16 : 14,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: desktop ? 15 : 9,
         children: [
-          Flexible(child: header),
+          Flexible(child: Align(alignment: Alignment.topLeft, child: header)),
           ActionRow(
             key: const ValueKey('current-scheme-actions'),
             children: [
               ActionButton(
-                c.isDeploying || (c.busy && c.hasPackageDeployProgress)
-                    ? AppStrings.deploying
-                    : AppStrings.deploy,
+                deploying ? AppStrings.deploying : AppStrings.deploy,
                 key: const ValueKey('input-deploy-button'),
-                icon: desktop ? RemixIcons.playLine : null,
+                icon: RemixIcons.playLine,
+                loading: deploying,
                 compact: !desktop,
                 tooltip: c.deployTooltip,
                 onPress: !c.busy && installed ? c.deploy : null,
@@ -808,6 +811,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                             ),
                       key: const ValueKey('rime-sync-button'),
                       icon: desktop ? RemixIcons.refreshLine : null,
+                      loading: c.rimeSyncing,
                       compact: !desktop,
                       onPress: c.busy || c.rimeSyncLoading
                           ? null
@@ -864,9 +868,12 @@ class _CurrentSchemeHero extends StatelessWidget {
                 ),
             ],
           ),
-          _DeploymentActivity(c),
+          if (_showActiveDeploySteps(c) ||
+              c.startupStatus != null ||
+              c.startupError != null ||
+              c.migrationError != null)
+            _DeploymentActivity(c),
           if (c.info.platform == BridgePlatform.macOs) ...[
-            if (c.rimeSyncing) const FProgress(),
             if (!c.rimeSyncing && syncError != null) ErrorMessage(syncError),
             if (!c.rimeSyncing && syncError == null && lastSyncAt != 0)
               Text(

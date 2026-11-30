@@ -128,7 +128,7 @@ void main() {
         message: '正在解压方案',
       );
     });
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(status, findsNothing);
     expect(cancel, findsNothing);
     expect(tester.takeException(), isNull);

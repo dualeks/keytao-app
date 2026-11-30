@@ -1076,11 +1076,11 @@ impl PanelRenderer {
             - self.shadow_inset(theme.panel.shadow) as f32 * 2.0)
             .floor()
             .max(1.0);
-        let max_width = theme
+        let width_limit = theme
             .ui
             .candidate_panel_max_width
-            .map(|limit| screen_max_width.min(self.s(limit).floor().max(1.0)))
-            .unwrap_or(screen_max_width);
+            .unwrap_or(keytao_theme::DEFAULT_CANDIDATE_PANEL_MAX_WIDTH);
+        let max_width = screen_max_width.min(self.s(width_limit).floor().max(1.0));
         let row_width = (max_width - panel_pad_left - panel_pad_right).max(0.0);
         let candidate_count = model.candidates.len();
         let option_widths = if model.orientation == PanelOrientation::Horizontal {

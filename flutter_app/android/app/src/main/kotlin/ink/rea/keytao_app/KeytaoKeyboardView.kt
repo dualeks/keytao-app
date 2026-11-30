@@ -4815,9 +4815,10 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private fun drawAlternatePanel(canvas: Canvas, panel: AlternatePanel) {
         drawSurfaceShadow(canvas, panel.rect)
         paint.style = Paint.Style.FILL
-        paint.color = panelBackgroundColor()
+        paint.color = panelBackgroundColor() or (0xff shl 24)
         canvas.drawRoundRect(panel.rect, dp(keyCornerRadiusDp()), dp(keyCornerRadiusDp()), paint)
         val itemWidth = panel.rect.width() / panel.options.size
+        textPaint.typeface = theme.key.typeface
         for ((index, option) in panel.options.withIndex()) {
             val item = RectF(
                 panel.rect.left + itemWidth * index,
@@ -4832,6 +4833,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             }
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.textSize = sp(alternatePanelTextSizeSp)
+            val labelWidth = textPaint.measureText(option.label).coerceAtLeast(1f)
+            val textWidth = itemWidth - min(dp(12f), itemWidth / 2f)
+            textPaint.textSize *= min(1f, textWidth / labelWidth)
             textPaint.color = if (panel.selectedIndex == index) {
                 theme.keySelectedForeground.toArgb()
             } else {
@@ -4898,7 +4902,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             val command = resolveLongPressCommand(key)
             return listOf(
                 AlternateOption(
-                    label = command.value?.takeIf { it.isNotEmpty() } ?: key.hint ?: displayLabel(key),
+                    label = editAlternateLabel(command)
+                        ?: command.value?.takeIf { it.isNotEmpty() }
+                        ?: key.hint ?: displayLabel(key),
                     command = command,
                 )
             )
@@ -4913,6 +4919,26 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         }
     }
 
+    private fun editAlternateLabel(command: KeyCommand): String? {
+        if (command.type != KeyCommandTypes.EDIT) return null
+        return when (command.value) {
+            "selectAll" -> "全选"
+            "toggleSelection" -> "切换选区"
+            "copy" -> "复制"
+            "cut" -> "剪切"
+            "paste" -> "粘贴"
+            "lineStart" -> "移至行首"
+            "lineEnd" -> "移至行尾"
+            "cursorLeft" -> "光标左移"
+            "cursorRight" -> "光标右移"
+            "cursorUp" -> "光标上移"
+            "cursorDown" -> "光标下移"
+            "clearAll" -> "清空内容"
+            "tab" -> "制表符"
+            else -> null
+        }
+    }
+
     private fun createAlternatePanel(
         key: KeyRect,
         options: List<AlternateOption>,
@@ -4920,7 +4946,10 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     ): AlternatePanel {
         val margin = dp(alternatePanelMarginDp)
         val availableWidth = (width.toFloat() - margin * 2f).coerceAtLeast(1f)
-        val desiredItemWidth = max(dp(alternatePanelMinimumItemWidthDp), key.rect.width())
+        textPaint.typeface = theme.key.typeface
+        textPaint.textSize = sp(alternatePanelTextSizeSp)
+        val labelWidth = options.maxOf { textPaint.measureText(it.label) }
+        val desiredItemWidth = maxOf(dp(alternatePanelMinimumItemWidthDp), key.rect.width(), labelWidth + dp(12f))
         val panelWidth = min(availableWidth, desiredItemWidth * options.size)
         val itemWidth = panelWidth / options.size
         val left = (key.rect.centerX() - itemWidth / 2f).coerceIn(margin, width.toFloat() - margin - panelWidth)

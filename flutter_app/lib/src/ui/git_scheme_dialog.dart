@@ -157,6 +157,7 @@ class _GitSchemeDialogState extends State<_GitSchemeDialog> {
           key: const ValueKey('git-scheme-submit'),
           primary: true,
           icon: RemixIcons.download2Line,
+          loading: _submitting,
           onPress: canSubmit ? _submit : null,
         ),
       ],
@@ -253,12 +254,15 @@ class _GitSchemeDialogState extends State<_GitSchemeDialog> {
               ],
             ),
             if (_submitting && (c.isInstalling || c.isDeploying))
-              InstallProgressView(
-                active: true,
-                progress: c.installProgress,
-                fraction: c.installFraction,
-                message: c.progress,
-              ),
+              if (c.installProgress != null || c.installFraction != null)
+                InstallProgressView(
+                  active: true,
+                  progress: c.installProgress,
+                  fraction: c.installFraction,
+                  message: c.progress,
+                )
+              else if (c.progress.isNotEmpty)
+                Semantics(liveRegion: true, child: Text(c.progress)),
             if (_localError case final error? when error.isNotEmpty)
               ErrorMessage(error),
           ],

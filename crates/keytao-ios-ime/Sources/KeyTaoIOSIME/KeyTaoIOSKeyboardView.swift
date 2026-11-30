@@ -2128,9 +2128,9 @@ final class KeyTaoIOSKeyboardView: UIView {
             let command = resolveLongPressCommand(key)
             return [
                 AlternateOption(
-                    label: command.value?.isEmpty == false
-                        ? command.value!
-                        : (key.hint ?? displayLabel(key)),
+                    label: editAlternateLabel(command)
+                        ?? command.value.flatMap { $0.isEmpty ? nil : $0 }
+                        ?? key.hint ?? displayLabel(key),
                     command: command
                 ),
             ]
@@ -2154,6 +2154,26 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
     }
 
+    private func editAlternateLabel(_ command: KeyTaoKeyCommand) -> String? {
+        guard command.type == KeyTaoCommandType.edit else { return nil }
+        return switch command.value {
+        case "selectAll": "全选"
+        case "toggleSelection": "切换选区"
+        case "copy": "复制"
+        case "cut": "剪切"
+        case "paste": "粘贴"
+        case "lineStart": "移至行首"
+        case "lineEnd": "移至行尾"
+        case "cursorLeft": "光标左移"
+        case "cursorRight": "光标右移"
+        case "cursorUp": "光标上移"
+        case "cursorDown": "光标下移"
+        case "clearAll": "清空内容"
+        case "tab": "制表符"
+        default: nil
+        }
+    }
+
     private func createAlternatePanel(
         for key: KeyRect,
         options: [AlternateOption],
@@ -2161,7 +2181,10 @@ final class KeyTaoIOSKeyboardView: UIView {
     ) -> AlternatePanel {
         let margin = Self.alternatePanelMargin
         let availableWidth = max(CGFloat(1), bounds.width - margin * 2)
-        let desiredItemWidth = max(Self.alternatePanelMinimumItemWidth, key.rect.width)
+        let style = theme.mobile.keyboard.key
+        let font = themedFont(size: Self.alternatePanelTextSize * style.fontScale, weight: style.fontWeight)
+        let labelWidth = options.map { $0.label.size(withAttributes: [.font: font]).width }.max() ?? 0
+        let desiredItemWidth = max(Self.alternatePanelMinimumItemWidth, key.rect.width, labelWidth + 12)
         let panelWidth = min(availableWidth, desiredItemWidth * CGFloat(options.count))
         let itemWidth = panelWidth / CGFloat(options.count)
         let left = max(margin, min(bounds.width - margin - panelWidth, key.rect.midX - itemWidth / 2))
@@ -4407,7 +4430,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func drawAlternatePanel(_ panel: AlternatePanel) {
         let style = theme.mobile.keyboard.key
         drawSurfaceShadow(panel.rect, pressed: false, style: style)
-        theme.mobile.keyboard.pageBackground.uiColor.setFill()
+        theme.mobile.keyboard.pageBackground.uiColor.withAlphaComponent(1).setFill()
         UIBezierPath(roundedRect: panel.rect, cornerRadius: style.cornerRadius).fill()
         let itemWidth = panel.rect.width / CGFloat(panel.options.count)
         for (index, option) in panel.options.enumerated() {
@@ -4421,14 +4444,19 @@ final class KeyTaoIOSKeyboardView: UIView {
                 style.pressedBackground.uiColor.setFill()
                 UIBezierPath(roundedRect: item, cornerRadius: style.cornerRadius).fill()
             }
+            let labelRect = item.insetBy(dx: min(6, itemWidth / 4), dy: 0)
             drawText(
                 option.label,
-                in: item,
+                in: labelRect,
                 color: panel.selectedIndex == index
                     ? style.pressedForeground.uiColor
                     : style.foreground.uiColor,
-                size: Self.alternatePanelTextSize * style.fontScale,
-                weight: style.fontWeight,
+                font: fittedFont(
+                    for: option.label,
+                    size: Self.alternatePanelTextSize * style.fontScale,
+                    maxWidth: labelRect.width,
+                    weight: style.fontWeight
+                ),
                 alignment: .center
             )
         }

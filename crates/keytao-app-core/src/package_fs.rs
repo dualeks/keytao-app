@@ -73,6 +73,38 @@ pub(crate) fn is_link(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
+pub(crate) fn persist_new_file(temp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    match temp.persist_noclobber(path) {
+        Ok(_) => Ok(()),
+        #[cfg(target_os = "android")]
+        Err(error) if android_no_replace_unavailable(&error.error) => {
+            persist_new_file_under_lock(error.file, path)
+        }
+        Err(error) => Err(error.error),
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn android_no_replace_unavailable(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
+    )
+}
+
+#[cfg(any(target_os = "android", test))]
+fn persist_new_file_under_lock(temp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    // Android 15 shared storage rejects RENAME_NOREPLACE and hard links.
+    // Callers serialize publication in the managed target directory.
+    match fs::symlink_metadata(path) {
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            temp.persist(path).map(|_| ()).map_err(|error| error.error)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn file_lease(path: &Path, wait: bool) -> io::Result<fs::File> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() && !is_link(&meta) => {}
@@ -169,6 +201,24 @@ pub(crate) fn remove_dir_all(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn android_plain_rename_publishes_a_staged_file_and_preserves_existing_targets() {
+        assert!(android_no_replace_unavailable(&io::Error::from(io::ErrorKind::PermissionDenied)));
+        assert!(android_no_replace_unavailable(&io::Error::from(io::ErrorKind::Unsupported)));
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("model.gram");
+        let stage = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        fs::write(stage.path(), b"complete model").unwrap();
+        persist_new_file_under_lock(stage, &destination).unwrap();
+        let stage = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        fs::write(stage.path(), b"replacement model").unwrap();
+        assert_eq!(
+            persist_new_file_under_lock(stage, &destination).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(destination).unwrap(), b"complete model");
+    }
 
     #[test]
     fn windows_retries_only_transient_errors_with_bounded_backoff() {

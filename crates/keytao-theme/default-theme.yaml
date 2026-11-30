@@ -33,7 +33,7 @@ panel:
   gap: 4
   preeditGap: 10
   minWidth: 0
-  maxWidth: 320 # Legacy key; desktop panels use the screen width instead.
+  maxWidth: 320 # Legacy key; desktop panels use the candidate panel width setting.
   maxHeight: 460
   screenMargin: 8
   shadow: true

@@ -60,6 +60,10 @@ pub(crate) fn migrate_legacy_root_model(root: &Path, file_name: &str, manifest_f
     if !legacy.is_file() {
         return;
     }
+    #[cfg(target_os = "android")]
+    let Ok(_lease) = wanxiang::stage_lease(root) else {
+        return;
+    };
     let Some(owner) = fs::read(manifest).ok()
         .and_then(|bytes| serde_json::from_slice::<GrammarModel>(&bytes).ok())
     else { return };

@@ -216,6 +216,27 @@ fn installed_schema(dir: &Path) -> PathBuf {
 }
 
 #[test]
+fn android_shared_schema_does_not_complete_first_run_setup() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema_dir = installed_schema(dir.path());
+    let env = AppEnv {
+        data_dir: dir.path().join("private"),
+        cache_dir: dir.path().join("cache"),
+        resource_dir: dir.path().join("resources"),
+        app_version: "test".into(),
+        platform: Platform::Android,
+    };
+    let core = Core::new(env.clone(), Arc::new(NullSink)).unwrap();
+    assert!(scheme::check_local_schema(&core, Some(schema_dir.clone())).unwrap().installed);
+    core.initialize_onboarding(Some(schema_dir.clone())).unwrap();
+    assert!(!core.onboarding().completed);
+    core.complete_onboarding().unwrap();
+    let reopened = Core::new(env, Arc::new(NullSink)).unwrap();
+    reopened.initialize_onboarding(Some(schema_dir)).unwrap();
+    assert!(reopened.onboarding().completed);
+}
+
+#[test]
 fn recovered_state_reapplies_old_user_onboarding_rule() {
     let dir = tempfile::tempdir().unwrap();
     let schema_dir = installed_schema(dir.path());

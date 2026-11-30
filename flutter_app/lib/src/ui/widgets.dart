@@ -1162,6 +1162,8 @@ class ActionButton extends StatelessWidget {
     this.success = false,
     this.compact = false,
     this.tooltip,
+    this.iconOnly = false,
+    this.loading = false,
   });
   final String label;
   final VoidCallback? onPress;
@@ -1170,6 +1172,8 @@ class ActionButton extends StatelessWidget {
   final bool success;
   final bool compact;
   final String? tooltip;
+  final bool iconOnly;
+  final bool loading;
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
@@ -1195,8 +1199,22 @@ class ActionButton extends StatelessWidget {
         side: primary ? BorderSide.none : BorderSide(color: stroke, width: 1.5),
       ),
     );
+    final showLabel = !iconOnly || (icon == null && !loading);
+    final iconSize = context.platformVariant.touch ? 18.0 : 16.0;
+    final glyph = loading
+        ? SizedBox.square(
+            dimension: iconSize,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: success ? foreground : colors.disable(foreground),
+            ),
+          )
+        : icon == null
+        ? null
+        : Icon(icon, size: iconSize);
     final button = FButton(
-      onPress: onPress,
+      onPress: loading ? null : onPress,
+      semanticsLabel: showLabel ? null : label,
       variant: primary ? FButtonVariant.primary : FButtonVariant.outline,
       mainAxisSize: MainAxisSize.min,
       style: FButtonStyleDelta.delta(
@@ -1233,7 +1251,14 @@ class ActionButton extends StatelessWidget {
         contentStyle: FButtonContentStyleDelta.delta(
           constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
           padding: EdgeInsetsGeometryDelta.value(
-            EdgeInsets.symmetric(horizontal: compact ? 8 : 15, vertical: 8),
+            EdgeInsets.symmetric(
+              horizontal: !showLabel
+                  ? 0
+                  : compact
+                  ? 8
+                  : 15,
+              vertical: 8,
+            ),
           ),
           textStyle: FVariants.from(
             context.theme.typography.body.sm.copyWith(
@@ -1257,14 +1282,21 @@ class ActionButton extends StatelessWidget {
           ),
         ),
       ),
-      prefix: icon == null
-          ? null
-          : Icon(icon, size: context.platformVariant.touch ? 18 : 16),
-      child: Flexible(child: Text(label)),
+      prefix: showLabel ? glyph : null,
+      child: showLabel
+          ? Flexible(
+              child: Text(
+                label,
+                maxLines: loading ? 1 : null,
+                overflow: loading ? TextOverflow.ellipsis : null,
+              ),
+            )
+          : glyph!,
     );
-    return tooltip == null
+    final tip = tooltip ?? (showLabel ? null : label);
+    return tip == null
         ? button
-        : FTooltip(tipBuilder: (_, _) => Text(tooltip!), child: button);
+        : FTooltip(tipBuilder: (_, _) => Text(tip), child: button);
   }
 }
 

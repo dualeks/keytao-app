@@ -3,10 +3,12 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:keytao/src/app/options.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
 import 'package:keytao/src/ui/theme.dart';
+import 'package:keytao/src/ui/widgets.dart';
 
 import 'view_fixture.dart';
 
@@ -34,6 +36,27 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      final add = find.byKey(const ValueKey('add-scheme-button'));
+      expect(tester.widget<ActionButton>(add).iconOnly, true);
+      final keytao = tester.getRect(
+        find.byKey(const ValueKey('shelf-scheme-keytao')),
+      );
+      final easyEnglish = tester.getRect(
+        find.byKey(const ValueKey('shelf-scheme-easy_en')),
+      );
+      expect(easyEnglish.left, keytao.left);
+      expect(easyEnglish.top, greaterThan(keytao.bottom));
+      for (final url in linkedSchemeRepositories.values) {
+        final repository = find.byKey(ValueKey('shelf-repository-$url'));
+        expect(tester.getRect(repository).left, greaterThan(keytao.left));
+        expect(
+          find.descendant(
+            of: repository,
+            matching: find.byIcon(RemixIcons.externalLinkLine),
+          ),
+          findsOneWidget,
+        );
+      }
       final txjx = find.byKey(const ValueKey('shelf-scheme-txjx'));
       final more = find.descendant(
         of: txjx,

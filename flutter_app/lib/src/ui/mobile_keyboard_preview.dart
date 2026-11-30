@@ -153,7 +153,6 @@ class MobileKeyboardPreview extends StatelessWidget {
       ],
     const [
       _PreviewKey('123', action: 'keyboardMode', weight: 1.15),
-      _PreviewKey('中/En', action: 'mode'),
       _PreviewKey('，', asciiLabel: ',', hint: '!'),
       _PreviewKey('空格', action: 'space', weight: 4.2),
       _PreviewKey('。', asciiLabel: '.', hint: '?'),

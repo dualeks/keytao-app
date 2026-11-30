@@ -337,6 +337,7 @@ data class KeytaoAndroidImeConfig(
             "25ae1b176617c64fec16a55b73c9faae8abd17c3eba12d1fc67ec9f66364b854",
             "34475509153894fcd8e53f5d21b1f6d0852b800731d670e9cfe7694cdf64df2c",
             "eb7d1c456fcd78bc8505aed56ad4dad2d491327f1fbe7fce90fe1a1d438b0a09",
+            "6d6dd33d7c28255a08bb7a5baa170a8fd58c58a45c60441b6c00af2aec25d1b4",
         )
 
         private var cachedSignature: String? = null

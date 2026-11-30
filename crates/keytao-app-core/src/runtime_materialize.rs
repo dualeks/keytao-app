@@ -1938,14 +1938,21 @@ fn link_shared_grammar_models(
         Ok(()) => {}
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
         Err(_) => {
-            let temp = tempfile::Builder::new()
+            let mut temp = tempfile::Builder::new()
                 .prefix(".keytao-gram-")
-                .tempfile_in(runtime)?;
-            fs::copy(&source, temp.path())?;
-            match temp.persist_noclobber(&target) {
-                Ok(_) => {}
-                Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error.error.into()),
+                .tempfile_in(runtime)
+                .map_err(|error| crate::package_fs::context("准备语法模型临时文件", runtime, error))?;
+            let input = fs::File::open(&source)
+                .map_err(|error| crate::package_fs::context("读取语法模型", &source, error))?;
+            io::copy(&mut BufReader::new(input), &mut temp)
+                .map_err(|error| crate::package_fs::context("复制语法模型", &target, error))?;
+            temp.as_file().sync_all()?;
+            match crate::package_fs::persist_new_file(temp, &target) {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => {
+                    return Err(crate::package_fs::context("发布语法模型", &target, error).into());
+                }
             }
         }
     }
