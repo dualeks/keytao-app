@@ -95,6 +95,60 @@ fn materialize(host: &AddonHost, key: &str) {
 }
 
 #[tokio::test]
+async fn removing_an_active_git_scheme_when_the_replacement_fails_keeps_user_data() {
+    let (_directory, host) = fixture();
+    let source = host.root.join("git-source");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("demo.schema.yaml"), b"schema: {schema_id: demo, name: Demo}\n").unwrap();
+    let git = GitSchemeConfig {
+        repo_url: "https://github.com/example/rime-demo".into(),
+        mode: GitSchemeMode::Branch,
+        branch: Some("main".into()),
+        asset_name: None,
+        schema_id: None,
+    };
+    let import = || {
+        local_import::import_local_scheme_with(
+            &host.core,
+            &source,
+            "Demo",
+            None,
+            local_import::LocalImportOptions {
+                slug_hint: Some("rime-demo"),
+                origin: Some(&git.repo_url),
+                git: Some(git.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let key = import();
+    materialize(&host, &key);
+    let runtime = host.root.join("runtime").join(&key);
+    write_sync_snapshot(&runtime);
+    fs::write(
+        host.root.join(RuntimeDirs::MIGRATION_MARKER),
+        serde_json::to_vec(&serde_json::json!({"version": 1, "runtime_package": key})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        RuntimeDirs::active_package_key(&host.root).as_deref(),
+        Some(key.as_str())
+    );
+    host.fail_deploys.store(1, std::sync::atomic::Ordering::SeqCst);
+
+    remove_scheme_package(&host.core, &key, &host).await.unwrap();
+
+    assert!(RuntimeDirs::active_package_key(&host.root).is_none());
+    assert!(!host.core.state().installed_packages.contains_key(&key));
+    assert!(host.core.state().installed_packages.contains_key("keytao"));
+    assert!(!runtime.exists());
+    assert_eq!(import(), key);
+    materialize(&host, &key);
+    assert_eq!(fs::read(runtime.join(SYNC_SNAPSHOT)).unwrap(), b"sync snapshot");
+}
+
+#[tokio::test]
 async fn removal_rejects_a_busy_deploy_or_unwritable_state_without_deactivating_the_package() {
     let (_directory, host) = fixture();
     let check = || {

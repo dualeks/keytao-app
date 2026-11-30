@@ -549,10 +549,25 @@ pub async fn remove_scheme_package(
         if crate::libjd::input_engine(&root) == PackageEngine::LibjdEngine {
             installed.retain(|key| crate::libjd::imported_package_ready(core, key));
         }
-        if let Some(replacement) = installed.first() {
-            host.switch_package(replacement).await.map_err(CoreError::Other)?;
-        } else {
-            clear_active = true;
+        clear_active = true;
+        for replacement in installed {
+            match host.switch_package(&replacement).await {
+                Ok(()) => {
+                    clear_active = false;
+                    break;
+                }
+                Err(error) => {
+                    if !crate::scheme::is_local_scheme_key(scheme_key)
+                        || !store.read_meta(scheme_key)?.is_some_and(|meta| meta.git.is_some())
+                    {
+                        return Err(CoreError::Other(error));
+                    }
+                    tracing::warn!(
+                        %scheme_key, %replacement, %error,
+                        "Failed to switch to a replacement while uninstalling a Git scheme"
+                    );
+                }
+            }
         }
     }
     with_uninstall_lock(&root, scheme_key, clear_active, || {
