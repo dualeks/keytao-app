@@ -1023,6 +1023,17 @@ fn prepare_runtime(
             generated.insert("rime.lua".into(), lua.into_bytes());
         }
     }
+    if !key.starts_with("builtin/") {
+        add_bundled_dependencies(
+            bundled,
+            None,
+            None,
+            &owned,
+            &Files::new(),
+            &generated,
+            &mut bundled_files,
+        )?;
+    }
 
     let mut user = Files::new();
     let mut runtime_overrides = previous.runtime_overrides.clone();
@@ -1133,6 +1144,17 @@ fn prepare_runtime(
         &mut generated,
         &user,
     )?;
+    if !key.starts_with("builtin/") && (!user.is_empty() || !generated.is_empty()) {
+        add_bundled_dependencies(
+            bundled,
+            Some(&runtime),
+            Some(&disk_hashes),
+            &owned,
+            &user,
+            &generated,
+            &mut bundled_files,
+        )?;
+    }
     for model in choices.models.values().collect::<BTreeSet<_>>() {
         link_shared_grammar_models(control_root, &runtime, Some(model), &owned, &user, &bundled_files)?;
     }
@@ -1338,6 +1360,201 @@ fn is_runtime_config(path: &str) -> bool {
         && !path.ends_with(".dict.yaml")
         && !path.ends_with(".dict.yml")
         && !path.starts_with("opencc/")
+}
+
+fn is_dictionary_file(path: &str) -> bool {
+    path.ends_with(".dict.yaml") || path.ends_with(".dict.yml")
+}
+
+fn collect_bundled_reference(value: &Value, preset: bool, groups: &mut Vec<Vec<String>>) {
+    match value {
+        Value::String(reference) => {
+            let id = if preset {
+                reference.as_str()
+            } else {
+                reference.split_once(':').map_or("", |(id, _)| id)
+            };
+            if id.is_empty() {
+                return;
+            }
+            if id.ends_with(".yaml") || id.ends_with(".yml") {
+                groups.push(vec![id.to_owned()]);
+            } else if preset {
+                groups.push(vec![format!("{id}.yaml"), format!("{id}.symbols.yaml")]);
+            } else {
+                groups.push(vec![format!("{id}.yaml")]);
+            }
+        }
+        Value::Sequence(items) => {
+            for item in items {
+                collect_bundled_reference(item, preset, groups);
+            }
+        }
+        Value::Mapping(_) => collect_bundled_candidates(value, groups),
+        Value::Tagged(tagged) => collect_bundled_reference(&tagged.value, preset, groups),
+        _ => {}
+    }
+}
+
+fn collect_bundled_candidates(value: &Value, groups: &mut Vec<Vec<String>>) {
+    match value {
+        Value::Mapping(map) => {
+            for (key, value) in map {
+                let key = key
+                    .as_str()
+                    .unwrap_or("")
+                    .rsplit('/')
+                    .find(|part| !part.starts_with('@'))
+                    .unwrap_or("");
+                match key {
+                    "dependencies" => {
+                        let mut push_schema = |id: &str| {
+                            if !id.is_empty() {
+                                groups.push(vec![format!("{id}.schema.yaml")]);
+                            }
+                        };
+                        match value {
+                            Value::String(id) => push_schema(id),
+                            Value::Sequence(items) => {
+                                for item in items {
+                                    if let Some(id) = item.as_str() {
+                                        push_schema(id);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    "dictionary" | "packs" | "import_tables" => {
+                        let mut push_dict = |id: &str| {
+                            if !id.is_empty() {
+                                groups.push(vec![
+                                    format!("{id}.dict.yaml"),
+                                    format!("{id}.dict.yml"),
+                                ]);
+                            }
+                        };
+                        match value {
+                            Value::String(id) => push_dict(id),
+                            Value::Sequence(items) => {
+                                for item in items {
+                                    if let Some(id) = item.as_str() {
+                                        push_dict(id);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    "__include" | "__patch" | "import_preset" => {
+                        collect_bundled_reference(value, key == "import_preset", groups);
+                    }
+                    _ => collect_bundled_candidates(value, groups),
+                }
+            }
+        }
+        Value::Sequence(items) => {
+            for item in items {
+                collect_bundled_candidates(item, groups);
+            }
+        }
+        Value::Tagged(tagged) => collect_bundled_candidates(&tagged.value, groups),
+        _ => {}
+    }
+}
+
+/// Transitively pull librime built-in schemas, dictionaries, and presets from `bundled`
+/// when referenced by package or user configs, without overriding package/user files.
+fn add_bundled_dependencies(
+    bundled: &Path,
+    runtime: Option<&Path>,
+    disk_hashes: Option<&BTreeMap<String, String>>,
+    owned: &RuntimeFiles,
+    user: &Files,
+    generated: &Files,
+    bundled_files: &mut RuntimeFiles,
+) -> Result<(), CoreError> {
+    if bundled.as_os_str().is_empty() || !bundled.is_dir() {
+        return Ok(());
+    }
+    let mut pending: Vec<String> = owned
+        .keys()
+        .chain(user.keys())
+        .chain(generated.keys())
+        .chain(bundled_files.keys())
+        .filter(|path| is_runtime_config(path))
+        .cloned()
+        .collect();
+    let mut visited = BTreeSet::new();
+    while let Some(path) = pending.pop() {
+        if !visited.insert(path.clone()) {
+            continue;
+        }
+        let bytes = if let Some(bytes) = generated.get(&path).or_else(|| user.get(&path)) {
+            Cow::Borrowed(bytes.as_slice())
+        } else if let Some(source) = owned.get(&path).or_else(|| bundled_files.get(&path)) {
+            if is_dictionary_file(&path) {
+                source.dictionary_header()?
+            } else {
+                source.read()?
+            }
+        } else if let Some(runtime_dir) = runtime
+            && !disk_hashes.is_some_and(|hashes| hashes.contains_key(&path))
+            && let Ok(on_disk) = safe(runtime_dir, &path)
+            && fs::symlink_metadata(&on_disk).is_ok_and(|meta| meta.is_file())
+        {
+            let source = RuntimeFile::disk(&on_disk)?;
+            let data = if is_dictionary_file(&path) {
+                source.dictionary_header()?.into_owned()
+            } else {
+                source.read()?.into_owned()
+            };
+            Cow::Owned(data)
+        } else {
+            continue;
+        };
+        let Ok(value) = crate::upload_bundle::yaml(&bytes, &path) else {
+            continue;
+        };
+        let mut groups = Vec::new();
+        collect_bundled_candidates(&value, &mut groups);
+        for candidates in groups {
+            let existing = candidates.iter().find(|candidate| {
+                let candidate = candidate.as_str();
+                owned.contains_key(candidate)
+                    || user.contains_key(candidate)
+                    || generated.contains_key(candidate)
+                    || bundled_files.contains_key(candidate)
+                    || runtime.is_some_and(|runtime_dir| {
+                        !disk_hashes.is_some_and(|hashes| hashes.contains_key(candidate))
+                            && safe(runtime_dir, candidate)
+                                .is_ok_and(|p| fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()))
+                    })
+            });
+            if let Some(existing) = existing {
+                if !visited.contains(existing) {
+                    pending.push(existing.clone());
+                }
+                continue;
+            }
+            for candidate in candidates {
+                if private_path(&candidate) {
+                    continue;
+                }
+                let Ok(source_path) = safe(bundled, &candidate) else {
+                    continue;
+                };
+                if fs::symlink_metadata(&source_path).is_ok_and(|meta| meta.is_file()) {
+                    bundled_files.insert(candidate.clone(), RuntimeFile::disk(&source_path)?);
+                    if !visited.contains(&candidate) {
+                        pending.push(candidate);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -3164,5 +3381,201 @@ mod tests {
         let custom_after = fs::read_to_string(runtime.join("local-demo.custom.yaml")).unwrap();
         assert_eq!(custom_after, "patch:\n  menu/page_size: 7\n");
         assert!(!runtime.join(crate::grammar_hint::SCRIPT_PATH).exists());
+    }
+
+    #[test]
+    fn materializes_referenced_bundled_librime_dictionary_and_retains_essay() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let bundled = root.join("rime-data");
+        let mut sources = fixture(root, "keytao");
+        put(&bundled, "essay.txt", "词频\t100\n");
+        put(
+            &bundled,
+            "luna_pinyin.dict.yaml",
+            "---\nname: luna_pinyin\nversion: \"1\"\nuse_preset_vocabulary: true\n...\n明月\tming yue\n",
+        );
+        put(
+            &bundled,
+            "stroke.dict.yaml",
+            "---\nname: stroke\nversion: \"1\"\n...\n一\th\n",
+        );
+        put(
+            &bundled,
+            "luna_pinyin.schema.yaml",
+            "schema: {schema_id: luna_pinyin, name: Luna}\ntranslator: {dictionary: luna_pinyin}\n",
+        );
+
+        sources.insert(
+            "keytao-yjl.schema.yaml".into(),
+            b"schema:\n  schema_id: keytao-yjl\n  name: KeyTao YJL\n  dependencies:\n    - keytao-luna\nluna:\n  __include: keytao-luna.schema:/translator\n"
+                .to_vec(),
+        );
+        sources.insert(
+            "keytao-luna.schema.yaml".into(),
+            b"schema:\n  schema_id: keytao-luna\n  name: KeyTao Luna\ntranslator:\n  dictionary: luna_pinyin\n  prism: keytao-luna\n"
+                .to_vec(),
+        );
+
+        materialize(root, &bundled, "keytao", sources.clone(), None, None).unwrap();
+        let runtime = RuntimeDirs::isolated_user_data_dir(root, "keytao").unwrap();
+        assert!(runtime.join("luna_pinyin.dict.yaml").is_file());
+        assert!(runtime.join("essay.txt").is_file());
+        assert!(!runtime.join("stroke.dict.yaml").exists());
+        assert!(!runtime.join("luna_pinyin.schema.yaml").exists());
+
+        // Removing the dependency cleans up the bundled dictionary and essay on re-materialization.
+        sources.remove("keytao-yjl.schema.yaml");
+        sources.remove("keytao-luna.schema.yaml");
+        materialize(root, &bundled, "keytao", sources, None, None).unwrap();
+        assert!(!runtime.join("luna_pinyin.dict.yaml").exists());
+        assert!(!runtime.join("essay.txt").exists());
+    }
+
+    #[test]
+    fn materializes_transitive_bundled_dependencies_and_respects_package_and_user_precedence() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let bundled = root.join("rime-data");
+        put(&bundled, "default.yaml", "punctuator: {}\n");
+        put(
+            &bundled,
+            "luna_pinyin_simp.schema.yaml",
+            "__include: luna_pinyin.schema:/\nschema: {schema_id: luna_pinyin_simp, name: Luna Simp}\n",
+        );
+        put(
+            &bundled,
+            "luna_pinyin.schema.yaml",
+            "schema:\n  schema_id: luna_pinyin\n  name: Luna\n  dependencies:\n    - stroke\nspeller:\n  algebra:\n    __patch:\n      - pinyin:/abbreviation\ntranslator:\n  dictionary: luna_pinyin\n",
+        );
+        put(
+            &bundled,
+            "stroke.schema.yaml",
+            "schema:\n  schema_id: stroke\n  name: Stroke\n  dependencies:\n    - luna_pinyin\ntranslator:\n  dictionary: stroke\n",
+        );
+        put(&bundled, "pinyin.yaml", "abbreviation: []\n");
+        put(
+            &bundled,
+            "luna_pinyin.dict.yaml",
+            "---\nname: luna_pinyin\n...\n明\tming\n",
+        );
+        put(
+            &bundled,
+            "stroke.dict.yaml",
+            "---\nname: stroke\n...\n一\th\n",
+        );
+        put(root, "secret.dict.yaml", "---\nname: secret\n...\n");
+
+        let mut sources = Files::new();
+        sources.insert(
+            "demo.schema.yaml".into(),
+            b"schema:\n  schema_id: demo\n  name: Demo\n  dependencies:\n    - luna_pinyin_simp\n    - ../secret\ntranslator:\n  dictionary: ../secret\n"
+                .to_vec(),
+        );
+        // Package ships its own luna_pinyin.dict.yaml; bundled must not override it.
+        sources.insert(
+            "luna_pinyin.dict.yaml".into(),
+            "---\nname: luna_pinyin\n...\n包自带\tbao\n".as_bytes().to_vec(),
+        );
+
+        materialize(root, &bundled, "demo", sources.clone(), None, None).unwrap();
+        let runtime = RuntimeDirs::isolated_user_data_dir(root, "demo").unwrap();
+        assert!(runtime.join("luna_pinyin_simp.schema.yaml").is_file());
+        assert!(runtime.join("luna_pinyin.schema.yaml").is_file());
+        assert!(runtime.join("stroke.schema.yaml").is_file());
+        assert!(runtime.join("pinyin.yaml").is_file());
+        assert!(runtime.join("stroke.dict.yaml").is_file());
+        assert_eq!(
+            fs::read_to_string(runtime.join("luna_pinyin.dict.yaml")).unwrap(),
+            "---\nname: luna_pinyin\n...\n包自带\tbao\n"
+        );
+        assert!(!runtime.join("secret.dict.yaml").exists());
+
+        // User custom.yaml referencing another bundled preset pulls it in without error.
+        put(&bundled, "extra_preset.yaml", "key_binder: {}\n");
+        put(
+            &runtime,
+            "demo.custom.yaml",
+            "patch:\n  key_binder/import_preset: extra_preset\n",
+        );
+        materialize(root, &bundled, "demo", sources, None, None).unwrap();
+        assert!(runtime.join("extra_preset.yaml").is_file());
+    }
+
+    #[test]
+    #[cfg(not(target_os = "ios"))]
+    fn isolated_deploy_compiles_schema_with_bundled_builtin_dictionary_dependency() {
+        if crate::run_librime_test_in_child(
+            "runtime_materialize::tests::isolated_deploy_compiles_schema_with_bundled_builtin_dictionary_dependency",
+        ) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let bundled = root.join("rime-data");
+        smoke_fixture::write(&bundled).unwrap();
+        put(
+            &bundled,
+            "luna_pinyin.dict.yaml",
+            "---\nname: luna_pinyin\nversion: \"1\"\nsort: by_weight\n...\n明\tming\n月\tyue\n",
+        );
+        let package_shared = root.join("packages").join("keytao").join("files");
+        fs::create_dir_all(&package_shared).unwrap();
+
+        let mut sources = Files::new();
+        let main_schema = r#"schema:
+  schema_id: keytao-yjl
+  name: KeyTao YJL
+  dependencies:
+    - keytao-luna
+engine:
+  processors:
+    - speller
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - abc_segmentor
+    - fallback_segmentor
+  translators:
+    - script_translator
+    - script_translator@luna
+speller:
+  alphabet: zyxwvutsrqponmlkjihgfedcba
+translator:
+  dictionary: keytao-yjl
+luna:
+  __include: keytao-luna.schema:/translator
+"#;
+        let dep_schema = r#"schema:
+  schema_id: keytao-luna
+  name: KeyTao Luna
+translator:
+  dictionary: luna_pinyin
+  prism: keytao-luna
+speller:
+  alphabet: zyxwvutsrqponmlkjihgfedcba
+"#;
+        let main_dict = "---\nname: keytao-yjl\nversion: \"1\"\n...\n键\tjm\n";
+        sources.insert("keytao-yjl.schema.yaml".into(), main_schema.as_bytes().to_vec());
+        sources.insert("keytao-luna.schema.yaml".into(), dep_schema.as_bytes().to_vec());
+        sources.insert("keytao-yjl.dict.yaml".into(), main_dict.as_bytes().to_vec());
+        for (name, bytes) in &sources {
+            fs::write(package_shared.join(name), bytes).unwrap();
+        }
+
+        materialize(root, &bundled, "keytao", sources, None, None).unwrap();
+        let runtime = RuntimeDirs::isolated_user_data_dir(root, "keytao").unwrap();
+        assert!(runtime.join("luna_pinyin.dict.yaml").is_file());
+
+        // Deploy with package_shared (not bundled!) as shared_data_dir, matching isolated runtime deploys.
+        keytao_core::deploy(
+            runtime.display().to_string(),
+            package_shared.display().to_string(),
+        )
+        .unwrap();
+        assert!(runtime.join("build/keytao-yjl.schema.yaml").is_file());
+        assert!(runtime.join("build/keytao-luna.prism.bin").is_file());
+        assert!(runtime.join("build/luna_pinyin.table.bin").is_file());
     }
 }

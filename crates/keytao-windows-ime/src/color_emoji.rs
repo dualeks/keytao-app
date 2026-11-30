@@ -674,7 +674,7 @@ mod tests {
     fn windows_directwrite_renders_color_emoji_clusters() {
         let mut rasterizer =
             ColorEmojiRasterizer::new().expect("Direct2D/DirectWrite emoji rasterizer");
-        for emoji in ["😀", "🚫", "🇨🇳", "👨‍👩‍👧‍👦", "1️⃣"] {
+        for emoji in ["😀", "🚫", "👨‍👩‍👧‍👦", "1️⃣"] {
             let glyph = rasterizer
                 .rasterize(emoji, 24.0)
                 .unwrap_or_else(|| panic!("failed to rasterize color emoji {emoji}"));
@@ -688,5 +688,11 @@ mod tests {
                 "expected color pixels for {emoji}"
             );
         }
+        // Windows Segoe UI Emoji intentionally omits country flag glyphs and falls back to monochrome regional indicators.
+        let flag = rasterizer
+            .rasterize("🇨🇳", 24.0)
+            .expect("failed to rasterize regional indicator cluster");
+        assert!(flag.width > 0 && flag.height > 0);
+        assert!(flag.advance_width > 0.0);
     }
 }

@@ -26,7 +26,7 @@ use keytao_core::InputContextPolicy;
 use windows::{
     core::{Interface, GUID, HRESULT, VARIANT},
     Win32::{
-        Foundation::{E_FAIL, E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, LPARAM, S_FALSE, S_OK, WPARAM},
+        Foundation::{E_FAIL, E_INVALIDARG, E_NOTIMPL, E_POINTER, LPARAM, S_FALSE, S_OK, WPARAM},
         System::Com::CoTaskMemFree,
         System::Threading::GetCurrentThreadId,
         UI::Controls::EM_GETPASSWORDCHAR,
@@ -309,12 +309,8 @@ pub(crate) fn merge_probe_failed_state(
 
 fn compartment_probe(manager: &ITfCompartmentMgr, guid: &GUID) -> ContextProbe {
     unsafe {
-        let compartment = match manager.GetCompartment(guid) {
-            Ok(compartment) => compartment,
-            Err(error) if matches!(error.code(), S_FALSE | E_NOTIMPL) => {
-                return ContextProbe::Clear;
-            }
-            Err(_) => return ContextProbe::Unknown,
+        let Ok(compartment) = manager.GetCompartment(guid) else {
+            return ContextProbe::Unknown;
         };
         let Ok(value) = compartment.GetValue() else {
             return ContextProbe::Unknown;
@@ -517,14 +513,7 @@ fn read_password_scope(ec: u32, context: &ITfContext) -> ContextProbe {
         }
         if result.is_err() {
             report_scope_probe("app_property", result, 0);
-            return if result == TF_E_DISCONNECTED {
-                ContextProbe::Unknown
-            } else if matches!(result, E_FAIL | E_INVALIDARG | E_NOINTERFACE) {
-                // Optional application property unsupported/unavailable on this host.
-                ContextProbe::Unavailable
-            } else {
-                ContextProbe::Unknown
-            };
+            return ContextProbe::Unknown;
         }
         let Some(property) = property else {
             // S_OK with a null object is malformed, not an absent property.
@@ -661,25 +650,30 @@ unsafe fn input_scopes_probe(
     ec: u32,
     range: &windows::Win32::UI::TextServices::ITfRange,
 ) -> ContextProbe {
-    let value = match property.GetValue(ec, range) {
-        Ok(value) => value,
-        Err(error) => {
-            let code = error.code();
-            if matches!(code, E_FAIL | S_FALSE | E_NOTIMPL | E_INVALIDARG) {
-                // Word, RichEdit, and custom TSF hosts return these when no input
-                // scope is attached. Input scopes are optional and must not block
-                // Chinese input or trigger continuous re-probing.
-                report_scope_probe("property_value_unavailable", code, 0);
-                return ContextProbe::Unavailable;
-            }
-            if code == TF_E_NOLOCK {
-                report_scope_probe("property_value_nolock", code, 0);
-                return ContextProbe::ProbeFailed;
-            }
-            report_scope_probe("property_value", code, 0);
-            return ContextProbe::Unknown;
-        }
-    };
+    // Call the raw vtable slot so S_FALSE is not collapsed into Ok(empty VARIANT),
+    // which would misclassify unavailable input-scope metadata as Clear.
+    let mut value = VARIANT::default();
+    let code = (Interface::vtable(property).GetValue)(
+        property.as_raw(),
+        ec,
+        range.as_raw(),
+        std::ptr::from_mut(&mut value).cast(),
+    );
+    if matches!(code, E_FAIL | S_FALSE | E_NOTIMPL | E_INVALIDARG) {
+        // Word, RichEdit, and custom TSF hosts return these when no input
+        // scope is attached. Input scopes are optional and must not block
+        // Chinese input or trigger continuous re-probing.
+        report_scope_probe("property_value_unavailable", code, 0);
+        return ContextProbe::Unavailable;
+    }
+    if code == TF_E_NOLOCK {
+        report_scope_probe("property_value_nolock", code, 0);
+        return ContextProbe::ProbeFailed;
+    }
+    if code.is_err() {
+        report_scope_probe("property_value", code, 0);
+        return ContextProbe::Unknown;
+    }
     input_scope_value_probe(&value)
 }
 
