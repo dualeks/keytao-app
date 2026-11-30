@@ -1595,7 +1595,14 @@ class _ChainEditorState extends State<_ChainEditor> {
                       Expanded(
                         child: Text.rich(
                           TextSpan(text: '同码词条 · ', children: [
-                            TextSpan(text: widget.insertAtCandidate ? _targetCode : widget.code, style: TextStyle(fontFamily: 'monospace', color: accent)),
+                            TextSpan(
+                              text: widget.insertAtCandidate ? _targetCode : widget.code,
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontFamilyFallback: appFontFallback(context),
+                                color: accent,
+                              ),
+                            ),
                           ]),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,

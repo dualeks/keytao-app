@@ -53,6 +53,7 @@ mod generation_response;
 use generation_response::{GenerationResponse, RequestError};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(80);
+const CONTROL_TIMEOUT: Duration = Duration::from_millis(250);
 const KEY_TIMEOUT: Duration = Duration::from_secs(2);
 const BUILD_TIMEOUT: Duration = Duration::from_secs(30);
 const GENERATION_POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -143,7 +144,8 @@ impl PipeState {
 fn request_timeout(request: &Request) -> Duration {
     match request {
         Request::Generation => REQUEST_TIMEOUT,
-        _ => KEY_TIMEOUT,
+        Request::ProcessKeys { .. } | Request::ProcessEnter => KEY_TIMEOUT,
+        _ => CONTROL_TIMEOUT,
     }
 }
 

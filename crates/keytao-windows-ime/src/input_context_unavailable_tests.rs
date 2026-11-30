@@ -9,22 +9,22 @@ fn unavailable() -> ContextInputState {
 }
 
 #[test]
-fn unavailable_optional_metadata_allows_input_but_requires_another_probe() {
+fn unavailable_optional_metadata_allows_input_without_continuous_reprobing() {
     let state = unavailable();
     assert!(!state.is_sensitive());
     assert_eq!(state.block_reason(), None);
-    assert!(state.needs_retry());
+    assert!(!state.needs_retry());
 
     let merged = merge_probe_failed_state(None, state);
     assert_eq!(merged.password, ContextProbe::Unavailable);
-    assert!(merged.password_probe_failed);
+    assert!(!merged.password_probe_failed);
     assert!(!merged.is_sensitive());
     assert_eq!(merged.block_reason(), None);
-    assert!(merged.needs_retry());
+    assert!(!merged.needs_retry());
 }
 
 #[test]
-fn unavailable_read_keeps_the_same_contexts_known_scope_and_retry_flag() {
+fn unavailable_read_keeps_the_same_contexts_known_scope() {
     for known in [ContextProbe::Clear, ContextProbe::Restricted] {
         let previous = ContextInputState {
             password: known,
@@ -32,8 +32,8 @@ fn unavailable_read_keeps_the_same_contexts_known_scope_and_retry_flag() {
         };
         let merged = merge_probe_failed_state(Some(previous), unavailable());
         assert_eq!(merged.password, known);
-        assert!(merged.password_probe_failed);
-        assert!(merged.needs_retry());
+        assert!(!merged.password_probe_failed);
+        assert!(!merged.needs_retry());
         assert_eq!(merged.is_sensitive(), known == ContextProbe::Restricted);
         assert_eq!(
             merged.block_reason(),
@@ -54,8 +54,8 @@ fn unavailable_new_context_does_not_inherit_the_old_password_scope() {
     let new_context = merge_probe_failed_state(None, unavailable());
     assert_eq!(new_context.password, ContextProbe::Unavailable);
     assert!(!new_context.is_sensitive());
-    assert!(new_context.password_probe_failed);
-    assert!(new_context.needs_retry());
+    assert!(!new_context.password_probe_failed);
+    assert!(!new_context.needs_retry());
 }
 
 #[test]
@@ -72,8 +72,8 @@ fn unavailable_read_does_not_reuse_an_unknown_answer() {
         let merged = merge_probe_failed_state(Some(previous), unavailable());
         assert_eq!(merged.password, ContextProbe::Unavailable);
         assert!(!merged.is_sensitive());
-        assert!(merged.password_probe_failed);
-        assert!(merged.needs_retry());
+        assert!(!merged.password_probe_failed);
+        assert!(!merged.needs_retry());
     }
 }
 
@@ -92,7 +92,7 @@ fn unavailable_scope_never_overrides_disabled_or_unknown_compartments() {
         ] {
             let merged = merge_probe_failed_state(None, state);
             assert!(merged.is_sensitive());
-            assert!(merged.needs_retry());
+            assert_eq!(merged.needs_retry(), restriction == ContextProbe::Unknown);
             assert_eq!(
                 merged.block_reason(),
                 Some(if restriction == ContextProbe::Restricted {
@@ -125,8 +125,8 @@ fn unknown_then_unavailable_never_erase_a_previously_declared_sensitive_scope() 
         password: ContextProbe::Restricted,
         ..ContextInputState::unrestricted()
     };
-    // A disconnected context, failed selection, or E_ACCESSDENIED has no new
-    // declaration. Its Unknown result must not erase the sensitive history.
+    // A disconnected context or E_ACCESSDENIED has no new declaration.
+    // Its Unknown result must not erase the sensitive history.
     let unknown = ContextInputState {
         password: ContextProbe::Unknown,
         ..ContextInputState::unrestricted()
@@ -143,9 +143,9 @@ fn unknown_then_unavailable_never_erase_a_previously_declared_sensitive_scope() 
         still_unavailable.block_reason(),
         Some(InputBlockReason::Sensitive)
     );
-    assert!(still_unavailable.password_probe_failed);
+    assert!(!still_unavailable.password_probe_failed);
     assert!(still_unavailable.is_sensitive());
-    assert!(still_unavailable.needs_retry());
+    assert!(!still_unavailable.needs_retry());
 
     let clear =
         merge_probe_failed_state(Some(still_unavailable), ContextInputState::unrestricted());
@@ -153,11 +153,11 @@ fn unknown_then_unavailable_never_erase_a_previously_declared_sensitive_scope() 
     assert!(!clear.password_probe_failed);
     assert!(!clear.needs_retry());
 
-    // Changing context discards the old sensitive history, not its retry policy.
+    // Changing context discards the old sensitive history.
     let other_context = merge_probe_failed_state(None, unavailable());
     assert_eq!(other_context.password, ContextProbe::Unavailable);
     assert!(!other_context.is_sensitive());
-    assert!(other_context.needs_retry());
+    assert!(!other_context.needs_retry());
 }
 
 #[test]

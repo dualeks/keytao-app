@@ -1698,6 +1698,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
                 textScaler: TextScaler.noScaling,
                 style: TextStyle(
                   fontFamily: fontFamily,
+                  fontFamilyFallback: appFontFallback(context),
                   color: color(hint, 'foreground'),
                   fontSize: fontSize,
                 ),

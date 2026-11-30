@@ -30,6 +30,7 @@ form_urlencoded = "1"
 version = "0.58"
 features = [
   "implement",
+  "Foundation_Numerics",
   "Win32_Foundation",
   "Win32_UI_Accessibility",
   "Win32_UI_Controls",
@@ -40,6 +41,7 @@ features = [
   "Win32_System_Pipes",
   "Win32_System_RemoteDesktop",
   "Win32_System_Com",
+  "Win32_System_Ole",
   "Win32_System_Registry",
   "Win32_System_LibraryLoader",
   "Win32_System_Threading",
@@ -49,4 +51,8 @@ features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_Graphics_Gdi",
+  "Win32_Graphics_Direct2D",
+  "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dxgi_Common",
 ]

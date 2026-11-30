@@ -32,6 +32,7 @@ struct TextStore {
     clipped: bool,
     extent_fails: bool,
     has_adjacent_text: bool,
+    adjacent_char: Option<u16>,
     viewport: Option<RECT>,
     viewport_queries: Cell<usize>,
     extent_queries: RefCell<Vec<bool>>,
@@ -50,6 +51,7 @@ impl TextStore {
             clipped: false,
             extent_fails: false,
             has_adjacent_text: false,
+            adjacent_char: None,
             viewport: None,
             viewport_queries: Cell::new(0),
             extent_queries: RefCell::new(Vec::new()),
@@ -135,8 +137,28 @@ impl ITfRange_Impl for MockRange_Impl {
         Ok(self.store.range(self.collapsed.get()))
     }
 
+    fn GetText(
+        &self,
+        _ec: u32,
+        _flags: u32,
+        text: PWSTR,
+        max: u32,
+        count: *mut u32,
+    ) -> Result<()> {
+        let Some(ch) = self.store.adjacent_char else {
+            return Err(E_NOTIMPL.into());
+        };
+        if max == 0 || text.is_null() || count.is_null() {
+            return Err(E_FAIL.into());
+        }
+        unsafe {
+            *text.0 = ch;
+            *count = 1;
+        }
+        Ok(())
+    }
+
     unimplemented_methods! {
-        fn GetText(&self, ec: u32, flags: u32, text: PWSTR, max: u32, count: *mut u32) -> ();
         fn SetText(&self, ec: u32, flags: u32, text: &PCWSTR, count: i32) -> ();
         fn GetFormattedText(&self, ec: u32) -> IDataObject;
         fn GetEmbedded(&self, ec: u32, service: *const GUID, iid: *const GUID) -> IUnknown;
@@ -581,6 +603,7 @@ fn returning_to_the_same_context_after_focus_reset_does_not_revive_old_ui() {
         caret: super::CaretProbe {
             owner_hwnd: HWND::default(),
             position: None,
+            clipped_position: None,
             viewport: None,
         },
         document_mgr: None,
@@ -600,4 +623,30 @@ fn returning_to_the_same_context_after_focus_reset_does_not_revive_old_ui() {
     assert!(!super::window_update_is_current(
         &state, &update, generation
     ));
+}
+
+#[test]
+fn paragraph_break_adjacent_characters_are_skipped_for_collapsed_caret() {
+    // Microsoft Word ends every paragraph with `\r`. On a blank line between
+    // paragraphs, both adjacent shifts land on `\r`; skipping them avoids
+    // anchoring to the previous paragraph or a bogus paragraph-mark extent.
+    let store = Rc::new(TextStore {
+        has_adjacent_text: true,
+        adjacent_char: Some(b'\r' as u16),
+        ..TextStore::empty()
+    });
+    assert_eq!(probe(&store), Some((120, 220)));
+    assert_eq!(*store.shift_requests.borrow(), [1, -1]);
+    assert_eq!(*store.extent_queries.borrow(), [true]);
+}
+
+#[test]
+fn clipped_extent_is_preserved_only_as_secondary_fallback() {
+    let store = Rc::new(TextStore {
+        clipped: true,
+        ..TextStore::empty()
+    });
+    let probed = super::probe_caret(0, &store.context(), None, &ImeState::empty(), false);
+    assert_eq!(probed.position, None);
+    assert_eq!(probed.clipped_position, Some((120, 220)));
 }

@@ -73,16 +73,23 @@ struct InputContextRetry {
 
 impl InputContextRetry {
     fn due(&self, context: Option<usize>, client_id: u32, now: Instant) -> bool {
-        let interval = if self.last_context == context && self.consecutive_sync_refusals >= 3 {
+        if client_id == 0 {
+            return false;
+        }
+        // Never throttle a different context because of an older context's retry
+        // deadline; otherwise switching inputs can stall in `Unknown` pass-through.
+        if self.last_context != context {
+            return true;
+        }
+        let interval = if self.consecutive_sync_refusals >= 3 {
             INPUT_CONTEXT_SYNC_BACKOFF
         } else {
             INPUT_CONTEXT_RETRY_INTERVAL
         };
-        client_id != 0
-            && (!self.retry_pending
-                || self
-                    .last_attempt
-                    .is_none_or(|attempt| now.saturating_duration_since(attempt) >= interval))
+        !self.retry_pending
+            || self
+                .last_attempt
+                .is_none_or(|attempt| now.saturating_duration_since(attempt) >= interval)
     }
 
     fn begin_attempt(&mut self, context: Option<usize>, now: Instant) {
@@ -197,6 +204,7 @@ pub struct TsfState {
     /// computed yet (`TF_E_NOLAYOUT`) so the panel never jumps to a corner.
     pub last_caret: Option<CaretPosition>,
     pub last_shown_caret: Option<CaretPosition>,
+    pub(crate) last_shown_caret_source: Option<CaretSource>,
     pub caret_retry_attempts: u8,
     pub caret_retry_armed: bool,
     pub caret_retry_active: bool,
@@ -351,6 +359,7 @@ impl TsfState {
             key_context: None,
             last_caret: None,
             last_shown_caret: None,
+            last_shown_caret_source: None,
             caret_retry_attempts: 0,
             caret_retry_armed: false,
             caret_retry_active: false,
@@ -863,10 +872,16 @@ fn refresh_pending_focus_state(shared_state: &SharedState) {
     let Some(session) = session else {
         return;
     };
-    if session.set_context_ascii_mode(None).is_none() {
+    let Some(cleared_state) = session.set_context_ascii_mode(None) else {
         return;
-    }
-    let ime_state = session.state();
+    };
+    // `set_context_ascii_mode(None)` already returns the current server state;
+    // only issue a fallback `state()` RPC if the schema id was omitted.
+    let ime_state = if cleared_state.schema_id.is_empty() {
+        session.state()
+    } else {
+        cleared_state
+    };
     if ime_state.schema_id.is_empty() {
         return;
     }
@@ -1635,7 +1650,7 @@ pub(crate) fn update_ime_windows(
             || !ime_state.candidates.is_empty()
             || !ime_state.preedit.is_empty();
         if show && allow_candidate_window {
-            if let Some((caret, _)) = caret {
+            if let Some((caret, source)) = caret {
                 if candidate_win.show(
                     ime_state,
                     caret.x,
@@ -1645,12 +1660,16 @@ pub(crate) fn update_ime_windows(
                     embedded,
                     deployment_hint.as_deref(),
                 ) {
-                    shared_state.borrow_mut().last_shown_caret = Some(caret);
+                    let mut st = shared_state.borrow_mut();
+                    st.last_shown_caret = Some(caret);
+                    st.last_shown_caret_source = Some(source);
                 }
             }
         } else {
             candidate_win.hide();
-            shared_state.borrow_mut().last_shown_caret = None;
+            let mut st = shared_state.borrow_mut();
+            st.last_shown_caret = None;
+            st.last_shown_caret_source = None;
         }
         let caret_source = caret.map(|(_, source)| source);
         let retry_armed = shared_state.borrow().caret_retry_armed;
@@ -2397,17 +2416,16 @@ mod tests {
     }
 
     #[test]
-    fn probe_retry_timestamp_survives_focus_and_compartment_churn() {
+    fn probe_retry_timestamp_throttles_same_context_without_blocking_new_contexts() {
         let now = Instant::now();
         let mut retry = InputContextRetry::default();
         retry.begin_attempt(Some(1), now);
         retry.finish_attempt(true, true);
-        for context in [Some(1), None, Some(2), Some(1)] {
-            // Every callback consults the last attempt; querying or refreshing
-            // compartments cannot create an earlier deadline.
-            assert!(!retry.due(context, 1, now + Duration::from_millis(249)));
-            assert_eq!(retry.last_attempt, Some(now));
-        }
+        assert!(!retry.due(Some(1), 1, now + Duration::from_millis(249)));
+        assert_eq!(retry.last_attempt, Some(now));
+        // Switching to a different input context must be probed immediately
+        // instead of stalling in pass-through behind an older context's timer.
+        assert!(retry.due(Some(2), 1, now + Duration::from_millis(10)));
         assert!(retry.due(Some(1), 1, now + INPUT_CONTEXT_RETRY_INTERVAL));
     }
 

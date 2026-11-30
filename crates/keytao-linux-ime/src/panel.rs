@@ -53,7 +53,7 @@ const TEXT_FALLBACK_PATTERNS: &[&str] = &[
     "LXGW WenKai:lang=zh",
 ];
 const SYMBOL_FALLBACK_PATTERNS: &[&str] =
-    &["Noto Sans Symbols 2", "symbol", "emoji", "Noto Color Emoji"];
+    &["Noto Color Emoji", "emoji", "Noto Sans Symbols 2", "symbol"];
 
 #[derive(Clone, Debug)]
 pub struct FontSource {
@@ -253,12 +253,14 @@ fn load_symbol_fonts() -> Vec<FontSource> {
     }
 
     const PATHS: &[&str] = &[
+        "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+        "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+        "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
+        "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
         "/usr/share/fonts/noto/NotoSansSymbols2-Regular.otf",
         "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.otf",
         "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
-        "/usr/share/fonts/noto/NotoColorEmoji.ttf",
-        "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
         "/usr/share/fonts/noto/NotoEmoji-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoEmoji-Regular.ttf",
     ];
@@ -1744,15 +1746,28 @@ impl PanelRenderer {
                     if px < 0 || py < 0 || px >= pm.width() as i32 || py >= pm.height() as i32 {
                         continue;
                     }
-                    blend_pixel(
-                        pm,
-                        px,
-                        py,
-                        r,
-                        g,
-                        b,
-                        alpha as f32 / 255.0 * color[3] as f32 / 255.0,
-                    );
+                    if layout.pixel_mode == Some(PixelMode::Bgra) {
+                        blend_premultiplied_pixel(
+                            pm,
+                            px,
+                            py,
+                            r,
+                            g,
+                            b,
+                            alpha,
+                            color[3] as f32 / 255.0,
+                        );
+                    } else {
+                        blend_pixel(
+                            pm,
+                            px,
+                            py,
+                            r,
+                            g,
+                            b,
+                            alpha as f32 / 255.0 * color[3] as f32 / 255.0,
+                        );
+                    }
                 }
             }
             x += layout.advance;
@@ -1798,6 +1813,17 @@ impl PanelRenderer {
     }
 
     fn face_for_char(&self, ch: char) -> Option<&Face> {
+        let prefer_color = is_default_emoji_presentation(ch);
+        if prefer_color {
+            if let Some(face) = self
+                .theme_face
+                .iter()
+                .chain(self.faces.iter())
+                .find(|face| face.has_color() && face.get_char_index(ch as usize).unwrap_or_default() != 0)
+            {
+                return Some(face);
+            }
+        }
         self.theme_face
             .iter()
             .chain(self.faces.iter())
@@ -1806,7 +1832,61 @@ impl PanelRenderer {
 }
 
 fn is_zero_width_selector(ch: char) -> bool {
-    matches!(ch, '\u{fe0e}' | '\u{fe0f}' | '\u{200d}')
+    matches!(
+        ch,
+        '\u{fe0e}' | '\u{fe0f}' | '\u{200d}' | '\u{1f3fb}'..='\u{1f3ff}'
+    )
+}
+
+fn is_default_emoji_presentation(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x231A..=0x231B
+            | 0x23E9..=0x23EC
+            | 0x23F0
+            | 0x23F3
+            | 0x25FD..=0x25FE
+            | 0x2614..=0x2615
+            | 0x2648..=0x2653
+            | 0x267F
+            | 0x2693
+            | 0x26A1
+            | 0x26AA..=0x26AB
+            | 0x26BD..=0x26BE
+            | 0x26C4..=0x26C5
+            | 0x26CE
+            | 0x26D4
+            | 0x26EA
+            | 0x26F2..=0x26F3
+            | 0x26F5
+            | 0x26FA
+            | 0x26FD
+            | 0x2705
+            | 0x270A..=0x270B
+            | 0x2728
+            | 0x274C
+            | 0x274E
+            | 0x2753..=0x2755
+            | 0x2757
+            | 0x2795..=0x2797
+            | 0x27B0
+            | 0x27BF
+            | 0x2B1B..=0x2B1C
+            | 0x2B50
+            | 0x2B55
+            | 0x1F004
+            | 0x1F0CF
+            | 0x1F18E
+            | 0x1F191..=0x1F19A
+            | 0x1F201
+            | 0x1F21A
+            | 0x1F22F
+            | 0x1F232..=0x1F236
+            | 0x1F238..=0x1F23A
+            | 0x1F250..=0x1F251
+            | 0x1F300..=0x1F9FF
+            | 0x1FA70..=0x1FAFF
+    )
 }
 
 pub(crate) fn state_to_panel_input(state: &ImeState) -> CandidatePanelInput {
@@ -1890,6 +1970,45 @@ fn blend_pixel(pm: &mut Pixmap, px: i32, py: i32, r: u8, g: u8, b: u8, alpha: f3
     d[off + 1] = lerp(d[off + 1], g, a);
     d[off + 2] = lerp(d[off + 2], b, a);
     d[off + 3] = (255.0 * a + d[off + 3] as f32 * (1.0 - a)).round() as u8;
+}
+
+fn blend_premultiplied_pixel(
+    pm: &mut Pixmap,
+    px: i32,
+    py: i32,
+    r: u8,
+    g: u8,
+    b: u8,
+    alpha: u8,
+    opacity: f32,
+) {
+    if alpha == 0
+        || opacity <= 0.0
+        || px < 0
+        || py < 0
+        || px >= pm.width() as i32
+        || py >= pm.height() as i32
+    {
+        return;
+    }
+    let off = (py as usize * pm.width() as usize + px as usize) * 4;
+    let d = pm.data_mut();
+    let op = opacity.clamp(0.0, 1.0);
+    let sr = r as f32 * op;
+    let sg = g as f32 * op;
+    let sb = b as f32 * op;
+    let sa = alpha as f32 * op;
+    let inv_sa = 1.0 - (sa / 255.0);
+    d[off] = (sr + d[off] as f32 * inv_sa).round().clamp(0.0, 255.0) as u8;
+    d[off + 1] = (sg + d[off + 1] as f32 * inv_sa)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    d[off + 2] = (sb + d[off + 2] as f32 * inv_sa)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    d[off + 3] = (sa + d[off + 3] as f32 * inv_sa)
+        .round()
+        .clamp(0.0, 255.0) as u8;
 }
 
 

@@ -4,8 +4,8 @@ mod composition_rules;
 use composition_rules::{
     composition_end_retry_delay_ms, composition_end_to_finish_first,
     leftover_to_delete_on_host_termination, may_process_key, may_terminate_composition,
-    retain_exhausted_composition_end_for_cleanup, should_backoff_composition_end_failure,
-    should_clear_terminated_composition, should_drop_pending_context, should_retry_commit,
+    should_backoff_composition_end_failure, should_clear_terminated_composition,
+    should_drop_pending_context, should_retry_commit,
 };
 use std::collections::VecDeque;
 
@@ -304,11 +304,7 @@ fn refused_sync_end_switches_to_async_immediately_and_exhausted_end_cleans_up_ra
         failures += 1;
         if composition_end_retry_delay_ms(failures).is_none() {
             host.pending_ends.clear();
-            if retain_exhausted_composition_end_for_cleanup() {
-                dormant_cleanup = true;
-            } else {
-                host.compositions.clear();
-            }
+            dormant_cleanup = true;
         }
     }
     assert_eq!(failures, 5);

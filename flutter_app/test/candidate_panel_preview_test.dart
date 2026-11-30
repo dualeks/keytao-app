@@ -1309,4 +1309,61 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   }
+
+  testWidgets(
+    'app theme and candidate panel preview include system color emoji font fallback on all platforms',
+    (tester) async {
+      for (final (platform, emojiFont) in [
+        (BridgePlatform.windows, 'Segoe UI Emoji'),
+        (BridgePlatform.macOs, 'Apple Color Emoji'),
+        (BridgePlatform.ios, 'Apple Color Emoji'),
+        (BridgePlatform.linux, 'Noto Color Emoji'),
+        (BridgePlatform.android, 'Noto Color Emoji'),
+      ]) {
+        final controller = ViewController(platform);
+        addTearDown(controller.dispose);
+        final theme = controller.resolveCandidatePanelPreview(
+          colorScheme: UiColorSchemeDto.light,
+          accentColor: '#3B73D9',
+          fontSize: 20,
+          systemDark: false,
+        );
+        late BuildContext capturedContext;
+        await tester.pumpWidget(
+          KeyTaoTheme(
+            platform: platform,
+            home: Builder(
+              builder: (context) {
+                capturedContext = context;
+                return FScaffold(
+                  child: CandidatePanelPreview(
+                    theme: theme,
+                    showPreedit: true,
+                    candidates: const [
+                      (text: '😀', comment: '🚫'),
+                      (text: '键道', comment: 'jd'),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          Theme.of(capturedContext).textTheme.bodyMedium?.fontFamilyFallback,
+          contains(emojiFont),
+        );
+        expect(
+          capturedContext.theme.typography.body.md.fontFamilyFallback,
+          contains(emojiFont),
+        );
+        expect(
+          tester.widget<Text>(_firstText).style?.fontFamilyFallback,
+          contains(emojiFont),
+        );
+      }
+    },
+  );
 }

@@ -26,7 +26,7 @@ use keytao_core::InputContextPolicy;
 use windows::{
     core::{Interface, GUID, HRESULT, VARIANT},
     Win32::{
-        Foundation::{E_FAIL, E_NOTIMPL, E_POINTER, LPARAM, S_FALSE, S_OK, WPARAM},
+        Foundation::{E_FAIL, E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, LPARAM, S_FALSE, S_OK, WPARAM},
         System::Com::CoTaskMemFree,
         System::Threading::GetCurrentThreadId,
         UI::Controls::EM_GETPASSWORDCHAR,
@@ -36,7 +36,8 @@ use windows::{
             GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION,
             GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, GUID_PROP_INPUTSCOPE, IS_ALPHANUMERIC_PIN,
             IS_ALPHANUMERIC_PIN_SET, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_PASSWORD, IS_PRIVATE,
-            TF_CONVERSIONMODE_NATIVE, TF_DEFAULT_SELECTION, TF_SELECTION, TS_E_SYNCHRONOUS,
+            TF_CONVERSIONMODE_NATIVE, TF_DEFAULT_SELECTION, TF_E_DISCONNECTED, TF_E_NOLOCK,
+            TF_SELECTION, TS_E_SYNCHRONOUS,
         },
         UI::WindowsAndMessaging::{
             GetWindowLongW, GetWindowThreadProcessId, RealGetWindowClassW, SendMessageTimeoutW,
@@ -248,8 +249,9 @@ impl ContextInputState {
         }
     }
 
-    /// A probe could not answer, so the state has to be inspected again before
-    /// the context can go back to composing.
+    /// A transient lock refusal or unreadable restriction needs another probe.
+    /// Steady `Unavailable` on optional input-scope metadata (as in Word and
+    /// RichEdit) does not re-run synchronous edit sessions every 250 ms while typing.
     pub(crate) fn needs_retry(&self) -> bool {
         self.password_probe_failed
             || [self.keyboard_disabled, self.empty_context, self.password]
@@ -259,7 +261,6 @@ impl ContextInputState {
                         probe,
                         ContextProbe::Unknown
                             | ContextProbe::UncertainPrivate
-                            | ContextProbe::Unavailable
                             | ContextProbe::ProbeFailed
                     )
                 })
@@ -270,37 +271,50 @@ pub(crate) fn merge_probe_failed_state(
     previous_same_context: Option<ContextInputState>,
     mut inspected: ContextInputState,
 ) -> ContextInputState {
-    let unavailable = matches!(
-        inspected.password,
-        ContextProbe::ProbeFailed | ContextProbe::Unavailable
-    );
     let previous = previous_same_context.map(|state| state.password);
-    if unavailable {
-        if let Some(previous) =
-            previous.filter(|scope| scope.is_known() || *scope == ContextProbe::UncertainPrivate)
-        {
-            inspected.password = previous;
-        }
-        inspected.password_probe_failed = true;
-    } else if inspected.password == ContextProbe::Unknown {
-        // Optional reads cannot later clear a declared restriction that was
-        // followed by an invalid answer in this same context.
-        match previous {
-            Some(ContextProbe::Restricted) => inspected.password = ContextProbe::Restricted,
-            Some(ContextProbe::Private | ContextProbe::UncertainPrivate) => {
-                inspected.password = ContextProbe::UncertainPrivate;
+    match inspected.password {
+        ContextProbe::ProbeFailed => {
+            if let Some(previous) =
+                previous.filter(|scope| scope.is_known() || *scope == ContextProbe::UncertainPrivate)
+            {
+                inspected.password = previous;
             }
-            _ => return inspected,
+            inspected.password_probe_failed = true;
         }
-        inspected.password_probe_failed = true;
+        ContextProbe::Unavailable => {
+            // Optional metadata absence never weakens a known scope on the same
+            // context, and does not trigger an endless 250 ms synchronous retry loop.
+            if let Some(previous) =
+                previous.filter(|scope| scope.is_known() || *scope == ContextProbe::UncertainPrivate)
+            {
+                inspected.password = previous;
+            }
+        }
+        ContextProbe::Unknown => {
+            // Optional reads cannot later clear a declared restriction that was
+            // followed by an invalid answer in this same context.
+            match previous {
+                Some(ContextProbe::Restricted) => inspected.password = ContextProbe::Restricted,
+                Some(ContextProbe::Private | ContextProbe::UncertainPrivate) => {
+                    inspected.password = ContextProbe::UncertainPrivate;
+                }
+                _ => return inspected,
+            }
+            inspected.password_probe_failed = true;
+        }
+        _ => {}
     }
     inspected
 }
 
 fn compartment_probe(manager: &ITfCompartmentMgr, guid: &GUID) -> ContextProbe {
     unsafe {
-        let Ok(compartment) = manager.GetCompartment(guid) else {
-            return ContextProbe::Unknown;
+        let compartment = match manager.GetCompartment(guid) {
+            Ok(compartment) => compartment,
+            Err(error) if matches!(error.code(), S_FALSE | E_NOTIMPL) => {
+                return ContextProbe::Clear;
+            }
+            Err(_) => return ContextProbe::Unknown,
         };
         let Ok(value) = compartment.GetValue() else {
             return ContextProbe::Unknown;
@@ -503,7 +517,14 @@ fn read_password_scope(ec: u32, context: &ITfContext) -> ContextProbe {
         }
         if result.is_err() {
             report_scope_probe("app_property", result, 0);
-            return ContextProbe::Unknown;
+            return if result == TF_E_DISCONNECTED {
+                ContextProbe::Unknown
+            } else if matches!(result, E_FAIL | E_INVALIDARG | E_NOINTERFACE) {
+                // Optional application property unsupported/unavailable on this host.
+                ContextProbe::Unavailable
+            } else {
+                ContextProbe::Unknown
+            };
         }
         let Some(property) = property else {
             // S_OK with a null object is malformed, not an absent property.
@@ -516,9 +537,22 @@ fn read_password_scope(ec: u32, context: &ITfContext) -> ContextProbe {
         // The range is a `ManuallyDrop`, so it has to be taken even when the call
         // failed after filling the entry.
         let range = take_selection_range(&mut selections[0]);
-        if fetched.is_err() || count == 0 {
-            report_scope_probe("selection", fetched.err().map_or(S_OK, |e| e.code()), count);
-            return ContextProbe::Unknown;
+        if let Err(error) = fetched {
+            let hr = error.code();
+            report_scope_probe("selection", hr, count);
+            return if hr == TF_E_DISCONNECTED {
+                ContextProbe::Unknown
+            } else if hr == TF_E_NOLOCK {
+                ContextProbe::ProbeFailed
+            } else {
+                ContextProbe::Unavailable
+            };
+        }
+        if count == 0 {
+            // Hosts without an active selection yet (e.g. newly focused custom
+            // editors) cannot supply a range-scoped input scope; allow typing.
+            report_scope_probe("selection_empty", S_OK, count);
+            return ContextProbe::Unavailable;
         }
         let Some(range) = range else {
             report_scope_probe("selection_null", E_POINTER, count);
@@ -630,18 +664,19 @@ unsafe fn input_scopes_probe(
     let value = match property.GetValue(ec, range) {
         Ok(value) => value,
         Err(error) => {
-            if error.code() == E_FAIL {
-                // Word and RichEdit return E_FAIL here despite a successful property
-                // lookup and valid selection. Input scopes are optional; this
-                // failure must not turn every letter into permanent passthrough.
-                // Keep it distinct from Clear so a previously declared password
-                // remains blocked in merge_probe_failed_state, and retry later.
-                // A native control's lack of password masking cannot disprove
-                // a previously declared PIN/private scope either.
-                report_scope_probe("property_value_unavailable", error.code(), 0);
+            let code = error.code();
+            if matches!(code, E_FAIL | S_FALSE | E_NOTIMPL | E_INVALIDARG) {
+                // Word, RichEdit, and custom TSF hosts return these when no input
+                // scope is attached. Input scopes are optional and must not block
+                // Chinese input or trigger continuous re-probing.
+                report_scope_probe("property_value_unavailable", code, 0);
                 return ContextProbe::Unavailable;
             }
-            report_scope_probe("property_value", error.code(), 0);
+            if code == TF_E_NOLOCK {
+                report_scope_probe("property_value_nolock", code, 0);
+                return ContextProbe::ProbeFailed;
+            }
+            report_scope_probe("property_value", code, 0);
             return ContextProbe::Unknown;
         }
     };

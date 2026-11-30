@@ -33,7 +33,8 @@ use windows::{
         UI::TextServices::*,
         UI::WindowsAndMessaging::{
             GetAncestor, GetClientRect, GetForegroundWindow, GetGUIThreadInfo,
-            GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, GA_ROOT, GUITHREADINFO,
+            GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, GA_ROOT, GA_ROOTOWNER,
+            GUITHREADINFO,
         },
     },
 };
@@ -42,8 +43,7 @@ use crate::{
     composition_rules::{
         composition_end_retry_delay_ms, composition_end_to_finish_first,
         leftover_to_delete_on_host_termination, may_process_key, may_terminate_composition,
-        retain_exhausted_composition_end_for_cleanup, should_backoff_composition_end_failure,
-        should_drop_pending_context, should_retry_commit,
+        should_backoff_composition_end_failure, should_drop_pending_context, should_retry_commit,
     },
     deferred_keys::{DeferredKey, KeyEventSource},
     edit_session::{
@@ -347,6 +347,10 @@ fn clear_composition_display_attribute(ec: u32, context: &ITfContext, range: &IT
 struct CaretProbe {
     owner_hwnd: HWND,
     position: Option<(i32, i32)>,
+    /// Clipped extent inside the owner monitor; used only if unclipped,
+    /// system, cached, and accessibility carets all fail, before falling back
+    /// to the top-left viewport corner.
+    clipped_position: Option<(i32, i32)>,
     // An editing viewport is a last-resort panel anchor, never a caret.
     viewport: Option<RECT>,
 }
@@ -645,51 +649,38 @@ fn record_composition_end_failure(state: &SharedState, identity: usize) -> bool 
         return false;
     }
     let context = pending.context.as_raw();
-    if retain_exhausted_composition_end_for_cleanup() {
-        st.pending_composition_ends.retain(|entry| {
-            entry.context.as_raw() != context
-                || !entry
-                    .panel_anchor
-                    .as_ref()
-                    .is_some_and(|anchor| anchor.composition().is_none())
-        });
-        for entry in &mut st.pending_composition_ends {
-            if entry.context.as_raw() == context {
-                entry.exhausted = true;
-                entry.queued = false;
-                entry.retry_after = None;
-            }
+    st.pending_composition_ends.retain(|entry| {
+        entry.context.as_raw() != context
+            || !entry
+                .panel_anchor
+                .as_ref()
+                .is_some_and(|anchor| anchor.composition().is_none())
+    });
+    for entry in &mut st.pending_composition_ends {
+        if entry.context.as_raw() == context {
+            entry.exhausted = true;
+            entry.queued = false;
+            entry.retry_after = None;
         }
-        const MAX_EXHAUSTED_PER_CONTEXT: usize = 8;
-        while st
+    }
+    const MAX_EXHAUSTED_PER_CONTEXT: usize = 8;
+    while st
+        .pending_composition_ends
+        .iter()
+        .filter(|entry| entry.context.as_raw() == context && entry.exhausted)
+        .count()
+        > MAX_EXHAUSTED_PER_CONTEXT
+    {
+        if let Some(evict) = st
             .pending_composition_ends
             .iter()
-            .filter(|entry| entry.context.as_raw() == context && entry.exhausted)
-            .count()
-            > MAX_EXHAUSTED_PER_CONTEXT
+            .position(|entry| entry.context.as_raw() == context && entry.exhausted)
         {
-            if let Some(evict) = st
-                .pending_composition_ends
-                .iter()
-                .position(|entry| entry.context.as_raw() == context && entry.exhausted)
-            {
-                let removed = st.pending_composition_ends.remove(evict);
-                let removed_id = removed.composition.as_raw() as usize;
-                st.written_preedits
-                    .retain(|(written, _, _)| *written != removed_id);
-            }
+            let removed = st.pending_composition_ends.remove(evict);
+            let removed_id = removed.composition.as_raw() as usize;
+            st.written_preedits
+                .retain(|(written, _, _)| *written != removed_id);
         }
-    } else {
-        let identities: Vec<_> = st
-            .pending_composition_ends
-            .iter()
-            .filter(|pending| pending.context.as_raw() == context)
-            .map(|pending| pending.composition.as_raw() as usize)
-            .collect();
-        st.pending_composition_ends
-            .retain(|pending| pending.context.as_raw() != context);
-        st.written_preedits
-            .retain(|(written, _, _)| !identities.contains(written));
     }
     drop(st);
     append_diagnostic(format!(
@@ -1130,8 +1121,26 @@ fn has_same_root_window(caret_hwnd: HWND, owner_hwnd: HWND) -> bool {
     unsafe {
         let caret_root = GetAncestor(caret_hwnd, GA_ROOT);
         let owner_root = GetAncestor(owner_hwnd, GA_ROOT);
-        !caret_root.0.is_null() && caret_root == owner_root
+        if !caret_root.0.is_null() && caret_root == owner_root {
+            return true;
+        }
+        let caret_owner = GetAncestor(caret_hwnd, GA_ROOTOWNER);
+        let owner_owner = GetAncestor(owner_hwnd, GA_ROOTOWNER);
+        !caret_owner.0.is_null() && caret_owner == owner_owner
     }
+}
+
+/// Returns true if `range` contains only a line/paragraph break (`\r`, `\n`,
+/// `\u{000B}`, `\u{000C}`). In Microsoft Word every paragraph ends with `\r`:
+/// probing an adjacent `\r` yields either a failing/wrong-line extent or an
+/// anchor on the previous paragraph instead of the current line's caret.
+unsafe fn range_is_line_break(ec: u32, range: &ITfRange) -> bool {
+    let mut buf = [0u16; 2];
+    let mut fetched = 0u32;
+    if range.GetText(ec, 0, &mut buf, &mut fetched).is_err() || fetched == 0 {
+        return false;
+    }
+    matches!(buf[0], 0x000A | 0x000B | 0x000C | 0x000D)
 }
 
 fn caret_is_inside_monitor(x: i32, y: i32, monitor: &RECT) -> bool {
@@ -1184,6 +1193,7 @@ fn probe_caret(
             return CaretProbe {
                 owner_hwnd: fallback_focus_window(),
                 position: None,
+                clipped_position: None,
                 viewport: None,
             };
         };
@@ -1192,6 +1202,7 @@ fn probe_caret(
             .ok()
             .filter(|hwnd| !hwnd.0.is_null())
             .unwrap_or_else(fallback_focus_window);
+        let clipped_position = Cell::new(None);
 
         let log_probe = |kind: &str,
                          hr: u32,
@@ -1237,9 +1248,18 @@ fn probe_caret(
                     .err()
                     .map_or(0, |error| error.code().0 as u32);
                 let (x, y) = adjacent.caret_position(&rect);
-                let usable = result.is_ok()
-                    && caret_probe_extent_is_usable(&rect, clipped.as_bool())
+                let in_monitor = result.is_ok()
+                    && keytao_core::caret_extent_is_usable(
+                        rect.left,
+                        rect.top,
+                        rect.right,
+                        rect.bottom,
+                    )
                     && caret_is_inside_owner_monitor(owner_hwnd, x, y);
+                let usable = in_monitor && caret_probe_extent_is_usable(&rect, clipped.as_bool());
+                if !usable && in_monitor && clipped.as_bool() && clipped_position.get().is_none() {
+                    clipped_position.set(Some((x, y)));
+                }
                 log_probe(kind, hr, &rect, clipped.0, usable, shift);
                 usable.then_some((x, y))
             };
@@ -1288,6 +1308,9 @@ fn probe_caret(
                     );
                     return None;
                 }
+                if range_is_line_break(ec, &range) {
+                    return None;
+                }
                 try_range(kind, &range, adjacent, Some((shift_hr, shifted)))
             };
 
@@ -1317,6 +1340,7 @@ fn probe_caret(
                             return CaretProbe {
                                 owner_hwnd,
                                 position: Some(position),
+                                clipped_position: None,
                                 viewport: None,
                             };
                         }
@@ -1329,6 +1353,7 @@ fn probe_caret(
                         return CaretProbe {
                             owner_hwnd,
                             position: Some(position),
+                            clipped_position: None,
                             viewport: None,
                         };
                     }
@@ -1375,6 +1400,7 @@ fn probe_caret(
                             return CaretProbe {
                                 owner_hwnd,
                                 position: Some(position),
+                                clipped_position: None,
                                 viewport: None,
                             };
                         }
@@ -1385,6 +1411,7 @@ fn probe_caret(
                         return CaretProbe {
                             owner_hwnd,
                             position: Some(position),
+                            clipped_position: None,
                             viewport: None,
                         };
                     }
@@ -1403,6 +1430,7 @@ fn probe_caret(
         CaretProbe {
             owner_hwnd,
             position: None,
+            clipped_position: clipped_position.get(),
             viewport: view.GetScreenExt().ok().filter(valid_panel_area),
         }
     }
@@ -1414,6 +1442,7 @@ fn resolve_caret(
     probe: CaretProbe,
     embedded: bool,
     allow_panel_fallback: bool,
+    skip_accessibility: bool,
 ) -> Option<(CaretPosition, CaretSource)> {
     if let Some((x, y)) = probe.position {
         let caret = CaretPosition {
@@ -1452,29 +1481,51 @@ fn resolve_caret(
             return Some(caret);
         }
     }
-    if let Some(rect) = crate::accessible_caret::accessible_caret_rect(probe.owner_hwnd) {
-        if rect.right >= rect.left
-            && keytao_core::caret_extent_is_usable(rect.left, rect.top, rect.right, rect.bottom)
-            && caret_is_inside_owner_monitor(probe.owner_hwnd, rect.left, rect.bottom)
-        {
-            if diagnostics_enabled() {
-                append_diagnostic(format!(
-                    "caret resolved via=accessibility x={} y={}",
-                    rect.left, rect.bottom
+    if !skip_accessibility {
+        if let Some(rect) = crate::accessible_caret::accessible_caret_rect(probe.owner_hwnd) {
+            if rect.right >= rect.left
+                && keytao_core::caret_extent_is_usable(
+                    rect.left,
+                    rect.top,
+                    rect.right,
+                    rect.bottom,
+                )
+                && caret_is_inside_owner_monitor(probe.owner_hwnd, rect.left, rect.bottom)
+            {
+                if diagnostics_enabled() {
+                    append_diagnostic(format!(
+                        "caret resolved via=accessibility x={} y={}",
+                        rect.left, rect.bottom
+                    ));
+                }
+                return Some((
+                    CaretPosition {
+                        x: rect.left,
+                        y: rect.bottom,
+                        owner_hwnd: probe.owner_hwnd,
+                    },
+                    CaretSource::Accessibility,
                 ));
+            }
+        }
+    }
+    let visible_client = visible_owner_client(probe.owner_hwnd);
+    if let (Some((x, y)), Some(client)) = (probe.clipped_position, visible_client) {
+        if caret_is_inside_monitor(x, y, &client) {
+            if diagnostics_enabled() {
+                append_diagnostic(format!("caret resolved via=clipped x={x} y={y}"));
             }
             return Some((
                 CaretPosition {
-                    x: rect.left,
-                    y: rect.bottom,
+                    x,
+                    y,
                     owner_hwnd: probe.owner_hwnd,
                 },
-                CaretSource::Accessibility,
+                CaretSource::View,
             ));
         }
     }
     if allow_panel_fallback {
-        let visible_client = visible_owner_client(probe.owner_hwnd);
         if let Some(((x, y), source)) =
             panel_fallback_position(probe.viewport, visible_client, allow_panel_fallback)
         {
@@ -1547,20 +1598,30 @@ fn panel_fallback_position(
 }
 
 /// Never place a fallback panel over an unrelated or hidden application. TSF
-/// can hand back a stale HWND, so check its current owner rather than trusting it.
+/// can hand back a stale or cross-thread child HWND, so verify same-process
+/// ownership and foreground ancestry, falling back to the thread's focus window.
 fn visible_owner_client(owner: HWND) -> Option<RECT> {
+    let focus = fallback_focus_window();
+    for candidate in [owner, focus] {
+        if let Some(rect) = visible_window_client(candidate, focus) {
+            return Some(rect);
+        }
+    }
+    None
+}
+
+fn visible_window_client(owner: HWND, focus: HWND) -> Option<RECT> {
     unsafe {
         if owner.0.is_null() || !IsWindow(owner).as_bool() || !IsWindowVisible(owner).as_bool() {
             return None;
         }
         let mut process = 0;
-        if GetWindowThreadProcessId(owner, Some(&mut process)) != GetCurrentThreadId()
+        if GetWindowThreadProcessId(owner, Some(&mut process)) == 0
             || process != GetCurrentProcessId()
         {
             return None;
         }
-        let focus = fallback_focus_window();
-        if !has_same_root_window(focus, owner)
+        if (!focus.0.is_null() && !has_same_root_window(focus, owner))
             || !has_same_root_window(GetForegroundWindow(), owner)
         {
             return None;
@@ -1882,13 +1943,28 @@ pub(crate) fn flush_pending_window_update(shared_state: &SharedState) {
     if !window_update_is_current(shared_state, &update, generation) {
         return;
     }
-    let has_visible_panel =
-        has_visible_state(&update.ime_state) || shared_state.borrow().deployment_hint.is_some();
+    let (has_visible_panel, skip_accessibility) = {
+        let st = shared_state.borrow();
+        let has_visible_panel =
+            has_visible_state(&update.ime_state) || st.deployment_hint.is_some();
+        // On background layout retries, avoid repeating MSAA/UIA queries when
+        // a real Accessibility/System caret is already displayed; only let a
+        // fresh TSF Probe upgrade the position.
+        let skip_accessibility = update.reposition_only
+            && update.caret.position.is_none()
+            && st.last_shown_caret.is_some()
+            && matches!(
+                st.last_shown_caret_source,
+                Some(CaretSource::Accessibility | CaretSource::System)
+            );
+        (has_visible_panel, skip_accessibility)
+    };
     let caret = resolve_caret(
         shared_state,
         update.caret.clone(),
         update.embedded,
         has_visible_panel,
+        skip_accessibility,
     );
     // Accessibility providers can synchronously reenter TSF and move focus,
     // even to another document in the same HWND. Never resurrect the old panel
@@ -2293,11 +2369,19 @@ fn apply_ime_state(
         let mode_changed = {
             let mut st = state_arc_for_session.borrow_mut();
             let mode_changed = ime_state_clone.is_english_mode() != st.english_mode;
-            // Retain the caret only for a mode-only hint without a commit.
-            // Normal panel applies must discard the previous caret cache.
+            let same_panel_context = st
+                .panel_context
+                .as_ref()
+                .is_some_and(|panel_ctx| panel_ctx.as_raw() == ctx.as_raw());
+            // Retain the cached caret for a mode-only hint without a commit,
+            // and while continuing a non-embedded composition in the same
+            // context (no document edit moved the caret).
             let mode_only_update = (mode_changed || ime_state_clone.switch_hint.is_some())
                 && !has_visible_state(&ime_state_clone);
-            if committed.is_some() || (composition.is_none() && !mode_only_update) {
+            if committed.is_some()
+                || (!has_visible_state(&ime_state_clone) && !mode_only_update)
+                || (composition.is_none() && !mode_only_update && !same_panel_context)
+            {
                 st.last_caret = None;
             }
             st.composition_context = composition.as_ref().map(|_| ctx.clone());
@@ -2330,6 +2414,9 @@ fn apply_ime_state(
         }
         Ok(())
     };
+    if has_visible_state(&ime_state) {
+        ensure_layout_sink(&state_arc, context);
+    }
     state_arc.borrow_mut().pending_ime_apply = Some(PendingImeApply {
         context: context.clone(),
         client_id,
@@ -2453,6 +2540,7 @@ pub(crate) fn reposition_ime_windows(
         Ok(()) => session_probe.unwrap_or_else(|| CaretProbe {
             owner_hwnd,
             position: None,
+            clipped_position: None,
             viewport: unsafe {
                 context
                     .GetActiveView()
@@ -2471,6 +2559,7 @@ pub(crate) fn reposition_ime_windows(
             CaretProbe {
                 owner_hwnd,
                 position: None,
+                clipped_position: None,
                 viewport: unsafe {
                     context
                         .GetActiveView()
@@ -3090,20 +3179,17 @@ impl ITfKeyEventSink_Impl for KeyEventSink_Impl {
             }
             prime_theme_resolver();
             poll_engine_builds(&state);
-            let composing = state
-                .borrow()
-                .ime_state
-                .as_ref()
-                .is_some_and(has_visible_state)
-                || deferred_input_pending(&state, pic);
-            if schema_shortcut.is_none()
-                && !should_eat_key(vk, composing, mods)
-                && !state
-                    .borrow()
-                    .ime_state
-                    .as_ref()
-                    .is_some_and(|ime| chord_keysym_for_vk(vk, lparam.0, mods, ime).is_some())
-            {
+            let (composing, schema_shortcut, chord_key) = {
+                let st = state.borrow();
+                let ime_state = st.ime_state.as_ref();
+                (
+                    ime_state.is_some_and(has_visible_state) || deferred_input_pending(&state, pic),
+                    ime_state.and_then(|ime| schema_shortcut_key(vk, lparam.0, mods, ime)),
+                    ime_state
+                        .is_some_and(|ime| chord_keysym_for_vk(vk, lparam.0, mods, ime).is_some()),
+                )
+            };
+            if schema_shortcut.is_none() && !chord_key && !should_eat_key(vk, composing, mods) {
                 return Ok(BOOL::from(false));
             }
             if input_is_blocked(&state, pic) {
@@ -3115,7 +3201,7 @@ impl ITfKeyEventSink_Impl for KeyEventSink_Impl {
             if !crate::state::deployment_key_pressed(&state, pic) {
                 return Ok(BOOL::from(false));
             }
-            let (engine_ready, reload_needed, visible, schema_shortcut, ascii_mode) = {
+            let (engine_ready, reload_needed, visible, schema_shortcut, chord_key, ascii_mode) = {
                 let mut st = state.borrow_mut();
                 let reload_needed = st.reload_needed_cached();
                 let ime_state = st.ime_state.as_ref();
@@ -3124,6 +3210,8 @@ impl ITfKeyEventSink_Impl for KeyEventSink_Impl {
                     reload_needed,
                     ime_state.is_some_and(has_visible_state),
                     ime_state.and_then(|ime| schema_shortcut_key(vk, lparam.0, mods, ime)),
+                    ime_state
+                        .is_some_and(|ime| chord_keysym_for_vk(vk, lparam.0, mods, ime).is_some()),
                     ime_state.map_or(st.ascii_mode, |ime| ime.ascii_mode),
                 )
             };
@@ -3148,11 +3236,6 @@ impl ITfKeyEventSink_Impl for KeyEventSink_Impl {
                 state.borrow_mut().claimed_key = eat.then_some((vk, lparam.0));
                 return Ok(BOOL::from(eat));
             }
-            let chord_key = state
-                .borrow()
-                .ime_state
-                .as_ref()
-                .is_some_and(|ime| chord_keysym_for_vk(vk, lparam.0, mods, ime).is_some());
             let eat = schema_shortcut.is_some() || chord_key || should_eat_key(vk, is_composing, mods);
             state.borrow_mut().claimed_key = eat.then_some((vk, lparam.0));
             append_key_diagnostic!(

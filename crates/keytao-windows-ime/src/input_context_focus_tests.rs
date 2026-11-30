@@ -253,7 +253,7 @@ fn reenabled_context_is_still_blocked_if_its_scope_is_unknown() {
     let editor = Editor::new(true);
     let (state, _sink) = fixture(&editor);
     editor.data.restricted_compartment.set(None);
-    editor.data.property_result.set(E_FAIL);
+    editor.data.property_result.set(TF_E_DISCONNECTED);
 
     assert!(state::input_is_blocked(&state, Some(&editor.context)));
     assert_eq!(state.borrow().input_context.password, ContextProbe::Unknown);
@@ -263,7 +263,7 @@ fn reenabled_context_is_still_blocked_if_its_scope_is_unknown() {
 fn new_unknown_context_never_inherits_the_previous_clear_scope() {
     let old = Editor::new(false);
     let unknown = Editor::new(false);
-    unknown.data.property_result.set(E_FAIL);
+    unknown.data.property_result.set(TF_E_DISCONNECTED);
     let (state, _sink) = fixture(&old);
     assert!(state::input_is_blocked(&state, Some(&unknown.context)));
     assert_eq!(state.borrow().input_context.password, ContextProbe::Unknown);

@@ -35,7 +35,7 @@ use windows::{
             ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush,
             GetDC, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, AC_SRC_ALPHA,
             AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
-            MONITORINFO, MONITOR_DEFAULTTONEAREST,
+            HBITMAP, HDC, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST,
         },
         System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
         System::LibraryLoader::GetModuleHandleW,
@@ -46,16 +46,16 @@ use windows::{
         UI::Shell::{FrameworkInputPane, IFrameworkInputPane},
         UI::WindowsAndMessaging::{
             AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-            DestroyWindow, GetSystemMetrics, GetWindowLongPtrW, IsWindowVisible, KillTimer,
-            PostMessageW, RegisterClassExW, SetTimer, SetWindowLongPtrW, ShowWindow,
-            TrackPopupMenuEx, UpdateLayeredWindow, CW_USEDEFAULT, EVENT_OBJECT_IME_CHANGE,
-            EVENT_OBJECT_IME_HIDE, EVENT_OBJECT_IME_SHOW, GWLP_HWNDPARENT, GWLP_USERDATA,
-            MA_NOACTIVATE, MF_STRING, OBJID_CLIENT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-            SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY,
-            TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA, WM_APP, WM_LBUTTONDOWN, WM_LBUTTONUP,
-            WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
-            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-            WS_POPUP,
+            DestroyWindow, GetAncestor, GetSystemMetrics, GetWindowLongPtrW, IsWindow,
+            IsWindowVisible, KillTimer, PostMessageW, RegisterClassExW, SetTimer,
+            SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenuEx, UpdateLayeredWindow,
+            CW_USEDEFAULT, EVENT_OBJECT_IME_CHANGE, EVENT_OBJECT_IME_HIDE, EVENT_OBJECT_IME_SHOW,
+            GA_ROOT, GWLP_USERDATA, HWND_TOPMOST, MA_NOACTIVATE, MF_STRING, OBJID_CLIENT,
+            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, TPM_NONOTIFY, TPM_RETURNCMD,
+            TPM_RIGHTBUTTON, ULW_ALPHA, WM_APP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+            WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
 };
@@ -75,7 +75,8 @@ const LAYOUT_REPOSITION_TIMER_ID: usize = 3;
 const DEPLOYMENT_HINT_TIMER_ID: usize = 4;
 const DEFERRED_KEY_TIMER_ID: usize = 5;
 const PENDING_IME_UI_MESSAGE: u32 = WM_APP + 0x4B;
-const INPUT_PANE_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const INPUT_PANE_VISIBLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const INPUT_PANE_HIDDEN_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const CARET_RETRY_DELAYS_MS: [u32; 5] = [16, 32, 64, 128, 256];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -460,6 +461,74 @@ unsafe fn candidate_word_menu(hwnd: HWND, point: LPARAM) -> Result<()> {
     items
 }
 
+struct LayeredSurface {
+    mem_dc: HDC,
+    bitmap: HBITMAP,
+    old_bitmap: HGDIOBJ,
+    bits: *mut u8,
+    width: u32,
+    height: u32,
+}
+
+impl LayeredSurface {
+    unsafe fn new(screen_dc: HDC, width: u32, height: u32) -> Option<Self> {
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        if mem_dc.0.is_null() {
+            return None;
+        }
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width as i32,
+                biHeight: -(height as i32), // top-down BGRA
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let Ok(bitmap) = CreateDIBSection(screen_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
+        else {
+            let _ = DeleteDC(mem_dc);
+            return None;
+        };
+        if bitmap.0.is_null() || bits.is_null() {
+            if !bitmap.0.is_null() {
+                let _ = DeleteObject(bitmap);
+            }
+            let _ = DeleteDC(mem_dc);
+            return None;
+        }
+        let old_bitmap = SelectObject(mem_dc, bitmap);
+        Some(Self {
+            mem_dc,
+            bitmap,
+            old_bitmap,
+            bits: bits.cast::<u8>(),
+            width,
+            height,
+        })
+    }
+}
+
+impl Drop for LayeredSurface {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.mem_dc.0.is_null() {
+                if !self.old_bitmap.0.is_null() {
+                    SelectObject(self.mem_dc, self.old_bitmap);
+                }
+                if !self.bitmap.0.is_null() {
+                    let _ = DeleteObject(self.bitmap);
+                }
+                let _ = DeleteDC(self.mem_dc);
+            }
+        }
+    }
+}
+
 /// Manages the floating candidate panel window.
 pub struct CandidateWindow {
     hwnd: HWND,
@@ -477,6 +546,7 @@ pub struct CandidateWindow {
     last_upload: Option<PanelUploadSignature>,
     last_upload_geometry: (u32, u32, u32),
     cached_panel: Option<CachedPanel>,
+    surface: Option<LayeredSurface>,
 }
 
 impl CandidateWindow {
@@ -495,6 +565,7 @@ impl CandidateWindow {
             last_upload: None,
             last_upload_geometry: (0, 0, 0),
             cached_panel: None,
+            surface: None,
         }
     }
 
@@ -517,6 +588,27 @@ impl CandidateWindow {
             self.last_upload = None;
             self.last_upload_geometry = (0, 0, 0);
             self.cached_panel = None;
+            self.surface = None;
+        }
+    }
+
+    fn normalize_owner_hwnd(owner_hwnd: HWND) -> HWND {
+        if owner_hwnd.0.is_null() {
+            return HWND(std::ptr::null_mut());
+        }
+        unsafe {
+            if !IsWindow(owner_hwnd).as_bool() {
+                return HWND(std::ptr::null_mut());
+            }
+            // Win32 top-level popup ownership only works cleanly with top-level
+            // owners; child HWNDs (e.g. Chromium/CEF render hosts) are promoted
+            // to their root window.
+            let root = GetAncestor(owner_hwnd, GA_ROOT);
+            if !root.0.is_null() && IsWindow(root).as_bool() {
+                root
+            } else {
+                owner_hwnd
+            }
         }
     }
 
@@ -527,23 +619,23 @@ impl CandidateWindow {
         if self.has_live_window() && !unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
             self.visible = false;
         }
-        let owner_hwnd = if owner_hwnd.0.is_null() && !self.owner_hwnd.0.is_null() {
+        let normalized = Self::normalize_owner_hwnd(owner_hwnd);
+        let owner_hwnd = if normalized.0.is_null()
+            && !self.owner_hwnd.0.is_null()
+            && unsafe { IsWindow(self.owner_hwnd) }.as_bool()
+        {
             self.owner_hwnd
         } else {
-            owner_hwnd
+            normalized
         };
+        // Never mutate GWLP_HWNDPARENT in place on an existing WS_POPUP window:
+        // Win32 does not support reparenting top-level popups and can strip
+        // WS_EX_TOPMOST or trap the popup behind other windows when switching
+        // between a floating/topmost popover and the main window.
         if !self.hwnd.0.is_null() && self.owner_hwnd != owner_hwnd {
             self.hide();
-            // Hiding notifies accessibility clients, which may destroy the host.
             if self.has_live_window() {
                 unsafe {
-                    let _ = SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, owner_hwnd.0 as _);
-                    if GetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT) as usize
-                        == owner_hwnd.0 as usize
-                    {
-                        self.owner_hwnd = owner_hwnd;
-                        return true;
-                    }
                     if DestroyWindow(self.hwnd).is_err() {
                         return false;
                     }
@@ -554,7 +646,16 @@ impl CandidateWindow {
         if !self.hwnd.0.is_null() {
             return true;
         }
-        match unsafe { Self::create_window(owner_hwnd, self.click_through) } {
+        let (created, effective_owner) =
+            match unsafe { Self::create_window(owner_hwnd, self.click_through) } {
+                Ok(hwnd) => (Ok(hwnd), owner_hwnd),
+                Err(_) if !owner_hwnd.0.is_null() => (
+                    unsafe { Self::create_window(HWND(std::ptr::null_mut()), self.click_through) },
+                    HWND(std::ptr::null_mut()),
+                ),
+                Err(error) => (Err(error), owner_hwnd),
+            };
+        match created {
             Ok(hwnd) => {
                 self.alive = Rc::new(Cell::new(true));
                 // Mode hints need the same lifetime tracking as candidate popups.
@@ -574,7 +675,7 @@ impl CandidateWindow {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(target) as _);
                 }
                 self.hwnd = hwnd;
-                self.owner_hwnd = owner_hwnd;
+                self.owner_hwnd = effective_owner;
                 true
             }
             Err(e) => {
@@ -589,6 +690,19 @@ impl CandidateWindow {
                 false
             }
         }
+    }
+
+    /// Re-assert HWND_TOPMOST without activating so the candidate panel stays
+    /// above topmost popups/floating drawers (e.g. Electron/CEF sub-windows).
+    unsafe fn raise_topmost(&self, show_window: bool) {
+        if !self.has_live_window() {
+            return;
+        }
+        let mut flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+        if show_window {
+            flags |= SWP_SHOWWINDOW;
+        }
+        let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
     }
 
     /// Work area minus the touch keyboard, if one is showing.
@@ -607,7 +721,12 @@ impl CandidateWindow {
             return None;
         }
         if let Some(queried_at) = self.input_pane_queried_at {
-            if queried_at.elapsed() < INPUT_PANE_POLL_INTERVAL {
+            let interval = if self.input_pane_rect.is_some() {
+                INPUT_PANE_VISIBLE_POLL_INTERVAL
+            } else {
+                INPUT_PANE_HIDDEN_POLL_INTERVAL
+            };
+            if queried_at.elapsed() < interval {
                 return self.input_pane_rect;
             }
         }
@@ -856,6 +975,9 @@ impl CandidateWindow {
                 let position = popup_position_in(work, caret_x, caret_y, w, h, gap, inset);
                 signature.position = (position.x, position.y);
                 if can_skip_panel_upload(self.visible, self.last_upload, signature) {
+                    unsafe {
+                        self.raise_topmost(false);
+                    }
                     return self.has_live_window();
                 }
             }
@@ -902,13 +1024,14 @@ impl CandidateWindow {
             preedit_caret,
             position,
         });
-        if !self.visible {
-            unsafe {
-                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-            }
-            if !self.has_live_window() {
-                return false;
-            }
+        let was_visible = self.visible;
+        unsafe {
+            self.raise_topmost(!was_visible);
+        }
+        if !self.has_live_window() {
+            return false;
+        }
+        if !was_visible {
             self.visible = true;
             self.notify_ime_event(EVENT_OBJECT_IME_SHOW);
             if let Some(started) = started {
@@ -965,27 +1088,32 @@ impl CandidateWindow {
     }
 
     fn refresh_pointer(&mut self) {
-        let (Some(cached), Some(renderer), Some(target)) =
-            (&self.cached_panel, &self.renderer, click_target(self.hwnd))
-        else {
-            return;
+        let (position, rendered) = {
+            let (Some(cached), Some(renderer), Some(target)) =
+                (&self.cached_panel, &self.renderer, click_target(self.hwnd))
+            else {
+                return;
+            };
+            (
+                cached.position,
+                renderer.render_with_pointer(
+                    &cached.model,
+                    cached.scale,
+                    &cached.theme,
+                    cached.available_width,
+                    cached.preedit_caret,
+                    target.hovered.get(),
+                    target.pressed.get(),
+                ),
+            )
         };
-        let rendered = renderer.render_with_pointer(
-            &cached.model,
-            cached.scale,
-            &cached.theme,
-            cached.available_width,
-            cached.preedit_caret,
-            target.hovered.get(),
-            target.pressed.get(),
-        );
         unsafe {
             self.upload_pixels(
                 &rendered.pixels,
                 rendered.width,
                 rendered.height,
-                cached.position.x,
-                cached.position.y,
+                position.x,
+                position.y,
             );
         }
         self.last_upload = None;
@@ -1042,7 +1170,7 @@ impl CandidateWindow {
             if !self.upload_pixels(&rendered.pixels, w, h, position.x, position.y) {
                 return;
             }
-            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            self.raise_topmost(true);
             if !self.has_live_window() {
                 return;
             }
@@ -1053,41 +1181,24 @@ impl CandidateWindow {
     }
 
     /// Upload BGRA pixel buffer via UpdateLayeredWindow (per-pixel alpha).
-    unsafe fn upload_pixels(&self, pixels: &[u8], w: u32, h: u32, x: i32, y: i32) -> bool {
+    unsafe fn upload_pixels(&mut self, pixels: &[u8], w: u32, h: u32, x: i32, y: i32) -> bool {
         if !self.has_live_window() {
             return false;
         }
         let screen_dc = GetDC(HWND(std::ptr::null_mut()));
-        let mem_dc = CreateCompatibleDC(screen_dc);
-        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w as i32,
-                biHeight: -(h as i32), // top-down BGRA
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let bitmap = match CreateDIBSection(screen_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
-            Ok(bitmap) => bitmap,
-            Err(_) => {
-                let _ = DeleteDC(mem_dc);
-                ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
-                return false;
-            }
-        };
-        if bitmap.0.is_null() || bits.is_null() {
-            let _ = DeleteDC(mem_dc);
+        let needs_surface = self
+            .surface
+            .as_ref()
+            .is_none_or(|surface| surface.width != w || surface.height != h);
+        if needs_surface {
+            self.surface = LayeredSurface::new(screen_dc, w, h);
+        }
+        let Some(surface) = self.surface.as_ref() else {
             ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
             return false;
-        }
-        let old_bmp = SelectObject(mem_dc, bitmap);
+        };
 
-        std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u8>(), pixels.len());
+        std::ptr::copy_nonoverlapping(pixels.as_ptr(), surface.bits, pixels.len());
 
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
@@ -1107,7 +1218,7 @@ impl CandidateWindow {
             screen_dc,
             Some(&pt_dst),
             Some(&sz),
-            mem_dc,
+            surface.mem_dc,
             Some(&pt_src),
             COLORREF(0),
             Some(&blend),
@@ -1127,9 +1238,6 @@ impl CandidateWindow {
             self.notify_ime_event(EVENT_OBJECT_IME_CHANGE);
         }
 
-        SelectObject(mem_dc, old_bmp);
-        let _ = DeleteObject(bitmap);
-        let _ = DeleteDC(mem_dc);
         ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
         uploaded && self.has_live_window()
     }

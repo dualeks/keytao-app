@@ -204,7 +204,10 @@ class _SystemFontPickerState extends State<SystemFontPicker> {
                 name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontFamily: previewFamily),
+                style: TextStyle(
+                  fontFamily: previewFamily,
+                  fontFamilyFallback: appFontFallback(context),
+                ),
               ),
             ),
             if (widget.selected == family)

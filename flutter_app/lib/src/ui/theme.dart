@@ -219,6 +219,42 @@ class ChromeAccent extends InheritedTheme {
       ChromeAccent(color: color, palette: palette, child: child);
 }
 
+List<String> platformFontFallback(BridgePlatform platform) => switch (platform) {
+  BridgePlatform.windows => const [
+    'Microsoft YaHei',
+    'Segoe UI',
+    'Segoe UI Emoji',
+    'Segoe UI Symbol',
+  ],
+  BridgePlatform.macOs || BridgePlatform.ios => const [
+    'PingFang SC',
+    'Apple Color Emoji',
+  ],
+  BridgePlatform.linux => const [
+    'Noto Sans CJK SC',
+    'Noto Color Emoji',
+    'EmojiOne Color',
+    'Twemoji Mozilla',
+    'Noto Sans Symbols 2',
+  ],
+  BridgePlatform.android => const ['Noto Color Emoji'],
+};
+
+List<String> platformFontFallbackFor(TargetPlatform platform) => switch (platform) {
+  TargetPlatform.windows => platformFontFallback(BridgePlatform.windows),
+  TargetPlatform.macOS => platformFontFallback(BridgePlatform.macOs),
+  TargetPlatform.iOS => platformFontFallback(BridgePlatform.ios),
+  TargetPlatform.linux ||
+  TargetPlatform.fuchsia => platformFontFallback(BridgePlatform.linux),
+  TargetPlatform.android => platformFontFallback(BridgePlatform.android),
+};
+
+List<String> appFontFallback(BuildContext context) {
+  final inherited = Theme.of(context).textTheme.bodyMedium?.fontFamilyFallback;
+  if (inherited != null && inherited.isNotEmpty) return inherited;
+  return platformFontFallbackFor(Theme.of(context).platform);
+}
+
 class KeyTaoTheme extends StatelessWidget {
   const KeyTaoTheme({
     super.key,
@@ -235,12 +271,6 @@ class KeyTaoTheme extends StatelessWidget {
   final UiColorSchemeDto scheme;
 
   static const _windowsFontFamily = 'Microsoft YaHei UI';
-  static const _windowsFontFallback = [
-    'Microsoft YaHei',
-    'Segoe UI',
-    'Segoe UI Emoji',
-    'Segoe UI Symbol',
-  ];
 
   FThemeData _platformTheme(
     AppPalette palette, {
@@ -248,6 +278,7 @@ class KeyTaoTheme extends StatelessWidget {
     required Brightness brightness,
     required bool touch,
   }) {
+    final fallback = platformFontFallback(platform);
     final colors =
         (brightness == Brightness.dark
                 ? FColors.neutralDark
@@ -274,9 +305,7 @@ class KeyTaoTheme extends StatelessWidget {
       fontFamily: platform == BridgePlatform.windows
           ? _windowsFontFamily
           : FTypeface.defaultFontFamily,
-      fontFamilyFallback: platform == BridgePlatform.windows
-          ? _windowsFontFallback
-          : null,
+      fontFamilyFallback: fallback,
     );
     final typeface = defaults
         .scale(sizeScalar: .875)
@@ -322,9 +351,7 @@ class KeyTaoTheme extends StatelessWidget {
       fontFamily: platform == BridgePlatform.windows
           ? _windowsFontFamily
           : FTypeface.defaultFontFamily,
-      fontFamilyFallback: platform == BridgePlatform.windows
-          ? _windowsFontFallback
-          : null,
+      fontFamilyFallback: platformFontFallback(platform),
       scaffoldBackgroundColor: palette.ground,
       canvasColor: palette.ground,
       dividerColor: palette.hairline,

@@ -59,7 +59,3 @@ pub(crate) fn should_backoff_composition_end_failure(
 ) -> bool {
     entered_session || !sync_attempt
 }
-
-pub(crate) fn retain_exhausted_composition_end_for_cleanup() -> bool {
-    true
-}

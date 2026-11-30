@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:forui/forui.dart';
 
 import '../rust/api/types.dart';
+import 'theme.dart';
 import 'theme_background_preview.dart';
 
 Border? themePreviewBorder(bool highlighted) =>
@@ -378,9 +379,11 @@ class MobileKeyboardPreview extends StatelessWidget {
       );
     }
 
+    final fallback = appFontFallback(context);
     TextStyle textStyle(double size, Color color, FontWeight weight) =>
         TextStyle(
           fontFamily: fontFamily ?? theme['font']['effectiveFamily'] as String?,
+          fontFamilyFallback: fallback,
           fontSize: size,
           fontWeight: weight,
           height: 1,

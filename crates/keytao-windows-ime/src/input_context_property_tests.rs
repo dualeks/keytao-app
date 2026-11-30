@@ -119,11 +119,17 @@ fn explicitly_absent_input_scope_is_not_a_password_probe_failure() {
 }
 
 #[test]
-fn failed_input_scope_queries_remain_restricted() {
-    for result in [E_FAIL, TF_E_DISCONNECTED] {
-        let context: ITfContext = PropertylessContext { result }.into();
-        assert_eq!(read_password_scope(1, &context), ContextProbe::Unknown);
+fn optional_app_property_failures_distinguish_disconnected_from_unavailable() {
+    let unavailable: ITfContext = PropertylessContext { result: E_FAIL }.into();
+    assert_eq!(
+        read_password_scope(1, &unavailable),
+        ContextProbe::Unavailable
+    );
+    let disconnected: ITfContext = PropertylessContext {
+        result: TF_E_DISCONNECTED,
     }
+    .into();
+    assert_eq!(read_password_scope(1, &disconnected), ContextProbe::Unknown);
 }
 
 // These mocks expose no native view, window, document text, or TSF manager.
@@ -313,16 +319,23 @@ fn probe_property(answer: PropertyAnswer) -> ContextProbe {
 }
 
 #[test]
-fn optional_scope_value_e_fail_is_unavailable_without_a_native_view() {
-    assert_eq!(
-        probe_property(PropertyAnswer::Failure(E_FAIL)),
-        ContextProbe::Unavailable
-    );
+fn optional_scope_value_absent_codes_are_unavailable_without_a_native_view() {
+    for hr in [E_FAIL, S_FALSE, E_NOTIMPL] {
+        assert_eq!(
+            probe_property(PropertyAnswer::Failure(hr)),
+            ContextProbe::Unavailable,
+            "HRESULT {hr:?} should be treated as optional unavailable metadata"
+        );
+    }
 }
 
 #[test]
-fn optional_scope_value_other_failures_remain_unknown() {
-    for hr in [TF_E_NOLOCK, TF_E_DISCONNECTED, E_NOTIMPL, E_ACCESSDENIED] {
+fn optional_scope_value_lock_and_security_failures_stay_distinct() {
+    assert_eq!(
+        probe_property(PropertyAnswer::Failure(TF_E_NOLOCK)),
+        ContextProbe::ProbeFailed
+    );
+    for hr in [TF_E_DISCONNECTED, E_ACCESSDENIED] {
         assert_eq!(
             probe_property(PropertyAnswer::Failure(hr)),
             ContextProbe::Unknown,
@@ -369,12 +382,13 @@ fn full_property_probe_does_not_open_malformed_scope_values() {
 }
 
 #[test]
-fn unavailable_metadata_requires_a_valid_selection() {
-    for (result, count, has_range) in [
-        (E_FAIL, 1, true),
-        (TF_E_NOLOCK, 1, true),
-        (S_OK, 0, false),
-        (S_OK, 1, false),
+fn missing_or_empty_selection_stops_before_get_value_without_blocking_typing() {
+    for (result, count, has_range, expected) in [
+        (E_FAIL, 1, true, ContextProbe::Unavailable),
+        (TF_E_NOLOCK, 1, true, ContextProbe::ProbeFailed),
+        (TF_E_DISCONNECTED, 1, true, ContextProbe::Unknown),
+        (S_OK, 0, false, ContextProbe::Unavailable),
+        (S_OK, 1, false, ContextProbe::Unknown),
     ] {
         let (mut context, reads) = scope_context(PropertyAnswer::Failure(E_FAIL));
         context.selection_result = result;
@@ -383,10 +397,7 @@ fn unavailable_metadata_requires_a_valid_selection() {
             context.selection = None;
         }
         let context: ITfContext = context.into();
-        assert_eq!(
-            read_password_scope(PROBE_COOKIE, &context),
-            ContextProbe::Unknown
-        );
+        assert_eq!(read_password_scope(PROBE_COOKIE, &context), expected);
         assert_eq!(
             reads.get(),
             0,

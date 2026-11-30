@@ -1,7 +1,7 @@
-//! Read a custom caret exposed through MSAA, without accessing document text.
+//! Read a custom caret exposed through MSAA or UI Automation without reading document text.
 //!
 //! Call only after releasing TSF edit locks and all `TsfState` borrows:
-//! `AccessibleObjectFromWindow` and `accLocation` can call back into the host.
+//! `AccessibleObjectFromWindow`, `accLocation`, and UIA providers can call back into the host.
 //! https://devblogs.microsoft.com/oldnewthing/20260108-00/?p=111973
 
 use std::{cell::Cell, mem::MaybeUninit};
@@ -9,19 +9,30 @@ use std::{cell::Cell, mem::MaybeUninit};
 use windows::{
     core::{Interface, HRESULT, VARIANT},
     Win32::{
-        Foundation::{HWND, RECT, S_OK},
-        System::Threading::{GetCurrentProcessId, GetCurrentThreadId},
+        Foundation::{BOOL, HWND, POINT, RECT, S_OK},
+        System::{
+            Com::{CoCreateInstance, CLSCTX_INPROC_SERVER, SAFEARRAY},
+            Ole::{
+                SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound,
+                SafeArrayUnaccessData,
+            },
+            Threading::{GetCurrentProcessId, GetCurrentThreadId},
+        },
         UI::{
-            Accessibility::{AccessibleObjectFromWindow, IAccessible},
+            Accessibility::{
+                AccessibleObjectFromWindow, CUIAutomation, IAccessible, IUIAutomation,
+                IUIAutomationTextPattern2, IUIAutomationTextRange, TextUnit_Character,
+                UIA_TextPattern2Id,
+            },
             HiDpi::{
-                SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT,
-                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+                PhysicalToLogicalPointForPerMonitorDPI, SetThreadDpiAwarenessContext,
+                DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             },
             WindowsAndMessaging::{
                 GetAncestor, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics,
                 GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, CHILDID_SELF,
-                GA_ROOT, GUITHREADINFO, OBJID_CARET, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+                GA_ROOT, GA_ROOTOWNER, GUITHREADINFO, OBJID_CARET, SM_CXVIRTUALSCREEN,
+                SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
             },
         },
     },
@@ -51,7 +62,7 @@ impl Drop for QueryGuard {
     }
 }
 
-/// Return the focused control's caret rectangle in screen coordinates.
+/// Return the focused control's caret rectangle in the host window's screen coordinates.
 ///
 /// The caller must not hold a document edit lock or a `TsfState` borrow. This
 /// does not activate a window, change focus, or read the control's text.
@@ -59,12 +70,36 @@ pub(crate) fn accessible_caret_rect(owner_hwnd: HWND) -> Option<RECT> {
     let _guard = QueryGuard::enter()?;
     let focus = validated_focus(owner_hwnd)?;
     let screen = virtual_screen_bounds()?;
-    let rect = query_accessible_location(focus, &screen, || {
+    let physical = query_accessible_location(focus, &screen, || {
         validated_focus(owner_hwnd) == Some(focus)
+    })
+    .or_else(|| {
+        query_uia_caret_location(focus, &screen, || {
+            validated_focus(owner_hwnd) == Some(focus)
+        })
     })?;
     // Releasing the accessibility object can also reenter. Its lifetime ends
-    // inside query_accessible_location, before this final focus check.
-    (validated_focus(owner_hwnd) == Some(focus)).then_some(rect)
+    // inside the query helpers, before this final focus check.
+    if validated_focus(owner_hwnd) != Some(focus) {
+        return None;
+    }
+    Some(physical_rect_to_window_logical(focus, physical))
+}
+
+fn shares_root_or_owner(first: HWND, second: HWND) -> bool {
+    if first.0.is_null() || second.0.is_null() {
+        return false;
+    }
+    unsafe {
+        let first_root = GetAncestor(first, GA_ROOT);
+        let second_root = GetAncestor(second, GA_ROOT);
+        if !first_root.0.is_null() && first_root == second_root {
+            return true;
+        }
+        let first_owner = GetAncestor(first, GA_ROOTOWNER);
+        let second_owner = GetAncestor(second, GA_ROOTOWNER);
+        !first_owner.0.is_null() && first_owner == second_owner
+    }
 }
 
 fn validated_focus(owner: HWND) -> Option<HWND> {
@@ -86,18 +121,22 @@ fn validated_focus(owner: HWND) -> Option<HWND> {
             ..Default::default()
         };
         GetGUIThreadInfo(thread_id, &mut info).ok()?;
-        let focus = info.hwndFocus;
+        let focus = if usable_window(info.hwndFocus) {
+            info.hwndFocus
+        } else {
+            owner
+        };
         let mut focus_process = 0;
         if !usable_window(focus)
-            || GetWindowThreadProcessId(focus, Some(&mut focus_process)) != thread_id
+            || GetWindowThreadProcessId(focus, Some(&mut focus_process)) == 0
             || focus_process != process_id
         {
             return None;
         }
         let root = GetAncestor(owner, GA_ROOT);
         if !usable_window(root)
-            || GetAncestor(focus, GA_ROOT) != root
-            || GetAncestor(GetForegroundWindow(), GA_ROOT) != root
+            || !shares_root_or_owner(focus, owner)
+            || !shares_root_or_owner(GetForegroundWindow(), owner)
         {
             return None;
         }
@@ -110,6 +149,33 @@ unsafe fn usable_window(window: HWND) -> bool {
         && IsWindow(window).as_bool()
         && IsWindowVisible(window).as_bool()
         && !IsIconic(window).as_bool()
+}
+
+/// Convert physical screen coordinates (MSAA/UIA) into the host window's DPI coordinate space.
+fn physical_rect_to_window_logical(window: HWND, rect: RECT) -> RECT {
+    unsafe {
+        let mut top_left = POINT {
+            x: rect.left,
+            y: rect.top,
+        };
+        let mut bottom_right = POINT {
+            x: rect.right,
+            y: rect.bottom,
+        };
+        if PhysicalToLogicalPointForPerMonitorDPI(window, &mut top_left).as_bool()
+            && PhysicalToLogicalPointForPerMonitorDPI(window, &mut bottom_right).as_bool()
+            && bottom_right.x >= top_left.x
+            && bottom_right.y > top_left.y
+        {
+            return RECT {
+                left: top_left.x,
+                top: top_left.y,
+                right: bottom_right.x,
+                bottom: bottom_right.y,
+            };
+        }
+    }
+    rect
 }
 
 struct PhysicalGeometryGuard(DPI_AWARENESS_CONTEXT);
@@ -135,10 +201,10 @@ impl Drop for PhysicalGeometryGuard {
 }
 
 fn virtual_screen_bounds() -> Option<RECT> {
-    // MSAA returns physical screen coordinates. Query matching bounds even in
-    // a DPI-unaware host, and restore its thread context on every return path.
-    // This scope contains only geometry queries: it ends before any MSAA/COM
-    // call can enter the host's code under a changed DPI awareness context.
+    // MSAA and UIA return physical screen coordinates. Query matching bounds even
+    // in a DPI-unaware host, and restore its thread context on every return path.
+    // This scope contains only geometry queries: it ends before any COM call can
+    // enter the host's code under a changed DPI awareness context.
     let _physical_geometry = PhysicalGeometryGuard::enter()?;
     unsafe {
         let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
@@ -189,18 +255,116 @@ fn query_accessible_location(
     }
 }
 
+/// Modern Microsoft Word (`_WwG`), Office 365, and WinUI controls expose the
+/// caret via `IUIAutomationTextPattern2::GetCaretRange` even when TSF
+/// `GetTextExt` and legacy MSAA `OBJID_CARET` return nothing.
+fn query_uia_caret_location(
+    focus: HWND,
+    screen: &RECT,
+    still_focused: impl FnOnce() -> bool,
+) -> Option<RECT> {
+    unsafe {
+        let automation: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let element = automation.ElementFromHandle(focus).ok()?;
+        let pattern: IUIAutomationTextPattern2 =
+            element.GetCurrentPatternAs(UIA_TextPattern2Id).ok()?;
+        let mut is_active = BOOL::default();
+        let range = pattern.GetCaretRange(&mut is_active).ok()?;
+        if !is_active.as_bool() || !still_focused() {
+            return None;
+        }
+        if let Some(rect) = uia_range_rect(&range, screen) {
+            return Some(rect);
+        }
+        // At end-of-line/paragraph in Word, a degenerate range can return an
+        // empty rectangle list until expanded to its enclosing character.
+        let expanded = range.Clone().ok()?;
+        expanded.ExpandToEnclosingUnit(TextUnit_Character).ok()?;
+        let rect = uia_range_rect(&expanded, screen)?;
+        Some(RECT {
+            left: rect.left,
+            top: rect.top,
+            right: rect.left,
+            bottom: rect.bottom,
+        })
+    }
+}
+
+unsafe fn uia_range_rect(range: &IUIAutomationTextRange, screen: &RECT) -> Option<RECT> {
+    let array = range.GetBoundingRectangles().ok()?;
+    let rect = extract_first_uia_rect(array, screen);
+    let _ = SafeArrayDestroy(array);
+    rect
+}
+
+unsafe fn extract_first_uia_rect(array: *mut SAFEARRAY, screen: &RECT) -> Option<RECT> {
+    if array.is_null() {
+        return None;
+    }
+    let lbound = SafeArrayGetLBound(array, 1).ok()?;
+    let ubound = SafeArrayGetUBound(array, 1).ok()?;
+    let count = ubound.checked_sub(lbound)?.checked_add(1)?;
+    if count < 4 {
+        return None;
+    }
+    let mut data_ptr = std::ptr::null_mut();
+    SafeArrayAccessData(array, &mut data_ptr).ok()?;
+    let result = if data_ptr.is_null() {
+        None
+    } else {
+        let values = std::slice::from_raw_parts(data_ptr.cast::<f64>(), 4);
+        rect_from_f64_xywh(screen, values[0], values[1], values[2], values[3])
+    };
+    let _ = SafeArrayUnaccessData(array);
+    result
+}
+
+fn rect_from_f64_xywh(
+    screen: &RECT,
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+) -> Option<RECT> {
+    if !left.is_finite()
+        || !top.is_finite()
+        || !width.is_finite()
+        || !height.is_finite()
+        || width < 0.0
+        || height <= 0.0
+    {
+        return None;
+    }
+    validate_screen_rect(
+        screen,
+        left.round() as i32,
+        top.round() as i32,
+        width.round() as i32,
+        height.round() as i32,
+    )
+}
+
 fn location_from_query(
     screen: &RECT,
     query: impl FnOnce(&VARIANT, &mut i32, &mut i32, &mut i32, &mut i32) -> HRESULT,
 ) -> Option<RECT> {
     let (mut left, mut top, mut width, mut height) = (0, 0, 0, 0);
     let child = VARIANT::from(CHILDID_SELF as i32);
-    if query(&child, &mut left, &mut top, &mut width, &mut height) != S_OK
-        || width < 0
-        || height <= 0
-        || screen.right <= screen.left
-        || screen.bottom <= screen.top
-    {
+    if query(&child, &mut left, &mut top, &mut width, &mut height) != S_OK {
+        return None;
+    }
+    validate_screen_rect(screen, left, top, width, height)
+}
+
+fn validate_screen_rect(
+    screen: &RECT,
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+) -> Option<RECT> {
+    if width < 0 || height <= 0 || screen.right <= screen.left || screen.bottom <= screen.top {
         return None;
     }
     let rect = RECT {
@@ -209,9 +373,8 @@ fn location_from_query(
         right: left.checked_add(width)?,
         bottom: top.checked_add(height)?,
     };
-    // accLocation already returns screen coordinates. Preserve zero-width
-    // carets and negative coordinates on secondary monitors, but reject
-    // off-screen, oversized, or overflowing provider output.
+    // Preserve zero-width carets and negative coordinates on secondary monitors,
+    // while rejecting off-screen, oversized, or overflowing provider output.
     (rect.left >= screen.left
         && rect.top >= screen.top
         && rect.right <= screen.right
@@ -247,6 +410,15 @@ mod tests {
             (-1200, -500, -1200, -476)
         );
         assert!(location(S_OK, (0, 0, 2, 24)).is_some());
+    }
+
+    #[test]
+    fn uia_floating_point_bounds_are_validated_and_rounded() {
+        let rect = rect_from_f64_xywh(&SCREEN, 420.4, 300.6, 0.0, 22.2).unwrap();
+        assert_eq!((rect.left, rect.top, rect.right, rect.bottom), (420, 301, 420, 323));
+        assert!(rect_from_f64_xywh(&SCREEN, f64::NAN, 100.0, 2.0, 20.0).is_none());
+        assert!(rect_from_f64_xywh(&SCREEN, 100.0, 100.0, 2.0, 0.0).is_none());
+        assert!(rect_from_f64_xywh(&SCREEN, 2000.0, 100.0, 2.0, 20.0).is_none());
     }
 
     #[test]

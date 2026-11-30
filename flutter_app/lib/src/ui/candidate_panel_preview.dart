@@ -6,6 +6,7 @@ import '../app/controller.dart';
 import '../rust/api/types.dart';
 import 'mobile_keyboard_preview.dart';
 import 'system_font_picker.dart';
+import 'theme.dart';
 import 'theme_background_preview.dart';
 
 final _candidatePanelPreviews = Expando<_CandidatePanelPreviewCache>();
@@ -222,9 +223,11 @@ class CandidatePanelPreview extends StatelessWidget {
       'black' => FontWeight.w900,
       _ => FontWeight.w400,
     };
+    final fallback = appFontFallback(context);
     TextStyle style(double size, Color color, FontWeight weight) => TextStyle(
       inherit: false,
       fontFamily: family,
+      fontFamilyFallback: fallback,
       fontSize: size,
       fontWeight: weight,
       color: color,

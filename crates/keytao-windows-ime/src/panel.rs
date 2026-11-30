@@ -13,7 +13,7 @@ use keytao_theme::{
 use std::{
     borrow::Cow,
     cell::RefCell,
-    collections::VecDeque,
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
 };
@@ -23,7 +23,12 @@ use tiny_skia::*;
 mod panel_background;
 use panel_background::{draw_rounded_rect, PanelBackground};
 
-use crate::globals::dll_related_dirs;
+use crate::{
+    color_emoji::{
+        composite_premultiplied_rgba, text_clusters, ColorEmojiGlyph, ColorEmojiRasterizer,
+    },
+    globals::dll_related_dirs,
+};
 
 // ── Font loader ───────────────────────────────────────────────────────────────
 
@@ -193,6 +198,17 @@ fn load_font_set() -> Option<FontSet> {
 
 type RasterizedGlyph = (fontdue::Metrics, Arc<[u8]>);
 
+const MAX_MONO_GLYPHS: usize = 1024;
+const MAX_COLOR_GLYPHS: usize = 256;
+
+enum ColorEmojiBackend {
+    Uninitialized,
+    Ready(ColorEmojiRasterizer),
+    Unavailable,
+}
+
+type ShadowCacheKey = (u32, u32, u32, u32);
+
 struct CandidateMeasurements {
     width: f32,
     label_width: f32,
@@ -204,7 +220,10 @@ struct CandidateMeasurements {
 pub struct PanelRenderer {
     fonts: Arc<FontSet>,
     background: RefCell<PanelBackground>,
-    glyph_cache: RefCell<VecDeque<((char, u32), Option<RasterizedGlyph>)>>,
+    glyph_cache: RefCell<HashMap<(char, u32), Option<RasterizedGlyph>>>,
+    color_glyph_cache: RefCell<HashMap<u32, HashMap<String, Option<ColorEmojiGlyph>>>>,
+    color_emoji: RefCell<ColorEmojiBackend>,
+    shadow_cache: RefCell<Option<(ShadowCacheKey, Pixmap, u32)>>,
 }
 
 pub struct RenderedPanel {
@@ -232,7 +251,10 @@ impl PanelRenderer {
         Self {
             fonts,
             background: RefCell::default(),
-            glyph_cache: RefCell::new(VecDeque::new()),
+            glyph_cache: RefCell::new(HashMap::new()),
+            color_glyph_cache: RefCell::new(HashMap::new()),
+            color_emoji: RefCell::new(ColorEmojiBackend::Uninitialized),
+            shadow_cache: RefCell::new(None),
         }
     }
 
@@ -242,6 +264,7 @@ impl PanelRenderer {
 
     /// Render panel to a premultiplied BGRA byte buffer plus the hit areas the
     /// window needs for mouse selection.
+    #[cfg(test)]
     pub fn render(
         &self,
         model: &CandidatePanelModel,
@@ -601,7 +624,7 @@ impl PanelRenderer {
             }
         }
         let (pm, inset) =
-            with_panel_shadow(pm, theme.panel.corner_radius, theme.panel.shadow, scale);
+            self.with_panel_shadow(pm, theme.panel.corner_radius, theme.panel.shadow, scale);
         let (width, height) = (pm.width(), pm.height());
         // Preserve Windows' integer-pixel hit bounds after drawing at subpixel positions.
         for rect in hit_areas
@@ -685,7 +708,7 @@ impl PanelRenderer {
             font_size,
         );
 
-        let (pm, shadow_inset) = with_panel_shadow(
+        let (pm, shadow_inset) = self.with_panel_shadow(
             pm,
             theme.mode_hint.corner_radius,
             theme.mode_hint.shadow,
@@ -919,8 +942,8 @@ impl PanelRenderer {
         let ellipsis_width = self.char_advance('…', size);
         let mut remaining = width + 0.01;
         let mut end = 0;
-        for (offset, ch) in text.char_indices() {
-            remaining -= self.char_advance(ch, size);
+        for cluster in text_clusters(text) {
+            remaining -= self.cluster_advance(&cluster, size);
             if remaining < 0.0 {
                 return if ellipsis_width <= width {
                     format!("{}…", &text[..end]).into()
@@ -929,7 +952,7 @@ impl PanelRenderer {
                 };
             }
             if remaining >= ellipsis_width {
-                end = offset + ch.len_utf8();
+                end = cluster.byte_end;
             }
         }
         text.into()
@@ -957,46 +980,86 @@ impl PanelRenderer {
         size: f32,
         caret: Option<(usize, [u8; 4])>,
     ) {
-        for (index, ch) in text.chars().enumerate() {
-            if is_zero_width_emoji_component(ch) {
-                continue;
-            }
-            let Some((metrics, bitmap)) = self.rasterize_char(ch, size) else {
-                x += size * 0.5;
-                continue;
-            };
-            let gx = (x + metrics.xmin as f32) as i32;
-            let gy = (baseline - metrics.height as f32 - metrics.ymin as f32) as i32;
-            let color = match caret {
-                Some((caret_index, caret_color)) if caret_index == index => caret_color,
+        for cluster in text_clusters(text) {
+            let draw_color = match caret {
+                Some((caret_index, caret_color)) if caret_index == cluster.char_start => {
+                    caret_color
+                }
                 _ => color,
             };
-            for row in 0..metrics.height {
-                for col in 0..metrics.width {
-                    let alpha = bitmap[row * metrics.width + col];
-                    if alpha == 0 {
-                        continue;
-                    }
-                    let px = gx + col as i32;
-                    let py = gy + row as i32;
-                    if px < 0 || py < 0 || px >= pm.width() as i32 || py >= pm.height() as i32 {
-                        continue;
-                    }
-                    let a = alpha as f32 / 255.0 * color[3] as f32 / 255.0;
-                    let off = (py as usize * pm.width() as usize + px as usize) * 4;
-                    let d = pm.data_mut();
-                    d[off] = lerp(d[off], color[2], a); // R
-                    d[off + 1] = lerp(d[off + 1], color[1], a); // G
-                    d[off + 2] = lerp(d[off + 2], color[0], a); // B
-                    d[off + 3] = (255.0 * a + d[off + 3] as f32 * (1.0 - a)).round() as u8;
+            if cluster.is_emoji {
+                if let Some(glyph) = self.rasterize_color_emoji(cluster.text, size) {
+                    let gx = (x + glyph.xmin as f32) as i32;
+                    let gy = (baseline - glyph.height as f32 - glyph.ymin as f32) as i32;
+                    composite_premultiplied_rgba(
+                        pm,
+                        gx,
+                        gy,
+                        glyph.width,
+                        glyph.height,
+                        &glyph.rgba,
+                        draw_color[3],
+                    );
+                    x += glyph.advance_width;
+                    continue;
                 }
             }
-            x += metrics.advance_width;
+            for ch in cluster.text.chars() {
+                if is_zero_width_emoji_component(ch) {
+                    continue;
+                }
+                let Some((metrics, bitmap)) = self.rasterize_char(ch, size) else {
+                    x += size * 0.5;
+                    continue;
+                };
+                let gx = (x + metrics.xmin as f32) as i32;
+                let gy = (baseline - metrics.height as f32 - metrics.ymin as f32) as i32;
+                for row in 0..metrics.height {
+                    for col in 0..metrics.width {
+                        let alpha = bitmap[row * metrics.width + col];
+                        if alpha == 0 {
+                            continue;
+                        }
+                        let px = gx + col as i32;
+                        let py = gy + row as i32;
+                        if px < 0
+                            || py < 0
+                            || px >= pm.width() as i32
+                            || py >= pm.height() as i32
+                        {
+                            continue;
+                        }
+                        let a = alpha as f32 / 255.0 * draw_color[3] as f32 / 255.0;
+                        let off = (py as usize * pm.width() as usize + px as usize) * 4;
+                        let d = pm.data_mut();
+                        d[off] = lerp(d[off], draw_color[2], a); // R
+                        d[off + 1] = lerp(d[off + 1], draw_color[1], a); // G
+                        d[off + 2] = lerp(d[off + 2], draw_color[0], a); // B
+                        d[off + 3] = (255.0 * a + d[off + 3] as f32 * (1.0 - a)).round() as u8;
+                    }
+                }
+                x += metrics.advance_width;
+            }
         }
     }
 
     fn text_width(&self, text: &str, size: f32) -> f32 {
-        text.chars().map(|ch| self.char_advance(ch, size)).sum()
+        text_clusters(text)
+            .map(|cluster| self.cluster_advance(&cluster, size))
+            .sum()
+    }
+
+    fn cluster_advance(&self, cluster: &crate::color_emoji::TextCluster<'_>, size: f32) -> f32 {
+        if cluster.is_emoji {
+            if let Some(glyph) = self.rasterize_color_emoji(cluster.text, size) {
+                return glyph.advance_width;
+            }
+        }
+        cluster
+            .text
+            .chars()
+            .map(|ch| self.char_advance(ch, size))
+            .sum()
     }
 
     fn char_advance(&self, ch: char, size: f32) -> f32 {
@@ -1014,20 +1077,34 @@ impl PanelRenderer {
         let mut right = 0.0_f32;
         let mut bottom = f32::INFINITY;
         let mut top = f32::NEG_INFINITY;
-        for ch in text.chars() {
-            if is_zero_width_emoji_component(ch) {
-                continue;
-            }
-            if let Some((metrics, _)) = self.rasterize_char(ch, size) {
-                if metrics.width > 0 && metrics.height > 0 {
-                    left = left.min(advance + metrics.xmin as f32);
-                    right = right.max(advance + metrics.xmin as f32 + metrics.width as f32);
-                    bottom = bottom.min(metrics.ymin as f32);
-                    top = top.max(metrics.ymin as f32 + metrics.height as f32);
+        for cluster in text_clusters(text) {
+            if cluster.is_emoji {
+                if let Some(glyph) = self.rasterize_color_emoji(cluster.text, size) {
+                    if glyph.width > 0 && glyph.height > 0 {
+                        left = left.min(advance + glyph.xmin as f32);
+                        right = right.max(advance + glyph.xmin as f32 + glyph.width as f32);
+                        bottom = bottom.min(glyph.ymin as f32);
+                        top = top.max(glyph.ymin as f32 + glyph.height as f32);
+                    }
+                    advance += glyph.advance_width;
+                    continue;
                 }
-                advance += metrics.advance_width;
-            } else {
-                advance += size * 0.5;
+            }
+            for ch in cluster.text.chars() {
+                if is_zero_width_emoji_component(ch) {
+                    continue;
+                }
+                if let Some((metrics, _)) = self.rasterize_char(ch, size) {
+                    if metrics.width > 0 && metrics.height > 0 {
+                        left = left.min(advance + metrics.xmin as f32);
+                        right = right.max(advance + metrics.xmin as f32 + metrics.width as f32);
+                        bottom = bottom.min(metrics.ymin as f32);
+                        top = top.max(metrics.ymin as f32 + metrics.height as f32);
+                    }
+                    advance += metrics.advance_width;
+                } else {
+                    advance += size * 0.5;
+                }
             }
         }
         if !bottom.is_finite() {
@@ -1037,14 +1114,48 @@ impl PanelRenderer {
         (left, bottom, right.max(advance), top)
     }
 
+    fn rasterize_color_emoji(&self, cluster: &str, size: f32) -> Option<ColorEmojiGlyph> {
+        if self.fonts.fonts.is_empty() {
+            return None;
+        }
+        let size_bits = size.to_bits();
+        if let Some(cached) = self
+            .color_glyph_cache
+            .borrow()
+            .get(&size_bits)
+            .and_then(|bucket| bucket.get(cluster))
+        {
+            return cached.clone();
+        }
+        let glyph = {
+            let mut backend = self.color_emoji.borrow_mut();
+            if matches!(*backend, ColorEmojiBackend::Uninitialized) {
+                *backend = match ColorEmojiRasterizer::new() {
+                    Some(rasterizer) => ColorEmojiBackend::Ready(rasterizer),
+                    None => ColorEmojiBackend::Unavailable,
+                };
+            }
+            match &mut *backend {
+                ColorEmojiBackend::Ready(rasterizer) => rasterizer.rasterize(cluster, size),
+                ColorEmojiBackend::Uninitialized | ColorEmojiBackend::Unavailable => None,
+            }
+        };
+        let mut cache = self.color_glyph_cache.borrow_mut();
+        let total: usize = cache.values().map(HashMap::len).sum();
+        if total >= MAX_COLOR_GLYPHS {
+            cache.clear();
+        }
+        cache
+            .entry(size_bits)
+            .or_default()
+            .insert(cluster.to_owned(), glyph.clone());
+        glyph
+    }
+
     fn rasterize_char(&self, ch: char, size: f32) -> Option<RasterizedGlyph> {
         let key = (ch, size.to_bits());
-        let mut cache = self.glyph_cache.borrow_mut();
-        if let Some(index) = cache.iter().position(|(cached_key, _)| *cached_key == key) {
-            let entry = cache.remove(index).unwrap();
-            let glyph = entry.1.clone();
-            cache.push_back(entry);
-            return glyph;
+        if let Some(cached) = self.glyph_cache.borrow().get(&key) {
+            return cached.clone();
         }
         let glyph = self.fonts.fonts.iter().find_map(|font| {
             if !font.has_glyph(ch) {
@@ -1060,11 +1171,62 @@ impl PanelRenderer {
             }
             None
         });
-        if cache.len() == 512 {
-            cache.pop_front();
+        let mut cache = self.glyph_cache.borrow_mut();
+        if cache.len() >= MAX_MONO_GLYPHS {
+            cache.clear();
         }
-        cache.push_back((key, glyph.clone()));
+        cache.insert(key, glyph.clone());
         glyph
+    }
+
+    fn with_panel_shadow(
+        &self,
+        body: Pixmap,
+        radius: f32,
+        enabled: bool,
+        scale: f32,
+    ) -> (Pixmap, u32) {
+        if resolved_panel_shadow(enabled).is_none() {
+            return (body, 0);
+        }
+        let key = (body.width(), body.height(), radius.to_bits(), scale.to_bits());
+        let (mut result, inset) = {
+            let mut cache = self.shadow_cache.borrow_mut();
+            if let Some((cached_key, cached_pixmap, cached_inset)) = cache.as_ref() {
+                if *cached_key == key {
+                    (cached_pixmap.clone(), *cached_inset)
+                } else {
+                    let Some((built, inset)) = build_panel_shadow_backdrop(
+                        body.width(),
+                        body.height(),
+                        radius,
+                        enabled,
+                        scale,
+                    ) else {
+                        return (body, 0);
+                    };
+                    *cache = Some((key, built.clone(), inset));
+                    (built, inset)
+                }
+            } else {
+                let Some((built, inset)) =
+                    build_panel_shadow_backdrop(body.width(), body.height(), radius, enabled, scale)
+                else {
+                    return (body, 0);
+                };
+                *cache = Some((key, built.clone(), inset));
+                (built, inset)
+            }
+        };
+        result.draw_pixmap(
+            inset as i32,
+            inset as i32,
+            body.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+        (result, inset)
     }
 }
 
@@ -1200,52 +1362,64 @@ fn bgra(color: RgbaColor) -> [u8; 4] {
     [color.blue, color.green, color.red, color.alpha]
 }
 
-fn with_panel_shadow(body: Pixmap, radius: f32, enabled: bool, scale: f32) -> (Pixmap, u32) {
-    let Some(shadow) = resolved_panel_shadow(enabled) else {
-        return (body, 0);
-    };
+fn build_panel_shadow_backdrop(
+    body_width: u32,
+    body_height: u32,
+    radius: f32,
+    enabled: bool,
+    scale: f32,
+) -> Option<(Pixmap, u32)> {
+    let shadow = resolved_panel_shadow(enabled)?;
     let inset = (shadow.margin * scale).ceil() as u32;
-    let Some(mut result) = Pixmap::new(body.width() + inset * 2, body.height() + inset * 2) else {
-        return (body, 0);
-    };
-    let half_width = body.width() as f32 * 0.5;
-    let half_height = body.height() as f32 * 0.5;
+    let mut result = Pixmap::new(body_width + inset * 2, body_height + inset * 2)?;
+    let half_width = body_width as f32 * 0.5;
+    let half_height = body_height as f32 * 0.5;
     let radius = radius.min(half_width).min(half_height);
     let sigma = shadow.blur_radius * scale * 0.5;
+    let offset_y = shadow.offset_y * scale;
     let width = result.width() as usize;
-    for (index, pixel) in result.data_mut().chunks_exact_mut(4).enumerate() {
-        let dx =
-            ((index % width) as f32 + 0.5 - inset as f32 - half_width).abs() - half_width + radius;
-        let y = (index / width) as f32 + 0.5 - inset as f32 - half_height;
+    let height = result.height() as usize;
+    let center_x = inset as f32 + half_width;
+    let center_y = inset as f32 + half_height;
+    let inner_x_start = ((inset as f32 + radius).ceil() as usize).min(width);
+    let inner_x_end = ((inset as f32 + body_width as f32 - radius).floor() as usize)
+        .max(inner_x_start)
+        .min(width);
+    let inner_y_start = ((inset as f32 + radius).ceil() as usize).min(height);
+    let inner_y_end = ((inset as f32 + body_height as f32 - radius).floor() as usize)
+        .max(inner_y_start)
+        .min(height);
+    let data = result.data_mut();
+    for py in 0..height {
+        let y = py as f32 + 0.5 - center_y;
         let body_y = y.abs() - half_height + radius;
-        // The shadow is exterior chrome and must not tint a translucent panel.
-        if dx.max(0.0).hypot(body_y.max(0.0)) + dx.max(body_y).min(0.0) <= radius {
-            continue;
+        let dy = (y - offset_y).abs() - half_height + radius;
+        let in_inner_y = py >= inner_y_start && py < inner_y_end;
+        let row_offset = py * width * 4;
+        for px in 0..width {
+            if in_inner_y && px >= inner_x_start && px < inner_x_end {
+                continue;
+            }
+            let dx = (px as f32 + 0.5 - center_x).abs() - half_width + radius;
+            // The shadow is exterior chrome and must not tint a translucent panel.
+            if dx.max(0.0).hypot(body_y.max(0.0)) + dx.max(body_y).min(0.0) <= radius {
+                continue;
+            }
+            let distance = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
+            let coverage = if distance <= 0.0 {
+                1.0
+            } else {
+                (-0.5 * (distance / sigma).powi(2)).exp()
+            };
+            let alpha = shadow.color.alpha as f32 * coverage / 255.0;
+            let off = row_offset + px * 4;
+            data[off] = (shadow.color.red as f32 * alpha).round() as u8;
+            data[off + 1] = (shadow.color.green as f32 * alpha).round() as u8;
+            data[off + 2] = (shadow.color.blue as f32 * alpha).round() as u8;
+            data[off + 3] = (255.0_f32 * alpha).round() as u8;
         }
-        let dy = (y - shadow.offset_y * scale).abs() - half_height + radius;
-        let distance = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
-        let coverage = if distance <= 0.0 {
-            1.0
-        } else {
-            (-0.5 * (distance / sigma).powi(2)).exp()
-        };
-        let alpha = shadow.color.alpha as f32 * coverage / 255.0;
-        pixel.copy_from_slice(&[
-            (shadow.color.red as f32 * alpha).round() as u8,
-            (shadow.color.green as f32 * alpha).round() as u8,
-            (shadow.color.blue as f32 * alpha).round() as u8,
-            (255.0 * alpha).round() as u8,
-        ]);
     }
-    result.draw_pixmap(
-        inset as i32,
-        inset as i32,
-        body.as_ref(),
-        &PixmapPaint::default(),
-        Transform::identity(),
-        None,
-    );
-    (result, inset)
+    Some((result, inset))
 }
 
 
