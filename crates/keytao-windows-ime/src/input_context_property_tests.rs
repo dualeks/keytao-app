@@ -119,17 +119,11 @@ fn explicitly_absent_input_scope_is_not_a_password_probe_failure() {
 }
 
 #[test]
-fn optional_app_property_failures_distinguish_disconnected_from_unavailable() {
-    let unavailable: ITfContext = PropertylessContext { result: E_FAIL }.into();
-    assert_eq!(
-        read_password_scope(1, &unavailable),
-        ContextProbe::Unavailable
-    );
-    let disconnected: ITfContext = PropertylessContext {
-        result: TF_E_DISCONNECTED,
+fn failed_input_scope_queries_remain_restricted() {
+    for result in [E_FAIL, TF_E_DISCONNECTED] {
+        let context: ITfContext = PropertylessContext { result }.into();
+        assert_eq!(read_password_scope(1, &context), ContextProbe::Unknown);
     }
-    .into();
-    assert_eq!(read_password_scope(1, &disconnected), ContextProbe::Unknown);
 }
 
 // These mocks expose no native view, window, document text, or TSF manager.
