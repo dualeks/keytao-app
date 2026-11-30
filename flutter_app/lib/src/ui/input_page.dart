@@ -871,7 +871,8 @@ class _CurrentSchemeHero extends StatelessWidget {
           if (_showActiveDeploySteps(c) ||
               c.startupStatus != null ||
               c.startupError != null ||
-              c.migrationError != null)
+              c.migrationError != null ||
+              c.migrationBackupDir != null)
             _DeploymentActivity(c),
           if (c.info.platform == BridgePlatform.macOs) ...[
             if (!c.rimeSyncing && syncError != null) ErrorMessage(syncError),

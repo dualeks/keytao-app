@@ -294,14 +294,19 @@ void main() {
         ])
           find.byKey(ValueKey('shelf-scheme-$key')),
       ];
+      final rowPositions = <double>{};
       for (final card in cards) {
         expect(
           find.descendant(of: schemeShelf, matching: card),
           findsOneWidget,
         );
-        expect(tester.getTopLeft(card).dy, tester.getTopLeft(cards.first).dy);
+        rowPositions.add(tester.getTopLeft(card).dy);
         expect(tester.getSize(card).width, tester.getSize(cards.first).width);
       }
+      expect(
+        rowPositions,
+        hasLength(device.platform == BridgePlatform.android ? 2 : 1),
+      );
       expect(
         tester.getTopLeft(modelShelf).dy,
         greaterThan(tester.getBottomLeft(schemeShelf).dy),

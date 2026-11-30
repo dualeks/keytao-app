@@ -1670,9 +1670,10 @@ mod tests {
                 );
                 for scale in [1.0, 2.0] {
                     let panel = renderer.render(&model, scale, theme.clone(), 1920.0, None);
-                    assert!(panel.width > 320);
+                    let body_width = panel.width - 2 * panel.shadow_inset;
+                    assert!(body_width > 320);
                     assert!(
-                        panel.width as f32
+                        body_width as f32
                             <= keytao_theme::DEFAULT_CANDIDATE_PANEL_MAX_WIDTH * scale
                     );
                     assert_eq!(
