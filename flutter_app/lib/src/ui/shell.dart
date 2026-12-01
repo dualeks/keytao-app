@@ -11,7 +11,6 @@ import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
 import '../app/options.dart';
-import '../rust/api/types.dart';
 import 'about_page.dart';
 import 'input_page.dart';
 import 'keyboard_library.dart';
@@ -26,13 +25,6 @@ import 'widgets.dart';
 
 const _mobileChromeTopExtent = 8.0;
 const _mobileChromeCollapseExtent = 96.0;
-
-const _primaryPages = [
-  AppPage.input,
-  AppPage.skin,
-  AppPage.library,
-  AppPage.settings,
-];
 
 extension PageIcon on AppPage {
   String get heading => switch (this) {
@@ -254,45 +246,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
-  void _showMore(BuildContext context, AppController c) {
-    showFDialog<void>(
-      context: context,
-      builder: (context, _, animation) => AppDialog(
-        title: '更多',
-        animation: animation,
-        actions: [
-          ActionButton(AppStrings.close, onPress: () => Navigator.pop(context)),
-        ],
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 8,
-          children: [
-            for (final page in c.visiblePages.where(
-              (page) => !_primaryPages.contains(page),
-            ))
-              ActionButton(
-                page.heading,
-                key: ValueKey('nav-${page.id}'),
-                icon: page.icon,
-                onPress: () {
-                  Navigator.pop(context);
-                  c.selectPage(page);
-                },
-              ),
-            OperationLogButton(controller: c),
-            _AccountButton(controller: c, showName: true),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
     builder: (context, _) {
       final c = widget.controller;
+      final pages = c.visiblePages;
+      final activeIndex = pages.indexOf(c.activePage);
       void select(AppPage page) {
         if (page == c.activePage) return;
         FocusScope.of(context).unfocus();
@@ -312,6 +272,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           final reduceMotion = MediaQuery.disableAnimationsOf(context);
           Widget heading(AppPage page) => Text(
             page.heading,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: context.theme.typography.display.xl2.copyWith(
               fontSize: wide ? 26 : 20,
               fontWeight: FontWeight.w700,
@@ -355,7 +317,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             child: Row(
               children: [
                 Expanded(child: heading(c.activePage)),
-                if (c.activePage == AppPage.input) _ShellStatus(controller: c),
+                if (c.bridgeReady)
+                  _GitHubStarHint(
+                    controller: c,
+                    compact: constraints.maxWidth < 360,
+                  ),
                 if (!wide) _AccountButton(controller: c),
               ],
             ),
@@ -436,15 +402,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             ),
                           ),
                         ),
-                        index: _primaryPages.contains(c.activePage)
-                            ? _primaryPages.indexOf(c.activePage)
-                            : _primaryPages.length,
-                        onChange: (index) => index < _primaryPages.length
-                            ? select(_primaryPages[index])
-                            : _showMore(context, c),
-
+                        index: activeIndex < 0 ? 0 : activeIndex,
+                        onChange: (index) => select(pages[index]),
                         children: [
-                          for (final page in _primaryPages)
+                          for (final page in pages)
                             FBottomNavigationBarItem(
                               key: ValueKey('nav-${page.id}'),
                               icon: _navigationIcon(page, c, 20),
@@ -457,11 +418,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                 textAlign: TextAlign.center,
                               ),
                             ),
-                          const FBottomNavigationBarItem(
-                            key: ValueKey('nav-more'),
-                            icon: Icon(RemixIcons.menuLine),
-                            label: Text('更多'),
-                          ),
                         ],
                       ),
                     ),
@@ -982,32 +938,63 @@ class _AccountButton extends StatelessWidget {
   }
 }
 
-class _ShellStatus extends StatelessWidget {
-  const _ShellStatus({required this.controller});
+class _GitHubStarHint extends StatefulWidget {
+  const _GitHubStarHint({required this.controller, required this.compact});
   final AppController controller;
+  final bool compact;
+
+  @override
+  State<_GitHubStarHint> createState() => _GitHubStarHintState();
+}
+
+class _GitHubStarHintState extends State<_GitHubStarHint> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    final macos = controller.info.platform == BridgePlatform.macOs;
-    final mobile = controller.isMobile;
-    final ready = switch (controller.info.platform) {
-      BridgePlatform.macOs => controller.macosImeBadge == ImeBadgeState.ready,
-      BridgePlatform.android =>
-        controller.ime?['enabled'] == true &&
-            controller.ime?['selected'] == true,
-      BridgePlatform.ios => controller.iosKeyboardEnabled,
-      _ => controller.hasUsableBuild,
-    };
-    if (ready) return const SizedBox.shrink();
-    return StatusPill(
-      macos
-          ? controller.macosImeBadgeText
-          : mobile
-          ? '未启用'
-          : controller.local == null
-          ? AppStrings.checking
-          : AppStrings.pendingDeploy,
-      color: AppPalette.of(context).muted,
+    const openLabel = '在 GitHub 为 KeyTao App 点 Star';
+    final buttonStyle = FButtonStyleDelta.delta(
+      decoration: FVariants.all(const BoxDecoration()),
+    );
+    final palette = AppPalette.of(context);
+    final background = _hovered
+        ? Color.alphaBlend(
+            palette.ink.withValues(alpha: .12),
+            palette.controlSurface,
+          )
+        : palette.controlSurface;
+    final foreground = ChromeAccent.readableOn(palette.ink, background);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 160),
+        curve: Curves.easeOut,
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(_hovered ? 999 : 12),
+        ),
+        child: FTooltip(
+          tipBuilder: (_, _) => const Text(openLabel),
+          child: FButton(
+            variant: FButtonVariant.ghost,
+            style: buttonStyle,
+            mainAxisSize: MainAxisSize.min,
+            semanticsLabel: openLabel,
+            onPress: () => widget.controller.open(repositoryUrl),
+            prefix: const Icon(
+              FLucideIcons.star,
+              size: 16,
+              color: Color(0xFFFFD54A),
+            ),
+            child: widget.compact
+                ? const SizedBox.shrink()
+                : Text('GitHub Star', style: TextStyle(color: foreground)),
+          ),
+        ),
+      ),
     );
   }
 }

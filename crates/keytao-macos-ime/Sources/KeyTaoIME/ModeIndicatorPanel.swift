@@ -3,7 +3,9 @@ import Cocoa
 final class ModeIndicatorPanel: NSPanel {
     private let rootView = NSView()
     private let containerView = NSView()
+    private let panelContent = NSView()
     private let backdrop = PanelBackdrop()
+    private let outlineLabel = NSTextField(labelWithString: "")
     private let label = NSTextField(labelWithString: "")
     private var hideTimer: Timer?
 
@@ -26,7 +28,20 @@ final class ModeIndicatorPanel: NSPanel {
         level = windowLevel
         apply(theme)
 
-        label.stringValue = modeHint.text
+        let hint = theme.modeHint
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.keytaoThemeFont(family: theme.font.effectiveFamily, size: hint.fontSize, weight: theme.font.weight),
+            .foregroundColor: hint.foreground.nsColor,
+        ]
+        label.attributedStringValue = NSAttributedString(string: modeHint.text, attributes: attributes)
+        outlineLabel.isHidden = hint.textOutlineColor == nil
+        if let outline = hint.textOutlineColor {
+            // Draw the outline behind the fill so it cannot cover thin strokes.
+            var stroke = attributes
+            stroke[.strokeColor] = outline.nsColor
+            stroke[.strokeWidth] = 8
+            outlineLabel.attributedStringValue = NSAttributedString(string: modeHint.text, attributes: stroke)
+        }
         let margin = theme.modeHint.shadow ? (theme.modeHint.shadowStyle?.margin ?? 0) : 0
         let padding = theme.modeHint.fontSize / 6
         let contentSize = label.intrinsicContentSize
@@ -74,15 +89,18 @@ final class ModeIndicatorPanel: NSPanel {
 
         containerView.wantsLayer = true
         containerView.layer?.masksToBounds = true
-        backdrop.attach(to: containerView)
+        backdrop.attach(to: containerView, content: panelContent, imageGravity: .center)
 
-        label.alignment = .center
-        label.translatesAutoresizingMaskIntoConstraints = false
-        containerView.addSubview(label)
-        NSLayoutConstraint.activate([
-            label.centerXAnchor.constraint(equalTo: containerView.centerXAnchor),
-            label.centerYAnchor.constraint(equalTo: containerView.centerYAnchor),
-        ])
+        outlineLabel.setAccessibilityElement(false)
+        for textField in [outlineLabel, label] {
+            textField.alignment = .center
+            textField.translatesAutoresizingMaskIntoConstraints = false
+            panelContent.addSubview(textField)
+            NSLayoutConstraint.activate([
+                textField.centerXAnchor.constraint(equalTo: panelContent.centerXAnchor),
+                textField.centerYAnchor.constraint(equalTo: panelContent.centerYAnchor),
+            ])
+        }
 
         rootView.wantsLayer = true
         rootView.addSubview(containerView)
@@ -96,12 +114,11 @@ final class ModeIndicatorPanel: NSPanel {
         rootView.layer?.shadowColor = shadow?.color.cgColor
         rootView.layer?.shadowOffset = CGSize(width: 0, height: -(shadow?.offsetY ?? 0))
         rootView.layer?.shadowRadius = (shadow?.blurRadius ?? 0) / 2
-        backdrop.apply(theme.panel.backgroundImage, fill: theme.modeHint.background)
+        backdrop.apply(theme.panel.backgroundImage, fill: theme.modeHint.background, material: theme.panel.material,
+                       radius: theme.modeHint.cornerRadius, scheme: theme.ui.effectiveColorScheme)
         containerView.layer?.borderColor = theme.modeHint.borderColor.cgColor
         containerView.layer?.borderWidth = theme.modeHint.borderWidth
         containerView.layer?.cornerRadius = theme.modeHint.cornerRadius
-        label.font = .keytaoThemeFont(family: theme.font.effectiveFamily, size: theme.modeHint.fontSize, weight: theme.font.weight)
-        label.textColor = theme.modeHint.foreground.nsColor
     }
 }
 

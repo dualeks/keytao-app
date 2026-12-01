@@ -1,6 +1,6 @@
 //! Shared by the Windows and Linux raster panels, which both use tiny-skia.
 
-use keytao_theme::RgbaColor;
+use keytao_theme::{PanelMaterial, RgbaColor};
 use std::{
     fs,
     io::Read,
@@ -18,6 +18,7 @@ pub(super) struct PanelBackground {
 }
 
 impl PanelBackground {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn draw(
         &mut self,
         pm: &mut Pixmap,
@@ -26,6 +27,8 @@ impl PanelBackground {
         fill: RgbaColor,
         border: RgbaColor,
         border_width: f32,
+        image_scale: Option<f32>,
+        material: PanelMaterial,
     ) {
         let width = pm.width() as f32;
         let height = pm.height() as f32;
@@ -40,7 +43,8 @@ impl PanelBackground {
             fill,
             border,
             border_width,
-            image,
+            image.map(|image| (image, image_scale)),
+            material,
         );
     }
 
@@ -124,6 +128,7 @@ pub(super) fn draw_rounded_rect(
         border,
         border_width,
         None,
+        PanelMaterial::Flat,
     );
 }
 
@@ -138,7 +143,8 @@ fn draw_surface(
     fill: RgbaColor,
     border: RgbaColor,
     border_width: f32,
-    image: Option<&Pixmap>,
+    image: Option<(&Pixmap, Option<f32>)>,
+    material: PanelMaterial,
 ) {
     let stroke_width = if border_width > 0.0 && border.alpha > 0 {
         border_width
@@ -157,9 +163,10 @@ fn draw_surface(
     let mut paint = Paint::default();
     paint.anti_alias = true;
     if fill.alpha > 0 {
-        if let Some(image) = image {
-            let scale =
-                (path_width / image.width() as f32).max(path_height / image.height() as f32);
+        if let Some((image, scale)) = image {
+            let scale = scale.unwrap_or_else(|| {
+                (path_width / image.width() as f32).max(path_height / image.height() as f32)
+            });
             let tx = path_x + (path_width - image.width() as f32 * scale) / 2.0;
             let ty = path_y + (path_height - image.height() as f32 * scale) / 2.0;
             paint.shader = Pattern::new(
@@ -179,6 +186,28 @@ fn draw_surface(
             Transform::identity(),
             None,
         );
+        if material != PanelMaterial::Flat {
+            let (highlight, end) = match material {
+                PanelMaterial::Liquid => (58, 0.36),
+                _ => (27, 0.8),
+            };
+            if let Some(gradient) = LinearGradient::new(
+                Point::from_xy(path_x, path_y),
+                Point::from_xy(path_x, path_y + path_height),
+                vec![
+                    GradientStop::new(0.0, Color::from_rgba8(255, 255, 255, highlight)),
+                    GradientStop::new(end, Color::TRANSPARENT),
+                    GradientStop::new(1.0, Color::TRANSPARENT),
+                ],
+                SpreadMode::Pad,
+                Transform::identity(),
+            ) {
+                paint.shader = gradient;
+                paint.blend_mode = BlendMode::SourceAtop;
+                pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+                paint.blend_mode = BlendMode::SourceOver;
+            }
+        }
     }
     if stroke_width > 0.0 {
         paint.set_color(tiny_color(border));
@@ -245,7 +274,8 @@ mod tests {
             tint,
             transparent,
             0.0,
-            Some(&source),
+            Some((&source, None)),
+            PanelMaterial::Flat,
         );
         let image = panel.pixel(0, 0).unwrap();
         assert_eq!(
@@ -263,5 +293,46 @@ mod tests {
             ),
             (64, 128, 0, 192)
         );
+    }
+
+    #[test]
+    fn center_crop_preserves_image_scale_when_the_hint_width_changes() {
+        let mut source = Pixmap::new(12, 6).unwrap();
+        source.fill(Color::from_rgba8(0, 0, 255, 255));
+        for y in 0..6 {
+            for x in 5..7 {
+                source.pixels_mut()[y * 12 + x] =
+                    PremultipliedColorU8::from_rgba(255, 0, 0, 255).unwrap();
+            }
+        }
+        let fill = RgbaColor {
+            red: 0,
+            green: 0,
+            blue: 0,
+            alpha: 255,
+        };
+        for width in [4, 8] {
+            let mut hint = Pixmap::new(width, 2).unwrap();
+            draw_surface(
+                &mut hint, 0.0, 0.0, width as f32, 2.0, 0.0, fill, fill, 0.0,
+                Some((&source, Some(1.0))),
+                PanelMaterial::Flat,
+            );
+            let colors: Vec<_> = (0..width).map(|x| hint.pixel(x, 0).unwrap().red()).collect();
+            assert_eq!(&colors[width as usize / 2 - 1..width as usize / 2 + 1], &[255, 255]);
+            assert_eq!(colors.iter().filter(|byte| **byte != 0).count(), 2);
+        }
+    }
+
+    #[test]
+    fn material_highlight_preserves_opacity_and_stays_inside_the_surface() {
+        let fill = RgbaColor { red: 20, green: 40, blue: 60, alpha: 128 };
+        let mut panel = Pixmap::new(40, 40).unwrap();
+        PanelBackground::default().draw(&mut panel, None, 10.0, fill, fill, 0.0, None, PanelMaterial::Liquid);
+        let highlight = panel.pixel(20, 3).unwrap();
+        let base = panel.pixel(20, 30).unwrap();
+        assert_eq!((highlight.alpha(), base.alpha()), (128, 128));
+        assert!(highlight.red() > base.red());
+        assert_eq!(panel.pixel(0, 0).unwrap().alpha(), 0);
     }
 }

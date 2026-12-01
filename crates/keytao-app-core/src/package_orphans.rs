@@ -249,8 +249,17 @@ pub(crate) fn prune_orphan_runtime_builds(core: &Core, root: &Path) -> Result<()
     {
         return Ok(());
     }
+    let _plan = crate::deploy::isolated_plan_lock(root).map_err(CoreError::Other)?;
     with_isolated_package_lock(root, || {
-        for (key, _) in orphan_runtimes(core, root).map_err(|error| error.to_string())? {
+        for (key, runtime) in orphan_runtimes(core, root).map_err(|error| error.to_string())? {
+            match crate::packages::reclaim_pending_uninstall(root, &key, &runtime) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::debug!(%error, %key, "Deferred runtime archive will retry");
+                    continue;
+                }
+            }
             if let Err(error) = prune_runtime_build(root, &key) {
                 tracing::warn!(%error, %key, "Could not prune orphan runtime build");
             }

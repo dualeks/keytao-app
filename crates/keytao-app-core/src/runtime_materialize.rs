@@ -773,21 +773,8 @@ pub(crate) fn legacy_sync_dir(root: &Path) -> Result<PathBuf, CoreError> {
 }
 
 pub(crate) fn private_path(path: &str) -> bool {
-    path.split('/').any(|part| {
-        part.starts_with('.')
-            || part.contains(".userdb")
-            || part.ends_with(".leveldb")
-            || matches!(
-                part,
-                "build"
-                    | "sync"
-                    | "log"
-                    | "runtime"
-                    | "prebuilt"
-                    | "scheme-packages"
-                    | "rime-data"
-                    | "shared"
-            )
+    path.split('/').enumerate().any(|(index, part)| {
+        keytao_core::isolated_deploy::reserved_package_input_component(part, index == 0)
     })
 }
 
@@ -939,7 +926,7 @@ fn utf8(bytes: &[u8]) -> Result<&str, CoreError> {
     std::str::from_utf8(bytes).map_err(|error| CoreError::Other(error.to_string()))
 }
 
-fn materialized_path(path: &str) -> bool {
+pub(crate) fn materialized_path(path: &str) -> bool {
     path == ".nomedia" || !private_path(path.strip_suffix("/.nomedia").unwrap_or(path))
 }
 
@@ -1832,7 +1819,7 @@ fn take_default_custom<T>(files: &mut BTreeMap<String, T>) -> Option<T> {
     current.or(legacy)
 }
 
-fn default_custom(
+pub(crate) fn default_custom(
     package: Option<&[u8]>,
     user: Option<&[u8]>,
     schemas: &[String],

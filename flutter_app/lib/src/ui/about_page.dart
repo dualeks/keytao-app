@@ -228,14 +228,18 @@ class AboutPage extends StatelessWidget {
     });
   }
 
-  Widget _repositoryButton(String name, String url) {
+  Widget _repositoryButton(
+    String name,
+    String url, {
+    IconData icon = RemixIcons.externalLinkLine,
+  }) {
     final label = '打开 $name 的 GitHub 首页';
     return FTooltip(
       tipBuilder: (_, _) => Text(label),
       child: FButton.icon(
         variant: FButtonVariant.ghost,
         onPress: () => controller.open(url),
-        child: Icon(RemixIcons.externalLinkLine, size: 16, semanticLabel: label),
+        child: Icon(icon, size: 16, semanticLabel: label),
       ),
     );
   }
@@ -359,28 +363,20 @@ class AboutPage extends StatelessWidget {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        FTooltip(
-                          tipBuilder: (_, _) => Text(checkUpdateLabel),
-                          child: FButton.icon(
-                            key: const ValueKey('check-app-update'),
-                            variant: FButtonVariant.ghost,
-                            onPress: c.checkingAppUpdate || c.appUpdateBusy
-                                ? null
-                                : () => _checkForUpdates(context, locale),
-                            child: c.checkingAppUpdate
-                                ? Semantics(
-                                    label: checkUpdateLabel,
-                                    child: const SizedBox.square(
-                                      dimension: 16,
-                                      child: FCircularProgress(),
-                                    ),
-                                  )
-                                : Icon(
-                                    RemixIcons.refreshLine,
-                                    size: 16,
-                                    semanticLabel: checkUpdateLabel,
-                                  ),
-                          ),
+                        FButton(
+                          key: const ValueKey('check-app-update'),
+                          variant: FButtonVariant.ghost,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: c.checkingAppUpdate || c.appUpdateBusy
+                              ? null
+                              : () => _checkForUpdates(context, locale),
+                          prefix: c.checkingAppUpdate
+                              ? const SizedBox.square(
+                                  dimension: 16,
+                                  child: FCircularProgress(),
+                                )
+                              : const Icon(RemixIcons.refreshLine, size: 16),
+                          child: Text(checkUpdateLabel),
                         ),
                         _repositoryButton('KeyTao', repositoryUrl),
                       ],
@@ -436,6 +432,15 @@ class AboutPage extends StatelessWidget {
                   ValueRow(
                     AppStrings.openccVersion,
                     c.versions?.openccVersion ?? '—',
+                  ),
+                  ValueRow(
+                    'Developer',
+                    'Rea',
+                    trailing: _repositoryButton(
+                      'Rea',
+                      'https://github.com/reaink',
+                      icon: RemixIcons.githubFill,
+                    ),
                   ),
                   ValueRow(AppStrings.platform, c.aboutValues['平台']!),
                 ],

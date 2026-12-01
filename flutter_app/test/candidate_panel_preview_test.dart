@@ -201,6 +201,50 @@ void main() {
     }
   });
 
+  testWidgets(
+    'mode hint previews glass and crops wallpaper at its original scale',
+    (tester) async {
+      final controller = _PreviewController();
+      addTearDown(controller.dispose);
+      final root = Directory.systemTemp.createTempSync('keytao-mode-backdrop-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      Directory('${root.path}/theme-backgrounds').createSync();
+      File('../docs/themes/recipes/theme-backgrounds/ink-mist.png')
+          .copySync('${root.path}/theme-backgrounds/ink-mist.png');
+      final theme = controller.resolveCandidatePanelPreview(
+        colorScheme: UiColorSchemeDto.light,
+        accentColor: '#3B73D9',
+        fontSize: 20,
+        systemDark: false,
+      );
+      theme['panel']['material'] = 'liquid';
+      Widget preview() => KeyTaoTheme(
+        platform: BridgePlatform.macOs,
+        home: FScaffold(
+          child: Center(
+            child: ModeHintBadge(theme: theme, userRoot: root.path),
+          ),
+        ),
+      );
+      await tester.pumpWidget(preview());
+      final material = find.descendant(
+        of: find.byType(ModeHintBadge),
+        matching: find.byType(BackdropFilter),
+      );
+      expect(material, findsOneWidget);
+
+      theme['panel']['backgroundImage'] = 'ink-mist';
+      await tester.pumpWidget(preview());
+      final wallpaper = find.descendant(
+        of: find.byType(ModeHintBadge),
+        matching: find.byType(Image),
+      );
+      expect(tester.widget<Image>(wallpaper).fit, BoxFit.none);
+      expect(material, findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   test('accent parsing falls back safely for invalid settings', () {
     expect(parseAccentColor('#ab12ef'), const Color(0xFFAB12EF));
     for (final value in ['', '#', '#GGGGGG', 'invalid']) {
@@ -214,20 +258,28 @@ void main() {
       _narrowScreen(tester);
       final previews = <String>[];
       String? saved;
+      var outsidePresses = 0;
+      var cancels = 0;
       await tester.pumpWidget(
         KeyTaoTheme(
           platform: BridgePlatform.macOs,
           home: FScaffold(
-            child: Builder(
-              builder: (context) => FButton(
-                onPress: () async => saved = await showThemeColorPicker(
-                  context,
-                  initial: '#10203080',
-                  title: '选色',
-                  onPreview: previews.add,
+            child: Column(
+              children: [
+                FButton(
+                  onPress: () => outsidePresses++,
+                  child: const Text('其他控件'),
                 ),
-                child: const Text('选色'),
-              ),
+                ThemeColorPicker(
+                  initial: '#10203080',
+                  title: '颜色',
+                  onPreview: previews.add,
+                  onApply: (value) => saved = value,
+                  onCancel: () => cancels++,
+                  builder: (open) =>
+                      FButton(onPress: open, child: const Text('选色')),
+                ),
+              ],
             ),
           ),
         ),
@@ -235,7 +287,7 @@ void main() {
       await tester.tap(find.text('选色'));
       await tester.pumpAndSettle();
       final hex = find.descendant(
-        of: find.byType(AppDialog),
+        of: find.byKey(const ValueKey('theme-color-popup')),
         matching: find.byType(EditableText),
       );
       for (final (input, expected) in [
@@ -250,7 +302,7 @@ void main() {
       }
       final slider = find
           .descendant(
-            of: find.byType(AppDialog),
+            of: find.byKey(const ValueKey('theme-color-popup')),
             matching: find.byType(FSlider),
           )
           .last;
@@ -263,6 +315,14 @@ void main() {
       await tester.tap(find.text(AppStrings.apply));
       await tester.pumpAndSettle();
       expect(saved, previews.last);
+      await tester.tap(find.text('选色'));
+      await tester.pumpAndSettle();
+      expect(hex, findsOneWidget);
+      await tester.tap(find.text('其他控件'));
+      await tester.pumpAndSettle();
+      expect(outsidePresses, 1);
+      expect(cancels, 1);
+      expect(hex, findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -997,15 +1057,15 @@ void main() {
       expect(controller.uiSettings!.cornerRadius, 28);
       expect(tester.takeException(), isNull, reason: 'Slider commit');
 
-      await tester.tap(
-        find.byWidgetPredicate(
-          (widget) => widget is Semantics && widget.properties.label == '选择背景色',
-        ),
+      final backgroundColor = find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == '选择应用背景色',
       );
+      await tester.ensureVisible(backgroundColor);
+      await tester.tap(backgroundColor);
       await tester.pumpAndSettle();
       await tester.enterText(
         find.descendant(
-          of: find.byType(AppDialog),
+          of: find.byKey(const ValueKey('theme-color-popup')),
           matching: find.byType(EditableText),
         ),
         '#102030',
@@ -1019,7 +1079,9 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'Color cancel');
 
       controller.saveGate = Completer<bool>();
-      await tester.tap(find.bySemanticsLabel('圆角：恢复默认'));
+      final resetRadius = find.bySemanticsLabel('圆角：恢复默认');
+      await tester.ensureVisible(resetRadius);
+      await tester.tap(resetRadius);
       await tester.pump();
       expect(preview()['panel']['cornerRadius'], 16);
       expect(controller.uiSettings!.cornerRadius, 28);
@@ -1097,7 +1159,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.enterText(
           find.descendant(
-            of: find.byType(AppDialog),
+            of: find.byKey(const ValueKey('theme-color-popup')),
             matching: find.byType(EditableText),
           ),
           '#102030',
@@ -1341,7 +1403,7 @@ void main() {
                     theme: theme,
                     showPreedit: true,
                     candidates: const [
-                      (text: '😀', comment: '🚫'),
+                      (text: '鸡🐔🐓1️⃣♥︎', comment: '🚫'),
                       (text: '键道', comment: 'jd'),
                     ],
                   ),
@@ -1360,10 +1422,24 @@ void main() {
           capturedContext.theme.typography.body.md.fontFamilyFallback,
           contains(emojiFont),
         );
-        expect(
-          tester.widget<Text>(_firstText).style?.fontFamilyFallback,
-          contains(emojiFont),
-        );
+        final text = tester.widget<Text>(_firstText);
+        expect(text.style?.fontFamilyFallback, contains(emojiFont));
+        if (platform == BridgePlatform.windows) {
+          expect(text.style?.fontFamilyFallback?.first, emojiFont);
+          final span = text.textSpan as TextSpan;
+          expect(
+            span.children!.cast<TextSpan>().map(
+              (run) => (run.text, run.style?.fontFamily),
+            ),
+            [
+              ('鸡', null),
+              ('🐔', emojiFont),
+              ('🐓', emojiFont),
+              ('1️⃣', emojiFont),
+              ('♥︎', null),
+            ],
+          );
+        }
       }
     },
   );

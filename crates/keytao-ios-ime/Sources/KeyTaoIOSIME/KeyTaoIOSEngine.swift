@@ -225,16 +225,12 @@ struct KeyTaoRimeOptionsState: Equatable {
 }
 
 enum KeyTaoIOSPaths {
-    static let appGroupIdentifier = "group.ink.rea.keytao-app"
-
     static func userRoot() -> URL {
         if let override = ProcessInfo.processInfo.environment["KEYTAO_IOS_USER_DATA_DIR"], !override.isEmpty {
             return URL(fileURLWithPath: (override as NSString).expandingTildeInPath)
         }
-        if let appGroup = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) {
-            return appGroup.appendingPathComponent("keytao", isDirectory: true)
-        }
-        return applicationSupportRoot().appendingPathComponent("keytao", isDirectory: true)
+        return KeyTaoIOSAppGroup.resolve()?.userRoot
+            ?? applicationSupportRoot().appendingPathComponent("keytao", isDirectory: true)
     }
 
     static func clipboardDir() -> URL {

@@ -12,7 +12,7 @@ install_package() {
   # A closed app should not break a running package manager's output pipes.
   if ! (umask 022; "$@") </dev/null > "$stage/install.log" 2>&1; then
     printf '%s\n' 'The system package manager could not install the update.' >&2
-    /usr/bin/tail -n 8 "$stage/install.log" >&2
+    /usr/bin/cat "$stage/install.log" >&2
     exit 1
   fi
 }

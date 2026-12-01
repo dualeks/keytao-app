@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Flutter containing app and keyboard, then package an unsigned device IPA.
+# Build the Flutter containing app and keyboard, then package an IPA for re-signing.
 set -euo pipefail
 export COPYFILE_DISABLE=1
 
@@ -15,7 +15,8 @@ usage() {
     cat <<EOF
 Usage: $0 [--version VERSION] [--build-number NUMBER] [--output-dir DIR] [--skip-ffi]
 
-Builds iOS release with --no-codesign and writes:
+Builds iOS release with --no-codesign and packages it with ad-hoc App Group
+entitlements for re-signing (no developer certificate or provisioning profile):
   keytao-app-<version>-ios-arm64-unsigned.ipa
 
 Requires Flutter, Xcode, the aarch64-apple-ios Rust target and an imported
@@ -71,6 +72,7 @@ for bundle in "$APP" "$KEYBOARD"; do
     [ "$(plist_value "$bundle" CFBundleVersion)" = "$BUILD_NUMBER" ] || die "wrong build number"
     [[ -s "$bundle/libjd-engine-LICENSE.txt" && -s "$bundle/libjd-engine-SOURCE.txt" ]] || \
         die "missing libjd-engine notices: $bundle"
+    [[ ! -e "$bundle/embedded.mobileprovision" ]] || die "unexpected provisioning profile: $bundle"
     if codesign -d "$bundle" >/dev/null 2>&1; then
         die "expected unsigned bundle: $bundle"
     fi
@@ -92,7 +94,15 @@ OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/keytao-flutter-ios.XXXXXX")"
 trap 'rm -rf "$WORK_DIR"' EXIT
 mkdir -p "$WORK_DIR/Payload"
-ditto "$APP" "$WORK_DIR/Payload/KeyTao.app"
+TEMPLATE_APP="$WORK_DIR/Payload/KeyTao.app"
+ditto "$APP" "$TEMPLATE_APP"
+# Sideloaders read requested App Groups from the binaries' entitlements.
+codesign --sign - --generate-entitlement-der \
+    --entitlements "$PROJECT_DIR/flutter_app/ios/KeyTaoKeyboard/KeyTaoKeyboard.entitlements" \
+    "$TEMPLATE_APP/PlugIns/KeyTaoKeyboard.appex"
+codesign --sign - --generate-entitlement-der \
+    --entitlements "$PROJECT_DIR/flutter_app/ios/Runner/Runner.entitlements" "$TEMPLATE_APP"
+codesign --verify --deep --strict "$TEMPLATE_APP"
 IPA_NAME="keytao-app-${VERSION}-ios-arm64-unsigned.ipa"
 (
     cd "$WORK_DIR"
@@ -106,4 +116,4 @@ for entry in \
     grep -Fx "$entry" "$WORK_DIR/manifest.txt" >/dev/null || die "missing IPA entry: $entry"
 done
 mv "$WORK_DIR/$IPA_NAME" "$OUTPUT_DIR/$IPA_NAME"
-echo "Created unsigned IPA: $OUTPUT_DIR/$IPA_NAME"
+echo "Created IPA for re-signing: $OUTPUT_DIR/$IPA_NAME"

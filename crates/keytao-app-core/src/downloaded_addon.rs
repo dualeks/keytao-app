@@ -158,7 +158,7 @@ impl Addon {
             .filter(|file| {
                 !matches!(
                     file.path.as_str(),
-                    "default.yaml" | "default.custom.yaml" | "default-custom.yaml"
+                    "default.yaml" | "default.custom.yaml" | "default-custom.yaml" | "grammar.custom.yaml"
                 )
             })
             .collect();

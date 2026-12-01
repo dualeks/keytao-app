@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/widgets.dart';
 
@@ -18,7 +19,7 @@ const themeBackgroundPresets = {
 
 final _customBackgroundId = RegExp(r'^custom-[a-f0-9]{64}$');
 
-Widget? themePreviewImage(String? root, Object? id, Color background) {
+FileImage? themeBackgroundImage(String? root, Object? id) {
   if (root == null ||
       root.isEmpty ||
       id is! String ||
@@ -26,17 +27,70 @@ Widget? themePreviewImage(String? root, Object? id, Color background) {
           _customBackgroundId.hasMatch(id))) {
     return null;
   }
-  final file = File.fromUri(
-    Directory(root).uri.resolve('theme-backgrounds/$id.png'),
+  return FileImage(
+    File.fromUri(Directory(root).uri.resolve('theme-backgrounds/$id.png')),
   );
+}
+
+Widget? themePreviewImage(
+  String? root,
+  Object? id,
+  Color background, {
+  BoxFit fit = BoxFit.cover,
+}) {
+  final image = themeBackgroundImage(root, id);
+  if (image == null) return null;
   Widget fallback() => ColoredBox(color: background);
-  return Image.file(
-    file,
-    fit: BoxFit.cover,
+  return Image(
+    image: image,
+    fit: fit,
     excludeFromSemantics: true,
     opacity: AlwaysStoppedAnimation(background.a),
     frameBuilder: (_, child, frame, _) => frame == null ? fallback() : child,
     errorBuilder: (_, _, _) => fallback(),
+  );
+}
+
+Widget? themePreviewPanelBackdrop(
+  String? root,
+  Object? id,
+  Color background,
+  Object? material, {
+  BoxFit fit = BoxFit.cover,
+}) {
+  final image = themePreviewImage(root, id, background, fit: fit);
+  final sigma = switch (material) {
+    'frosted' => 12.0,
+    'liquid' => 6.0,
+    _ => null,
+  };
+  if (sigma == null) return image;
+  final liquid = material == 'liquid';
+  return ClipRect(
+    child: BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          image ?? ColoredBox(color: background),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  const Color(0xFFFFFFFF)
+                      .withValues(alpha: (liquid ? .23 : .11) * background.a),
+                  const Color(0x00FFFFFF),
+                  const Color(0x00FFFFFF),
+                ],
+                stops: [0, liquid ? .36 : .8, 1],
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
   );
 }
 

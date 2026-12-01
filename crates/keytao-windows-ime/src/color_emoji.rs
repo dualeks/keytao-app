@@ -4,26 +4,26 @@
 //! multi-codepoint emoji sequences or OpenType `COLR`/`CPAL` color tables. This
 //! module segments emoji clusters (including ZWJ, skin-tone modifiers, flags,
 //! keycaps, tags, and VS16) and renders them using Windows' `Segoe UI Emoji`
-//! font via software Direct2D (`ID2D1DCRenderTarget`) + DirectWrite with
+//! font via a premultiplied WIC bitmap + DirectWrite with
 //! `D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT`.
 
 use std::{collections::HashMap, sync::Arc};
 
 use tiny_skia::Pixmap;
 use windows::{
-    core::{w, Interface},
+    core::w,
     Win32::{
-        Foundation::RECT,
+        Foundation::RPC_E_CHANGED_MODE,
         Graphics::{
             Direct2D::{
                 Common::{
                     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F,
                 },
-                D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RenderTarget,
-                ID2D1SolidColorBrush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
-                D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                D2D1_RENDER_TARGET_USAGE_NONE,
+                D2D1CreateFactory, ID2D1Factory, ID2D1RenderTarget, ID2D1SolidColorBrush,
+                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+                D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
+                D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE,
+                D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
             },
             DirectWrite::{
                 DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -31,10 +31,14 @@ use windows::{
                 DWRITE_LINE_METRICS, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP,
             },
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-            Gdi::{
-                CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject,
-                BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
+            Imaging::{
+                CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmap,
+                IWICImagingFactory, WICBitmapCacheOnLoad, WICRect,
             },
+        },
+        System::Com::{
+            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+            COINIT_APARTMENTTHREADED,
         },
     },
 };
@@ -304,68 +308,53 @@ impl TextClusters<'_> {
 
 /// Software Direct2D + DirectWrite rasterizer for system color emoji.
 pub(crate) struct ColorEmojiRasterizer {
-    _d2d_factory: ID2D1Factory,
+    surface: Option<EmojiSurface>,
+    d2d_factory: ID2D1Factory,
     dwrite_factory: IDWriteFactory,
-    render_target: ID2D1DCRenderTarget,
-    base_target: ID2D1RenderTarget,
-    brush: ID2D1SolidColorBrush,
-    mem_dc: HDC,
-    bitmap: HBITMAP,
-    old_bitmap: HGDIOBJ,
-    bits: *mut u8,
-    surface_w: i32,
-    surface_h: i32,
+    imaging_factory: IWICImagingFactory,
     formats: HashMap<u32, IDWriteTextFormat>,
+    _apartment: ComApartment,
+}
+
+struct EmojiSurface {
+    bitmap: IWICBitmap,
+    target: ID2D1RenderTarget,
+    brush: ID2D1SolidColorBrush,
+    width: i32,
+    height: i32,
+}
+
+struct ComApartment(bool);
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
+    }
 }
 
 impl ColorEmojiRasterizer {
     pub(crate) fn new() -> Option<Self> {
         unsafe {
+            let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            if initialized.is_err() && initialized != RPC_E_CHANGED_MODE {
+                return None;
+            }
+            let apartment = ComApartment(initialized.is_ok());
+            let imaging_factory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
             let d2d_factory: ID2D1Factory =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
             let dwrite_factory: IDWriteFactory =
                 DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
-            let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                dpiX: 96.0,
-                dpiY: 96.0,
-                usage: D2D1_RENDER_TARGET_USAGE_NONE,
-                minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
-            };
-            let render_target = d2d_factory.CreateDCRenderTarget(&rt_props).ok()?;
-            let base_target: ID2D1RenderTarget = render_target.cast().ok()?;
-            let brush = base_target
-                .CreateSolidColorBrush(
-                    &D2D1_COLOR_F {
-                        r: 0.0,
-                        g: 0.0,
-                        b: 0.0,
-                        a: 1.0,
-                    },
-                    None,
-                )
-                .ok()?;
-            let mem_dc = CreateCompatibleDC(HDC::default());
-            if mem_dc.0.is_null() {
-                return None;
-            }
             Some(Self {
-                _d2d_factory: d2d_factory,
+                surface: None,
+                d2d_factory,
                 dwrite_factory,
-                render_target,
-                base_target,
-                brush,
-                mem_dc,
-                bitmap: HBITMAP::default(),
-                old_bitmap: HGDIOBJ::default(),
-                bits: std::ptr::null_mut(),
-                surface_w: 0,
-                surface_h: 0,
+                imaging_factory,
                 formats: HashMap::new(),
+                _apartment: apartment,
             })
         }
     }
@@ -398,49 +387,63 @@ impl ColorEmojiRasterizer {
         Some(format)
     }
 
-    fn ensure_surface(&mut self, width: i32, height: i32) -> bool {
-        if self.surface_w >= width && self.surface_h >= height && !self.bits.is_null() {
-            return true;
+    fn surface(&mut self, mut width: i32, mut height: i32) -> Option<&EmojiSurface> {
+        if let Some(surface) = &self.surface {
+            if surface.width >= width && surface.height >= height {
+                return self.surface.as_ref();
+            }
+            width = width.max(surface.width);
+            height = height.max(surface.height);
         }
-        let next_w = width.max(self.surface_w).max(64);
-        let next_h = height.max(self.surface_h).max(64);
+        let width = width.max(64);
+        let height = height.max(64);
         unsafe {
-            let mut bits = std::ptr::null_mut();
-            let bmi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: next_w,
-                    biHeight: -next_h, // top-down BGRA
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
+            // A DC render target copies through GDI, which can discard destination alpha.
+            let bitmap = self
+                .imaging_factory
+                .CreateBitmap(
+                    width as u32,
+                    height as u32,
+                    &GUID_WICPixelFormat32bppPBGRA,
+                    WICBitmapCacheOnLoad,
+                )
+                .ok()?;
+            let properties = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
                 },
-                ..Default::default()
+                dpiX: 96.0,
+                dpiY: 96.0,
+                usage: D2D1_RENDER_TARGET_USAGE_NONE,
+                minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
             };
-            let Ok(bitmap) =
-                CreateDIBSection(self.mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
-            else {
-                return false;
-            };
-            if bitmap.0.is_null() || bits.is_null() {
-                if !bitmap.0.is_null() {
-                    let _ = DeleteObject(bitmap);
-                }
-                return false;
-            }
-            let previous = SelectObject(self.mem_dc, bitmap);
-            if !self.bitmap.0.is_null() {
-                let _ = DeleteObject(self.bitmap);
-            } else {
-                self.old_bitmap = previous;
-            }
-            self.bitmap = bitmap;
-            self.bits = bits.cast::<u8>();
-            self.surface_w = next_w;
-            self.surface_h = next_h;
-            true
+            let target = self
+                .d2d_factory
+                .CreateWicBitmapRenderTarget(&bitmap, &properties)
+                .ok()?;
+            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let brush = target
+                .CreateSolidColorBrush(
+                    &D2D1_COLOR_F {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 1.0,
+                    },
+                    None,
+                )
+                .ok()?;
+            self.surface = Some(EmojiSurface {
+                bitmap,
+                target,
+                brush,
+                width,
+                height,
+            });
         }
+        self.surface.as_ref()
     }
 
     pub(crate) fn rasterize(&mut self, cluster: &str, size: f32) -> Option<ColorEmojiGlyph> {
@@ -474,45 +477,45 @@ impl ColorEmojiRasterizer {
             let canvas_w = (metrics.widthIncludingTrailingWhitespace.ceil() as i32 + pad * 2)
                 .clamp(16, 1024);
             let canvas_h = (metrics.height.ceil() as i32 + pad * 2).clamp(16, 1024);
-            if !self.ensure_surface(canvas_w, canvas_h) {
-                return None;
-            }
-
-            let stride = self.surface_w as usize * 4;
-            for y in 0..canvas_h as usize {
-                std::ptr::write_bytes(self.bits.add(y * stride), 0, canvas_w as usize * 4);
-            }
-
-            let bind_rect = RECT {
-                left: 0,
-                top: 0,
-                right: canvas_w,
-                bottom: canvas_h,
-            };
-            self.render_target.BindDC(self.mem_dc, &bind_rect).ok()?;
-            self.base_target.BeginDraw();
-            self.base_target.DrawTextLayout(
+            let surface = self.surface(canvas_w, canvas_h)?;
+            surface.target.BeginDraw();
+            surface.target.Clear(None);
+            surface.target.DrawTextLayout(
                 D2D_POINT_2F {
                     x: pad as f32,
                     y: pad as f32,
                 },
                 &layout,
-                &self.brush,
+                &surface.brush,
                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             );
-            if self.base_target.EndDraw(None, None).is_err() {
+            if surface.target.EndDraw(None, None).is_err() {
+                self.surface = None;
                 return None;
             }
+
+            let stride = canvas_w as usize * 4;
+            let mut pixels = vec![0; stride * canvas_h as usize];
+            surface
+                .bitmap
+                .CopyPixels(
+                    &WICRect {
+                        X: 0,
+                        Y: 0,
+                        Width: canvas_w,
+                        Height: canvas_h,
+                    },
+                    stride as u32,
+                    &mut pixels,
+                )
+                .ok()?;
 
             let mut min_x = canvas_w;
             let mut min_y = canvas_h;
             let mut max_x = -1_i32;
             let mut max_y = -1_i32;
             for y in 0..canvas_h {
-                let row = std::slice::from_raw_parts(
-                    self.bits.add(y as usize * stride),
-                    canvas_w as usize * 4,
-                );
+                let row = &pixels[y as usize * stride..(y as usize + 1) * stride];
                 for x in 0..canvas_w {
                     if row[x as usize * 4 + 3] != 0 {
                         min_x = min_x.min(x);
@@ -530,10 +533,8 @@ impl ColorEmojiRasterizer {
             let height = (max_y - min_y + 1) as usize;
             let mut rgba = vec![0u8; width * height * 4];
             for y in 0..height {
-                let src_row = std::slice::from_raw_parts(
-                    self.bits.add((min_y as usize + y) * stride + min_x as usize * 4),
-                    width * 4,
-                );
+                let offset = (min_y as usize + y) * stride + min_x as usize * 4;
+                let src_row = &pixels[offset..offset + width * 4];
                 let dst_row = &mut rgba[y * width * 4..(y + 1) * width * 4];
                 for (src, dst) in src_row.chunks_exact(4).zip(dst_row.chunks_exact_mut(4)) {
                     // Direct2D premultiplied BGRA -> tiny-skia premultiplied RGBA.
@@ -558,22 +559,6 @@ impl ColorEmojiRasterizer {
                 advance_width,
                 rgba: Arc::from(rgba),
             })
-        }
-    }
-}
-
-impl Drop for ColorEmojiRasterizer {
-    fn drop(&mut self) {
-        unsafe {
-            if !self.mem_dc.0.is_null() {
-                if !self.old_bitmap.0.is_null() {
-                    SelectObject(self.mem_dc, self.old_bitmap);
-                }
-                if !self.bitmap.0.is_null() {
-                    let _ = DeleteObject(self.bitmap);
-                }
-                let _ = DeleteDC(self.mem_dc);
-            }
         }
     }
 }
@@ -674,7 +659,7 @@ mod tests {
     fn windows_directwrite_renders_color_emoji_clusters() {
         let mut rasterizer =
             ColorEmojiRasterizer::new().expect("Direct2D/DirectWrite emoji rasterizer");
-        for emoji in ["😀", "🚫", "👨‍👩‍👧‍👦", "1️⃣"] {
+        for emoji in ["😀", "🚫", "👨‍👩‍👧‍👦", "1️⃣", "🐔", "🐓"] {
             let glyph = rasterizer
                 .rasterize(emoji, 24.0)
                 .unwrap_or_else(|| panic!("failed to rasterize color emoji {emoji}"));

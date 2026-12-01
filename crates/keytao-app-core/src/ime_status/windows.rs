@@ -1565,6 +1565,23 @@ pub(crate) fn build_libjd_dictionary(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
+pub(crate) fn with_released_runtime(
+    action: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let profile = WindowsImeProfileDeploymentGuard::suspend().map_err(std::io::Error::other)?;
+    let result = server::reconcile_input_engine_enabled(false)
+        .map_err(std::io::Error::other)
+        .and_then(|()| action());
+    if keytao_core::default_user_data_dir().as_deref().is_some_and(keytao_core::engine_choice::is_enabled)
+        && let Err(error) = server::reconcile_input_engine_enabled(true)
+    {
+        tracing::warn!(%error, "Failed to restart the IME server after releasing the runtime");
+    }
+    drop(profile);
+    result
+}
+
+#[cfg(target_os = "windows")]
 pub(crate) fn windows_deploy_packages_blocking(
     user_dir: &Path,
     plan: &str,

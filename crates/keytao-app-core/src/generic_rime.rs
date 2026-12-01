@@ -23,15 +23,6 @@ pub(crate) fn ships_with_scheme(name: &str) -> bool {
     name.ends_with(".user.dict.yaml") || name.ends_with("_user.txt") || name == "user_dict.txt"
 }
 
-pub(crate) fn is_trime_asset(relative: &str) -> bool {
-    let top = relative.split('/').next().unwrap_or(relative);
-    let name = relative.rsplit('/').next().unwrap_or(relative).to_ascii_lowercase();
-    top.eq_ignore_ascii_case("backgrounds")
-        || matches!(name.as_str(), "trime.yaml" | "trime.custom.yaml")
-        || name.ends_with(".trime.yaml")
-        || name.ends_with(".trime.custom.yaml")
-}
-
 pub(crate) fn is_excluded_path(relative: &str) -> bool {
     let top = relative.split('/').next().unwrap_or(relative);
     if matches!(
@@ -90,6 +81,11 @@ pub(crate) fn is_installable_path(path: &str) -> bool {
         return !name.contains('/') && name.ends_with(".bin");
     }
     true
+}
+
+pub(crate) fn is_custom_directory_entry(path: &str) -> bool {
+    // Lua can load shipped patch templates from this directory.
+    path.starts_with("custom/")
 }
 
 fn valid_yaml_mapping(bytes: &[u8]) -> bool {
@@ -206,17 +202,6 @@ fn extract_archive_inner(
     for (index, relative) in mapped {
         if relative.starts_with("build/") {
             if !is_orphan_prebuilt_bin(&relative, |candidate| all_non_build.contains(candidate), None::<&str>) {
-                continue;
-            }
-        }
-        if let Some(stem) = relative.strip_suffix(".custom.yaml") {
-            if relative.contains('/') {
-                continue;
-            }
-            let valid_target = stem == "default"
-                || all_non_build.contains(&format!("{stem}.schema.yaml"))
-                || all_non_build.contains(&format!("{stem}.yaml"));
-            if !valid_target {
                 continue;
             }
         }

@@ -662,6 +662,68 @@ fn install_variant_receipt(mut receipt: InstallReceipt, variant: &str) -> Instal
     receipt
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn isolated_wanxiang_deploys_upstream_schema_and_loads_lua() {
+    use crate::scheme_host::tests::AddonHost;
+
+    let root = TestRoot::new();
+    let host = AddonHost::new(&root.path);
+    host.write_bundled_keytao();
+    let processor = "lua/wanxiang/super_processor.lua";
+    let archive = root.path.join("upstream.zip");
+    archive_at(&archive, &[
+        ("default.yaml", "schema_list: [{schema: wanxiang_pro}]"),
+        ("wanxiang_pro.schema.yaml", concat!(
+            "schema: {schema_id: wanxiang_pro, name: Wanxiang Pro, version: '1'}\n",
+            "engine:\n",
+            "  processors: ['lua_processor@*wanxiang.super_processor', speller, selector, express_editor]\n",
+            "  segmentors: [abc_segmentor, fallback_segmentor]\n",
+            "  translators: ['lua_translator@*wanxiang.fixture', table_translator]\n",
+            "speller: {alphabet: ab}\n",
+            "translator: {dictionary: wanxiang_pro, enable_user_dict: false}\n",
+            "grammar:\n  language: wanxiang-lts-zh-hans\n",
+        )),
+        ("wanxiang_pro.dict.yaml", "---\nname: wanxiang_pro\nversion: '1'\n...\n词\tb\n"),
+        ("wanxiang_algebra.yaml", ALGEBRA),
+        (processor, "return function() return 2 end"),
+        ("lua/wanxiang/fixture.lua", concat!(
+            "return function(input, segment)\n",
+            "  if input == 'a' then\n",
+            "    yield(Candidate('fixture', segment.start, segment._end, '上游 Lua', ''))\n",
+            "  end\n",
+            "end\n",
+        )),
+        ("lua/data/fixture.txt", "upstream data"),
+        ("weasel.yaml", "style: {color_scheme: test}"),
+    ]);
+    let status = manage_wanxiang_with(
+        &host.core,
+        true,
+        "flypy".into(),
+        &host,
+        |mut receipt, variant| async move {
+            let files = extract_upstream(&archive, &receipt.work.join("files"), &fixture_package(), &variant)?;
+            commit_files(&mut receipt, files, &fixture_package(), DOWNLOAD_SHA256.into(), &variant)?;
+            Ok(receipt)
+        },
+    )
+    .await
+    .unwrap();
+    assert!(status.installed && status.deployed);
+    let runtime = root.path.join("runtime/wanxiang");
+    assert!(runtime.join(processor).is_file());
+    assert!(runtime.join("lua/data/fixture.txt").is_file());
+    assert!(!runtime.join("weasel.yaml").exists());
+    let shared = crate::deploy::deploy_shared_data_dir(&host.core, &root.path);
+    let engine = keytao_core::ImeRuntime::with_dirs(&root.path, shared.to_string_lossy().into_owned());
+    engine.init().unwrap();
+    let session = engine.create_session().unwrap();
+    let state = session.process_key_result(u32::from(b'a'), 0).unwrap().state;
+    assert_eq!(state.schema_id, "wanxiang_pro");
+    assert!(state.candidates.iter().any(|candidate| candidate.text == "上游 Lua"));
+}
+
 #[tokio::test]
 async fn standalone_wanxiang_installs_deploys_and_uninstalls_without_a_main_scheme() {
     use crate::scheme_host::tests::AddonHost;

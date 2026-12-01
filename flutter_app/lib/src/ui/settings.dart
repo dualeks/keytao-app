@@ -15,6 +15,7 @@ import 'remix_icons.dart';
 import 'rime_sync_dialog.dart';
 import 'system_font_picker.dart';
 import 'theme.dart';
+import 'theme_background_preview.dart';
 import 'theme_editor.dart';
 import 'theme_library.dart';
 import 'widgets.dart';
@@ -433,12 +434,17 @@ class _SettingsCardState extends State<SettingsCard> {
         : null;
     if (widget.hero case final hero?) {
       final palette = AppPalette.of(context);
+      const radius = BorderRadius.all(Radius.circular(16));
       final panel = BoxDecoration(
         color: palette.surface,
         border: Border.all(color: palette.hairline),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: radius,
       );
       final accent = ChromeAccent.of(context);
+      final background = themeBackgroundImage(
+        c.info.userRoot,
+        ChromeAccent.backgroundImageIdOf(context),
+      );
       DecoratedBox schemeCard(Widget child) => DecoratedBox(
         key: const ValueKey('workbench-current-card'),
         decoration: panel.copyWith(
@@ -454,7 +460,41 @@ class _SettingsCardState extends State<SettingsCard> {
             ],
           ),
         ),
-        child: child,
+        child: background == null
+            ? child
+            : Stack(
+                fit: StackFit.passthrough,
+                children: [
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: ClipRRect(
+                        borderRadius: radius,
+                        child: ShaderMask(
+                          blendMode: BlendMode.dstIn,
+                          shaderCallback: (bounds) => const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              Colors.transparent,
+                              Color(0x55FFFFFF),
+                              Color(0xBFFFFFFF),
+                            ],
+                            stops: [.33, .58, .90],
+                          ).createShader(bounds),
+                          child: Image(
+                            image: background,
+                            fit: BoxFit.cover,
+                            alignment: Alignment.bottomRight,
+                            excludeFromSemantics: true,
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  child,
+                ],
+              ),
       );
       DecoratedBox trialCard(Widget child) => DecoratedBox(
         key: const ValueKey('workbench-trial-card'),
@@ -577,6 +617,7 @@ class _SettingsCardState extends State<SettingsCard> {
           minCellWidth: 420,
           children: [
             if (c.isMobile) _keyboardLibrary(context),
+            if (c.isMobile) _mobileKeyboardControls(),
             if (settings == null) ...[
               if (!isMacOs) _candidateSettings(),
             ] else ...[
@@ -829,12 +870,28 @@ class _SettingsCardState extends State<SettingsCard> {
                 horizontal: MediaQuery.sizeOf(context).width >= 720 ? 24 : 0,
                 vertical: 14,
               ),
-              child: AnimatedSwitcher(
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 160),
-                layoutBuilder: (current, _) => current ?? const SizedBox.shrink(),
-                child: preview,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 12,
+                children: [
+                  AnimatedSwitcher(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 160),
+                    layoutBuilder: (current, _) =>
+                        current ?? const SizedBox.shrink(),
+                    child: preview,
+                  ),
+                  if (widget.hero != null)
+                    Align(
+                      alignment: Alignment.bottomRight,
+                      child: ModeHintPreview(
+                        theme: preview.theme,
+                        userRoot: c.info.userRoot,
+                        fontCatalog: preview.fontCatalog,
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
@@ -943,19 +1000,13 @@ class _SettingsCardState extends State<SettingsCard> {
       onChanged: enabled ? (value) => save(field, value) : null,
     );
     return [
+      _mobileKeyboardControls(),
       HairlineGridCell(
         child: Semantics(
           label: AppStrings.mobileKeyboard,
           child: Section(
             title: '候选与键盘',
             children: [
-              if (c.currentKeyboardHasMnemonics)
-                toggle(
-                  '开启键盘助记',
-                  'mnemonicHintsEnabled',
-                  s?.mnemonicHintsEnabled ?? false,
-                  hint: '在键面上显示当前键盘方案内置的音形助记',
-                ),
               Text(AppStrings.englishMode),
               BigTextRadioGroup<String>(
                 label: AppStrings.englishMode,
@@ -1148,18 +1199,58 @@ class _SettingsCardState extends State<SettingsCard> {
             ),
             if (s?.configPath?.isNotEmpty == true)
               ValueRow(AppStrings.config, s!.configPath!),
-            ActionRow(
-              children: [
-                ActionButton(
-                  AppStrings.resetMobileKeyboard,
-                  onPress: enabled ? c.resetAndroidSettings : null,
-                ),
-              ],
-            ),
           ],
         ),
       ),
     ];
+  }
+
+  Widget _mobileKeyboardControls() {
+    final c = controller;
+    final settings = c.androidSettings;
+    final enabled = settings != null && !c.busy;
+    Widget toggle(String label, String field, bool value) => SwitchSetting(
+      label,
+      key: ValueKey('mobile-toggle-$field'),
+      value: value,
+      onChanged: enabled ? (value) => c.saveAndroid({field: value}) : null,
+    );
+    return HairlineGridCell(
+      child: Section(
+        title: '键盘开关',
+        children: [
+          toggle('键角提示', 'keyHintVisible', settings?.keyHintVisible ?? true),
+          if (c.currentKeyboardHasMnemonics)
+            toggle(
+              '开启键盘助记',
+              'mnemonicHintsEnabled',
+              settings?.mnemonicHintsEnabled ?? false,
+            ),
+          toggle(
+            '常驻数字行',
+            'numberRowEnabled',
+            settings?.numberRowEnabled ?? false,
+          ),
+          toggle('震动', 'hapticsEnabled', settings?.hapticsEnabled ?? true),
+          if (c.isAndroid)
+            toggle('按键音', 'keySoundEnabled', settings?.keySoundEnabled ?? true),
+          toggle(
+            '按键预览气泡',
+            'keyPreviewEnabled',
+            settings?.keyPreviewEnabled ?? true,
+          ),
+          ActionRow(
+            children: [
+              ActionButton(
+                AppStrings.resetMobileKeyboard,
+                icon: RemixIcons.refreshLine,
+                onPress: enabled ? c.resetAndroidSettings : null,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _chooseVoiceEngine(

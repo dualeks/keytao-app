@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
 import '../rust/api/types.dart';
@@ -10,6 +11,43 @@ import 'theme.dart';
 import 'theme_background_preview.dart';
 
 final _candidatePanelPreviews = Expando<_CandidatePanelPreviewCache>();
+final _emojiPresentation = RegExp(
+  // Dart supports ECMAScript Unicode property escapes in Unicode mode.
+  // ignore: valid_regexps
+  r'\p{Emoji_Presentation}|\p{Emoji}\uFE0F|[0-9#*]\u20E3',
+  unicode: true,
+);
+
+TextSpan _windowsEmojiSpan(String text, TextStyle style) {
+  final spans = <TextSpan>[];
+  var offset = 0;
+  var plainStart = 0;
+  for (final cluster in text.characters) {
+    final start = offset;
+    offset += cluster.length;
+    if (cluster.endsWith('\uFE0E') || !_emojiPresentation.hasMatch(cluster)) {
+      continue;
+    }
+    if (plainStart < start) {
+      spans.add(TextSpan(text: text.substring(plainStart, start)));
+    }
+    spans.add(
+      TextSpan(
+        text: cluster,
+        style: const TextStyle(
+          fontFamily: windowsEmojiFontFamily,
+          fontWeight: FontWeight.w400,
+        ),
+      ),
+    );
+    plainStart = offset;
+  }
+  if (spans.isEmpty) return TextSpan(text: text, style: style);
+  if (plainStart < text.length) {
+    spans.add(TextSpan(text: text.substring(plainStart)));
+  }
+  return TextSpan(style: style, children: spans);
+}
 
 class _CandidatePanelPreviewCache {
   _CandidatePanelPreviewCache(AppController controller) {
@@ -90,6 +128,200 @@ Widget themePreviewEditTarget(
         ),
       );
 
+class ModeHintPreview extends StatefulWidget {
+  const ModeHintPreview({
+    super.key,
+    required this.theme,
+    required this.userRoot,
+    this.fontCatalog,
+  });
+
+  final Map<String, dynamic> theme;
+  final String userRoot;
+  final SystemFontCatalog? fontCatalog;
+
+  @override
+  State<ModeHintPreview> createState() => _ModeHintPreviewState();
+}
+
+class _ModeHintPreviewState extends State<ModeHintPreview> {
+  bool _english = false;
+
+  @override
+  Widget build(BuildContext context) => FTooltip(
+    tipBuilder: (_, _) => const Text('中英切换预览'),
+    child: FButton.raw(
+      key: const ValueKey('mode-hint-preview'),
+      variant: FButtonVariant.ghost,
+      semanticsLabel: _english ? '中英切换预览，当前英文' : '中英切换预览，当前中文',
+      onPress: () => setState(() => _english = !_english),
+      child: ModeHintBadge(
+        theme: widget.theme,
+        userRoot: widget.userRoot,
+        fontCatalog: widget.fontCatalog,
+        english: _english,
+      ),
+    ),
+  );
+}
+
+class ModeHintBadge extends StatelessWidget {
+  const ModeHintBadge({
+    super.key,
+    required this.theme,
+    required this.userRoot,
+    this.fontCatalog,
+    this.english = false,
+    this.onEditField,
+  });
+
+  final Map<String, dynamic> theme;
+  final String userRoot;
+  final SystemFontCatalog? fontCatalog;
+  final bool english;
+  final ValueChanged<String>? onEditField;
+
+  @override
+  Widget build(BuildContext context) {
+    final family = theme['font']['effectiveFamily'] as String?;
+    final catalog = fontCatalog;
+    if (family == null || family.isEmpty || catalog == null) {
+      return _build(context, family);
+    }
+    final load = catalog.load(family);
+    if (load == null) return _build(context, family);
+    return FutureBuilder<String?>(
+      key: ValueKey(family),
+      future: load,
+      builder: (context, snapshot) => _build(
+        context,
+        snapshot.data ?? (catalog.usesFontLoader ? family : null),
+      ),
+    );
+  }
+
+  Widget _build(BuildContext context, String? family) {
+    final hint = theme['modeHint'] as Map<String, dynamic>;
+    double metric(String key) => (hint[key] as num).toDouble();
+    Color color(String key) => _rgbaColor(hint[key] as Map<String, dynamic>);
+    final size = metric('fontSize');
+    final background = color('background');
+    final image = themePreviewPanelBackdrop(
+      userRoot,
+      theme['panel']['backgroundImage'],
+      background,
+      theme['panel']['material'],
+      fit: BoxFit.none,
+    );
+    final shadow = hint['shadowStyle'] as Map<String, dynamic>?;
+    final radius = BorderRadius.circular(metric('cornerRadius'));
+    final borderWidth = metric('borderWidth');
+    final label = hint[english ? 'englishText' : 'chineseText'] as String;
+    final style = TextStyle(
+      inherit: false,
+      fontFamily: family,
+      fontFamilyFallback: appFontFallback(context),
+      fontSize: size,
+      fontWeight: _themeFontWeight(theme['font']['weight']),
+    );
+    return Container(
+      constraints: BoxConstraints(
+        minWidth: metric('width'),
+        minHeight: metric('height'),
+      ),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: image == null ? background : null,
+        borderRadius: radius,
+        boxShadow: shadow == null || hint['shadow'] != true
+            ? null
+            : [
+                BoxShadow(
+                  color: _rgbaColor(shadow['color'] as Map<String, dynamic>),
+                  blurRadius: (shadow['blurRadius'] as num).toDouble(),
+                  offset: Offset(0, (shadow['offsetY'] as num).toDouble()),
+                ),
+              ],
+      ),
+      foregroundDecoration: borderWidth > 0
+          ? BoxDecoration(
+              borderRadius: radius,
+              border: Border.all(color: color('borderColor'), width: borderWidth),
+            )
+          : null,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          if (image != null) Positioned.fill(child: image),
+          Padding(
+            padding: EdgeInsets.all(size / 6),
+            child: themePreviewEditTarget(
+              _modeHintPreviewText(label, hint, style),
+              'pc.modeHint.fontSize',
+              onEditField,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Widget _modeHintPreviewText(
+  String label,
+  Map<String, dynamic> hint,
+  TextStyle style,
+) {
+  final foreground = _rgbaColor(hint['foreground'] as Map<String, dynamic>);
+  final outline = switch (hint['textOutlineColor']) {
+    final Map<String, dynamic> value => _rgbaColor(value),
+    _ => foreground.computeLuminance() >= .18
+        ? const Color(0xF0101010)
+        : Colors.white,
+  };
+  return Stack(
+    children: [
+      ExcludeSemantics(
+        child: Text(
+          label,
+          textScaler: TextScaler.noScaling,
+          style: style.copyWith(
+            foreground: Paint()
+              ..color = outline
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = (style.fontSize ?? 24) * .08
+              ..strokeJoin = StrokeJoin.round,
+          ),
+        ),
+      ),
+      Text(
+        label,
+        textScaler: TextScaler.noScaling,
+        style: style.copyWith(color: foreground),
+      ),
+    ],
+  );
+}
+
+FontWeight _themeFontWeight(Object? weight) => switch (weight) {
+  'ultralight' => FontWeight.w100,
+  'thin' => FontWeight.w200,
+  'light' => FontWeight.w300,
+  'medium' => FontWeight.w500,
+  'semibold' => FontWeight.w600,
+  'bold' => FontWeight.w700,
+  'heavy' => FontWeight.w800,
+  'black' => FontWeight.w900,
+  _ => FontWeight.w400,
+};
+
+Color _rgbaColor(Map<String, dynamic> value) => Color.fromARGB(
+  value['alpha'] as int,
+  value['red'] as int,
+  value['green'] as int,
+  value['blue'] as int,
+);
+
 class CandidatePanelPreview extends StatelessWidget {
   const CandidatePanelPreview({
     super.key,
@@ -161,15 +393,8 @@ class CandidatePanelPreview extends StatelessWidget {
   double _metric(Map<String, dynamic> section, String name) =>
       (section[name] as num).toDouble();
 
-  Color _color(Map<String, dynamic> section, String name) {
-    final value = section[name] as Map<String, dynamic>;
-    return Color.fromARGB(
-      value['alpha'] as int,
-      value['red'] as int,
-      value['green'] as int,
-      value['blue'] as int,
-    );
-  }
+  Color _color(Map<String, dynamic> section, String name) =>
+      _rgbaColor(section[name] as Map<String, dynamic>);
 
   @override
   Widget build(BuildContext context) {
@@ -210,10 +435,11 @@ class CandidatePanelPreview extends StatelessWidget {
     final font = theme['font'] as Map<String, dynamic>;
     final panel = theme['panel'] as Map<String, dynamic>;
     final background = _color(panel, 'background');
-    final image = themePreviewImage(
+    final image = themePreviewPanelBackdrop(
       userRoot,
       panel['backgroundImage'],
       background,
+      panel['material'],
     );
     final option = theme['candidate'] as Map<String, dynamic>;
     final navigation = theme['navigation'] as Map<String, dynamic>;
@@ -223,18 +449,9 @@ class CandidatePanelPreview extends StatelessWidget {
         ? panel['orientation'] == 'vertical'
         : orientation == PanelOrientationDto.vertical;
     final fontSize = _metric(font, 'size');
-    final weight = switch (font['weight']) {
-      'ultralight' => FontWeight.w100,
-      'thin' => FontWeight.w200,
-      'light' => FontWeight.w300,
-      'medium' => FontWeight.w500,
-      'semibold' => FontWeight.w600,
-      'bold' => FontWeight.w700,
-      'heavy' => FontWeight.w800,
-      'black' => FontWeight.w900,
-      _ => FontWeight.w400,
-    };
+    final weight = _themeFontWeight(font['weight']);
     final fallback = appFontFallback(context);
+    final useWindowsEmoji = context.platformVariant == FPlatformVariant.windows;
     TextStyle style(double size, Color color, FontWeight weight) => TextStyle(
       inherit: false,
       fontFamily: family,
@@ -243,9 +460,42 @@ class CandidatePanelPreview extends StatelessWidget {
       fontWeight: weight,
       color: color,
     );
+    TextSpan span(String text, TextStyle style) => useWindowsEmoji
+        ? _windowsEmojiSpan(text, style)
+        : TextSpan(text: text, style: style);
+    Widget previewText(
+      String text,
+      TextStyle style, {
+      Key? key,
+      String? semanticsLabel,
+      int? maxLines,
+      TextOverflow? overflow,
+    }) {
+      final runs = span(text, style);
+      if (runs.children == null) {
+        return Text(
+          text,
+          key: key,
+          style: style,
+          semanticsLabel: semanticsLabel,
+          textScaler: TextScaler.noScaling,
+          maxLines: maxLines,
+          overflow: overflow,
+        );
+      }
+      return Text.rich(
+        runs,
+        key: key,
+        style: style,
+        semanticsLabel: semanticsLabel,
+        textScaler: TextScaler.noScaling,
+        maxLines: maxLines,
+        overflow: overflow,
+      );
+    }
     Size measure(String text, TextStyle style) {
       final painter = TextPainter(
-        text: TextSpan(text: text, style: style),
+        text: span(text, style),
         textDirection: TextDirection.ltr,
         maxLines: 1,
       )..layout();
@@ -406,11 +656,10 @@ class CandidatePanelPreview extends StatelessWidget {
       final word = themePreviewOutline(
         edit(
           'pc.font.size',
-          Text(
+          previewText(
             candidate.text,
+            textStyle,
             key: ValueKey('candidate-preview-text-$index'),
-            style: textStyle,
-            textScaler: TextScaler.noScaling,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -427,7 +676,7 @@ class CandidatePanelPreview extends StatelessWidget {
       final annotation = themePreviewOutline(
         edit(
           'pc.font.commentSize',
-          Text(comment, style: commentStyle, textScaler: TextScaler.noScaling),
+          previewText(comment, commentStyle),
         ),
         switch (highlightPath) {
           'pc.candidate.commentColor' => index == 1 || visibleCount == 1,
@@ -718,11 +967,10 @@ class CandidatePanelPreview extends StatelessWidget {
                           themePreviewOutline(
                             edit(
                               'pc.font.preeditSize',
-                              Text(
+                              previewText(
                                 preeditText,
+                                preeditStyle,
                                 semanticsLabel: '预编辑 $preeditText',
-                                style: preeditStyle,
-                                textScaler: TextScaler.noScaling,
                               ),
                             ),
                             highlightPath == 'pc.font.preeditSize',

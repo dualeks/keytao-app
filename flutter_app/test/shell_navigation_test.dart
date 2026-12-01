@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keytao/src/app/app.dart';
-import 'package:keytao/src/app/options.dart' show AppPage;
+import 'package:keytao/src/app/options.dart' show AppPage, repositoryUrl;
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:webview_core/webview_core.dart' show WebViewWidget;
 
@@ -14,6 +14,7 @@ Future<ViewController> mountShell(
   WidgetTester tester,
   BridgePlatform platform, {
   Size? size,
+  ViewController? controller,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize =
@@ -23,16 +24,28 @@ Future<ViewController> mountShell(
           : const Size(1000, 800));
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final controller = ViewController(platform);
-  addTearDown(controller.dispose);
+  final activeController = controller ?? ViewController(platform);
+  addTearDown(activeController.dispose);
   await tester.pumpWidget(
     KeyTaoApp(
-      controller: controller,
+      controller: activeController,
       initialOnboarding: const OnboardingDto(completed: true),
     ),
   );
   await tester.pumpAndSettle();
-  return controller;
+  return activeController;
+}
+
+class _GitHubStarController extends ViewController {
+  _GitHubStarController(super.platform);
+
+  final opened = <String>[];
+
+  @override
+  Future<bool> open(String value) async {
+    opened.add(value);
+    return true;
+  }
 }
 
 double offsetOf(WidgetTester tester, String page) => tester
@@ -52,15 +65,7 @@ BridgePlatform get _desktopPlatform =>
     ? BridgePlatform.windows
     : BridgePlatform.macOs;
 
-Future<void> revealPage(WidgetTester tester, String id) async {
-  if (find.byKey(ValueKey('nav-$id')).evaluate().isEmpty) {
-    await tester.tap(find.byKey(const ValueKey('nav-more')));
-    await tester.pumpAndSettle();
-  }
-}
-
 Future<Finder> openWebsite(WidgetTester tester) async {
-  await revealPage(tester, 'website');
   await tester.tap(find.byKey(const ValueKey('nav-website')));
   await tester.pump();
   final webView = find.byType(WebViewWidget);
@@ -80,6 +85,31 @@ Future<Finder> openWebsite(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('GitHub Star opens the repository and stays available', (
+    tester,
+  ) async {
+    final controller = _GitHubStarController(BridgePlatform.android);
+    controller.ime = {'enabled': false, 'selected': false};
+    await mountShell(
+      tester,
+      BridgePlatform.android,
+      size: const Size(320, 730),
+      controller: controller,
+    );
+    final star = find.bySemanticsLabel('在 GitHub 为 KeyTao App 点 Star');
+    final close = find.bySemanticsLabel('关闭 GitHub Star 提示');
+    expect(find.text('未启用'), findsNothing);
+    await tester.tap(star);
+    expect(controller.opened, [repositoryUrl]);
+    expect(close, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('nav-skin')));
+    await tester.pumpAndSettle();
+    expect(star, findsOneWidget);
+    expect(close, findsNothing);
+    expect(controller.opened, [repositoryUrl]);
+    expect(tester.takeException(), isNull);
+  });
+
   test('page IDs stay stable and legacy debug IDs open about', () {
     expect(AppPage.fromId('debug'), AppPage.about);
     for (final page in AppPage.values) {
@@ -93,20 +123,21 @@ void main() {
     testWidgets('tabs are visible in order on ${platform.name}', (
       tester,
     ) async {
-      await mountShell(tester, platform);
-
       final desktop = platform == BridgePlatform.macOs;
+      await mountShell(
+        tester,
+        platform,
+        size: desktop ? null : const Size(320, 730),
+      );
+
       var previousCenter = 0.0;
       for (final (id, label) in [
         ('ime', desktop ? '输入工作台' : '输入'),
         ('skin', desktop ? '皮肤与键盘' : '皮肤'),
         ('library', desktop ? '词库与设置' : '词库'),
         ('settings', desktop ? '输入设置' : '设置'),
-        if (desktop) ...[
-          ('about', '关于 KeyTao'),
-          ('website', '网站'),
-        ] else
-          ('more', '更多'),
+        ('about', desktop ? '关于 KeyTao' : '关于'),
+        ('website', '网站'),
       ]) {
         final tab = find.byKey(ValueKey('nav-$id'));
         expect(tab.hitTestable(), findsOneWidget);
@@ -121,6 +152,7 @@ void main() {
       }
       expect(find.byKey(const ValueKey('nav-scheme')), findsNothing);
       expect(find.byKey(const ValueKey('nav-debug')), findsNothing);
+      expect(find.byKey(const ValueKey('nav-more')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -226,8 +258,6 @@ void main() {
         AppPage.about,
         AppPage.input,
       ]) {
-        await revealPage(tester, page.id);
-        await revealPage(tester, page.id);
         final tab = find.byKey(ValueKey('nav-${page.id}'));
         expect(tab.hitTestable(), findsOneWidget);
         await tester.tap(tab);

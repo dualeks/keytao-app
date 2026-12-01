@@ -349,6 +349,9 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
       };
     }
     final rawValue = _at(raw, resolvedPath);
+    if (path == 'pc.modeHint.textOutlineColor') {
+      return _at(_resolved, resolvedPath) ?? rawValue;
+    }
     final value = rawValue is Map ? _at(palette, resolvedPath) : rawValue;
     if (value == null && path == 'mobile.keyboard.backgroundOpacity') {
       return 1.0;
@@ -606,59 +609,66 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     int divisions, {
     bool scale = false,
     bool compact = false,
+    bool colorAlpha = false,
   }) {
-    final selected = _pendingValue(path, _queuedPreview) ?? _value(path);
+    final pending = _pendingValue(path, _queuedPreview);
+    final color = colorAlpha ? (pending as String? ?? _colorValue(path)) : null;
+    final selected = colorAlpha
+        ? parseAccentColor(color!).a
+        : pending ?? _value(path);
     var value = (selected as num).toDouble() * (scale ? 100 : 1);
+    Object fieldValue(double value) {
+      final scaled = value.clamp(min, max) / (scale ? 100 : 1);
+      return color == null ? scaled : themeColorWithOpacity(color, scaled);
+    }
+
     double number(double fraction) =>
         min + (fraction * divisions).round() / divisions * (max - min);
     String display(double value) =>
         '${value == value.roundToDouble() ? value.toInt() : value.toStringAsFixed(1)}${scale ? '%' : ''}';
-    return _field(
-      label,
-      path,
-      StatefulBuilder(
-        builder: (context, setLocalState) => Row(
-          spacing: 8,
-          children: [
-            Expanded(
-              child: FSlider(
-                enabled: _enabled && _supported(path),
-                // A disabled thumb can leave a queued tooltip layout; use the value tooltip.
-                tooltipControls: const FSliderTooltipControls.disabled(),
-                control: FSliderControl.liftedContinuous(
-                  value: FSliderValue(
-                    max: ((value - min) / (max - min)).clamp(0.0, 1.0),
-                  ),
-                  stepPercentage: 1 / divisions,
-                  onChange: (selection) {
-                    setLocalState(() => value = number(selection.max));
-                    _schedulePreview(path, scale ? value / 100 : value);
-                  },
+    final slider = StatefulBuilder(
+      builder: (context, setLocalState) => Row(
+        spacing: 8,
+        children: [
+          Expanded(
+            child: FSlider(
+              enabled: _enabled && _supported(path),
+              // A disabled thumb can leave a queued tooltip layout; use the value tooltip.
+              tooltipControls: const FSliderTooltipControls.disabled(),
+              control: FSliderControl.liftedContinuous(
+                value: FSliderValue(
+                  max: ((value - min) / (max - min)).clamp(0.0, 1.0),
                 ),
-                onEnd: _enabled && _supported(path)
-                    ? (_) =>
-                          _save(path, value.clamp(min, max) / (scale ? 100 : 1))
-                    : null,
-                semanticValueFormatterCallback: (value) =>
-                    '$label ${display(number(value))}',
+                stepPercentage: 1 / divisions,
+                onChange: (selection) {
+                  setLocalState(() => value = number(selection.max));
+                  _schedulePreview(path, fieldValue(value));
+                },
+              ),
+              onEnd: _enabled && _supported(path)
+                  ? (_) => _save(path, fieldValue(value))
+                  : null,
+              semanticValueFormatterCallback: (value) =>
+                  '$label ${display(number(value))}',
+            ),
+          ),
+          FTooltip(
+            tipBuilder: (_, _) => Text('$label ${display(value)}'),
+            child: SizedBox(
+              width: compact ? 20 : 40,
+              child: Text(
+                display(value),
+                textAlign: TextAlign.right,
+                style: context.theme.typography.body.xs,
               ),
             ),
-            FTooltip(
-              tipBuilder: (_, _) => Text('$label ${display(value)}'),
-              child: SizedBox(
-                width: compact ? 20 : 40,
-                child: Text(
-                  display(value),
-                  textAlign: TextAlign.right,
-                  style: context.theme.typography.body.xs,
-                ),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
-      compact: compact,
     );
+    return colorAlpha
+        ? _row(label, slider)
+        : _field(label, path, slider, compact: compact);
   }
 
   Widget _paddingLock(
@@ -1018,62 +1028,61 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
 
   Widget _color(String label, String path, {required bool showValue}) {
     final value = _colorValue(path);
-    return _field(
-      label,
-      path,
-      FTooltip(
-        tipBuilder: (_, _) => Text('$label $value'),
-        child: FButton(
-          variant: FButtonVariant.ghost,
-          mainAxisSize: MainAxisSize.min,
-          style: showValue
-              ? const FButtonStyleDelta.context()
-              : const FButtonStyleDelta.delta(
-                  contentStyle: FButtonContentStyleDelta.delta(
-                    constraints: BoxConstraints.tightFor(width: 44, height: 44),
-                    padding: EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
+    Widget trigger(VoidCallback? open) => FTooltip(
+      tipBuilder: (_, _) => Text('$label $value'),
+      child: FButton(
+        variant: FButtonVariant.ghost,
+        mainAxisSize: MainAxisSize.min,
+        style: showValue
+            ? const FButtonStyleDelta.context()
+            : const FButtonStyleDelta.delta(
+                contentStyle: FButtonContentStyleDelta.delta(
+                  constraints: BoxConstraints.tightFor(width: 44, height: 44),
+                  padding: EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
+                ),
+              ),
+        onPress: open,
+        child: Semantics(
+          label: '选择$label',
+          value: value,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 6,
+            children: [
+              ThemeColorSwatch(value: value, size: 20),
+              if (showValue)
+                SizedBox(
+                  width: 76,
+                  child: Text(
+                    value.isEmpty ? '默认' : value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.theme.typography.body.xs,
                   ),
                 ),
-          onPress: _enabled && _supported(path)
-              ? () async {
-                  final color = await showThemeColorPicker(
-                    context,
-                    initial: value,
-                    title: label,
-                    onPreview: (value) => _schedulePreview(path, value),
-                  );
-                  if (!mounted) return;
-                  if (color == null) {
-                    _cancelPreview();
-                    setState(() => _draft = null);
-                  } else {
-                    await _save(path, color);
-                  }
-                }
-              : null,
-          child: Semantics(
-            label: '选择$label',
-            value: value,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 6,
-              children: [
-                ThemeColorSwatch(value: value, size: 20),
-                if (showValue)
-                  SizedBox(
-                    width: 76,
-                    child: Text(
-                      value.isEmpty ? '默认' : value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.theme.typography.body.xs,
-                    ),
-                  ),
-              ],
-            ),
+            ],
           ),
         ),
       ),
+    );
+    return _field(
+      label,
+      path,
+      _enabled && _supported(path)
+          ? ThemeColorPicker(
+              initial: value,
+              title: label,
+              builder: trigger,
+              onPreview: (value) => _schedulePreview(path, value),
+              onApply: (value) => _save(path, value),
+              onCancel: () {
+                if (_queuedPreview?.$1 == path) _cancelPreview();
+                if (_previewField?.$1 == path && _draft != null) {
+                  setState(() => _draft = null);
+                }
+              },
+            )
+          : trigger(null),
       swatch: true,
     );
   }
@@ -1310,12 +1319,37 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 2,
     children: [
-      _backgroundImage(
-        mobile ? 'mobile.keyboard.backgroundImage' : 'pc.panel.backgroundImage',
-      ),
+      if (mobile) ...[
+        _backgroundImage('mobile.keyboard.backgroundImage'),
+        _slider(
+          '背景不透明度',
+          'mobile.keyboard.backgroundOpacity',
+          0,
+          100,
+          100,
+          scale: true,
+        ),
+      ] else ...[
+        _choice('背景材质', 'pc.panel.material', const {
+          'flat': '普通',
+          'frosted': '磨砂玻璃',
+          'liquid': '液态玻璃',
+        }),
+        _backgroundImage('pc.panel.backgroundImage'),
+        _color('面板背景', 'pc.panel.background', showValue: true),
+        _slider(
+          '背景不透明度',
+          'pc.panel.background',
+          0,
+          100,
+          100,
+          scale: true,
+          colorAlpha: true,
+        ),
+      ],
       _colors(const {
         'common.accentColor': '强调色',
-        'common.backgroundColor': '背景色',
+        'common.backgroundColor': '应用背景色',
       }),
       _slider('圆角', 'common.cornerRadius', 0, 28, 28),
       _group(mobile ? 'mobile.font' : 'pc.font', '字体', [
@@ -1337,10 +1371,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           'vertical': '竖排',
         }),
         _group('pc.panel', '面板', [
-          _colors(const {
-            'pc.panel.background': '面板背景',
-            'pc.panel.borderColor': '面板边框',
-          }),
+          _colors(const {'pc.panel.borderColor': '面板边框'}),
           _compactRows([
             _slider('边框宽度', 'pc.panel.borderWidth', 0, 4, 8),
             _slider('面板圆角', 'pc.panel.cornerRadius', 0, 28, 28),
@@ -1388,6 +1419,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
             'pc.modeHint.background': '背景',
             'pc.modeHint.borderColor': '边框',
             'pc.modeHint.foreground': '字色',
+            'pc.modeHint.textOutlineColor': '文字描边颜色',
           }),
           _compactRows([
             _slider('边框宽度', 'pc.modeHint.borderWidth', 0, 4, 8),
@@ -1399,14 +1431,6 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           ]),
         ]),
       ] else ...[
-        _slider(
-          '背景整体不透明度',
-          'mobile.keyboard.backgroundOpacity',
-          0,
-          100,
-          100,
-          scale: true,
-        ),
         _colors(const {
           'mobile.keyboard.background': '键盘背景',
           'mobile.keyboard.key.background': '按键底色',
@@ -1636,104 +1660,20 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     },
   );
 
-  Widget _modeHintPreview() {
-    final hint = _resolved['modeHint'] as Map<String, dynamic>;
-    Color color(Map<String, dynamic> section, String name) {
-      final value = section[name] as Map<String, dynamic>;
-      return Color.fromARGB(
-        value['alpha'] as int,
-        value['red'] as int,
-        value['green'] as int,
-        value['blue'] as int,
-      );
-    }
-
-    final shadow = hint['shadowStyle'] as Map<String, dynamic>?;
-    final family = _resolved['font']['effectiveFamily'] as String?;
-    final fontSize = (hint['fontSize'] as num).toDouble();
-    final background = color(hint, 'background');
-    final image = themePreviewImage(
-      _controller.info.userRoot,
-      _resolved['panel']['backgroundImage'],
-      background,
-    );
-    final radius = BorderRadius.circular(
-      (hint['cornerRadius'] as num).toDouble(),
-    );
-    final borderWidth = (hint['borderWidth'] as num).toDouble();
-    Widget preview(String? fontFamily) {
-      final badge = Container(
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: image == null ? background : null,
-          borderRadius: radius,
-          boxShadow: shadow == null
-              ? null
-              : [
-                  BoxShadow(
-                    color: color(shadow, 'color'),
-                    blurRadius: (shadow['blurRadius'] as num).toDouble(),
-                    offset: Offset(0, (shadow['offsetY'] as num).toDouble()),
-                  ),
-                ],
+  Widget _modeHintPreview() => Semantics(
+    label: '模式提示预览',
+    child: themePreviewOutline(
+      themePreviewEditTarget(
+        ModeHintBadge(
+          theme: _resolved,
+          userRoot: _controller.info.userRoot,
+          fontCatalog: _fonts,
+          onEditField: _focusPreviewField,
         ),
-        foregroundDecoration: borderWidth > 0
-            ? BoxDecoration(
-                borderRadius: radius,
-                border: Border.all(
-                  color: color(hint, 'borderColor'),
-                  width: borderWidth,
-                ),
-              )
-            : null,
-        child: Container(
-          constraints: BoxConstraints(
-            minWidth: (hint['width'] as num).toDouble(),
-            minHeight: (hint['height'] as num).toDouble(),
-          ),
-          padding: EdgeInsets.all(fontSize / 6 + borderWidth),
-          child: Center(
-            widthFactor: 1,
-            heightFactor: 1,
-            child: themePreviewEditTarget(
-              Text(
-                hint['chineseText'] as String,
-                textScaler: TextScaler.noScaling,
-                style: TextStyle(
-                  fontFamily: fontFamily,
-                  fontFamilyFallback: appFontFallback(context),
-                  color: color(hint, 'foreground'),
-                  fontSize: fontSize,
-                ),
-              ),
-              'pc.modeHint.fontSize',
-              _focusPreviewField,
-            ),
-          ),
-        ).withThemeBackground(image),
-      );
-      return Semantics(
-        label: '模式提示预览',
-        child: themePreviewOutline(
-          themePreviewEditTarget(
-            badge,
-            'pc.modeHint.background',
-            _focusPreviewField,
-          ),
-          _highlightPath?.startsWith('pc.modeHint.') ?? false,
-        ),
-      );
-    }
-
-    if (family == null || family.isEmpty) return preview(null);
-    final fonts = _fonts;
-    final load = fonts.load(family);
-    if (load == null) return preview(family);
-    return FutureBuilder<String?>(
-      key: ValueKey(('mode-hint-font', family)),
-      future: load,
-      builder: (context, snapshot) =>
-          preview(snapshot.data ?? (fonts.usesFontLoader ? family : null)),
-    );
-  }
+        'pc.modeHint.background',
+        _focusPreviewField,
+      ),
+      _highlightPath?.startsWith('pc.modeHint.') ?? false,
+    ),
+  );
 }

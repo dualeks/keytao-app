@@ -639,6 +639,7 @@ class AppController extends ChangeNotifier {
   String? rimeSyncError;
   InstallProgressDto? installProgress;
   String? installingSchemeKey;
+  String? removingSchemeKey;
   InstallProgressDto? addonProgress;
   InstallProgressDto? wanxiangProgress;
   InstallProgressDto? wanxiangGrammarProgress;
@@ -4183,6 +4184,8 @@ class AppController extends ChangeNotifier {
     if (package == null) return Future.value(false);
     return run(() async {
       packageError = null;
+      removingSchemeKey = key;
+      _changed();
       _invalidateSchemeUpdates();
       try {
         final kept = await core.removeSchemePackage(
@@ -4210,8 +4213,8 @@ class AppController extends ChangeNotifier {
                   ? installedPackages.firstOrNull?.schemeKey
                   : null) ??
               'keytao';
-          await refreshRelease();
           await _persistSchemeSettings(schedule: false);
+          unawaited(refreshRelease());
         }
         scheduleSchemeProfileSync();
       } catch (failure) {
@@ -4222,6 +4225,8 @@ class AppController extends ChangeNotifier {
           } catch (_) {}
         }
         rethrow;
+      } finally {
+        removingSchemeKey = null;
       }
     });
   }
@@ -5280,6 +5285,7 @@ class AppController extends ChangeNotifier {
 
   Future<bool> _manageAddon(bool installed) => run(() async {
     _addonUpdateChecks['easy_en'] = Object();
+    removingSchemeKey = installed ? null : 'easy_en';
     _startOperation(
       OperationKind.addon,
       installed ? AppStrings.installing : AppStrings.uninstall,
@@ -5328,12 +5334,14 @@ class AppController extends ChangeNotifier {
       rethrow;
     } finally {
       deployingSchemeKey = null;
+      removingSchemeKey = null;
       operation = null;
     }
   });
 
   Future<bool> manageWanxiang(bool installed) => run(() async {
     _addonUpdateChecks['wanxiang'] = Object();
+    removingSchemeKey = installed ? null : 'wanxiang';
     _startOperation(
       OperationKind.wanxiang,
       installed ? AppStrings.installing : AppStrings.uninstall,
@@ -5373,6 +5381,7 @@ class AppController extends ChangeNotifier {
       } catch (_) {}
       rethrow;
     } finally {
+      removingSchemeKey = null;
       operation = null;
     }
   });
@@ -5569,6 +5578,7 @@ class AppController extends ChangeNotifier {
   Future<bool> manageRimeAddon(String id, bool installed) => run(() async {
     final slot = rimeAddons[id]!;
     _addonUpdateChecks[id] = Object();
+    removingSchemeKey = installed ? null : id;
     _startOperation(
       slot.operation,
       installed ? AppStrings.installing : AppStrings.uninstall,
@@ -5613,6 +5623,7 @@ class AppController extends ChangeNotifier {
       rethrow;
     } finally {
       if (id == 'rime_ice') deployingSchemeKey = null;
+      removingSchemeKey = null;
       operation = null;
     }
   });
@@ -5664,6 +5675,8 @@ class AppController extends ChangeNotifier {
     if (isAndroid && resetKeyboardLayout) {
       await android.resetKeyboardLayout();
       ime = {...?ime, 'keyboardFlushBottom': false};
+    } else if (isIos && resetKeyboardLayout) {
+      await core.applyKeyboard(id: 'keytao.qwerty26');
     }
     final current = await core.getAndroidImeInputSettings();
     if (!resetKeyboardLayout && patch['englishMode'] == 'schema') {
@@ -5673,7 +5686,12 @@ class AppController extends ChangeNotifier {
     androidSettings = await core.setAndroidImeInputSettings(
       settings: patchAndroidSettings(current, patch),
     );
+    if (resetKeyboardLayout) {
+      pendingRecommendedKeyboards = [];
+      await _refreshKeyboardLibrary();
+    }
     await _persistSchemeSettings();
+    if (resetKeyboardLayout) showToast('已恢复键盘默认设置');
   });
 
   Future<bool> saveSchemaSwitch(SchemaSwitchDto entry, int value) =>
@@ -6395,8 +6413,10 @@ class AppController extends ChangeNotifier {
     isIos ? const IosHost().openSettings : android.openInputMethodSettings,
   );
   Future<bool> showInputMethodPicker() => run(android.showInputMethodPicker);
-  Future<bool> resetAndroidSettings() =>
-      _saveAndroid(androidDefaults, resetKeyboardLayout: true);
+  Future<bool> resetAndroidSettings() => _saveAndroid(
+    {...androidDefaults}..remove('phrases'),
+    resetKeyboardLayout: true,
+  );
 
   Future<void> refreshRimeSyncSettings() async {
     if (_disposed || isMobile || busy || rimeSyncLoading) return;

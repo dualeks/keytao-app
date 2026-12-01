@@ -3,8 +3,7 @@
 //! Download and extraction finish before any live source file changes. The
 //! caller updates the schema list and runs the existing Rime deploy pipeline,
 //! then calls `finish`; dropping the receipt rolls the source files back.
-//! The portable basic schema uses only built-in Rime components, retaining
-//! upstream's dictionary and spelling algebra without Lua or a grammar model.
+//! Isolated packages deploy upstream's Rime sources, including Lua.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -79,6 +78,7 @@ const DICTIONARIES: &[&str] = &[
     "fangyan",
 ];
 const BASIC_SCHEMA: &str = include_str!("wanxiang-basic.schema.yaml");
+const UPSTREAM_DEFAULT: &str = "default.yaml";
 
 fn variant_source(variant: &str) -> Result<&'static str, String> {
     match variant {
@@ -210,12 +210,17 @@ fn status_from_manifest(root: &Path, manifest: Option<Manifest>) -> Status {
 
 fn files_installed(root: &Path, manifest: Option<&Manifest>) -> bool {
     manifest.is_some_and(|manifest| {
-        manifest
-            .files
-            .iter()
-            .map(|file| file.path.as_str())
-            .chain(REQUIRED.iter().copied())
-            .all(|name| safe_target(root, name).is_ok_and(|path| path.is_file()))
+        let exists = |name: &str| safe_target(root, name).is_ok_and(|path| path.is_file());
+        let primary_exists = if manifest.files.iter().any(|file| file.path == UPSTREAM_DEFAULT) {
+            variant_source(&manifest.variant).is_ok_and(|source| {
+                exists(&format!("{source}.schema.yaml"))
+                    && exists(&format!("{source}.dict.yaml"))
+                    && exists("wanxiang_algebra.yaml")
+            })
+        } else {
+            REQUIRED.iter().copied().all(exists)
+        };
+        primary_exists && manifest.files.iter().all(|file| exists(&file.path))
     })
 }
 
@@ -230,14 +235,14 @@ fn read_manifest(root: &Path) -> Result<Option<Manifest>, String> {
     file.take(1024 * 1024 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    parse_manifest(&bytes).map(Some)
+    parse_manifest(&bytes, false).map(Some)
 }
 
 pub(crate) fn validate_manifest(bytes: &[u8]) -> Result<(), String> {
-    parse_manifest(bytes).map(|_| ())
+    parse_manifest(bytes, true).map(|_| ())
 }
 
-fn parse_manifest(bytes: &[u8]) -> Result<Manifest, String> {
+fn parse_manifest(bytes: &[u8], isolated: bool) -> Result<Manifest, String> {
     if bytes.len() > 1024 * 1024 {
         return Err("万象安装记录过大".into());
     }
@@ -253,12 +258,19 @@ fn parse_manifest(bytes: &[u8]) -> Result<Manifest, String> {
         return Err("万象语法模型安装记录无效".into());
     }
     let mut seen = BTreeSet::new();
+    // The portable installer has never recorded upstream's default.yaml.
+    let upstream = manifest.files.iter().any(|file| file.path == UPSTREAM_DEFAULT);
+    if upstream && !isolated {
+        return Err("完整万象方案需要独立方案目录".into());
+    }
     for file in &manifest.files {
         validate_relative(&file.path)?;
-        if !installable(&file.path)
-            || !seen.insert(file.path.to_ascii_lowercase())
-            || !valid_hash(&file.sha256)
-        {
+        let allowed = if upstream {
+            installable(&file.path)
+        } else {
+            portable_path(&file.path)
+        };
+        if !allowed || !seen.insert(file.path.to_ascii_lowercase()) || !valid_hash(&file.sha256) {
             return Err("万象安装记录含无效文件".into());
         }
     }
@@ -269,14 +281,14 @@ fn receipt_manifest(receipt: &InstallReceipt) -> Result<Option<Manifest>, String
     receipt
         .manifest_bytes(MANIFEST)?
         .as_deref()
-        .map(parse_manifest)
+        .map(|bytes| parse_manifest(bytes, receipt.is_isolated()))
         .transpose()
 }
 
 fn stored_manifest(core: &Core, root: &Path) -> Result<Option<Manifest>, String> {
     crate::addon_store::manifest(core, root, SCHEMA_ID)?
         .as_deref()
-        .map(parse_manifest)
+        .map(|bytes| parse_manifest(bytes, !RuntimeDirs::needs_migration(root)))
         .transpose()
 }
 
@@ -785,6 +797,13 @@ pub(crate) fn safe_target(root: &Path, relative: &str) -> Result<PathBuf, String
 }
 
 pub(crate) fn installable(name: &str) -> bool {
+    portable_path(name)
+        || crate::generic_rime::is_installable_path(name)
+            && !name.ends_with(".gram")
+            && !crate::package_activation::user_file(name)
+}
+
+fn portable_path(name: &str) -> bool {
     REQUIRED.contains(&name)
         || name == NOTICE
         || name == FLYPY_PATCH
@@ -1154,11 +1173,11 @@ impl InstallReceipt {
             let moved = fs::read(marker).ok().as_deref() == Some(b"1\n");
             let backup = self.work.join("source-projection");
             if moved {
-                fs::rename(&projection, &backup).map_err(|error| error.to_string())?;
+                crate::package_fs::rename(&projection, &backup).map_err(|error| error.to_string())?;
             }
             if let Err(error) = crate::packages::uninstall_runtime(core, &root, id, || self.commit_store(false)) {
                 if moved {
-                    if let Err(restore) = fs::rename(&backup, &projection) {
+                    if let Err(restore) = crate::package_fs::rename(&backup, &projection) {
                         self.pending = false;
                         return Err(format!(
                             "{error}；恢复方案包失败：{restore}；备份保留在 {}",
@@ -1775,6 +1794,52 @@ fn extract(
     Ok(files)
 }
 
+fn extract_upstream(
+    archive: &Path,
+    stage: &Path,
+    package: &RemotePackage,
+    variant: &str,
+) -> Result<Vec<InstalledFile>, String> {
+    let source = variant_source(variant)?;
+    let mut files =
+        crate::generic_rime::extract_archive(archive, stage, Some(source), MAX_EXPANDED_BYTES)?;
+    let dictionary = format!("{source}.dict.yaml");
+    for required in [dictionary.as_str(), "wanxiang_algebra.yaml", UPSTREAM_DEFAULT] {
+        if !files.iter().any(|file| file.path == required) {
+            return Err(format!("万象发布包缺少必要文件：{required}"));
+        }
+    }
+    for file in &mut files {
+        if !installable(&file.path) {
+            return Err(format!("万象发布包包含不支持的文件：{}", file.path));
+        }
+        if file.path.contains('/') || !file.path.ends_with(".schema.yaml") {
+            continue;
+        }
+        let path = safe_target(stage, &file.path)?;
+        let text = fs::read_to_string(&path).map_err(|error| error.to_string())?;
+        let ready = grammar_schema(&text, false);
+        if ready != text {
+            fs::write(&path, ready).map_err(|error| error.to_string())?;
+            (file.sha256, file.size) = fingerprint(&path)?;
+        }
+    }
+    let version = &package.version;
+    crate::generic_rime::append_notice(
+        stage,
+        &mut files,
+        NOTICE,
+        &format!(
+            "Wanxiang Pinyin {version}\nAuthor: amzxyz and upstream contributors\n\
+             Source: {}\nLicense: CC BY 4.0\n\
+             https://github.com/amzxyz/rime-wanxiang/blob/{version}/LICENSE\n\
+             The grammar model is managed separately by KeyTao.\n",
+            package.source,
+        ),
+    )?;
+    Ok(files)
+}
+
 pub(crate) fn with_flypy_custom_patch(schema: &str) -> Option<String> {
     // An explicit __patch disables Rime's implicit schema.custom patch.
     schema.strip_suffix("\n__patch: keytao_wanxiang_flypy:/patch?\n")
@@ -2006,7 +2071,12 @@ async fn install_receipt(
     progress(52, "正在校验并解压万象拼音词库…");
     tokio::task::spawn_blocking(move || {
         let mut receipt = receipt;
-        let files = extract(&archive, &receipt.work.join("files"), &package, &variant)?;
+        let stage = receipt.work.join("files");
+        let files = if receipt.is_isolated() {
+            extract_upstream(&archive, &stage, &package, &variant)?
+        } else {
+            extract(&archive, &stage, &package, &variant)?
+        };
         progress(60, "正在安装万象拼音词库…");
         commit_files(
             &mut receipt,
@@ -2126,7 +2196,7 @@ where
         if installed {
             let receipt = install_package(receipt, variant).await?;
             if !receipt
-                .deploy_downloaded_package(core, SCHEMA_ID, "万象拼音", true, host)
+                .deploy_downloaded_package(core, SCHEMA_ID, "万象拼音", false, host)
                 .await?
             {
                 let mut status = wanxiang_status(core, &root).map_err(|error| error.to_string())?;

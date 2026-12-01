@@ -850,6 +850,9 @@ class _CurrentSchemeHero extends StatelessWidget {
                         ),
                         child: Icon(
                           RemixIcons.moreLine,
+                          color: c.busy || c.rimeSyncLoading
+                              ? palette.unselected
+                              : palette.ink,
                           semanticLabel: AppStrings.syncSettings(
                             Localizations.localeOf(context),
                           ),

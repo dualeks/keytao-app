@@ -45,6 +45,136 @@ fn write_sync_snapshot(runtime: &Path) -> PathBuf {
     snapshot
 }
 
+#[test]
+fn uninstall_closes_the_runtime_lease_before_moving_the_directory() {
+    let (_directory, host) = fixture();
+    let root = &host.root;
+    let runtime = root.join("runtime/keytao");
+    let store = PackageStore::new(&host.core);
+    with_uninstall_lock(root, "keytao", true, || {
+        uninstall_runtime_with(
+            &host.core,
+            root,
+            "keytao",
+            || store.remove("keytao").map_err(|error| error.to_string()),
+            true,
+            |source, destination| {
+                assert!(crate::deploy::isolated_plan_lock(root).is_err());
+                let lease = crate::runtime_materialize::lock_runtime(source, false)
+                    .map_err(|_| std::io::Error::from_raw_os_error(5))?;
+                drop(lease);
+                crate::package_fs::rename(source, destination)
+            },
+        )
+    })
+    .unwrap();
+    assert!(!runtime.exists());
+    assert!(!store.package_path("keytao").exists());
+    assert_eq!(
+        fs::read(root.join("migrations/uninstalled/keytao/keytao.userdb/words")).unwrap(),
+        b"learned content"
+    );
+}
+
+#[test]
+fn uninstall_preserves_a_locked_runtime_and_unregisters_the_scheme() {
+    let (_directory, host) = fixture();
+    let root = &host.root;
+    let store = PackageStore::new(&host.core);
+    let runtime = root.join("runtime/keytao");
+    write_sync_snapshot(&runtime);
+    fs::create_dir(runtime.join("build")).unwrap();
+    fs::write(runtime.join("build/stale.bin"), b"stale build").unwrap();
+    with_uninstall_lock(root, "keytao", true, || {
+        uninstall_runtime_with(
+            &host.core,
+            root,
+            "keytao",
+            || store.remove("keytao").map_err(|error| error.to_string()),
+            true,
+            |_, _| Err(std::io::Error::from_raw_os_error(5)),
+        )
+    })
+    .unwrap();
+    assert!(!host.core.state().installed_packages.contains_key("keytao"));
+    assert!(RuntimeDirs::active_package_key(root).is_none());
+    assert!(!store.package_path("keytao").exists());
+    assert_eq!(fs::read(runtime.join("keytao.userdb/words")).unwrap(), b"learned content");
+    assert_eq!(fs::read(runtime.join(SYNC_SNAPSHOT)).unwrap(), b"sync snapshot");
+    let backup = root.join("migrations/uninstalled/keytao");
+    assert_eq!(pending_uninstall_backup(root, "keytao").unwrap(), Some(backup.clone()));
+    crate::package_orphans::prune_orphan_runtime_builds(&host.core, root).unwrap();
+    assert!(!runtime.exists());
+    assert!(!backup.join("build").exists());
+    assert!(!backup.join(RuntimeDirs::UNINSTALL_PENDING).exists());
+    assert_eq!(fs::read(backup.join("keytao.userdb/words")).unwrap(), b"learned content");
+    assert_eq!(fs::read(backup.join(SYNC_SNAPSHOT)).unwrap(), b"sync snapshot");
+}
+
+#[test]
+fn deferred_uninstall_rolls_back_when_unregistering_fails() {
+    let (_directory, host) = fixture();
+    let root = &host.root;
+    let result = with_uninstall_lock(root, "keytao", true, || {
+        uninstall_runtime_with(
+            &host.core,
+            root,
+            "keytao",
+            || Err("unregister failed".into()),
+            true,
+            |_, _| Err(std::io::Error::from_raw_os_error(5)),
+        )
+    });
+    assert_eq!(result.unwrap_err(), "unregister failed");
+    assert!(pending_uninstall_backup(root, "keytao").unwrap().is_none());
+    assert_eq!(RuntimeDirs::active_package_key(root).as_deref(), Some("keytao"));
+    assert!(host.core.state().installed_packages.contains_key("keytao"));
+    assert_eq!(fs::read(root.join("runtime/keytao/keytao.userdb/words")).unwrap(), b"learned content");
+}
+
+#[test]
+fn reinstall_respects_the_origin_of_a_deferred_local_runtime() {
+    let (_directory, host) = fixture();
+    let root = &host.root;
+    let original = root.join("first/example");
+    let different = root.join("second/example");
+    for source in [&original, &different] {
+        fs::create_dir_all(source).unwrap();
+        fs::write(source.join("example.schema.yaml"), b"schema: {schema_id: example}").unwrap();
+    }
+    let import = |source: &Path| local_import::import_local_scheme(&host.core, source, "Example", None).unwrap();
+    let key = import(&original);
+    let store = PackageStore::new(&host.core);
+    let runtime = root.join("runtime").join(&key);
+    let learned = runtime.join("example.userdb/words");
+    fs::create_dir_all(learned.parent().unwrap()).unwrap();
+    fs::write(&learned, b"original words").unwrap();
+    let uninstall = || with_uninstall_lock(root, &key, false, || {
+        uninstall_runtime_with(
+            &host.core,
+            root,
+            &key,
+            || store.remove(&key).map_err(|error| error.to_string()),
+            true,
+            |_, _| Err(std::io::Error::from_raw_os_error(32)),
+        )
+    }).unwrap();
+
+    uninstall();
+    assert_eq!(import(&original), key);
+    assert!(RuntimeDirs::for_package_in_store(root, root, &host.core.env().data_dir, &key).is_none());
+    restore_uninstalled_runtime(&host.core, root, &key).unwrap();
+    assert!(RuntimeDirs::for_package_in_store(root, root, &host.core.env().data_dir, &key).is_some());
+    assert_eq!(fs::read(&learned).unwrap(), b"original words");
+
+    uninstall();
+    let backup = pending_uninstall_backup(root, &key).unwrap().unwrap();
+    assert_eq!(import(&different), key);
+    restore_uninstalled_runtime(&host.core, root, &key).unwrap();
+    assert!(!runtime.exists());
+    assert_eq!(fs::read(backup.join("example.userdb/words")).unwrap(), b"original words");
+}
+
 #[tokio::test]
 async fn removing_last_active_package_clears_marker_fallback_and_backs_up_learning_cleanly() {
     let (_directory, host) = fixture();

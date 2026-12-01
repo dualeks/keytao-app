@@ -65,11 +65,7 @@ while IFS= read -r -d '' library; do
   patchelf --set-rpath '$ORIGIN:$ORIGIN/../runtime/lib' "$library"
 done < <(find "$APP/lib" -type f -name '*.so*' -print0)
 
-# dpkg-query and ldd are already in the builder. Declare the owning packages of
-# external libraries; private bundled libraries deliberately have no system dep.
-dependencies="$OUTPUT/dependencies"
-# libepoxy opens GL/EGL dynamically; process discovery uses pgrep.
-printf '%s\n' libegl1 libgl1 procps > "$dependencies"
+elf_dependencies=()
 while IFS= read -r -d '' binary; do
   file -b "$binary" | grep -q '^ELF ' || continue
   dynamic="$(readelf -d "$binary")"
@@ -79,16 +75,9 @@ while IFS= read -r -d '' binary; do
     printf 'Unresolved libraries in %s:\n%s\n' "$binary" "$linked" >&2
     exit 1
   fi
-  while IFS= read -r library; do
-    [[ "$library" == "$APP/"* ]] && continue
-    resolved="$(readlink -f "$library")"
-    owner="$(dpkg-query -S "$resolved" 2>/dev/null || dpkg-query -S "$library" 2>/dev/null || dpkg-query -S "${resolved#/usr}" 2>/dev/null)"
-    owner="${owner%%: /*}"
-    dpkg-query -W -f='${Package} (>= ${Version})\n' "$owner" >> "$dependencies"
-  done < <(printf '%s\n' "$linked" | awk '/=> \// {print $3} /^[[:space:]]*\// {print $1}')
+  elf_dependencies+=("-e$binary")
 done < <(find "$APP" -type f -print0)
-DEB_DEPENDS="$(sort -u "$dependencies" | paste -sd, - | sed 's/,/, /g')"
-[[ "$DEB_DEPENDS" == *libgtk-3-* ]] || { echo 'Missing GTK dependency' >&2; exit 1; }
+
 mkdir -p "$OUTPUT/bundle/deb" "$OUTPUT/bundle/rpm" "$OUTPUT/rpmbuild"
 RPM_VERSION="${VERSION//-/_}"
 rpmbuild -bb --target "$RPM_ARCH" \
@@ -97,7 +86,15 @@ rpmbuild -bb --target "$RPM_ARCH" \
   "$PROJECT_DIR/packaging/linux/key-tao.spec"
 cp "$OUTPUT/rpmbuild/RPMS/$RPM_ARCH/key-tao-$RPM_VERSION-1.$RPM_ARCH.rpm" \
   "$OUTPUT/bundle/rpm/keytao-app-$VERSION-linux-$ASSET_ARCH.rpm"
-mkdir "$ROOT/DEBIAN"
+
+# Use Debian's symbol dependencies so the system WebKit can choose its own libraries.
+mkdir "$ROOT/DEBIAN" "$OUTPUT/debian"
+printf 'Source: key-tao\n' > "$OUTPUT/debian/control"
+printf 'librime 1 key-tao\n' > "$OUTPUT/debian/shlibs.local"
+shlibdeps="$(cd "$OUTPUT" && dpkg-shlibdeps -O -xkey-tao -l"$APP/lib" -l"$APP/runtime/lib" "${elf_dependencies[@]}")"
+[[ "$shlibdeps" == shlibs:Depends=*libgtk-3-* ]] || { echo 'Missing GTK dependency' >&2; exit 1; }
+# libepoxy opens GL/EGL dynamically; process discovery uses pgrep.
+DEB_DEPENDS="libegl1, libgl1, procps, ${shlibdeps#shlibs:Depends=}"
 cat > "$ROOT/DEBIAN/control" <<EOF
 Package: key-tao
 Version: $VERSION

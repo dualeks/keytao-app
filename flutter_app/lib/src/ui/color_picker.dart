@@ -6,7 +6,6 @@ import '../app/options.dart';
 import 'candidate_panel_preview.dart';
 import 'remix_icons.dart';
 import 'theme.dart';
-import 'widgets.dart';
 
 Color parseAccentColor(String hex) {
   if (hex == 'transparent') return Colors.transparent;
@@ -28,6 +27,9 @@ String _hex(Color color) {
   return '#$rgb${alpha == 255 ? '' : alpha.toRadixString(16).padLeft(2, '0')}'
       .toUpperCase();
 }
+
+String themeColorWithOpacity(String value, double opacity) =>
+    _hex(parseAccentColor(value).withValues(alpha: opacity));
 
 class ThemeColorSwatch extends StatelessWidget {
   const ThemeColorSwatch({
@@ -79,20 +81,58 @@ class ThemeColorSwatch extends StatelessWidget {
   );
 }
 
-Future<String?> showThemeColorPicker(
-  BuildContext context, {
-  required String initial,
-  required String title,
-  ValueChanged<String>? onPreview,
-}) => showFDialog<String>(
-  context: context,
-  builder: (_, _, animation) => _ColorDialog(
-    initial: initial,
-    animation: animation,
-    title: title,
-    onPreview: onPreview,
-  ),
-);
+class ThemeColorPicker extends StatelessWidget {
+  const ThemeColorPicker({
+    super.key,
+    required this.initial,
+    required this.title,
+    required this.builder,
+    required this.onApply,
+    this.onPreview,
+    this.onCancel,
+  });
+
+  final String initial;
+  final String title;
+  final Widget Function(VoidCallback open) builder;
+  final ValueChanged<String> onApply;
+  final ValueChanged<String>? onPreview;
+  final VoidCallback? onCancel;
+
+  @override
+  Widget build(BuildContext context) => FPopover(
+    style: const FPopoverStyleDelta.delta(barrierFilter: null),
+    constraints: const FPortalConstraints(maxWidth: 300),
+    childAnchor: Alignment.bottomRight,
+    popoverAnchor: Alignment.topRight,
+    spacing: const FPortalSpacing.spacing(6),
+    autofocus: true,
+    semanticsLabel: title,
+    onTapHide: onCancel,
+    builder: (_, controller, _) => builder(() {
+      if (controller.status.isForwardOrCompleted) {
+        controller.hide(animated: false);
+        onCancel?.call();
+      } else {
+        controller.show();
+      }
+    }),
+    popoverBuilder: (_, controller) => _ColorPopover(
+      key: const ValueKey('theme-color-popup'),
+      initial: initial,
+      title: title,
+      onPreview: onPreview,
+      onCancel: () {
+        controller.hide(animated: false);
+        onCancel?.call();
+      },
+      onApply: (value) {
+        controller.hide(animated: false);
+        onApply(value);
+      },
+    ),
+  );
+}
 
 class AccentPicker extends StatelessWidget {
   const AccentPicker({
@@ -128,20 +168,6 @@ class AccentPicker extends StatelessWidget {
         ? controller.saveUi(backgroundColor: value)
         : controller.saveUi(accentColor: value));
     if (!saved) onPreview?.call(_selected);
-  }
-
-  Future<void> _pick(BuildContext context, String initial) async {
-    final value = await showThemeColorPicker(
-      context,
-      initial: initial,
-      title: _chooseLabel,
-      onPreview: onPreview,
-    );
-    if (value != null) {
-      await _save(value);
-    } else {
-      onPreview?.call(_selected);
-    }
   }
 
   @override
@@ -189,7 +215,7 @@ class AccentPicker extends StatelessWidget {
           ? '使用背景色 $hex'
           : AppStrings.useColor(hex);
       final swatchColor = parseAccentColor(hex);
-      return FTooltip(
+      Widget trigger(VoidCallback? onPress) => FTooltip(
         tipBuilder: (_, _) => Text(label),
         child: Semantics(
           selected: isSelected,
@@ -198,9 +224,7 @@ class AccentPicker extends StatelessWidget {
             focusedOutlineStyle: FFocusedOutlineStyleDelta.delta(
               borderRadius: BorderRadius.circular(8),
             ),
-            onPress: canSave
-                ? () => custom ? _pick(context, hex) : _save(hex)
-                : null,
+            onPress: onPress,
             child: SizedBox(
               width: size,
               height: size,
@@ -226,7 +250,9 @@ class AccentPicker extends StatelessWidget {
                     size: touch ? 26 : 24,
                     child: custom || isSelected
                         ? Icon(
-                            custom ? RemixIcons.dropperLine : RemixIcons.checkLine,
+                            custom
+                                ? RemixIcons.dropperLine
+                                : RemixIcons.checkLine,
                             size: 14,
                             color: swatchColor.computeLuminance() > .179
                                 ? Colors.black
@@ -239,6 +265,16 @@ class AccentPicker extends StatelessWidget {
             ),
           ),
         ),
+      );
+      if (!canSave) return trigger(null);
+      if (!custom) return trigger(() => _save(hex));
+      return ThemeColorPicker(
+        initial: hex,
+        title: _chooseLabel,
+        builder: trigger,
+        onApply: _save,
+        onPreview: onPreview,
+        onCancel: () => onPreview?.call(_selected),
       );
     }
 
@@ -268,7 +304,10 @@ class AccentPicker extends StatelessWidget {
                     onPress: canSave && selected.isNotEmpty
                         ? () => _save('')
                         : null,
-                    child: Icon(RemixIcons.arrowGoBackLine, size: touch ? 16 : 14),
+                    child: Icon(
+                      RemixIcons.arrowGoBackLine,
+                      size: touch ? 16 : 14,
+                    ),
                   ),
                 ),
             ],
@@ -303,22 +342,25 @@ class BackgroundPicker extends AccentPicker {
   }) : super(background: true);
 }
 
-class _ColorDialog extends StatefulWidget {
-  const _ColorDialog({
+class _ColorPopover extends StatefulWidget {
+  const _ColorPopover({
+    super.key,
     required this.initial,
-    required this.animation,
     required this.title,
+    required this.onApply,
+    required this.onCancel,
     this.onPreview,
   });
   final String initial;
-  final Animation<double> animation;
   final String title;
+  final ValueChanged<String> onApply;
+  final VoidCallback onCancel;
   final ValueChanged<String>? onPreview;
   @override
-  State<_ColorDialog> createState() => _ColorDialogState();
+  State<_ColorPopover> createState() => _ColorPopoverState();
 }
 
-class _ColorDialogState extends State<_ColorDialog> {
+class _ColorPopoverState extends State<_ColorPopover> {
   late HSVColor _color = HSVColor.fromColor(parseAccentColor(widget.initial));
   late final _text = TextEditingController(text: _hex(_color.toColor()));
   bool _valid = true;
@@ -335,30 +377,34 @@ class _ColorDialogState extends State<_ColorDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AppDialog(
-    title: widget.title,
-    animation: widget.animation,
-    actions: [
-      ActionButton(AppStrings.cancel, onPress: () => Navigator.pop(context)),
-      ActionButton(
-        AppStrings.apply,
-        primary: true,
-        onPress: _valid
-            ? () => Navigator.pop(context, _hex(_color.toColor()))
-            : null,
-      ),
-    ],
+  Widget build(BuildContext context) => SingleChildScrollView(
+    padding: const EdgeInsets.all(12),
     child: Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Row(
+          spacing: 8,
+          children: [
+            ThemeColorSwatch(value: _hex(_color.toColor()), size: 18),
+            Expanded(
+              child: Text(
+                widget.title,
+                style: context.theme.typography.body.sm,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
         LayoutBuilder(
           builder: (context, constraints) {
+            const height = 100.0;
             void pick(Offset position) => _update(
               _color
                   .withSaturation(
                     (position.dx / constraints.maxWidth).clamp(0, 1),
                   )
-                  .withValue((1 - position.dy / 140).clamp(0, 1)),
+                  .withValue((1 - position.dy / height).clamp(0, 1)),
             );
             return Semantics(
               label: widget.title,
@@ -366,59 +412,65 @@ class _ColorDialogState extends State<_ColorDialog> {
                 onPanDown: (details) => pick(details.localPosition),
                 onPanUpdate: (details) => pick(details.localPosition),
                 child: SizedBox(
-                  height: 140,
+                  height: height,
                   width: double.infinity,
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [
-                                Colors.white,
-                                HSVColor.fromAHSV(
-                                  1,
-                                  _color.hue,
-                                  1,
-                                  1,
-                                ).toColor(),
-                              ],
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [
+                                  Colors.white,
+                                  HSVColor.fromAHSV(
+                                    1,
+                                    _color.hue,
+                                    1,
+                                    1,
+                                  ).toColor(),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      const Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [Colors.transparent, Colors.black],
+                        const Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Colors.transparent, Colors.black],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      Positioned(
-                        left: (_color.saturation * constraints.maxWidth - 6)
-                            .clamp(0, constraints.maxWidth - 12),
-                        top: ((1 - _color.value) * 140 - 6).clamp(0, 128),
-                        child: Container(
-                          width: 12,
-                          height: 12,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2),
+                        Positioned(
+                          left: (_color.saturation * constraints.maxWidth - 6)
+                              .clamp(0, constraints.maxWidth - 12),
+                          top: ((1 - _color.value) * height - 6).clamp(
+                            0,
+                            height - 12,
+                          ),
+                          child: Container(
+                            width: 12,
+                            height: 12,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 2),
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             );
           },
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 8),
         Align(
           alignment: Alignment.centerLeft,
           child: Text('色相', style: context.theme.typography.body.sm),
@@ -432,7 +484,7 @@ class _ColorDialogState extends State<_ColorDialog> {
           semanticValueFormatterCallback: (value) =>
               '${(value * 360).round()}°',
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 6),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -449,9 +501,10 @@ class _ColorDialogState extends State<_ColorDialog> {
           semanticValueFormatterCallback: (value) =>
               '不透明度 ${(value * 100).round()}%',
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 8),
         FTextField(
           label: const Text('HEX'),
+          size: FTextFieldSizeVariant.sm,
           control: FTextFieldControl.managed(
             controller: _text,
             onChange: (value) => setState(() {
@@ -473,8 +526,30 @@ class _ColorDialogState extends State<_ColorDialog> {
           ),
           maxLength: 11,
           onSubmit: (_) {
-            if (_valid) Navigator.pop(context, _hex(_color.toColor()));
+            if (_valid) widget.onApply(_hex(_color.toColor()));
           },
+        ),
+        const SizedBox(height: 10),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          spacing: 8,
+          children: [
+            FButton(
+              variant: FButtonVariant.outline,
+              size: FButtonSizeVariant.sm,
+              mainAxisSize: MainAxisSize.min,
+              onPress: widget.onCancel,
+              child: const Text(AppStrings.cancel),
+            ),
+            FButton(
+              size: FButtonSizeVariant.sm,
+              mainAxisSize: MainAxisSize.min,
+              onPress: _valid
+                  ? () => widget.onApply(_hex(_color.toColor()))
+                  : null,
+              child: const Text(AppStrings.apply),
+            ),
+          ],
         ),
       ],
     ),

@@ -250,7 +250,8 @@ async fn build_package(
         emit_progress(&core, "converting", 0, "正在准备转换词库…");
         let backup = crate::packages::safe_path(&root, &format!("migrations/uninstalled/{key}"))
             .map_err(CoreError::Other)?;
-        if backup.try_exists()? {
+        if backup.try_exists()? || crate::packages::pending_uninstall_backup(&root, &key)
+            .map_err(CoreError::Other)?.is_some() {
             let _plan = crate::deploy::isolated_plan_lock(&root).map_err(CoreError::Other)?;
             if libjd::dictionary_directory(&core.env().data_dir, &key).is_none() {
                 return Err(CoreError::Other("请先下载或导入此 Rime 方案".into()));

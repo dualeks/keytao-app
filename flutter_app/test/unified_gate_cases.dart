@@ -167,14 +167,8 @@ void unifiedGateCases(BridgePlatform platform) {
               findsNothing,
             );
             expect(find.byKey(const ValueKey('nav-extension')), findsNothing);
-            expect(
-              find.byKey(const ValueKey('nav-website')),
-              desktopNavigation ? findsOneWidget : findsNothing,
-            );
-            expect(
-              find.byKey(const ValueKey('nav-more')),
-              desktopNavigation ? findsNothing : findsOneWidget,
-            );
+            expect(find.byKey(const ValueKey('nav-website')), findsOneWidget);
+            expect(find.byKey(const ValueKey('nav-more')), findsNothing);
             expect(
               find.byKey(const ValueKey('workbench-trial-input')),
               findsOneWidget,
@@ -227,10 +221,6 @@ void unifiedGateCases(BridgePlatform platform) {
               AppPage.about,
               AppPage.input,
             ]) {
-              if (page == AppPage.about && !desktopNavigation) {
-                await tester.tap(find.byKey(const ValueKey('nav-more')));
-                await tester.pumpAndSettle();
-              }
               await tester.tap(find.byKey(ValueKey('nav-${page.id}')));
               await tester.pumpAndSettle();
               expect(c.activePage, page);

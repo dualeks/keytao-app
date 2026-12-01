@@ -27,7 +27,7 @@ struct KeyTaoIOSKeyboardLayoutPresentation: Equatable {
 final class KeyTaoIOSKeyboardLayoutStateStore {
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults? = UserDefaults(suiteName: KeyTaoIOSPaths.appGroupIdentifier)) {
+    init(defaults: UserDefaults? = KeyTaoIOSAppGroup.resolve()?.defaults) {
         self.defaults = defaults ?? .standard
     }
 

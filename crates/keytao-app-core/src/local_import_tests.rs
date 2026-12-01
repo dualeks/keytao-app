@@ -167,17 +167,38 @@ fn scheme_zip_keeps_nomedia_from_root_or_wrapper() {
 }
 
 #[test]
-fn downloaded_import_skips_trime_assets_before_parsing_theme_customs() {
+fn git_import_preserves_auxiliary_files_without_parsing_them() {
     let directory = tempfile::tempdir().unwrap();
     let path = source(directory.path(), "source");
     fs::create_dir(path.join("backgrounds")).unwrap();
     fs::write(path.join("backgrounds/image.png"), b"theme image").unwrap();
     fs::write(path.join("trime.yaml"), b"theme").unwrap();
     fs::write(path.join("theme.trime.custom.yaml"), b"\xff").unwrap();
-    let mut files = BTreeMap::new();
-    collect(&path, "", &mut files, &mut 0, true).unwrap();
-    assert_eq!(files.keys().collect::<Vec<_>>(), [&"example.schema.yaml"]);
-    assert!(path.join("theme.trime.custom.yaml").exists());
+    fs::create_dir(path.join("config")).unwrap();
+    fs::write(path.join("config/default.custom.yaml"), b"patch: {fixture: true}").unwrap();
+    let (files, _, _) = scan_directory_schemas(&path, true).unwrap();
+    assert_eq!(files.keys().map(String::as_str).collect::<Vec<_>>(), [
+        "backgrounds/image.png", "config/default.custom.yaml", "example.schema.yaml",
+        "theme.trime.custom.yaml", "trime.yaml",
+    ]);
+}
+
+#[test]
+fn upstream_archive_keeps_patches_without_a_matching_root_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let zip = dir.path().join("release.zip");
+    let stage = dir.path().join("stage");
+    let patch = b"patch: {feature: true}\n";
+    write_zip(&zip, &[
+        ("demo.schema.yaml", b"schema: {schema_id: demo}"),
+        ("extra.custom.yaml", patch),
+        ("config/shared.custom.yaml", patch),
+        ("sync/user.custom.yaml", patch),
+    ]);
+    crate::generic_rime::extract_archive(&zip, &stage, Some("demo"), 4096).unwrap();
+    assert_eq!(fs::read(stage.join("extra.custom.yaml")).unwrap(), patch);
+    assert_eq!(fs::read(stage.join("config/shared.custom.yaml")).unwrap(), patch);
+    assert!(!stage.join("sync/user.custom.yaml").exists());
 }
 
 #[test]
@@ -652,6 +673,107 @@ fn local_import_only_keeps_root_customs_for_package_schemas() {
         "nested/example.custom.yaml",
     ] {
         assert!(!files.contains_key(name), "unexpected custom: {name}");
+    }
+}
+
+#[tokio::test]
+async fn imported_custom_templates_are_available_to_lua_after_deploy() {
+    use crate::scheme_host::tests::AddonHost;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let host = AddonHost::new(root);
+    host.write_bundled_keytao();
+    let source = root.join("wanxiang-fixture");
+    let template = "custom/wanxiang_pro.custom.yaml";
+    let patch = b"# Upstream patch template\npatch: {fixture: template}\n";
+    let schema = b"schema: {schema_id: wanxiang_pro, name: Wanxiang Pro}
+engine:
+  processors: [speller, selector, express_editor]
+  segmentors: [abc_segmentor, fallback_segmentor]
+  translators: ['lua_translator@*patch_fixture', table_translator]
+speller: {alphabet: ab}
+translator: {dictionary: wanxiang_pro, enable_user_dict: false}
+";
+    let translator = br#"return function(input, segment)
+  if input ~= 'a' then return end
+  local f = io.open(rime_api.get_user_data_dir() .. '/custom/wanxiang_pro.custom.yaml', 'rb')
+  if f then
+    local content = f:read('*a')
+    f:close()
+    if content:find('fixture: template', 1, true) then
+      yield(Candidate('fixture', segment.start, segment._end, 'template available', ''))
+    end
+  end
+end
+"#;
+    let entries: &[(&str, &[u8])] = &[
+        (template, patch),
+        ("custom/default.custom.yaml", b"patch: {fixture: default-template}\n"),
+        ("custom/keymap.jpg", b"image"),
+        ("custom/.private.yaml", b"protected"),
+        ("custom/user.userdb/CURRENT", b"protected"),
+        ("wanxiang_pro.custom.yaml", b"patch: {fixture: active}\n"),
+        ("wanxiang_pro.schema.yaml", schema),
+        ("wanxiang_pro.dict.yaml", "---\nname: wanxiang_pro\nversion: '1'\n...\n词\tb\n".as_bytes()),
+        ("lua/patch_fixture.lua", translator),
+    ];
+    for (name, contents) in entries {
+        let path = source.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+    let zip = root.join("wanxiang-archive.zip");
+    let wrapped: Vec<_> = entries
+        .iter()
+        .map(|(name, bytes)| (format!("wanxiang/{name}"), *bytes))
+        .collect();
+    write_zip(
+        &zip,
+        &wrapped
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), *bytes))
+            .collect::<Vec<_>>(),
+    );
+
+    let mut keys = Vec::new();
+    for input in [&source, &zip] {
+        let key = import_local_scheme(&host.core, input, "Wanxiang", None).unwrap();
+        let files = stored_files(&host.core, &key);
+        assert_eq!(files.get(template).map(Vec::as_slice), Some(patch.as_slice()));
+        assert_eq!(files["custom/default.custom.yaml"], b"patch: {fixture: default-template}\n");
+        assert_eq!(files["custom/keymap.jpg"], b"image");
+        assert_eq!(files["wanxiang_pro.custom.yaml"], b"patch: {fixture: active}\n");
+        assert!(!files.contains_key("custom/.private.yaml"));
+        assert!(!files.contains_key("custom/user.userdb/CURRENT"));
+        keys.push(key);
+    }
+
+    let stage = root.join("upstream-stage");
+    crate::generic_rime::extract_archive(&zip, &stage, Some("wanxiang_pro"), 64 * 1024).unwrap();
+    assert_eq!(fs::read(stage.join(template)).unwrap(), patch);
+    assert!(stage.join("custom/default.custom.yaml").is_file());
+    assert!(!stage.join("custom/.private.yaml").exists());
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use crate::scheme_host::SchemeHost;
+
+        let key = keys.last().unwrap();
+        host.switch_package(key).await.unwrap();
+        let shared = crate::deploy::deploy_shared_data_dir(&host.core, root);
+        let dirs = keytao_core::RuntimeDirs::for_package(root, &shared, key).unwrap();
+        assert_eq!(fs::read(dirs.user_data_dir.join(template)).unwrap(), patch);
+        assert_eq!(
+            fs::read(dirs.user_data_dir.join("wanxiang_pro.custom.yaml")).unwrap(),
+            b"patch: {fixture: active}\n",
+        );
+        let runtime =
+            keytao_core::ImeRuntime::with_dirs(root, shared.to_string_lossy().into_owned());
+        runtime.init().unwrap();
+        let session = runtime.create_session().unwrap();
+        let state = session.process_key_result(u32::from(b'a'), 0).unwrap().state;
+        assert!(state.candidates.iter().any(|candidate| candidate.text == "template available"));
     }
 }
 

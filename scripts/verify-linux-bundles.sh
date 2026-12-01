@@ -36,6 +36,8 @@ RPM="$BUNDLE_DIR/rpm/keytao-app-$VERSION-linux-$ASSET_ARCH.rpm"
 [[ $(dpkg-deb -f "$DEB" Maintainer) == 'Rea <hi@rea.ink>' ]] || fail 'Wrong deb maintainer'
 depends="$(dpkg-deb -f "$DEB" Depends)"
 [[ "$depends" == *libgtk-3-* && "$depends" == *libwebkit2gtk-4.1-0* && "$depends" != *librime* ]] || fail "Wrong deb dependencies: $depends"
+[[ "$depends" != *libicu[0-9]* && "$depends" != *libxml2* && "$depends" != *libmanette* ]] \
+  || fail "Indirect WebKit dependencies in deb: $depends"
 RPM_VERSION="${VERSION//-/_}"
 [[ $(rpm -qp --qf '%{NAME} %{VERSION} %{RELEASE} %{ARCH}' "$RPM") == "key-tao $RPM_VERSION 1 $RPM_ARCH" ]] || fail 'Wrong rpm identity'
 requires="$(rpm -qp --requires "$RPM")"

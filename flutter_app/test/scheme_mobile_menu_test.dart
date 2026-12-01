@@ -45,7 +45,7 @@ void main() {
         find.byKey(const ValueKey('shelf-scheme-easy_en')),
       );
       expect(easyEnglish.left, keytao.left);
-      expect(easyEnglish.top, greaterThan(keytao.bottom));
+      expect(easyEnglish.top - keytao.bottom, closeTo(8, .01));
       for (final key in recommendedSchemes.keys) {
         final repository = find.byKey(ValueKey('shelf-scheme-$key'));
         expect(tester.getRect(repository).left, greaterThan(keytao.left));

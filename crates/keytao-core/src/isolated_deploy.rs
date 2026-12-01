@@ -537,6 +537,9 @@ fn deploy_package(
                 input_signature(control_root, dirs, &mut hash_file)
             })?;
         if matches {
+            if versioned_build {
+                prune_versioned_builds(user);
+            }
             return Ok(DeployStep::Skip);
         }
         inputs
@@ -619,6 +622,9 @@ fn deploy_package(
             }
         }
         return Err(failure);
+    }
+    if skip && versioned_build {
+        prune_versioned_builds(user);
     }
     for edit in &edits {
         if edit.staged_source.is_none()
@@ -794,11 +800,11 @@ fn edit_path(root: &Path, relative: &Path) -> Result<PathBuf, String> {
     let invalid = || format!("invalid package input path: {}", relative.display());
     let metadata = is_materialization_metadata(relative);
     let mut path = root.to_path_buf();
-    let mut parts = relative.components().peekable();
+    let mut parts = relative.components().enumerate().peekable();
     if parts.peek().is_none() {
         return Err(invalid());
     }
-    while let Some(part) = parts.next() {
+    while let Some((index, part)) = parts.next() {
         let Component::Normal(part) = part else {
             return Err(invalid());
         };
@@ -808,12 +814,8 @@ fn edit_path(root: &Path, relative: &Path) -> Result<PathBuf, String> {
         }
         if !metadata {
             // Windows and default macOS volumes also resolve case variants of reserved paths.
-            let name = part.to_ascii_lowercase();
             let is_nomedia = part == ".nomedia" && parts.peek().is_none();
-            if !is_nomedia
-                && (excluded_input(&name, false)
-                    || matches!(name.as_str(), "scheme-packages" | "rime-data"))
-            {
+            if !is_nomedia && excluded_input(&part.to_ascii_lowercase(), false, index == 0) {
                 return Err(invalid());
             }
         }
@@ -884,13 +886,128 @@ fn promote_versioned_build(staged: &Path, user: &Path) -> Result<(), String> {
         return Err("package build generation already exists".into());
     }
     fs::rename(staged, &generation).map_err(|error| format!("install build: {error}"))?;
-    if let Err(error) = crate::write_file_atomic(&user.join(BUILD_GENERATION_MARKER), name.as_bytes())
+    if let Err(error) =
+        crate::write_file_atomic(&user.join(BUILD_GENERATION_MARKER), name.as_bytes())
     {
         let _ = remove_directory(&generation);
         return Err(format!("publish build: {error}"));
     }
-    // shortcut: old generations stay readable by mapped hosts until there is a reader lease protocol.
+    prune_versioned_builds(user);
     Ok(())
+}
+
+#[cfg(any(windows, test))]
+pub(crate) struct VersionedBuildReader {
+    build: PathBuf,
+    receipt: Option<fs::File>,
+}
+
+#[cfg(any(windows, test))]
+impl VersionedBuildReader {
+    pub(crate) fn acquire(dirs: &RuntimeDirs) -> Result<Option<Self>, String> {
+        let build = &dirs.staging_dir;
+        if dirs.active_package_key.is_none() || !generated_build_name(build) {
+            return Ok(None);
+        }
+        let receipt = regular_file(&build.join(RECEIPT)).map_err(|error| error.to_string())?;
+        receipt
+            .try_lock_shared()
+            .map_err(|error| error.to_string())?;
+        // The publisher may have switched generations while the reader was opening the receipt.
+        if runtime_build_dir(&dirs.user_data_dir)? != *build {
+            return Err("package build changed while opening it".into());
+        }
+        Ok(Some(Self {
+            build: build.clone(),
+            receipt: Some(receipt),
+        }))
+    }
+}
+
+#[cfg(any(windows, test))]
+impl Drop for VersionedBuildReader {
+    fn drop(&mut self) {
+        drop(self.receipt.take());
+        if let Some(user) = self.build.parent() {
+            let _ = remove_retired_build(user, &self.build);
+        }
+    }
+}
+
+fn generated_build_name(build: &Path) -> bool {
+    build
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix(BUILD_GENERATION_PREFIX))
+        .and_then(|name| name.split_once('-'))
+        .is_some_and(|(pid, time)| {
+            [pid, time]
+                .into_iter()
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+        })
+}
+
+fn prune_versioned_builds(user: &Path) {
+    if let Ok(entries) = fs::read_dir(user) {
+        for entry in entries.flatten() {
+            let build = entry.path();
+            if generated_build_name(&build) {
+                let _ = remove_retired_build(user, &build);
+            }
+        }
+    }
+}
+
+fn remove_retired_build(user: &Path, build: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(user)?.is_dir()
+        || !retired_build(user, build)
+        || !fs::symlink_metadata(build)?.is_dir()
+    {
+        return Ok(());
+    }
+    let receipt_path = build.join(RECEIPT);
+    match fs::symlink_metadata(&receipt_path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return fs::remove_dir(build),
+        Ok(_) => return Ok(()),
+        Err(error) => return Err(error),
+    }
+    let mut receipt_file = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(&receipt_path)?;
+    crate::lock_file(&receipt_file, false)?;
+    if !retired_build(user, build) {
+        return Ok(());
+    }
+    let receipt: Receipt = serde_json::from_reader(&mut receipt_file)?;
+    let mut files = Vec::new();
+    for entry in fs::read_dir(build)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if !metadata.is_file()
+            || (name != RECEIPT
+                && name != SCHEMA_RECEIPT
+                && receipt.outputs.get(Path::new(&name)) != Some(&metadata.len()))
+        {
+            return Ok(());
+        }
+        if name != RECEIPT {
+            files.push(entry.path());
+        }
+    }
+    for file in files {
+        fs::remove_file(file)?;
+    }
+    // Keep the receipt until all generated files are gone so a busy file can be retried.
+    drop(receipt_file);
+    fs::remove_file(receipt_path)?;
+    fs::remove_dir(build)
+}
+
+fn retired_build(user: &Path, build: &Path) -> bool {
+    runtime_build_dir(user).is_ok_and(|current| generated_build_name(&current) && current != build)
 }
 
 fn promote_build(staged: &Path, build: &Path) -> Result<(), String> {
@@ -1245,23 +1362,28 @@ fn input_signature_with<T: Clone + Serialize>(
     Ok(hash.finalize().into())
 }
 
-fn excluded_input(name: &str, shared: bool) -> bool {
+/// Managed directories are reserved at the root of the package, where KeyTao creates them.
+pub fn reserved_package_input_component(name: &str, top_level: bool) -> bool {
     name.starts_with('.')
         || name.contains(".userdb")
         || name.ends_with(".leveldb")
+        || matches!(name, "sync" | "log")
+        || (top_level
+            && matches!(
+                name,
+                "build" | "runtime" | "prebuilt" | "scheme-packages" | "rime-data" | "shared"
+            ))
+}
+
+fn excluded_input(name: &str, shared: bool, top_level: bool) -> bool {
+    let shared_source = shared
+        && top_level
+        && matches!(name, "build" | "scheme-packages" | "rime-data" | "shared");
+    (!shared_source && reserved_package_input_component(name, top_level))
         || matches!(
             name,
-            "sync"
-                | "log"
-                | "runtime"
-                | "prebuilt"
-                | "user.yaml"
-                | "installation.yaml"
-                | "app-state.json"
-                | "auth-tokens.json"
-                | PREVIOUS_BUILD
+            "user.yaml" | "installation.yaml" | "app-state.json" | "auth-tokens.json" | PREVIOUS_BUILD
         )
-        || (!shared && name == "build")
 }
 
 fn walk_files(
@@ -1281,7 +1403,7 @@ fn walk_files(
             let relative = path.strip_prefix(root).unwrap();
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if excluded_input(&name, shared) {
+            if excluded_input(&name, shared, root == directory) {
                 continue;
             }
             let kind = entry.file_type()?;
@@ -1362,6 +1484,76 @@ mod tests {
         assert!(use_versioned_build(true, Some("just-left")));
         assert!(!use_versioned_build(false, Some("just-left")));
         assert!(!use_versioned_build(true, None));
+    }
+
+    #[test]
+    fn versioned_deploy_reclaims_old_generations() {
+        let fixture = crate::preview::PreviewDirectory::create().unwrap();
+        let user = fixture.path();
+        fs::write(user.join("custom_phrase.txt"), b"user phrase").unwrap();
+        for version in [b"first", b"newer", b"third"] {
+            publish_test_generation(user, version);
+        }
+        let published = runtime_build_dir(user).unwrap();
+        assert_eq!(fs::read(published.join("default.yaml")).unwrap(), b"third");
+        let generations: Vec<_> = fs::read_dir(user)
+            .unwrap()
+            .map(Result::unwrap)
+            .filter(|entry| entry.file_type().unwrap().is_dir())
+            .map(|entry| entry.path())
+            .collect();
+        assert_eq!(generations, [published]);
+        assert_eq!(
+            fs::read(user.join("custom_phrase.txt")).unwrap(),
+            b"user phrase"
+        );
+    }
+
+    #[test]
+    fn versioned_deploy_keeps_prior_generation_until_all_readers_release_it() {
+        let fixture = crate::preview::PreviewDirectory::create().unwrap();
+        let user = fixture.path();
+        publish_test_generation(user, b"first");
+        let old = runtime_build_dir(user).unwrap();
+        let dirs = RuntimeDirs {
+            staging_dir: old.clone(),
+            active_package_key: Some("package".into()),
+            ..RuntimeDirs::flat(user, user)
+        };
+        let first = VersionedBuildReader::acquire(&dirs).unwrap().unwrap();
+        let second = VersionedBuildReader::acquire(&dirs).unwrap().unwrap();
+        publish_test_generation(user, b"second");
+        publish_test_generation(user, b"third");
+        let current = runtime_build_dir(user).unwrap();
+        assert_ne!(old, current);
+        assert!(VersionedBuildReader::acquire(&dirs).is_err());
+        drop(first);
+        assert_eq!(fs::read(old.join("default.yaml")).unwrap(), b"first");
+        drop(second);
+        assert!(!old.exists());
+        assert_eq!(fs::read(current.join("default.yaml")).unwrap(), b"third");
+    }
+
+    #[test]
+    fn versioned_deploy_keeps_unrecognized_files_in_old_builds() {
+        let fixture = crate::preview::PreviewDirectory::create().unwrap();
+        let user = fixture.path();
+        publish_test_generation(user, b"first");
+        let old = runtime_build_dir(user).unwrap();
+        fs::write(old.join("notes.txt"), b"user data").unwrap();
+        publish_test_generation(user, b"second");
+        assert_eq!(fs::read(old.join("notes.txt")).unwrap(), b"user data");
+        assert_eq!(fs::read(old.join("default.yaml")).unwrap(), b"first");
+    }
+
+    fn publish_test_generation(user: &Path, version: &[u8]) {
+        let staged = user.join(STAGE);
+        fs::create_dir(&staged).unwrap();
+        fs::write(staged.join("default.yaml"), version).unwrap();
+        fs::write(staged.join(crate::DEPLOYED_FILE), b"deployed").unwrap();
+        fs::write(staged.join(SCHEMA_RECEIPT), b"schema inputs").unwrap();
+        write_receipt(&staged, [0; 32]).unwrap();
+        promote_versioned_build(&staged, user).unwrap();
     }
 
     #[test]
@@ -1500,18 +1692,20 @@ mod tests {
     }
 
     #[test]
-    fn staged_nomedia_exception_only_allows_a_file_leaf() {
+    fn staged_paths_allow_nested_resources_and_keep_reserved_files_protected() {
         let fixture = crate::preview::PreviewDirectory::create().unwrap();
         let root = fixture.path();
-        assert_eq!(
-            edit_path(root, Path::new("assets/.nomedia")).unwrap(),
-            root.join("assets/.nomedia")
-        );
+        for path in ["assets/.nomedia", "lua/shared/fixture.lua", "assets/build/data.txt"] {
+            assert_eq!(edit_path(root, Path::new(path)).unwrap(), root.join(path));
+        }
         for path in [
             ".nomedia/file",
             "assets/.other",
             "sync/.nomedia",
             "../.nomedia",
+            "Build/data.txt",
+            "assets/runtime/user.yaml",
+            "assets/runtime/catalog.userdb/CURRENT",
         ] {
             assert!(edit_path(root, Path::new(path)).is_err(), "{path}");
         }

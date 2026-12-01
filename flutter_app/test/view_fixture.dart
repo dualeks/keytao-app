@@ -46,13 +46,16 @@ class ViewController extends AppController {
     BridgePlatform platform, {
     String? keyboardLayoutJson,
     String appVersion = '1.2.1-alpha.42',
+    String? userRoot,
   }) : super(
          info: BridgeInfo(
            platform: platform,
            appVersion: appVersion,
-           userRoot: platform == BridgePlatform.android
-               ? '/storage/emulated/0/rime'
-               : '/Users/rea/Library/Rime',
+           userRoot:
+               userRoot ??
+               (platform == BridgePlatform.android
+                   ? '/storage/emulated/0/rime'
+                   : '/Users/rea/Library/Rime'),
          ),
        ) {
     local = const LocalSchemaDto(

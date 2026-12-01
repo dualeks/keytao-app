@@ -4,21 +4,119 @@ import ImageIO
 final class PanelBackdrop {
     private let layer = CALayer()
     private static let cache = ImageCache()
+    private weak var host: NSView?
+    private weak var content: NSView?
+    private var materialView: NSView?
+    private var currentMaterial: CandidatePanelMaterial = .flat
+    private let tintView = NSView()
+    private var maskRadius: CGFloat?
 
-    func attach(to view: NSView) {
-        layer.contentsGravity = .resizeAspectFill
+    func attach(to view: NSView, content: NSView, imageGravity: CALayerContentsGravity = .resizeAspectFill) {
+        host = view
+        self.content = content
+        content.frame = view.bounds
+        content.autoresizingMask = [.width, .height]
+        content.wantsLayer = true
+        view.addSubview(content)
+        layer.contentsGravity = imageGravity
         layer.masksToBounds = true
         layer.actions = ["contents": NSNull(), "opacity": NSNull(), "bounds": NSNull(), "position": NSNull()]
-        layer.frame = view.bounds
+        layer.frame = content.bounds
         layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        view.layer?.insertSublayer(layer, at: 0)
+        content.layer?.insertSublayer(layer, at: 0)
     }
 
-    func apply(_ id: String?, fill: ThemeColor) {
+    func apply(_ id: String?, fill: ThemeColor, material: CandidatePanelMaterial?, radius: CGFloat,
+               scheme: EffectiveThemeColorScheme) {
         let image = Self.cache.image(for: id)
         layer.contents = image
         layer.opacity = Float(fill.alpha) / 255
-        layer.superlayer?.backgroundColor = image == nil ? fill.cgColor : nil
+        let requested = material ?? .flat
+        if requested != currentMaterial, let host, let content {
+            currentMaterial = requested
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *), let glass = materialView as? NSGlassEffectView {
+                glass.contentView = nil
+            }
+            #endif
+            content.removeFromSuperview()
+            content.translatesAutoresizingMaskIntoConstraints = true
+            tintView.removeFromSuperview()
+            materialView?.removeFromSuperview()
+            materialView = requested == .flat ? nil : makeMaterialView(requested)
+            maskRadius = nil
+            if let materialView {
+                materialView.frame = host.bounds
+                materialView.autoresizingMask = [.width, .height]
+                host.addSubview(materialView)
+                content.frame = materialView.bounds
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *), let glass = materialView as? NSGlassEffectView {
+                    glass.contentView = content
+                } else {
+                    materialView.addSubview(content)
+                }
+                #else
+                materialView.addSubview(content)
+                #endif
+            } else {
+                content.frame = host.bounds
+                host.addSubview(content)
+            }
+        }
+        host?.layer?.backgroundColor = image == nil && materialView == nil ? fill.cgColor : nil
+        if let materialView {
+            let appearance: NSAppearance.Name = scheme == .dark ? .darkAqua : .aqua
+            if materialView.appearance?.name != appearance {
+                materialView.appearance = NSAppearance(named: appearance)
+            }
+        }
+        if let frost = materialView as? NSVisualEffectView {
+            tintView.layer?.backgroundColor = fill.nsColor.withAlphaComponent(CGFloat(fill.alpha) / 255 * 0.28).cgColor
+            if radius != maskRadius {
+                maskRadius = radius
+                frost.maskImage = Self.roundedMask(radius)
+            }
+        }
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), let glass = materialView as? NSGlassEffectView {
+            if glass.cornerRadius != radius { glass.cornerRadius = radius }
+            let tint = fill.nsColor.withAlphaComponent(CGFloat(fill.alpha) / 255 * 0.38)
+            if glass.tintColor != tint { glass.tintColor = tint }
+        }
+        #endif
+    }
+
+    private func makeMaterialView(_ material: CandidatePanelMaterial) -> NSView {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), material == .liquid {
+            let glass = NSGlassEffectView()
+            glass.style = .regular
+            return glass
+        }
+        #endif
+        let frost = NSVisualEffectView()
+        frost.blendingMode = .behindWindow
+        frost.material = .popover
+        frost.state = .active
+        tintView.wantsLayer = true
+        tintView.frame = frost.bounds
+        tintView.autoresizingMask = [.width, .height]
+        frost.addSubview(tintView)
+        return frost
+    }
+
+    private static func roundedMask(_ radius: CGFloat) -> NSImage? {
+        guard radius > 0 else { return nil }
+        let inset = ceil(radius)
+        let size = NSSize(width: inset * 2 + 1, height: inset * 2 + 1)
+        let mask = NSImage(size: size, flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        mask.capInsets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+        return mask
     }
 
     // Both floating panels are drawn on the main thread and can reuse the decoded image.

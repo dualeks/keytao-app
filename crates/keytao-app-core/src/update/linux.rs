@@ -72,17 +72,20 @@ pub(super) fn install_update(
         .stdin(Stdio::from(file))
         .output()
         .map_err(|error| format!("无法启动 Linux 安装程序：{error}"))?;
-    match output.status.code() {
-        Some(0) => Ok(()),
-        Some(126) => Err("已取消 Linux 安装授权".into()),
-        Some(127) => Err("无法获得 Linux 安装授权，请打开升级包手动安装".into()),
-        _ => {
-            let details = String::from_utf8_lossy(&output.stderr);
-            let message = details.lines().rfind(|line| !line.trim().is_empty());
-            Err(match message {
-                Some(message) => format!("安装升级包失败：{message}"),
-                None => "安装升级包失败，请打开升级包手动安装".into(),
-            })
-        }
+    if output.status.success() {
+        return Ok(());
     }
+    let details = String::from_utf8_lossy(&output.stderr);
+    let details = details.trim_end();
+    let message = match output.status.code() {
+        Some(126) => "已取消 Linux 安装授权",
+        Some(127) => "无法获得 Linux 安装授权，请打开升级包手动安装",
+        _ if details.is_empty() => "安装升级包失败，请打开升级包手动安装",
+        _ => "安装升级包失败",
+    };
+    Err(if details.is_empty() {
+        message.into()
+    } else {
+        format!("{message}：\n{details}")
+    })
 }

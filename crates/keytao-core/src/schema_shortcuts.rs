@@ -61,6 +61,14 @@ impl SchemaShortcut {
         Some(shortcut)
     }
 
+    pub(crate) fn parse_candidate_page(accept: &str, when: &str) -> Option<Self> {
+        // Librime evaluates the exact condition, including its internal paging tag.
+        if !matches!(when, "has_menu" | "paging") {
+            return None;
+        }
+        Self::parse(accept, "has_menu")
+    }
+
     pub fn is_switcher(self) -> bool {
         matches!(self.condition, Condition::Switcher)
     }

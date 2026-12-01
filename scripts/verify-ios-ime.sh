@@ -50,6 +50,12 @@ echo "Checking Swift iOS keyboard sources"
 "$IOS_IME_DIR/test-touch-rollover.sh"
 "$IOS_IME_DIR/test-interaction-policy.sh"
 "$IOS_IME_DIR/test-floating-layout.sh"
+APP_GROUP_TEST="$(mktemp)"
+trap 'rm "$APP_GROUP_TEST"' EXIT
+xcrun swiftc -o "$APP_GROUP_TEST" \
+    "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSAppGroup.swift" \
+    "$IOS_IME_DIR/Tests/AppGroupTests/main.swift"
+"$APP_GROUP_TEST"
 
 # Apple requires every custom keyboard to offer a way out to another keyboard.
 # The effective layout comes from user-editable keyboard.yaml, so the guarantee

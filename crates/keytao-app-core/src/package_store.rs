@@ -490,7 +490,6 @@ impl<'a> PackageStore<'a> {
         let mut files = Vec::new();
         let mut names = BTreeSet::new();
         let mut total = 0u64;
-        let skip_trime_assets = downloaded && self.core.env().platform == crate::Platform::Android;
         for index in 0..archive.len() {
             let entry = archive
                 .by_index(index)
@@ -516,26 +515,16 @@ impl<'a> PackageStore<'a> {
             if total > 512 * 1024 * 1024 {
                 return Err(CoreError::Other("Expanded package is too large".into()));
             }
-            let copy_entry = |output: &mut dyn Write| -> Result<(), CoreError> {
-                let size = std::io::copy(&mut entry.take(expected_size + 1), output)
-                    .map_err(|error| context("解压写入", &target, error))?;
-                if size != expected_size {
-                    return Err(CoreError::Other("Package file size mismatch".into()));
-                }
-                Ok(())
-            };
-            if skip_trime_assets && crate::generic_rime::is_trime_asset(&relative) {
-                if !excluded_from_manifest(&relative) {
-                    copy_entry(&mut std::io::sink())?;
-                }
-                continue;
-            }
             let parent = target.parent().unwrap();
             fs::create_dir_all(parent).map_err(|error| context("创建目录", parent, error))?;
             let mut output =
                 fs::File::create(&target).map_err(|error| context("创建文件", &target, error))?;
             package_fs::clear_readonly(&target)?;
-            copy_entry(&mut output)?;
+            let size = std::io::copy(&mut entry.take(expected_size + 1), &mut output)
+                .map_err(|error| context("解压写入", &target, error))?;
+            if size != expected_size {
+                return Err(CoreError::Other("Package file size mismatch".into()));
+            }
             output
                 .sync_all()
                 .map_err(|error| context("同步文件", &target, error))?;

@@ -218,6 +218,8 @@ fn source_schema(preserve_local_text: bool) -> Value {
     }
     describe(&mut pc_schema, "", preserve_local_text);
     pc_schema["panel"]["backgroundImage"] = json!("imageId");
+    pc_schema["panel"]["material"] = json!("panelMaterial");
+    pc_schema["modeHint"]["textOutlineColor"] = json!("color");
     let style = json!({"background":"color","foreground":"color","hintForeground":"color","pressedBackground":"color","pressedForeground":"color","borderColor":"color","borderWidth":0,"cornerRadius":0,"shadowColor":"color","shadowOffsetY":0,"fontScale":1,"hintFontScale":1,"fontWeight":"weight"});
     let mut key = style.clone();
     key["swipeHintForeground"] = json!("color");
@@ -350,6 +352,9 @@ fn validate_leaf(
             .ok()
             .map(|_| value.clone()),
         "orientation" => serde_json::from_value::<PanelOrientation>(value.clone())
+            .ok()
+            .map(|_| value.clone()),
+        "panelMaterial" => serde_json::from_value::<crate::PanelMaterial>(value.clone())
             .ok()
             .map(|_| value.clone()),
         "commentPosition" => serde_json::from_value::<CommentPosition>(value.clone())
@@ -753,6 +758,12 @@ pub fn compile_theme(source: &ThemeSource, base_theme_yaml: &str) -> Result<Stri
     if light.panel.background_image.is_some() && dark.panel.background_image.is_none() {
         dark_flat["panel"]["backgroundImage"] = json!("");
     }
+    if !light.panel.material.is_flat() && dark.panel.material.is_flat() {
+        dark_flat["panel"]["material"] = json!(crate::PanelMaterial::Flat);
+    }
+    if light.mode_hint.text_outline_color.is_some() && dark.mode_hint.text_outline_color.is_none() {
+        dark_flat["modeHint"]["textOutlineColor"] = json!(null);
+    }
     if light.candidate.selected_indicator_color.is_some()
         && dark.candidate.selected_indicator_color.is_none()
     {
@@ -804,6 +815,20 @@ pub(crate) fn compiled_appearance_hash(root: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn panel_material_round_trips_with_a_flat_dark_override() {
+        let source = parse_theme_source_json(
+            r#"{"version":3,"meta":{"id":"my.glass","name":"Glass","appearance":"both"},"light":{"pc":{"panel":{"material":"liquid"}}},"dark":{"pc":{"panel":{"material":"flat"}}}}"#,
+        ).unwrap();
+        assert!(source.report.unknown.is_empty());
+        let compiled = compile_theme(&source, "").unwrap();
+        let render = |scheme| {
+            serde_json::to_value(crate::resolve_compiled_theme_yaml(&compiled, scheme)).unwrap()
+        };
+        assert_eq!(render(EffectiveColorScheme::Light)["panel"]["material"], "liquid");
+        assert!(render(EffectiveColorScheme::Dark)["panel"]["material"].is_null());
+    }
+
     #[test]
     fn backgrounds_round_trip_without_scaling_text_or_applying_opacity_twice() {
         let layered = source(json!({

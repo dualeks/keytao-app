@@ -19,7 +19,7 @@ the tree and `packaging/linux/key-tao.spec` packages it as rpm.
 - `/usr/share/icons/hicolor/<size>/apps/keytao-app.png`.
 
 RPATHs: the app uses `$ORIGIN/lib`, bridge libraries `$ORIGIN:$ORIGIN/../runtime/lib`,
-and the daemon `$ORIGIN/runtime/lib`. No system librime or WebKit is required.
+and the daemon `$ORIGIN/runtime/lib`. KeyTao bundles librime and uses system WebKitGTK 4.1.
 
 The `ubuntu:24.04` builder runs `scripts/build-linux-librime.sh` with the pins in
 `scripts/librime-versions.env`; it does not install apt librime. Snappy remains a
@@ -29,9 +29,9 @@ reloads after success.
 
 ## Dependencies
 
-- deb: `libegl1, libgl1, procps` plus the owning packages of every external
-  library the bundle links, including WebKitGTK 4.1 for the website tab. The
-  build computes these dependencies with `ldd`/`dpkg-query` in `build-packages.sh`.
+- deb: `libegl1, libgl1, procps` plus the direct shared-library dependencies
+  computed by `dpkg-shlibdeps`, including WebKitGTK 4.1 for the website tab.
+  The system WebKit package supplies its own indirect dependencies.
 - rpm: `gtk3, libEGL.so.1()(64bit), libGL.so.1()(64bit), procps-ng` (see
   `key-tao.spec`), plus linked libraries including WebKitGTK 4.1.
 

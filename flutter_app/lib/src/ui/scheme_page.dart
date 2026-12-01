@@ -806,12 +806,14 @@ class _CardShelfState extends State<_CardShelf> {
       final cardWidth = width < 700
           ? (widget.id == 'model' ? (width * .76).clamp(198.0, 268.0) : 198.0)
           : (width * .244).clamp(210.0, 278.0);
-      const gap = 12.0;
+      const singleRowGap = 12.0;
       final fitsOneRow =
-          widget.children.length * (cardWidth + gap) - gap <= width;
+          widget.children.length * (cardWidth + singleRowGap) - singleRowGap <=
+          width;
       final rowCount = widget.twoRows && widget.children.length > 1 && !fitsOneRow
           ? 2
           : 1;
+      final gap = rowCount == 2 ? 8.0 : singleRowGap;
       final columns = (widget.children.length + rowCount - 1) ~/ rowCount;
       final maxOffset =
           ((cardWidth + gap) * columns - gap - width).clamp(
@@ -920,34 +922,40 @@ class _CardShelfState extends State<_CardShelf> {
             primary: false,
             controller: _scroll,
             scrollDirection: Axis.horizontal,
-            child: widget.id == 'model' && widget.children.isNotEmpty
+            child: (widget.id == 'model' || rowCount == 2) &&
+                    widget.children.isNotEmpty
                 ? Table(
                     defaultColumnWidth: FixedColumnWidth(cardWidth),
                     defaultVerticalAlignment:
                         TableCellVerticalAlignment.intrinsicHeight,
                     columnWidths: {
                       for (var i = 1; i < columns * 2 - 1; i += 2)
-                        i: const FixedColumnWidth(gap),
+                        i: FixedColumnWidth(gap),
                     },
                     children: [
-                      TableRow(
-                        children: [
-                          for (final (i, card) in widget.children.indexed) ...[
-                            if (i > 0) const SizedBox.shrink(),
-                            card,
+                      for (var row = 0; row < rowCount; row++) ...[
+                        if (row > 0)
+                          TableRow(
+                            children: [
+                              for (var i = 0; i < columns * 2 - 1; i++)
+                                SizedBox(height: gap),
+                            ],
+                          ),
+                        TableRow(
+                          children: [
+                            for (var column = 0; column < columns; column++) ...[
+                              if (column > 0) const SizedBox.shrink(),
+                              if (column * rowCount + row < widget.children.length)
+                                widget.children[column * rowCount + row]
+                              else
+                                const SizedBox.shrink(),
+                            ],
                           ],
-                        ],
-                      ),
+                        ),
+                      ],
                     ],
                   )
-                : rowCount == 1
-                ? cardRow(0)
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: gap,
-                    children: [cardRow(0), cardRow(1)],
-                  ),
+                : cardRow(0),
           ),
         ],
       );
@@ -1249,6 +1257,7 @@ class SchemePackageRow extends StatelessWidget {
         deployLabel == AppStrings.packageDeploying ||
         deployLabel == AppStrings.deploying;
     final installing = c.installingSchemeKey == schemeKey;
+    final removing = c.removingSchemeKey == schemeKey;
     final changelogBody = schemeKey == 'keytao' ? c.changelogBody : null;
     final failures = c.deploySteps.where(
       (step) => step.state == DeployStepState.failed,
@@ -1272,7 +1281,7 @@ class SchemePackageRow extends StatelessWidget {
       keepPairTogether: mobile && !compact,
       children: [
         if (schemeKey == 'keytao' && showSource) _SchemeSource(controller: c),
-        if (update != null && !installingDownload)
+        if (update != null && !installingDownload && !removing)
           ActionButton(
             '更新',
             compact: mobile && !compact,
@@ -1281,7 +1290,14 @@ class SchemePackageRow extends StatelessWidget {
             iconOnly: mobile,
             onPress: c.busy ? null : () => c.updateSchemePackage(schemeKey),
           ),
-        if (installingDownload)
+        if (removing)
+          ActionButton(
+            '正在卸载…',
+            compact: mobile && !compact,
+            iconOnly: mobile,
+            loading: true,
+          )
+        else if (installingDownload)
           ActionButton(
             c.canCancelDownload
                 ? (installPercent != null && installPercent > 0
@@ -2236,6 +2252,28 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
               model: option,
             ),
     );
+    Widget? modelAction(GrammarModelItemDto option) {
+      if (option.installed) {
+        return option.parameters?.isNotEmpty == true ? parameters(option) : null;
+      }
+      final downloading =
+          c.isManagingWanxiangGrammar && c.managingGrammarModelId == option.id;
+      final percent = c.wanxiangGrammarProgress?.percent ?? 0;
+      return ActionButton(
+        downloading
+            ? (percent > 0 ? '下载中 $percent%' : '下载中…')
+            : AppStrings.download,
+        key: ValueKey('model-download-${option.id}'),
+        icon: RemixIcons.download2Line,
+        iconOnly: c.isMobile,
+        compact: true,
+        loading: downloading,
+        tooltip: downloading ? null : '下载${option.shortName}',
+        onPress: _savingChoice == null && c.canManageGrammarModel(option)
+            ? () => c.manageGrammarModel(option.id, true)
+            : null,
+      );
+    }
     FItem choice({
       required String id,
       required String title,
@@ -2263,9 +2301,7 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
                   ? RemixIcons.checkboxCircleLine
                   : RemixIcons.checkboxBlankCircleLine,
             ),
-      suffix: option != null && option.parameters?.isNotEmpty == true
-          ? parameters(option)
-          : null,
+      suffix: option == null ? null : modelAction(option),
       onPress: () async {
         if (selected || _savingChoice != null) return;
         setState(() => _savingChoice = id);
@@ -2764,7 +2800,9 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
               children: [
                 if (active)
                   ActionButton(
-                    (progressPercent ?? 0) > 0
+                    c.removingSchemeKey == packageKey
+                        ? '正在卸载…'
+                        : (progressPercent ?? 0) > 0
                         ? '下载中 $progressPercent%'
                         : AppStrings.installing,
                     compact: mobile,
@@ -2865,6 +2903,17 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                                 ],
                               ),
                             ],
+                          ),
+                        if (installed && packageKey == 'wanxiang')
+                          FItem(
+                            title: const Text('重新下载完整方案'),
+                            prefix: const Icon(RemixIcons.download2Line),
+                            onPress: install == null
+                                ? null
+                                : () {
+                                    popover.hide();
+                                    install();
+                                  },
                           ),
                         if (installed && !c.prefersLibjd)
                           FItem(

@@ -50,6 +50,7 @@ abstract final class RemixIcons {
   static const fileZipLine = IconData(0xed1f, fontFamily: _family);
   static const folderOpenLine = IconData(0xed70, fontFamily: _family);
   static const gitBranchLine = IconData(0xedbd, fontFamily: _family);
+  static const githubFill = IconData(0xedca, fontFamily: _family);
   static const globalLine = IconData(0xedcf, fontFamily: _family);
   static const gridLine = IconData(0xeddf, fontFamily: _family);
   static const informationLine = IconData(0xee59, fontFamily: _family);

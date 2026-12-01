@@ -18,7 +18,7 @@ mobile:
 light:
   common: {accentColor: "#146D73", backgroundColor: "#FBFCFC"}
   pc:
-    panel: {borderColor: "#C8CDD0"}
+    panel: {background: "#FBFCFCF7", borderColor: "#C8CDD0"}
     candidate:
       foreground: "#23292C"
       labelColor: "#515B60"
@@ -38,7 +38,7 @@ light:
 dark:
   common: {accentColor: "#89D8D9", backgroundColor: "#24292C"}
   pc:
-    panel: {borderColor: "#525D61"}
+    panel: {background: "#24292CF7", borderColor: "#525D61"}
     candidate:
       foreground: "#F2F5F5"
       labelColor: "#BAC7C9"

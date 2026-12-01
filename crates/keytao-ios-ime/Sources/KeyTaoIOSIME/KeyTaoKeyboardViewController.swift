@@ -270,7 +270,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         hiddenMemoryReleaseWorkItem = nil
         releaseMemoryIfNeeded()
         memoryReclamation.hiddenSince = nil
-        let statusDefaults = UserDefaults(suiteName: KeyTaoIOSPaths.appGroupIdentifier)
+        let statusDefaults = KeyTaoIOSAppGroup.resolve()?.defaults
         statusDefaults?.set(hasFullAccess, forKey: "keyboardFullAccess")
         statusDefaults?.set(Date().timeIntervalSince1970, forKey: "keyboardStatusUpdatedAt")
         refreshRuntimeLogCollection()
@@ -756,9 +756,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             showMessage("候选词已变化，请重新选择")
             return
         }
-        guard hasFullAccess, FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: KeyTaoIOSPaths.appGroupIdentifier
-        ) != nil else {
+        guard hasFullAccess, KeyTaoIOSAppGroup.resolve() != nil else {
             showMessage("请开启键盘「允许完全访问」以编辑词库")
             return
         }
@@ -1522,9 +1520,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         guard !hostTraits.bypassesRime, !hostTraits.isSensitive, currentState.hasComposition,
               currentState.highlightedCandidateIndex == 0,
               currentState.candidates.first?.text == "添加自造词", engine.rawInput() == "ozz" else { return false }
-        guard hasFullAccess, FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: KeyTaoIOSPaths.appGroupIdentifier
-        ) != nil else {
+        guard hasFullAccess, KeyTaoIOSAppGroup.resolve() != nil else {
             showMessage("请开启键盘「允许完全访问」，或在 KeyTao 中添加自造词")
             return true
         }
@@ -1962,8 +1958,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
 
     private var clipboardHistoryFile: URL? {
         guard hasFullAccess else { return nil }
-        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: KeyTaoIOSPaths.appGroupIdentifier)?
-            .appendingPathComponent("keytao/clipboard/history.json")
+        return KeyTaoIOSAppGroup.resolve()?.userRoot.appendingPathComponent("clipboard/history.json")
     }
 
     private var clipboardConfig: KeyTaoIOSImeConfig {

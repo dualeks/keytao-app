@@ -366,6 +366,21 @@ fn is_zero_font_index(index: &u32) -> bool {
     *index == 0
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PanelMaterial {
+    #[default]
+    Flat,
+    Frosted,
+    Liquid,
+}
+
+impl PanelMaterial {
+    fn is_flat(&self) -> bool {
+        *self == Self::Flat
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelTheme {
@@ -373,6 +388,8 @@ pub struct PanelTheme {
     pub background: RgbaColor,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_image: Option<String>,
+    #[serde(skip_serializing_if = "PanelMaterial::is_flat")]
+    pub material: PanelMaterial,
     pub border_color: RgbaColor,
     pub border_width: f32,
     pub corner_radius: f32,
@@ -440,6 +457,8 @@ pub struct NavigationTheme {
 pub struct ModeHintTheme {
     pub background: RgbaColor,
     pub foreground: RgbaColor,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_outline_color: Option<RgbaColor>,
     pub border_color: RgbaColor,
     pub border_width: f32,
     pub font_size: f32,
@@ -1109,6 +1128,8 @@ pub fn resolved_renderer_theme_json(theme: &ResolvedImeTheme) -> Result<String, 
         serde_json::to_value(resolved_panel_shadow(theme.panel.shadow))?;
     resolved["modeHint"]["shadowStyle"] =
         serde_json::to_value(resolved_panel_shadow(theme.mode_hint.shadow))?;
+    resolved["modeHint"]["textOutlineColor"] =
+        serde_json::to_value(theme.mode_hint_outline_color())?;
     serde_json::to_string(&resolved)
 }
 
@@ -1133,6 +1154,7 @@ impl ResolvedImeTheme {
             panel: PanelTheme {
                 orientation: PanelOrientation::Horizontal,
                 background_image: None,
+                material: PanelMaterial::Flat,
                 background: rgba(0xF8, 0xFA, 0xFF, 0xF2),
                 border_color: rgba(0xB8, 0xC3, 0xD0, 0xFF),
                 border_width: 1.0,
@@ -1190,6 +1212,7 @@ impl ResolvedImeTheme {
             mode_hint: ModeHintTheme {
                 background: rgba(0x2D, 0x4B, 0x63, 0xFF),
                 foreground: rgba(0xFF, 0xFF, 0xFF, 0xFF),
+                text_outline_color: None,
                 border_color: rgba(0x5D, 0xA7, 0xD7, 0xFF),
                 border_width: 1.0,
                 font_size: 24.0,
@@ -1271,6 +1294,16 @@ impl ResolvedImeTheme {
                 self.mode_hint.chinese_text.clone()
             },
         }
+    }
+
+    pub fn mode_hint_outline_color(&self) -> RgbaColor {
+        self.mode_hint.text_outline_color.unwrap_or_else(|| {
+            if relative_luminance(self.mode_hint.foreground) >= 0.18 {
+                rgba(16, 16, 16, 240)
+            } else {
+                rgba(255, 255, 255, 255)
+            }
+        })
     }
 
     fn apply(&mut self, partial: PartialTheme) {
@@ -1478,6 +1511,7 @@ struct PartialFontTheme {
 struct PartialPanelTheme {
     orientation: Option<PanelOrientation>,
     background_image: Option<String>,
+    material: Option<PanelMaterial>,
     #[serde(default, deserialize_with = "optional_color")]
     background: Option<RgbaColor>,
     #[serde(default, deserialize_with = "optional_color")]
@@ -1565,6 +1599,8 @@ struct PartialModeHintTheme {
     background: Option<RgbaColor>,
     #[serde(default, deserialize_with = "optional_color")]
     foreground: Option<RgbaColor>,
+    #[serde(default, deserialize_with = "optional_outline_color")]
+    text_outline_color: Option<Option<RgbaColor>>,
     #[serde(default, deserialize_with = "optional_color")]
     border_color: Option<RgbaColor>,
     border_width: Option<f32>,
@@ -1632,6 +1668,7 @@ impl PanelTheme {
         if let Some(id) = partial.background_image {
             self.background_image = Some(id).filter(|id| is_theme_background_id(id));
         }
+        assign(&mut self.material, partial.material);
         assign(&mut self.orientation, partial.orientation);
         assign(&mut self.background, partial.background);
         assign(&mut self.border_color, partial.border_color);
@@ -1733,6 +1770,7 @@ impl ModeHintTheme {
     fn apply(&mut self, partial: PartialModeHintTheme) {
         assign(&mut self.background, partial.background);
         assign(&mut self.foreground, partial.foreground);
+        assign(&mut self.text_outline_color, partial.text_outline_color);
         assign(&mut self.border_color, partial.border_color);
         assign(&mut self.border_width, partial.border_width);
         assign(&mut self.font_size, partial.font_size);
@@ -1768,6 +1806,13 @@ where
     value
         .map(|value| parse_color(&value).ok_or_else(|| serde::de::Error::custom("invalid color")))
         .transpose()
+}
+
+fn optional_outline_color<'de, D>(deserializer: D) -> Result<Option<Option<RgbaColor>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    optional_color(deserializer).map(Some)
 }
 
 fn optional_corner_radius<'de, D>(deserializer: D) -> Result<Option<Option<f32>>, D::Error>
@@ -3155,5 +3200,33 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_str(&resolved_renderer_theme_json(&resolved).unwrap()).unwrap();
         assert_eq!(json["ui"]["candidatePanelMaxWidth"], 720.0);
+    }
+
+    #[test]
+    fn mode_hint_outline_is_configurable_per_appearance() {
+        let source = source::parse_theme_source_json(
+            r##"{"version":3,"meta":{"id":"my.outline","name":"Outline"},"light":{"pc":{"panel":{"backgroundImage":"ink-mist"},"modeHint":{"foreground":"#1A2836"}}}}"##,
+        ).unwrap();
+        let light = source::resolve_theme_source(&source, EffectiveColorScheme::Light);
+        assert_eq!(light.mode_hint.foreground, rgba(26, 40, 54, 255));
+        assert_eq!(light.mode_hint_outline_color(), rgba(255, 255, 255, 255));
+
+        let edited = editor::edit_theme_source_field(
+            &source,
+            "light",
+            "pc.modeHint.textOutlineColor",
+            Some(serde_json::json!("#AABBCC80")),
+        ).unwrap();
+        let compiled = source::compile_theme(&edited, "").unwrap();
+        let light = resolve_compiled_theme_yaml(&compiled, EffectiveColorScheme::Light);
+        let dark = resolve_compiled_theme_yaml(&compiled, EffectiveColorScheme::Dark);
+        assert_eq!(light.mode_hint.foreground, rgba(26, 40, 54, 255));
+        assert_eq!(light.mode_hint_outline_color(), rgba(170, 187, 204, 128));
+        assert!(dark.mode_hint.text_outline_color.is_none());
+
+        let renderer: serde_json::Value =
+            serde_json::from_str(&resolved_renderer_theme_json(&light).unwrap()).unwrap();
+        assert_eq!(renderer["modeHint"]["textOutlineColor"]["alpha"], 128);
+        assert_eq!(renderer["modeHint"]["foreground"]["red"], 26);
     }
 }

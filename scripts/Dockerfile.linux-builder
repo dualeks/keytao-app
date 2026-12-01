@@ -12,7 +12,7 @@ RUN set -e; for attempt in 1 2 3; do \
             gcc g++ pkg-config \
             python3 \
             unzip xz-utils zip \
-            rpm cpio \
+            dpkg-dev rpm cpio \
             cmake ninja-build \
             mold \
             clang libclang-dev \
@@ -32,7 +32,7 @@ RUN set -e; for attempt in 1 2 3; do \
         sleep $((attempt * 5)); \
     done \
     && rm -rf /var/lib/apt/lists/* \
-    && command -v dpkg-deb dpkg-query rpmbuild rpm2cpio cpio patchelf readelf
+    && command -v dpkg-deb dpkg-shlibdeps rpmbuild rpm2cpio cpio patchelf readelf
 
 # A source checkout lets Flutter select the native x64/arm64 engine artifacts.
 ARG FLUTTER_VERSION=3.47.5

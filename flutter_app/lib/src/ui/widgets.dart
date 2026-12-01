@@ -212,6 +212,9 @@ class _BigTextRadioState<T> extends State<_BigTextRadio<T>>
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final color = widget.selected ? palette.ink : palette.muted;
+    final accent = ChromeAccent.of(context);
+    final marker = enabled ? accent : context.theme.colors.disable(accent);
+    final radius = BorderRadius.circular(12);
     return FTappable(
       focusNode: focusNode,
       semanticsLabel: widget.semanticLabel,
@@ -220,8 +223,8 @@ class _BigTextRadioState<T> extends State<_BigTextRadio<T>>
       semanticsInMutuallyExclusiveGroup: true,
       excludeSemantics: true,
       focusedOutlineStyle: FFocusedOutlineStyleDelta.delta(
-        color: ChromeAccent.of(context),
-        borderRadius: BorderRadius.circular(4),
+        color: accent,
+        borderRadius: radius,
       ),
       shortcuts: const {
         SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
@@ -234,15 +237,38 @@ class _BigTextRadioState<T> extends State<_BigTextRadio<T>>
           : null,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 44),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Text(
-            widget.label,
-            style: context.theme.typography.body.sm.copyWith(
-              color: enabled ? color : context.theme.colors.disable(color),
-              fontSize: MediaQuery.sizeOf(context).width >= 720 ? 28 : 20,
-              fontWeight: FontWeight.w700,
-              height: 1.2,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: widget.selected ? marker.withValues(alpha: .16) : null,
+            borderRadius: radius,
+            border: widget.selected
+                ? Border.all(color: marker.withValues(alpha: .55))
+                : null,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    style: context.theme.typography.body.sm.copyWith(
+                      color: enabled ? color : context.theme.colors.disable(color),
+                      fontSize: MediaQuery.sizeOf(context).width >= 720 ? 28 : 20,
+                      fontWeight: FontWeight.w700,
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+                SizedBox.square(
+                  dimension: 16,
+                  child: widget.selected
+                      ? Icon(RemixIcons.checkLine, color: marker, size: 16)
+                      : null,
+                ),
+              ],
             ),
           ),
         ),
@@ -1552,7 +1578,25 @@ class AppUpdateBanner extends StatelessWidget {
             ),
           ),
         if (controller.appUpdateActionError case final error?) ...[
-          FTile.raw(child: ErrorMessage(error)),
+          FTile(
+            title: Text(AppStrings.copyAppUpdateError(locale)),
+            suffix: const Icon(RemixIcons.fileCopyLine, size: 16),
+            onPress: () async {
+              await Clipboard.setData(ClipboardData(text: error));
+              if (context.mounted) {
+                controller.showToast(AppStrings.appUpdateErrorCopied(locale));
+              }
+            },
+          ),
+          FTile.raw(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 160),
+              child: SingleChildScrollView(
+                primary: false,
+                child: ErrorMessage(error),
+              ),
+            ),
+          ),
           if (action == AppUpdateAction.restart ||
               action == AppUpdateAction.openPackage)
             FTile(

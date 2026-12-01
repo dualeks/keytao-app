@@ -1087,6 +1087,9 @@ mod desktop {
     static RIME_INITIALIZED: Mutex<bool> = Mutex::new(false);
     static RIME_USER_DATA_DIR: Mutex<Option<(PathBuf, Vec<u8>)>> = Mutex::new(None);
     static RIME_RUNTIME_DIRS: Mutex<Option<RuntimeDirs>> = Mutex::new(None);
+    #[cfg(windows)]
+    static RIME_BUILD_READER: Mutex<Option<isolated_deploy::VersionedBuildReader>> =
+        Mutex::new(None);
     static RIME_DEPLOYMENT_SIGNATURE: Mutex<Option<String>> = Mutex::new(None);
     static RIME_LUA_SIGNATURE: Mutex<Option<String>> = Mutex::new(None);
     /// `RimeSetup` configures process-wide librime logging and modules. In
@@ -1429,7 +1432,7 @@ mod desktop {
             if *initialized {
                 false
             } else {
-                initialize_rime(control_root, dirs, false);
+                initialize_rime(control_root, dirs, false)?;
                 *initialized = true;
                 true
             }
@@ -1457,6 +1460,8 @@ mod desktop {
     ) -> Result<CandidatePreview, String> {
         request.validate()?;
         let runtime = RuntimeDirs::resolve(user_dir, user_dir)?;
+        #[cfg(windows)]
+        let _build_reader = isolated_deploy::VersionedBuildReader::acquire(&runtime)?;
         let schema = resolved_deployed_schema_id(&runtime).ok_or("no active deployed schema")?;
         let directory = preview::PreviewDirectory::snapshot(&runtime)?;
         let _rime = rime_api_lock();
@@ -1607,6 +1612,8 @@ mod desktop {
             *initialized = false;
             *lock_ignore_poison(&RIME_USER_DATA_DIR) = None;
             *lock_ignore_poison(&RIME_RUNTIME_DIRS) = None;
+            #[cfg(windows)]
+            drop(lock_ignore_poison(&RIME_BUILD_READER).take());
         }
         clear_user_dictionary_cache();
         Ok(())
@@ -1640,7 +1647,7 @@ mod desktop {
             }
             finalize_rime()?;
             let mut initialized = lock_ignore_poison(&RIME_INITIALIZED);
-            initialize_rime(control_root, dirs, false);
+            initialize_rime(control_root, dirs, false)?;
             *initialized = true;
         }
         initialize_user_dictionary_cache(&dirs.user_data_dir);
@@ -1791,7 +1798,7 @@ mod desktop {
                 return Err("librime is already initialized in the deployment worker".into());
             }
             // Materialization already prepared this package's Lua in the staged user directory.
-            initialize_rime(control_root, dirs, false);
+            initialize_rime(control_root, dirs, false)?;
             *initialized = true;
         }
         let result = (|| {
@@ -1874,7 +1881,13 @@ mod desktop {
         Ok(Some(AndroidDictionaryOverride { source, backup }))
     }
 
-    fn initialize_rime(control_root: &Path, dirs: &RuntimeDirs, deployer_only: bool) {
+    fn initialize_rime(
+        control_root: &Path,
+        dirs: &RuntimeDirs,
+        deployer_only: bool,
+    ) -> Result<(), String> {
+        #[cfg(windows)]
+        let build_reader = isolated_deploy::VersionedBuildReader::acquire(dirs)?;
         let user_dir = dirs.user_data_dir.as_path();
         let lua_prepared = !lock_ignore_poison(&PROCESS_RIME.lua_retry_after)
             .as_ref()
@@ -1904,6 +1917,11 @@ mod desktop {
         }
         setup_rime(dirs, &log_dir.to_string_lossy(), deployer_only, user_dir);
         *lock_ignore_poison(&RIME_RUNTIME_DIRS) = Some(dirs.clone());
+        #[cfg(windows)]
+        {
+            *lock_ignore_poison(&RIME_BUILD_READER) = build_reader;
+        }
+        Ok(())
     }
 
     fn ensure_installation_branding(user_dir: &Path) {
@@ -3401,8 +3419,15 @@ mod desktop {
         schema_id: String,
         chord_composer: bool,
         shortcuts: Vec<SchemaShortcut>,
+        paging_symbol_bindings: Vec<SchemaShortcut>,
+        speller_alphabet: String,
         modifier_taps: Vec<u32>,
         switch_names: Option<Vec<String>>,
+    }
+
+    enum PagingSymbol {
+        Page(bool),
+        Binding { keycode: u32, mask: u32 },
     }
 
     /// An active rime input session.
@@ -3631,6 +3656,56 @@ mod desktop {
             }
         }
 
+        fn change_page_native_locked(&self, backward: bool) -> bool {
+            // SAFETY: Callers hold the librime lock. The entry point is optional.
+            unsafe {
+                let api = rime_get_api();
+                rime_api_member!(api, change_page)
+                    .map(|change_page| change_page(self.session.session_id, i32::from(backward)))
+                    .is_some()
+            }
+        }
+
+        fn paging_symbol_locked(&self, keycode: u32, mask: u32) -> Option<PagingSymbol> {
+            let backward = match (keycode, mask & !RIME_MOD_LOCK) {
+                (0x2d, 0) => true,
+                (0x2b, 0 | RIME_MOD_SHIFT) => false,
+                _ => return None,
+            };
+            let status = self.session.status().ok()?;
+            if status.is_ascii_mode {
+                return None;
+            }
+            let context = self.session.context()?;
+            let menu = context.menu();
+            if menu.candidates.is_empty() {
+                return None;
+            }
+            let symbol = char::from_u32(keycode)?;
+            let policy = self.schema_key_policy(status.schema_id());
+            let bound = |key, mods| policy.paging_symbol_bindings.iter().any(|binding| {
+                binding.matches_key(key, mods)
+            });
+            if bound(keycode, mask) {
+                return None;
+            }
+            if symbol == '+' && mask & RIME_MOD_SHIFT != 0 {
+                if bound(u32::from(b'='), mask) {
+                    return Some(PagingSymbol::Binding { keycode: u32::from(b'='), mask });
+                }
+                let unshifted = mask & !RIME_MOD_SHIFT;
+                if bound(keycode, unshifted) {
+                    return Some(PagingSymbol::Binding { keycode, mask: unshifted });
+                }
+            }
+            if menu.select_keys.is_some_and(|keys| keys.contains(symbol))
+                || policy.speller_alphabet.contains(symbol)
+            {
+                return None;
+            }
+            Some(PagingSymbol::Page(backward))
+        }
+
         fn schema_key_policy(&self, schema_id: &str) -> std::cell::RefMut<'_, SchemaKeyPolicy> {
             let mut cached = self.schema_keys.borrow_mut();
             if cached.schema_id != schema_id {
@@ -3742,8 +3817,25 @@ mod desktop {
         fn process_key_result(&self, keycode: u32, mask: u32) -> KeyProcessResult {
             let started = runtime_log::enabled(Level::Info).then(Instant::now);
             let _rime = rime_api_lock();
-            let switches = self.switches_before_shortcut(keycode, mask);
-            let status = self.session.process_key(key_event(keycode, mask));
+            // The editor may commit punctuation, so test paging before sending
+            // an unbound symbol through the processor chain.
+            let (keycode, mask, paged) = match self.paging_symbol_locked(keycode, mask) {
+                Some(PagingSymbol::Page(backward)) => {
+                    (keycode, mask, self.change_page_native_locked(backward))
+                }
+                Some(PagingSymbol::Binding { keycode, mask }) => (keycode, mask, false),
+                None => (keycode, mask, false),
+            };
+            let switches = if paged {
+                Vec::new()
+            } else {
+                self.switches_before_shortcut(keycode, mask)
+            };
+            let status = if paged {
+                KeyStatus::Accept
+            } else {
+                self.session.process_key(key_event(keycode, mask))
+            };
             let mut state = extract_state_with_commit(self);
             if matches!(status, KeyStatus::Accept) {
                 state.switch_hint = switches
@@ -3952,15 +4044,7 @@ mod desktop {
         /// `key_binder` paging preset.
         fn change_page(&self, backward: bool) -> ImeState {
             let _rime = rime_api_lock();
-            // SAFETY: the librime lock is held; a missing pointer falls back to
-            // the historical synthetic key.
-            let handled = unsafe {
-                let api = rime_get_api();
-                rime_api_member!(api, change_page)
-                    .map(|change_page| change_page(self.session.session_id, i32::from(backward)))
-                    .is_some()
-            };
-            if !handled {
+            if !self.change_page_native_locked(backward) {
                 let kc = if backward { b'-' as u32 } else { b'=' as u32 };
                 self.session.process_key(key_event(kc, 0));
             }
@@ -4355,13 +4439,13 @@ mod desktop {
             let has_chord = processors
                 .iter()
                 .any(|processor| processor.split('@').next() == Some("chord_composer"));
-            let mut shortcuts = if processors
+            let (mut shortcuts, paging_symbol_bindings) = if processors
                 .iter()
                 .any(|processor| processor.split('@').next() == Some("key_binder"))
             {
-                schema_switch_shortcuts_locked(config)
+                schema_binder_shortcuts_locked(config)
             } else {
-                Vec::new()
+                (Vec::new(), Vec::new())
             };
             if processors
                 .iter()
@@ -4390,6 +4474,9 @@ mod desktop {
             SchemaKeyPolicy {
                 chord_composer: has_chord,
                 shortcuts,
+                paging_symbol_bindings,
+                speller_alphabet: config_string_locked(config, "speller/alphabet")
+                    .unwrap_or_default(),
                 modifier_taps,
                 ..SchemaKeyPolicy::default()
             }
@@ -4407,47 +4494,67 @@ mod desktop {
         .unwrap_or_default()
     }
 
-    fn schema_switch_shortcuts_locked(config: &mut RimeConfig) -> Vec<SchemaShortcut> {
+    fn schema_binder_shortcuts_locked(
+        config: &mut RimeConfig,
+    ) -> (Vec<SchemaShortcut>, Vec<SchemaShortcut>) {
         let mut shortcuts = Vec::new();
+        let mut paging_symbol_bindings = Vec::new();
         unsafe {
             let api = rime_get_api();
             let Some(begin) = rime_api_member!(api, config_begin_list) else {
-                return shortcuts;
+                return (shortcuts, paging_symbol_bindings);
             };
             let Some(next) = rime_api_member!(api, config_next) else {
-                return shortcuts;
+                return (shortcuts, paging_symbol_bindings);
             };
             let Some(end) = rime_api_member!(api, config_end) else {
-                return shortcuts;
+                return (shortcuts, paging_symbol_bindings);
             };
             let mut iterator: RimeConfigIterator = std::mem::zeroed();
             if begin(&mut iterator, config, c"key_binder/bindings".as_ptr()) == 0 {
-                return shortcuts;
+                return (shortcuts, paging_symbol_bindings);
             }
             while next(&mut iterator) != 0 {
                 let Some(path) = cstr_to_str(iterator.path) else {
                     continue;
                 };
-                // Stock editing aliases can consume the host's Ctrl+A/Ctrl+V.
-                // Admit only explicit switching actions through that boundary.
                 let action = [
                     "send", "send_sequence", "toggle", "set_option", "unset_option", "select",
                 ]
                     .into_iter()
                     .find(|name| config_string_locked(config, &format!("{path}/{name}")).is_some());
-                if !matches!(action, Some("toggle" | "set_option" | "unset_option" | "select")) {
-                    continue;
-                }
-                if let (Some(accept), Some(when)) = (
+                let (Some(accept), Some(when)) = (
                     config_string_locked(config, &format!("{path}/accept")),
                     config_string_locked(config, &format!("{path}/when")),
-                ) {
-                    shortcuts.extend(SchemaShortcut::parse(&accept, &when));
+                ) else {
+                    continue;
+                };
+                if action.is_some() {
+                    paging_symbol_bindings.extend(
+                        SchemaShortcut::parse(&accept, "has_menu")
+                            .filter(|binding| matches!(binding.key, 0x2b | 0x2d | 0x3d)),
+                    );
                 }
+                let shortcut = match action {
+                    Some("toggle" | "set_option" | "unset_option" | "select") => {
+                        SchemaShortcut::parse(&accept, &when)
+                    }
+                    Some("send")
+                        if config_string_locked(config, &format!("{path}/send"))
+                            .is_some_and(|target| {
+                                matches!(target.as_str(), "Page_Up" | "Page_Down" | "Prior" | "Next")
+                            }) =>
+                    {
+                        SchemaShortcut::parse_candidate_page(&accept, &when)
+                    }
+                    // Editing aliases must retain the host's normal shortcuts.
+                    _ => None,
+                };
+                shortcuts.extend(shortcut);
             }
             end(&mut iterator);
         }
-        shortcuts
+        (shortcuts, paging_symbol_bindings)
     }
 
     fn read_schema_switches_locked(schema_id: &str) -> Vec<SchemaSwitch> {

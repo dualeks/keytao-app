@@ -8,7 +8,7 @@ common:
   font: {weight: semibold}
 pc:
   font: {size: 21, labelSize: 13, commentSize: 14}
-  panel: {orientation: horizontal, gap: 5, paddingX: 9, paddingY: 8}
+  panel: {material: frosted, orientation: horizontal, gap: 5, paddingX: 9, paddingY: 8}
   candidate: {commentPosition: below, cornerRadius: 8, paddingX: 9, paddingY: 5, inlineGap: 5}
 mobile:
   keyboard:
@@ -17,7 +17,7 @@ mobile:
 light:
   common: {accentColor: "#A96C1B", backgroundColor: "#F0F5FB"}
   pc:
-    panel: {borderColor: "#BAC8DA"}
+    panel: {background: "#F0F5FBE0", borderColor: "#BAC8DA"}
     candidate:
       foreground: "#182A44"
       labelColor: "#495D76"
@@ -38,7 +38,7 @@ light:
 dark:
   common: {accentColor: "#FABE63", backgroundColor: "#101D30"}
   pc:
-    panel: {borderColor: "#425979"}
+    panel: {background: "#101D30E3", borderColor: "#425979"}
     candidate:
       foreground: "#E8F1FF"
       labelColor: "#ADBED4"

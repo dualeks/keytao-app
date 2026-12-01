@@ -12,7 +12,8 @@
 - `flutter_app/ios/KeyTaoKeyboard/Info.plist`：iOS custom keyboard extension 的 Info.plist，声明 `com.apple.keyboard-service`、`RequestsOpenAccess`、`PrimaryLanguage=zh-Hans` 和 `IsASCIICapable=true`。
 - `Sources/CKeytaoCore/module.modulemap`：把 `keytao-core-ffi/include/keytao_core.h` 暴露给 Swift。
 - `Sources/KeyTaoIOSIME/KeyTaoKeyboardViewController.swift`：`UIInputViewController` 前端，负责 extension 生命周期、`UITextDocumentProxy` 提交/删除、候选选择和键盘切换。
-- `Sources/KeyTaoIOSIME/KeyTaoIOSEngine.swift`：iOS engine facade，解析 App Group 用户目录、shared data、theme/config、reload stamp，并通过 C FFI 调用通用 runtime。
+- `Sources/KeyTaoIOSIME/KeyTaoIOSAppGroup.swift`：主 App 与扩展共用的 App Group 解析，根据包内配置和 iOS 授权定位共享用户目录。
+- `Sources/KeyTaoIOSIME/KeyTaoIOSEngine.swift`：iOS engine facade，解析 shared data、theme/config、reload stamp，并通过 C FFI 调用通用 runtime。
 - `Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift`：UIKit 键盘视图，按移动端配置渲染字母/数字/符号层、候选栏、模式键、长按和上下滑动作。
 - `Sources/KeyTaoIOSIME/KeyTaoIOSConfig.swift`：解析用户目录 `ios_ime.json` 或 bundle 内置 `keytao_ios_ime.json`，字段与 Android `android_ime.json` 保持同形。
 - `Sources/KeyTaoIOSIME/KeyTaoIOSFloatingLayout.swift`：浮动/单手键盘的缩放契约（按方向 clamp）与持久化状态类型；刻意不引 UIKit / CKeytaoCore，`Tests/FloatingLayoutTests` 可以在 host 工具链上直接编译运行它。
@@ -72,7 +73,7 @@ vendor/librime/ios/iphonesimulator-x86_64
 
 ### Simulator 签名规则
 
-真机和 TestFlight/App Store 构建必须保留 App Group entitlement，并由匹配的 provisioning profile 证明 `group.ink.rea.keytao-app`。iOS Simulator 则不同：Xcode 的 simulator 包通常是 ad-hoc 签名，如果 `.appex` 带有 `com.apple.security.application-groups` 或自动注入的 `application-identifier`，CoreSimulator 的 AMFI 会拒绝加载键盘，表现为系统键盘切换菜单能看到 “KeyTao 输入法”，但点击后仍停留在 Emoji 或系统键盘。
+真机和 TestFlight/App Store 构建必须由对应描述文件为两个目标授权同一个 App Group。KeyTao 默认使用 `group.ink.rea.keytao-app`，其他团队可用自己的组重签 IPA。Xcode 的 simulator 包通常是 ad-hoc 签名，如果 `.appex` 带有 `com.apple.security.application-groups` 或自动注入的 `application-identifier`，CoreSimulator 的 AMFI 会拒绝加载键盘，表现为系统键盘切换菜单能看到 “KeyTao 输入法”，但点击后仍停留在 Emoji 或系统键盘。
 
 `flutter_app/ios/Flutter/KeyTao.xcconfig`、`flutter_app/ios/KeyTaoKeyboard/KeyTaoKeyboard.xcconfig` 和 `flutter_app/ios/scripts/sign-keyboard.sh` 对 simulator 做专门分流：
 
@@ -121,7 +122,7 @@ iOS 不走 Android JNI，而是复用 `keytao-core-ffi` per-session C ABI。
 - `keytao-core` 的 librime runtime cfg 扩展到 `target_os = "ios"`。
 - `keytao-theme::default_user_theme_path()` 增加 iOS fallback。
 - `keytao-core-ffi` 不再排除 iOS。
-- `flutter_app/ios/Runner/AppDelegate.swift` 通过 `keytao/ios` channel 提供 App Group 路径；Flutter 将其传给 Rust bridge 的 host override，方案安装、部署、状态和主题设置都读写 `group.ink.rea.keytao-app/keytao`。
+- `flutter_app/ios/Runner/AppDelegate.swift` 通过 `keytao/ios` channel 提供 App Group 路径。Flutter 将其传给 Rust bridge 的 host override，方案安装、部署、状态和主题设置都读写该组的 `keytao` 目录。
 - 主 App 会在 App Group 中种子写入默认 `ios_ime.json`，主题保存和方案部署后写 `keytao-ime.reload`。
 - 新增 JSON FFI：
   - `keytao_set_theme_paths`

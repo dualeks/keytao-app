@@ -85,9 +85,9 @@ private enum KeyTaoToolbarIcon {
 private enum SettingsPanelLayout {
     static let horizontalPadding: CGFloat = 16
     static let sectionHeight: CGFloat = 28
-    static let sectionTopSpacing: CGFloat = 8
-    static let rowHeight: CGFloat = 44
-    static let sliderRowHeight: CGFloat = 56
+    static let sectionTopSpacing: CGFloat = 12
+    static let rowHeight: CGFloat = 52
+    static let sliderRowHeight: CGFloat = 64
     static let labelTextSize: CGFloat = 14
     static let secondaryTextSize: CGFloat = 12
     static let sectionTextSize: CGFloat = 12
@@ -413,6 +413,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var expandedTouchActive = false
     private var expandedDragging = false
     private var activeSettingItem: CandidateDrawItem?
+    private var settingControlDragging = false
     private var activeSettingRect: CGRect?
     private var activeSettingOriginalValue: String?
     private var activeSettingValue: String?
@@ -433,7 +434,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var backspacePreviewHideWorkItem: DispatchWorkItem?
     private var statusMessageDismissRect: CGRect?
     private var statusMessageDismissPressed = false
-    private let emojiPreferences = UserDefaults(suiteName: KeyTaoIOSPaths.appGroupIdentifier) ?? .standard
+    private let emojiPreferences = KeyTaoIOSAppGroup.resolve()?.defaults ?? .standard
     private lazy var recentEmojis: [String] = loadRecentEmojis()
     private var visibleRecentEmojis: [String] = []
     private var emojiSearchOrigin: KeyTaoKeyboardNavigation?
@@ -1347,13 +1348,23 @@ final class KeyTaoIOSKeyboardView: UIView {
             return
         }
         if expandedTouchActive {
-            if activeSettingItem != nil {
-                _ = updateSettingControl(at: point)
-                setNeedsDisplay()
-                return
-            }
+            let deltaX = point.x - gestureTouchStart.x
             let deltaY = point.y - gestureTouchStart.y
-            if !expandedDragging && abs(deltaY) > 6 {
+            let slop = KeyTaoIMEInteractionTuning.candidateDragSlop
+            if let setting = activeSettingItem {
+                if settingControlDragging || (setting.style == .slider && abs(deltaX) > slop && abs(deltaX) > abs(deltaY)) {
+                    settingControlDragging = true
+                    _ = updateSettingControl(at: point)
+                    setNeedsDisplay()
+                    return
+                }
+                if abs(deltaX) <= slop && abs(deltaY) <= slop { return }
+                _ = finishSettingControl(at: point, cancelled: true)
+            }
+            if functionPanelActive && functionPanelMode == .settings && abs(deltaX) > slop {
+                pressedCandidate = nil
+            }
+            if !expandedDragging && abs(deltaY) > slop {
                 expandedDragging = true
                 pressedCandidate = nil
                 candidateLongPressWorkItem?.cancel()
@@ -1457,8 +1468,10 @@ final class KeyTaoIOSKeyboardView: UIView {
             if shouldActivate { handleToolbarCommand(toolbar.action.command) }
             return
         }
+        let settingsTap = !functionPanelActive || functionPanelMode != .settings
+            || KeyTaoInlineCandidateBarLayout.isTap(from: gestureTouchStart, to: point)
         if activeSettingItem != nil {
-            _ = finishSettingControl(at: point, cancelled: false)
+            _ = finishSettingControl(at: point, cancelled: !settingControlDragging && !settingsTap)
             clearCandidateOrPanelTouchState()
             return
         }
@@ -1475,7 +1488,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             }
             return
         }
-        if let candidate = pressedCandidate, !candidateLongPressConsumed, !expandedDragging,
+        if let candidate = pressedCandidate, settingsTap, !candidateLongPressConsumed, !expandedDragging,
            !candidateDragging, !wasBrakingScroll, candidate.rect.contains(point) {
             clearCandidateOrPanelTouchState()
             if let command = candidate.command {
@@ -1501,19 +1514,15 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func beginSettingControl(at point: CGPoint) {
-        let x = point.x
         guard functionPanelActive,
               functionPanelMode == .settings,
+              !expandedScrollWasAnimatingAtDown,
               let candidate = pressedCandidate,
               let item = expandedCandidateItems().first(where: { $0.identifierIndex == candidate.identifierIndex }),
               item.style == .slider || item.style == .swatches || item.style == .colorHue
                 || item.style == .colorSquare || isSettingsSegmentedItem(item) else { return }
-        if isSettingsSegmentedItem(item) {
-            let segmentLeft = (candidate.drawingRect ?? candidate.rect).maxX
-                - SettingsPanelLayout.segmentWidth * CGFloat(item.swatches.count)
-            guard x >= segmentLeft else { return }
-        }
         activeSettingItem = item
+        settingControlDragging = isColorPickerStyle(item.style)
         activeSettingRect = candidate.drawingRect ?? candidate.rect
         switch item.style {
         case .slider:
@@ -1525,7 +1534,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         default:
             activeSettingOriginalValue = nil
         }
-        _ = updateSettingControl(at: point)
+        if settingControlDragging { _ = updateSettingControl(at: point) }
         pressedCandidate = nil
     }
 
@@ -1590,8 +1599,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         if !cancelled { _ = updateSettingControl(at: point) }
         let pickerDrag = isColorPickerStyle(item.style)
         let original = activeSettingOriginalValue
-        let value = cancelled ? original : activeSettingValue
+        let value = cancelled ? (activeSettingValue == nil ? nil : original) : activeSettingValue
         activeSettingItem = nil
+        settingControlDragging = false
         activeSettingRect = nil
         activeSettingOriginalValue = nil
         activeSettingValue = nil
@@ -3585,6 +3595,25 @@ final class KeyTaoIOSKeyboardView: UIView {
         item.command?.type == KeyTaoCommandType.setting && item.command?.value == "colorScheme"
     }
 
+    private func settingsHitRect(_ item: CandidateDrawItem, rect: CGRect) -> CGRect {
+        let controlWidth: CGFloat
+        if isSettingsFooterItem(item) { return rect }
+        if isSettingsSegmentedItem(item) {
+            controlWidth = SettingsPanelLayout.segmentWidth * CGFloat(item.swatches.count)
+        } else if item.style == .option {
+            controlWidth = SettingsPanelLayout.toggleWidth
+        } else if item.style == .swatches {
+            controlWidth = rect.maxX - settingsSwatchStartX(rect: rect, count: item.swatches.count)
+        } else if item.style == .slider {
+            return CGRect(x: rect.minX, y: rect.minY + SettingsPanelLayout.sliderTrackCenterY - 16,
+                          width: rect.width, height: 32)
+        } else {
+            return rect
+        }
+        let width = min(rect.width, controlWidth)
+        return CGRect(x: rect.maxX - width, y: rect.minY, width: width, height: rect.height)
+    }
+
     private func isSettingsFooterItem(_ item: CandidateDrawItem) -> Bool {
         guard let command = item.command else { return false }
         return command.type == KeyTaoCommandType.openPage
@@ -5134,7 +5163,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                         CandidateRect(
                             identifierIndex: item.identifierIndex,
                             selectIndex: item.selectIndex,
-                            rect: drawingRect,
+                            rect: settingsHitRect(item, rect: drawingRect),
                             global: item.global,
                             command: item.command,
                             drawingRect: drawingRect,

@@ -180,11 +180,13 @@ class ChromeAccent extends InheritedTheme {
     super.key,
     required this.color,
     this.palette,
+    this.skinBackgroundImageId,
     required super.child,
   });
 
   final Color color;
   final AppPalette? palette;
+  final String? skinBackgroundImageId;
 
   static const defaultColor = Color(0xFF3B73D9);
 
@@ -210,20 +212,32 @@ class ChromeAccent extends InheritedTheme {
       context.dependOnInheritedWidgetOfExactType<ChromeAccent>()?.color ??
       defaultColor;
 
-  @override
-  bool updateShouldNotify(ChromeAccent oldWidget) =>
-      color != oldWidget.color || palette != oldWidget.palette;
+  static String? backgroundImageIdOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<ChromeAccent>()
+      ?.skinBackgroundImageId;
 
   @override
-  Widget wrap(BuildContext context, Widget child) =>
-      ChromeAccent(color: color, palette: palette, child: child);
+  bool updateShouldNotify(ChromeAccent oldWidget) =>
+      color != oldWidget.color ||
+      palette != oldWidget.palette ||
+      skinBackgroundImageId != oldWidget.skinBackgroundImageId;
+
+  @override
+  Widget wrap(BuildContext context, Widget child) => ChromeAccent(
+    color: color,
+    palette: palette,
+    skinBackgroundImageId: skinBackgroundImageId,
+    child: child,
+  );
 }
+
+const windowsEmojiFontFamily = 'Segoe UI Emoji';
 
 List<String> platformFontFallback(BridgePlatform platform) => switch (platform) {
   BridgePlatform.windows => const [
+    windowsEmojiFontFamily,
     'Microsoft YaHei',
     'Segoe UI',
-    'Segoe UI Emoji',
     'Segoe UI Symbol',
   ],
   BridgePlatform.macOs || BridgePlatform.ios => const [
@@ -457,6 +471,11 @@ class KeyTaoTheme extends StatelessWidget {
     final palette =
         resolved?.palette ?? AppPalette.forAccent(brightness, accent);
     final primary = resolved?.accent ?? accent;
+    final skinBackground = variant == null
+        ? null
+        : touch
+        ? variant['mobile']['keyboard']
+        : variant['panel'];
     final themed = _platformTheme(
       palette,
       primary: primary,
@@ -466,6 +485,7 @@ class KeyTaoTheme extends StatelessWidget {
     return ChromeAccent(
       color: primary,
       palette: palette,
+      skinBackgroundImageId: skinBackground?['backgroundImage'] as String?,
       child: MaterialApp(
         title: 'KeyTao',
         debugShowCheckedModeBanner: false,

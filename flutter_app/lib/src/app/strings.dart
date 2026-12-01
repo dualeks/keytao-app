@@ -358,6 +358,10 @@ abstract final class AppStrings {
       locale.languageCode.startsWith('zh') ? '正在安装升级包…' : 'Installing update…';
   static String appUpdateOpening(Locale locale) =>
       locale.languageCode.startsWith('zh') ? '正在打开…' : 'Opening…';
+  static String copyAppUpdateError(Locale locale) =>
+      locale.languageCode.startsWith('zh') ? '复制错误详情' : 'Copy error details';
+  static String appUpdateErrorCopied(Locale locale) =>
+      locale.languageCode.startsWith('zh') ? '已复制错误详情' : 'Error details copied';
   static const appUpdateReopenManually = '更新已安装，请重新打开 KeyTao';
   static String changelogTitle(String release) => '$release 更新内容';
   static String operationLogCount(int count) => '日志 ($count)';

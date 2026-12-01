@@ -29,6 +29,7 @@ pub struct RuntimeDirs {
 impl RuntimeDirs {
     pub const SETTINGS_FILE: &str = "keytao-runtime-settings.json";
     pub const MANIFEST_FILE: &str = ".keytao-runtime.json";
+    pub const UNINSTALL_PENDING: &str = ".keytao-uninstall-pending";
     pub const MIGRATION_MARKER: &str = "runtime/.keytao-migration.json";
     pub const MIGRATION_VERSION: u64 = 1;
     pub const PUBLIC_PACKAGE_FILE: &str = ".keytao-public-package";
@@ -258,6 +259,10 @@ impl RuntimeDirs {
     ) -> Result<Self, String> {
         let user_data_dir = Self::isolated_user_data_dir(control_root, key)
             .ok_or("invalid package key or runtime directory")?;
+        match fs::symlink_metadata(user_data_dir.join(Self::UNINSTALL_PENDING)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Err("package runtime is pending uninstall".into()),
+        }
         let staging_dir = runtime_build_dir(&user_data_dir)?;
         let runtime_prebuilt = user_data_dir.join("prebuilt");
         if [&staging_dir, &runtime_prebuilt]

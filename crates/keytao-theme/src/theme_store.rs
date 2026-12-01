@@ -37,6 +37,7 @@ const BUILT_IN_THEMES: &[(&str, &str)] = &[
     ("keytao.paper-ink", include_str!("../presets/paper-ink.yaml")),
     ("keytao.night-watch", include_str!("../presets/night-watch.yaml")),
     ("keytao.sea-salt", include_str!("../presets/sea-salt.yaml")),
+    ("keytao.frosted-glass", include_str!("../presets/frosted-glass.yaml")),
     ("keytao.cinnabar", include_str!("../presets/cinnabar.yaml")),
     ("keytao.art-ink", include_str!("../../../docs/themes/recipes/ink.json")),
     ("keytao.art-tide", include_str!("../../../docs/themes/recipes/tide.json")),

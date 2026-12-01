@@ -508,6 +508,58 @@ fn panel_arrows_navigate_without_caret_motion_commits_or_wrapping() {
 }
 
 #[test]
+fn rime_pages_with_schema_bound_keys_and_literal_plus_minus() {
+    use keytao_core::{key_policy, RIME_MOD_CONTROL, RIME_MOD_SHIFT};
+
+    let _serialized = serialized();
+    let dir = smoke_fixture::scratch_dir("schema-page-keys");
+    smoke_fixture::write(&dir).unwrap();
+    let schema_path = dir.join(format!("{}.schema.yaml", smoke_fixture::SCHEMA_ID));
+    let schema = std::fs::read_to_string(&schema_path)
+        .unwrap()
+        .replace("0123456789-=", "0123456789=");
+    std::fs::write(
+        schema_path,
+        format!(
+            "{schema}\nkey_binder:\n  bindings:\n    - {{when: has_menu, accept: Control+j, send: Page_Down}}\n    - {{when: paging, accept: Control+k, send: Prior}}\n"
+        ),
+    )
+    .unwrap();
+    let runtime = ImeRuntime::with_dirs(&dir, dir.to_string_lossy().into_owned());
+    runtime.init().expect("deploy the page-key fixture");
+    let session = runtime.create_session().unwrap();
+    let press = |key, mask| session.process_key_result(u32::from(key), mask).unwrap();
+
+    assert!(!press(b'+', RIME_MOD_SHIFT).accepted);
+    assert!(!press(b'-', 0).accepted);
+    let first = type_code(&session);
+    assert!(key_policy::is_configured_schema_shortcut(
+        u32::from(b'j'),
+        RIME_MOD_CONTROL,
+        &first,
+    ));
+    assert_eq!(press(b'j', RIME_MOD_CONTROL).state.page, 1);
+    let second = session.state();
+    assert!(key_policy::is_configured_schema_shortcut(
+        u32::from(b'k'),
+        RIME_MOD_CONTROL,
+        &second,
+    ));
+    assert_eq!(press(b'k', RIME_MOD_CONTROL).state.page, 0);
+    assert_eq!(press(b'+', RIME_MOD_SHIFT).state.page, 1);
+    let last = press(b'+', 0);
+    assert!(last.accepted);
+    assert!(last.state.committed.is_none());
+    assert_eq!(last.state.page, 1);
+    assert_eq!(press(b'-', 0).state.page, 0);
+    assert!(press(b'=', 0).accepted, "the schema's alphabet owns equal");
+
+    drop(session);
+    drop(runtime);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn configured_switch_chords_are_advertised_and_noop_shift_preserves_mode() {
     use keytao_core::{RIME_MOD_ALT, RIME_MOD_CONTROL, RIME_MOD_SHIFT, RIME_RELEASE_MASK};
 

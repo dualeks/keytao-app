@@ -6,7 +6,7 @@ KeyTao 的 GitHub Release 会提供名称类似下面的 iOS 构建：
 keytao-app-<version>-ios-arm64-unsigned.ipa
 ```
 
-该文件是**未签名 IPA**，不能直接安装到 iPhone 或 iPad。本文说明如何为当前 KeyTao iOS 包签名、安装并启用键盘。
+该文件包含供侧载工具读取的 ad-hoc App Group 签名元数据。安装到 iPhone 或 iPad 前，需要用 Apple 开发者证书和描述文件重签。
 
 KeyTao 当前要求 iOS / iPadOS 15.0 或更高版本。
 
@@ -34,12 +34,13 @@ Payload/KeyTao.app/PlugIns/KeyTaoKeyboard.appex
 | 键盘扩展 Bundle ID | `ink.rea.keytao-app.keyboard` |
 | App Group | `group.ink.rea.keytao-app` |
 
-只有拥有这些标识和 App Group 的开发者团队，才能直接为 Release 中的原始 IPA 创建匹配的描述文件。其他开发者需要从源码构建，并改成自己团队下唯一的 Bundle ID 和 App Group，不能只修改外层 App 的 Bundle ID。
+其他团队可以重签支持 App Group 自动识别的 Release IPA。签名工具需要保留键盘扩展，为主 App 和扩展分配各自的 Bundle ID，并为两者授权同一个新 App Group。
 
 ## 选择安装方式
 
 | 目标 | 推荐方式 | Apple Developer Program |
 | --- | --- | --- |
+| 用自己的账号安装 Release IPA | 用 AltStore Classic 或 SideStore 导入 IPA，保留键盘扩展 | 取决于签名工具能否为两个目标生成含 App Groups 的描述文件 |
 | 在自己的设备上开发测试 | 从源码构建，使用 Xcode 自动签名 | 可使用免费 Apple ID，但 Personal Team 描述文件通常只有 7 天有效期 |
 | 在已登记的少量设备上测试 | Development 或 Ad Hoc 签名 IPA | 需要付费会员 |
 | 提供公开测试 | TestFlight | 需要付费会员 |
@@ -49,9 +50,13 @@ Apple 的免费 Personal Team 只适合在自己的设备上测试，不是公�
 
 符合资格的非营利组织、教育机构和政府实体可以申请 [Apple Developer Program 会费减免](https://developer.apple.com/support/membership-fee-waiver/)，但项目开源或不盈利本身不等于自动符合减免条件。
 
+## 使用 AltStore Classic 或 SideStore 自签
+
+导入 Release IPA，保留 `KeyTaoKeyboard.appex`，使用签名工具默认的 Bundle ID 改写方式（SideStore 保留附加 Team ID 的设置）。这两种工具会为两个目标注册带 Team ID 的 App Group。KeyTao 会在运行时识别它，并继续使用该组下的 `keytao` 目录。安装后按[启用 KeyTao 键盘](#启用-keytao-键盘)完成设置。
+
 ## 方式一：从源码使用 Xcode 自动签名
 
-这是非 KeyTao 官方开发者团队最可靠的方式，也最容易看清主 App 和键盘扩展各自的签名错误。
+Xcode 的 Signing & Capabilities 会显示主 App 和键盘扩展各自的签名错误。
 
 ### 1. 准备环境
 
@@ -78,10 +83,10 @@ group.com.example.keytao
 
 - `flutter_app/ios/Flutter/KeyTao.xcconfig` 中的主 App Bundle ID 和 Team。
 - `flutter_app/ios/KeyTaoKeyboard/KeyTaoKeyboard.xcconfig` 中的键盘 Bundle ID 和 Team。
-- `flutter_app/ios/Runner/AppDelegate.swift` 中的 App Group identifier。
-- `crates/keytao-ios-ime/Sources/KeyTaoIOSIME/KeyTaoIOSEngine.swift` 中的 App Group identifier。
 - `flutter_app/ios/Runner/Runner.entitlements` 中的 App Group。
 - `flutter_app/ios/KeyTaoKeyboard/KeyTaoKeyboard.entitlements` 中的 App Group。
+
+KeyTao 会尝试使用 `group.<主 App Bundle ID>`。使用其他组名时，在两个目标的 `Info.plist` 中将 `KeyTaoAppGroupIdentifier` 设为同一个 App Group。
 
 iOS 工程已保存在 `flutter_app/ios`。使用自定义 Bundle ID 时，还需同步 `scripts/build-flutter-ios.sh` 中的两个标识校验；构建脚本不会自动改写标识或 App Group。
 
@@ -99,14 +104,14 @@ open flutter_app/ios/Runner.xcworkspace
 
 1. 选择 `Runner` target，在 **Signing & Capabilities** 中开启 **Automatically manage signing**，选择自己的 Team。
 2. 选择 `KeyTaoKeyboard` target，使用同一个 Team，并开启自动签名。
-3. 付费团队需要确认两个 target 都包含 **App Groups** capability，并勾选同一个 App Group。
+3. 确认两个 target 都包含 **App Groups** capability，并勾选同一个 App Group。
 4. 选择已连接的 iPhone 或 iPad，运行 `Runner` scheme。
 
 如果使用免费 Personal Team，而 Xcode 提示 profile 不支持 App Groups，需要从两个 target 移除 App Groups capability 和对应 entitlement。这样只能测试键盘包内自带的 Rime 数据，主 App 与键盘扩展之间的方案、主题和部署状态共享不会完整工作。
 
 ## 方式二：手动重签 Release IPA
 
-此方式适合 KeyTao 官方团队，或已经拥有与 IPA 内 Bundle ID 完全匹配的证书和描述文件的开发者。其他团队不能直接注册已被占用的官方 Bundle ID，应使用“方式一”从源码构建自己的包。
+使用同一团队为主 App 和键盘扩展分别准备描述文件。其他团队可以使用自己的 Bundle ID 和 App Group，在签名前按下文写入 IPA。
 
 ### 1. 准备证书与描述文件
 
@@ -116,7 +121,7 @@ open flutter_app/ios/Runner.xcworkspace
 - 主 App 的 `.mobileprovision` 文件。
 - 键盘扩展的 `.mobileprovision` 文件。
 - 使用 Development 或 Ad Hoc 安装时，目标设备 UDID 必须包含在描述文件中。
-- 两个 App ID 都要启用 App Groups，并分配同一个 App Group。
+- 两个 App ID 都要启用 App Groups，并分配同一个 App Group。键盘扩展的 Bundle ID 为主 App Bundle ID 加 `.keyboard`。
 
 可用下面的命令查看本机签名身份：
 
@@ -232,11 +237,11 @@ plutil -extract Entitlements.application-identifier raw -o - /tmp/keytao-keyboar
   /tmp/keytao-keyboard-profile.plist
 ```
 
-两个 `application-identifier` 应分别以主 App 和键盘扩展 Bundle ID 结尾，两个 App Group 输出必须相同。
+两个 `application-identifier` 应分别以主 App 和键盘扩展 Bundle ID 结尾。选定的 `APP_GROUP_ID` 必须出现在两个描述文件的 App Group 列表中。
 
 ### 3. 解包并按顺序签名
 
-下面的脚本适用于当前 KeyTao Release IPA 结构。先修改开头的五个变量：
+下面的脚本适用于当前 KeyTao Release IPA 结构。修改开头的变量，使 Bundle ID 和 App Group 与上述两个描述文件一致。
 
 ```bash
 #!/usr/bin/env bash
@@ -247,6 +252,8 @@ OUTPUT="KeyTao-signed.ipa"
 APP_PROFILE="KeyTaoApp.mobileprovision"
 KEYBOARD_PROFILE="KeyTaoKeyboard.mobileprovision"
 IDENTITY="Apple Development: Your Name (TEAMID)"
+APP_BUNDLE_ID="ink.rea.keytao-app"
+APP_GROUP_ID="group.ink.rea.keytao-app"
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
@@ -258,6 +265,12 @@ KEYBOARD="$APP/PlugIns/KeyTaoKeyboard.appex"
 
 test -x "$APP/KeyTao"
 test -x "$KEYBOARD/KeyTaoKeyboard"
+
+plutil -replace CFBundleIdentifier -string "$APP_BUNDLE_ID" "$APP/Info.plist"
+plutil -replace CFBundleIdentifier -string "$APP_BUNDLE_ID.keyboard" "$KEYBOARD/Info.plist"
+for bundle in "$APP" "$KEYBOARD"; do
+  plutil -replace KeyTaoAppGroupIdentifier -string "$APP_GROUP_ID" "$bundle/Info.plist"
+done
 
 security cms -D -i "$APP_PROFILE" > "$WORK_DIR/app-profile.plist"
 security cms -D -i "$KEYBOARD_PROFILE" > "$WORK_DIR/keyboard-profile.plist"
@@ -306,8 +319,8 @@ VERIFY_DIR="$(mktemp -d)"
 ditto -x -k KeyTao-signed.ipa "$VERIFY_DIR"
 
 codesign --verify --deep --strict --verbose=2 "$VERIFY_DIR/Payload/KeyTao.app"
-codesign -d --entitlements :- "$VERIFY_DIR/Payload/KeyTao.app"
-codesign -d --entitlements :- "$VERIFY_DIR/Payload/KeyTao.app/PlugIns/KeyTaoKeyboard.appex"
+codesign -d --entitlements - --xml "$VERIFY_DIR/Payload/KeyTao.app"
+codesign -d --entitlements - --xml "$VERIFY_DIR/Payload/KeyTao.app/PlugIns/KeyTaoKeyboard.appex"
 ```
 
 重点确认两层签名均有效、Bundle ID 正确，并且两个 entitlement 中的 App Group 完全一致。
@@ -398,7 +411,7 @@ iOS 在密码、安全输入框和部分特殊键盘类型中会强制切回系�
 Payload/KeyTao.app/PlugIns/KeyTaoKeyboard.appex
 ```
 
-同时确认扩展的 profile 对应 `ink.rea.keytao-app.keyboard`，而不是主 App 的 profile。
+同时确认扩展使用对应其 Bundle ID 的描述文件。官方键盘的 Bundle ID 为 `ink.rea.keytao-app.keyboard`。
 
 ### 可以选择 KeyTao，但方案或主题没有同步
 

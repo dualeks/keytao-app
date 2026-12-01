@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -8,10 +9,14 @@ import 'package:keytao/src/platform/android_host.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
 import 'package:keytao/src/ui/about_page.dart';
+import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
 
 class _AboutCore implements RustLibApi {
+  _AboutCore({this.installError = '安装请求已取消'});
+
+  final String installError;
   var update = Completer<AppUpdateDto>();
   final download = Completer<bool>();
   final events = StreamController<BridgeEvent>();
@@ -54,7 +59,7 @@ class _AboutCore implements RustLibApi {
     required bool restart,
   }) async {
     installerCalls.add((version: version, restart: restart));
-    if (restart) throw StateError('安装请求已取消');
+    if (restart) throw StateError(installError);
     return r'C:\verified\update.exe';
   }
 
@@ -122,7 +127,12 @@ void main() {
     expect(find.text('KeyTao IM 版本'), findsOneWidget);
     expect(find.text('libjd-engine 版本'), findsOneWidget);
     expect(find.text('v0.14.0'), findsOneWidget);
-    expect(find.widgetWithText(SettingRow, '检查更新'), findsNothing);
+    expect(find.text('Developer'), findsOneWidget);
+    expect(find.text('Rea'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Developer')).dy,
+      lessThan(tester.getTopLeft(find.text('平台')).dy),
+    );
     expect(find.text('GitHub'), findsNothing);
     expect(find.text('键道目录'), findsNothing);
     final uninstallButton = find.byKey(const ValueKey('uninstall-keytao'));
@@ -146,7 +156,7 @@ void main() {
     await tester.tap(find.text('返回'));
     await tester.pumpAndSettle();
 
-    for (final name in ['KeyTao', 'librime', 'libjd-engine']) {
+    for (final name in ['KeyTao', 'librime', 'libjd-engine', 'Rea']) {
       final link = find.byWidgetPredicate(
         (widget) =>
             widget is Icon && widget.semanticLabel == '打开 $name 的 GitHub 首页',
@@ -159,10 +169,23 @@ void main() {
       'https://github.com/xkinput/keytao-app',
       'https://github.com/rime/librime',
       'https://github.com/hronro/ime-jd',
+      'https://github.com/reaink',
     ]);
+    expect(find.byIcon(RemixIcons.githubFill), findsOneWidget);
 
     final updateButton = find.byKey(const ValueKey('check-app-update'));
     await tester.ensureVisible(updateButton);
+    expect(
+      find.descendant(of: updateButton, matching: find.text('检查更新')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: updateButton,
+        matching: find.byIcon(RemixIcons.refreshLine),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(updateButton);
     await tester.pump();
     expect(controller.checkingAppUpdate, isTrue);
@@ -213,7 +236,25 @@ void main() {
   testWidgets('the update dialog closes and the page shows download progress', (
     tester,
   ) async {
-    final core = _AboutCore();
+    const installError =
+        '安装升级包失败：\n'
+        'The system package manager could not install the update.\n'
+        'Reading package lists...\n'
+        'Building dependency tree...\n'
+        'Reading state information...\n'
+        'Solving dependencies...\n'
+        'Unsatisfied dependencies:\n'
+        ' key-tao : Depends: libicu74 but it is not installable\n'
+        '    [no choices]';
+    final core = _AboutCore(installError: installError);
+    Object? clipboard;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') clipboard = call.arguments;
+        return null;
+      },
+    );
     RustLib.initMock(api: core);
     addTearDown(RustLib.dispose);
     addTearDown(core.events.close);
@@ -301,7 +342,12 @@ void main() {
     await tester.ensureVisible(restart);
     await tester.tap(restart);
     await tester.pumpAndSettle();
-    expect(find.text('安装请求已取消'), findsOneWidget);
+    expect(find.text(installError), findsOneWidget);
+    final copy = find.text('复制错误详情');
+    await tester.ensureVisible(copy);
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(clipboard, {'text': installError});
     final open = find.text('打开升级包');
     await tester.ensureVisible(open);
     await tester.tap(open);

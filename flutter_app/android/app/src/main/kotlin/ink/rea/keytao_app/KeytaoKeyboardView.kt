@@ -213,9 +213,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private object SettingsPanelLayout {
         const val horizontalPaddingDp = 16f
         const val sectionHeightDp = 28f
-        const val sectionTopSpacingDp = 8f
-        const val rowHeightDp = 44f
-        const val sliderRowHeightDp = 56f
+        const val sectionTopSpacingDp = 12f
+        const val rowHeightDp = 52f
+        const val sliderRowHeightDp = 64f
         const val labelTextSizeSp = 14f
         const val secondaryTextSizeSp = 12f
         const val sectionTextSizeSp = 12f
@@ -482,6 +482,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private val repeatRunnablesByPointerId = mutableMapOf<Int, Runnable>()
     private var pressedExpandedCandidate: CandidateRect? = null
     private var activeSettingItem: CandidateDrawItem? = null
+    private var settingControlDragging = false
     private var activeSettingOriginalValue: String? = null
     private var activeSettingValue: String? = null
     private var activeSettingRect: RectF? = null
@@ -2632,7 +2633,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 } else if (item.style != PanelItemStyle.SECTION && item.style != PanelItemStyle.EMPTY) {
                     nextRects += CandidateRect(
                         index = item.index,
-                        rect = drawingRect,
+                        rect = settingsHitRect(item, drawingRect),
                         global = item.global,
                         command = item.command,
                         label = listOf(item.label, item.text).filter(String::isNotBlank).joinToString(" "),
@@ -3688,6 +3689,27 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun isSettingsSegmentedItem(item: CandidateDrawItem): Boolean {
         return item.command?.type == KeyCommandTypes.SETTING && item.command.value == "colorScheme"
+    }
+
+    private fun settingsHitRect(item: CandidateDrawItem, rect: RectF): RectF = when {
+        isSettingsFooterItem(item) -> rect
+        isSettingsSegmentedItem(item) -> RectF(
+            max(rect.left, rect.right - dp(SettingsPanelLayout.segmentWidthDp) * item.swatches.size),
+            rect.top, rect.right, rect.bottom,
+        )
+        item.style == PanelItemStyle.OPTION -> RectF(
+            max(rect.left, rect.right - dp(SettingsPanelLayout.toggleWidthDp)),
+            rect.top, rect.right, rect.bottom,
+        )
+        item.style == PanelItemStyle.SWATCHES -> RectF(
+            max(rect.left, settingsSwatchStartX(rect, item.swatches.size)),
+            rect.top, rect.right, rect.bottom,
+        )
+        item.style == PanelItemStyle.SLIDER -> RectF(
+            rect.left, rect.top + dp(SettingsPanelLayout.sliderTrackCenterYDp - 16f),
+            rect.right, rect.top + dp(SettingsPanelLayout.sliderTrackCenterYDp + 16f),
+        )
+        else -> rect
     }
 
     private fun isSettingsFooterItem(item: CandidateDrawItem): Boolean {
@@ -5918,7 +5940,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private fun beginSettingControl(x: Float, y: Float) {
-        if (!functionPanelActive || functionPanelMode != FunctionPanelMode.SETTINGS) return
+        if (!functionPanelActive || functionPanelMode != FunctionPanelMode.SETTINGS ||
+            verticalScrollBrakeSurfaceAtDown == VerticalScrollSurface.EXPANDED_PANEL
+        ) return
         val candidate = pressedExpandedCandidate ?: return
         val item = expandedCandidateItems().firstOrNull { it.index == candidate.index } ?: return
         if (item.style != PanelItemStyle.SLIDER &&
@@ -5927,12 +5951,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             item.style != PanelItemStyle.COLOR_SQUARE &&
             !isSettingsSegmentedItem(item)
         ) return
-        if (isSettingsSegmentedItem(item)) {
-            val segmentLeft = candidate.drawingRect.right -
-                dp(SettingsPanelLayout.segmentWidthDp) * item.swatches.size
-            if (x < segmentLeft) return
-        }
         activeSettingItem = item
+        settingControlDragging = isColorPickerStyle(item.style)
         activeSettingRect = candidate.drawingRect
         activeSettingOriginalValue = when (item.style) {
             PanelItemStyle.SLIDER -> item.value?.let(::serializeSettingNumber)
@@ -5940,7 +5960,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             PanelItemStyle.OPTION -> theme.uiColorScheme.takeIf { it in item.swatches } ?: "auto"
             else -> null
         }
-        updateSettingControl(x, y)
+        if (settingControlDragging) updateSettingControl(x, y)
         pressedExpandedCandidate = null
     }
 
@@ -5997,8 +6017,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         if (!cancelled) updateSettingControl(x, y)
         val pickerDrag = isColorPickerStyle(item.style)
         val original = activeSettingOriginalValue
-        val value = if (cancelled) original else activeSettingValue
+        val value = if (cancelled) original.takeIf { activeSettingValue != null } else activeSettingValue
         activeSettingItem = null
+        settingControlDragging = false
         activeSettingOriginalValue = null
         activeSettingValue = null
         activeSettingRect = null
@@ -6527,12 +6548,23 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             }
             candidateExpandPressed -> invalidate()
             expandedTouchActive -> {
-                if (activeSettingItem != null) {
-                    updateSettingControl(x, y)
-                    invalidate()
-                    return
-                }
+                val deltaX = x - downX
                 val deltaY = y - expandedDownY
+                val setting = activeSettingItem
+                if (setting != null) {
+                    if (settingControlDragging || (setting.style == PanelItemStyle.SLIDER &&
+                            abs(deltaX) > touchSlop && abs(deltaX) > abs(deltaY))) {
+                        settingControlDragging = true
+                        updateSettingControl(x, y)
+                        invalidate()
+                        return
+                    }
+                    if (abs(deltaX) <= touchSlop && abs(deltaY) <= touchSlop) return
+                    finishSettingControl(x, y, cancelled = true)
+                }
+                if (functionPanelActive && functionPanelMode == FunctionPanelMode.SETTINGS && abs(deltaX) > touchSlop) {
+                    pressedExpandedCandidate = null
+                }
                 if (!expandedDragging && abs(deltaY) > touchSlop) {
                     expandedDragging = true
                     longPressHandler.removeCallbacks(candidateLongPressRunnable)
@@ -6672,9 +6704,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             return true
         }
         if (expandedTouchActive) {
+            val settingsTap = !functionPanelActive || functionPanelMode != FunctionPanelMode.SETTINGS ||
+                (abs(x - downX) <= touchSlop && abs(y - expandedDownY) <= touchSlop)
             if (activeSettingItem != null) {
                 expandedTouchActive = false
-                return finishSettingControl(x, y, cancelled = false)
+                return finishSettingControl(x, y, cancelled = !settingControlDragging && !settingsTap)
             }
             val candidate = pressedExpandedCandidate
             val clipboardDelete = pressedClipboardDelete
@@ -6688,7 +6722,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             }
             if (!expandedDragging && !wasBrakingScroll && clipboardDelete != null && clipboardDelete.rect.contains(x, y)) {
                 activateClipboardAction(clipboardDelete)
-            } else if (!expandedDragging && !wasBrakingScroll && candidate != null && candidate.rect.contains(x, y)) {
+            } else if (settingsTap && !expandedDragging && !wasBrakingScroll && candidate != null && candidate.rect.contains(x, y)) {
                 activateExpandedCandidate(candidate)
             }
             expandedDragging = false

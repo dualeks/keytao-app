@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -35,6 +37,7 @@ class _GrammarController extends ViewController {
   final importedSchemas = <String, List<PackageSchemaDto>>{};
   final schemaRerankers = <(String, String), String?>{};
   final parameters = <(String, String, String), Map<String, int>>{};
+  Completer<GrammarModelsOverviewDto>? modelDownload;
 
   @override
   Map<String, int> modelParametersForSchema(
@@ -150,6 +153,21 @@ class _GrammarController extends ViewController {
       return manageWanxiangGrammar(installed);
     }
     actions.add('model:$modelId:$installed');
+    final download = modelDownload;
+    if (installed && download != null) {
+      busy = true;
+      operation = OperationKind.wanxiangGrammar;
+      managingGrammarModelId = modelId;
+      notifyListeners();
+      try {
+        grammarModels = await download.future;
+      } finally {
+        busy = false;
+        operation = null;
+        managingGrammarModelId = null;
+        notifyListeners();
+      }
+    }
     return true;
   }
 
@@ -267,6 +285,29 @@ void main() {
         tester.widget<FItem>(rerankerChoice('metasequoia-25m')).enabled,
         false,
       );
+      const largeModel = 'metasequoia-25m';
+      final download = find.byKey(const ValueKey('model-download-$largeModel'));
+      final largeParameters = find.byKey(
+        const ValueKey('model-parameters-$largeModel'),
+      );
+      expect(largeParameters, findsNothing);
+      c.modelDownload = Completer<GrammarModelsOverviewDto>();
+      await tester.ensureVisible(download);
+      await tester.tap(download);
+      await tester.pump();
+      expect(c.actions.last, 'model:$largeModel:true');
+      expect(tester.widget<ActionButton>(download).loading, true);
+      c.modelDownload!.complete(
+        GrammarModelsOverviewDto(
+          available: false,
+          models: [reranker('4M'), reranker('25M')],
+          packageModels: const {},
+          rerankerSchemas: const {'wanxiang': ['wanxiang']},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(download, findsNothing);
+      expect(largeParameters, findsOneWidget);
       expect(tester.widget<FItem>(option).semanticsChecked, true);
       final off = rerankerChoice('off');
       await tester.ensureVisible(off);
@@ -730,19 +771,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('键道6语句流'), findsOneWidget);
       expect(tester.widget<AppDialog>(find.byType(AppDialog)).title, '语法模型');
-      await tester.tap(
+      expect(
         find.byKey(const ValueKey('model-parameters-zh-hans-t-essay-bgw')),
+        findsNothing,
       );
-      await tester.pumpAndSettle();
-      final unavailable = tester.widget<SliderSetting>(
-        find.byKey(const ValueKey('model-parameter-collocation_min_length')),
+      final download = find.byKey(
+        const ValueKey('model-download-zh-hans-t-essay-bgw'),
       );
-      expect(unavailable.onChanged, isNull);
-      expect(find.text('保存'), findsNothing);
-      expect(find.text('输入方案 · 键道6语句流'), findsOneWidget);
-      await tester.tap(find.text('关闭').last);
+      await tester.ensureVisible(download);
+      await tester.tap(download);
       await tester.pumpAndSettle();
-      expect(c.actions, isEmpty);
+      expect(c.actions, ['model:zh-hans-t-essay-bgw:true']);
       final reranker = rerankerChoice('metasequoia-4m');
       await tester.tap(reranker);
       await tester.pumpAndSettle();

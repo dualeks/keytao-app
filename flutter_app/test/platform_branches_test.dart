@@ -17,6 +17,7 @@ import 'view_fixture.dart';
 class PlatformCore extends FakeCore {
   PlatformCore(this.mobileSettings);
   AndroidImeInputSettingsDto mobileSettings;
+  KeyboardSummaryDto? selectedKeyboard;
   final args = <List<String>>[];
   int? pending;
   bool failDeploy = false;
@@ -111,6 +112,29 @@ class PlatformCore extends FakeCore {
     calls.add('saveMobile');
     return mobileSettings = settings;
   }
+
+  @override
+  Future<KeyboardSummaryDto> crateApiCoreApplyKeyboard({required String id}) async {
+    calls.add('applyKeyboard:$id');
+    return selectedKeyboard = KeyboardSummaryDto(
+      id: id,
+      name: 'Default keyboard',
+      builtIn: true,
+      current: true,
+      hasMnemonics: false,
+      recommendedSchemas: const [],
+      previewLayoutJson: '{}',
+    );
+  }
+
+  @override
+  Future<List<KeyboardSummaryDto>> crateApiCoreGetKeyboardLibrary() async =>
+      [?selectedKeyboard];
+
+  @override
+  Future<KeyboardSummaryDto?> crateApiCoreGetRecommendedKeyboardForSchema({
+    required String schemaId,
+  }) async => null;
 
   @override
   Future<InstallResultDto> crateApiCoreInstallSchemeFromUrl({
@@ -419,6 +443,23 @@ void main() {
     expect(c.linuxIme, linuxStatus);
     expect(c.error, isNull);
     expect(c.hasOnboarding, isFalse);
+  });
+
+  test('iOS keyboard reset selects the default layout and preserves custom phrases', () async {
+    final c = create(BridgePlatform.ios);
+    expect(await c.saveAndroid({
+      'keyboardHeightScale': 115,
+      'keyHintVisible': false,
+      'phrases': ['Custom phrase'],
+    }), isTrue);
+
+    expect(await c.resetAndroidSettings(), isTrue);
+    expect(core.calls, contains('applyKeyboard:keytao.qwerty26'));
+    expect(c.keyboards.single.id, 'keytao.qwerty26');
+    expect(core.mobileSettings.keyboardHeightScale, 100);
+    expect(core.mobileSettings.keyHintVisible, isTrue);
+    expect(core.mobileSettings.phrases, ['Custom phrase']);
+    expect(androidCalls, isEmpty);
   });
 
   test('iOS installs, deploys and saves mobile settings without Android host calls', () async {

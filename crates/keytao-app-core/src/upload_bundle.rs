@@ -142,15 +142,16 @@ fn failure(message: impl Into<String>) -> CoreError {
 
 fn allowed(name: &str) -> Result<(), CoreError> {
     crate::packages::validate_relative(name).map_err(failure)?;
-    if name.split('/').any(|part| {
-        matches!(
-            part,
-            "build" | "sync" | "logs" | "installation.yaml" | "user.yaml"
-        ) || part.ends_with(".userdb")
-            || part.ends_with(".log")
-            || part.starts_with(".keytao-sync-base-")
-            || part.contains(".broken-")
-    }) {
+    if name.starts_with("build/")
+        || name.split('/').any(|part| {
+            matches!(part, "sync" | "logs" | "installation.yaml" | "user.yaml")
+                || part.eq_ignore_ascii_case("auth-tokens.json")
+                || part.ends_with(".userdb")
+                || part.ends_with(".log")
+                || part.starts_with(".keytao-sync-base-")
+                || part.contains(".broken-")
+        })
+    {
         return Err(failure(format!("禁止上传文件：{name}")));
     }
     Ok(())
@@ -812,22 +813,61 @@ fn build_from(
             collector.scan(&id, &value, true)?;
         }
     }
-    let defaults = serde_yaml::to_string(&serde_json::json!({"patch":{"schema_list":schema_ids.iter().map(|id| serde_json::json!({"schema":id})).collect::<Vec<_>>()}})).map_err(|e| failure(e.to_string()))?;
+    // Only isolated package sources can supply assets with no statically discoverable reference.
+    let mut assets = BTreeMap::new();
+    let mut package_default = None;
+    if let Some(package) = package.filter(|_| {
+        dirs.active_package_key
+            .as_ref()
+            .is_some_and(|key| !key.starts_with("builtin/"))
+    }) {
+        crate::runtime_materialize::walk_files(
+            package,
+            "",
+            |path| {
+                !crate::runtime_materialize::materialized_path(path)
+                    || crate::generic_rime::is_excluded_path(path)
+            },
+            &mut |source, name| {
+                if crate::install::is_default_custom(name) {
+                    if package_default.is_none() || name == "default.custom.yaml" {
+                        package_default = Some(fs::read(source)?);
+                    }
+                } else if !collector.files.contains_key(name)
+                    && !name.ends_with(".dict.yaml")
+                    && (name.contains('/') || !name.ends_with(".schema.yaml"))
+                    && allowed(name).is_ok()
+                {
+                    assets.insert(name.to_owned(), fs::metadata(source)?.len());
+                }
+                Ok(())
+            },
+        )?;
+    }
+    let defaults =
+        crate::runtime_materialize::default_custom(package_default.as_deref(), None, schema_ids)?;
     collector.files.insert(
         "default.custom.yaml".into(),
-        BundleFile::Contents(defaults.into_bytes()),
+        BundleFile::Contents(defaults),
     );
     if !collector.bindings.is_empty() {
-        collector.files.insert(
-            "rime.lua".into(),
-            BundleFile::Contents(
-                collector
-                    .bindings
-                    .into_values()
-                    .collect::<String>()
-                    .into_bytes(),
-            ),
-        );
+        let original = if assets.contains_key("rime.lua") {
+            let path = crate::packages::safe_path(package.unwrap(), "rime.lua").map_err(failure)?;
+            fs::read_to_string(path)?
+        } else {
+            String::new()
+        };
+        if collector.bindings.iter().any(|(name, binding)| {
+            lua_binding(&original, name).is_none_or(|(_, source)| source != *binding)
+        }) {
+            assets.remove("rime.lua");
+            collector.files.insert(
+                "rime.lua".into(),
+                BundleFile::Contents(
+                    collector.bindings.into_values().collect::<String>().into_bytes(),
+                ),
+            );
+        }
     }
     fn dictionary_inputs(
         id: &str,
@@ -857,23 +897,39 @@ fn build_from(
             schema.dictionary_sources.insert(id.clone(), inputs);
         }
     }
-    let total_size = collector.files.values().map(BundleFile::len).sum();
-    let files = collector.files.keys().cloned().collect();
+    let total_size = collector
+        .files
+        .values()
+        .map(BundleFile::len)
+        .chain(assets.values().copied())
+        .sum();
+    let mut files: Vec<_> = collector.files.keys().chain(assets.keys()).cloned().collect();
+    files.sort();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .last_modified_time(zip::DateTime::default())
         .unix_permissions(0o644);
-    for (name, file) in collector.files {
-        zip.start_file(&name, options)
+    for name in &files {
+        zip.start_file(name, options)
             .map_err(|e| failure(e.to_string()))?;
+        let file = if let Some(file) = collector.files.remove(name) {
+            file
+        } else {
+            let path = crate::packages::safe_path(package.unwrap(), name).map_err(failure)?;
+            BundleFile::Copy(fs::File::open(path)?, assets[name])
+        };
         match file {
             BundleFile::Contents(bytes) => zip.write_all(&bytes)?,
-            BundleFile::Copy(mut source, _) => {
+            BundleFile::Copy(mut source, size) => {
                 source.rewind()?;
-                let mut reader = BufReader::with_capacity(65_536, source);
-                std::io::copy(&mut reader, &mut zip)
+                let mut reader =
+                    BufReader::with_capacity(65_536, source.take(size.saturating_add(1)));
+                let written = std::io::copy(&mut reader, &mut zip)
                     .map_err(|e| failure(format!("无法读取引用文件 {name}: {e}")))?;
+                if written != size {
+                    return Err(failure(format!("打包时文件大小发生变化：{name}")));
+                }
             }
         }
     }
@@ -1230,19 +1286,61 @@ mod streaming_tests {
             let files = store.join("cloud").join(key).join("files");
             fs::create_dir_all(&files).unwrap();
             let source = files.join("main.schema.yaml");
-            fs::write(&source, format!("schema: {{ schema_id: main, name: {key} }}\n")).unwrap();
+            let mut config = format!("schema: {{ schema_id: main, name: {key} }}\n");
+            if key == "two" {
+                config.push_str("engine: {filters: [lua_filter@fixture]}\n");
+            }
+            fs::write(&source, config).unwrap();
             let past = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
             fs::File::options().write(true).open(source).unwrap().set_times(fs::FileTimes::new().set_modified(past)).unwrap();
         }
+        let sources = store.join("cloud/two/files");
+        for (name, bytes) in [
+            ("lua/runtime/extra.lua", "return 'loaded dynamically'"),
+            ("custom/feature.custom.yaml", "patch: {feature: true}"),
+            ("assets/build/data.txt", "package asset"),
+            ("default.custom.yaml", "patch:\n  schema_list: [{schema: other}]\n  switcher/caption: Fixture\n"),
+            ("rime.lua", "fixture = require('runtime.extra')\nrequire('runtime.extra')\n"),
+            ("sync/private.txt", "do not publish"),
+        ] {
+            let destination = sources.join(name);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::write(destination, bytes).unwrap();
+        }
         let build = root.join("runtime/two/build");
         fs::create_dir_all(&build).unwrap();
+        fs::create_dir_all(root.join("runtime/two/assets/shared")).unwrap();
+        fs::create_dir_all(root.join("runtime/two/assets/build")).unwrap();
+        fs::write(root.join("runtime/two/assets/build/data.txt"), "local override").unwrap();
+        fs::write(root.join("runtime/two/assets/shared/private.txt"), "local file").unwrap();
         fs::write(root.join(RuntimeDirs::MIGRATION_MARKER), r#"{"version":1,"runtime_package":"one"}"#).unwrap();
-        fs::write(build.join("main.schema.yaml"), "schema: { schema_id: main, name: two }\n").unwrap();
+        fs::write(
+            build.join("main.schema.yaml"),
+            fs::read(sources.join("main.schema.yaml")).unwrap(),
+        )
+        .unwrap();
         let bundle = verified_package(root, None, "two", &[id], None).unwrap();
         let mut archive = zip::ZipArchive::new(Cursor::new(bundle.bytes)).unwrap();
         let mut schema = String::new();
         archive.by_name("main.schema.yaml").unwrap().read_to_string(&mut schema).unwrap();
         assert!(schema.contains("name: two"));
+        for name in [
+            "lua/runtime/extra.lua",
+            "custom/feature.custom.yaml",
+            "assets/build/data.txt",
+            "rime.lua",
+        ] {
+            let mut contents = Vec::new();
+            archive.by_name(name).unwrap().read_to_end(&mut contents).unwrap();
+            assert_eq!(contents, fs::read(sources.join(name)).unwrap());
+        }
+        let mut defaults = String::new();
+        archive.by_name("default.custom.yaml").unwrap().read_to_string(&mut defaults).unwrap();
+        assert!(defaults.contains("switcher/caption: Fixture"));
+        assert!(defaults.contains("schema: main"));
+        assert!(!defaults.contains("schema: other"));
+        assert!(archive.by_name("sync/private.txt").is_err());
+        assert!(archive.by_name("assets/shared/private.txt").is_err());
     }
 
     #[test]

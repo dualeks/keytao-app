@@ -1,5 +1,8 @@
 use super::{PackageMeta, excluded_from_manifest, safe_path, sha256_reader, validate_relative};
-use crate::generic_rime::{DEFAULT_MAX_EXPANDED_BYTES, NOMEDIA_FILE, has_excluded_hidden_component};
+use crate::generic_rime::{
+    DEFAULT_MAX_EXPANDED_BYTES, NOMEDIA_FILE, has_excluded_hidden_component,
+    is_custom_directory_entry,
+};
 use crate::package_store::{PackageStore, Staging};
 use crate::{Core, CoreError, package_fs::context};
 use keytao_core::runtime_log::AppOperation;
@@ -56,6 +59,7 @@ fn excluded_common(relative: &str, exclude_default_custom: bool) -> bool {
                 || part.ends_with(".userdb")
                 || part.ends_with(".leveldb")
                 || (exclude_default_custom
+                    && !is_custom_directory_entry(relative)
                     && matches!(part, "default.custom.yaml" | "default-custom.yaml"))
                 // Schemes import their user dictionaries, so ship them; install keeps an
                 // existing copy in the Rime root and only fills in a missing one.
@@ -175,7 +179,7 @@ fn collect(
     prefix: &str,
     files: &mut BTreeMap<String, ImportFile>,
     size: &mut u64,
-    skip_trime_assets: bool,
+    from_git: bool,
 ) -> Result<(), CoreError> {
     let entries = import_io(fs::read_dir(directory), "读取目录", directory)?;
     for entry in entries {
@@ -190,14 +194,17 @@ fn collect(
         } else {
             format!("{prefix}/{name}")
         };
-        if excluded(&relative) {
+        let skip = if from_git {
+            excluded_from_archive_extract(&relative)
+                || matches!(relative.as_str(), "default.custom.yaml" | "default-custom.yaml")
+        } else {
+            excluded(&relative)
+        };
+        if skip {
             tracing::warn!(path = %path.display(), "Skipping hidden, protected or runtime import entry");
             continue;
         }
         validate_relative(&relative).map_err(CoreError::Other)?;
-        if skip_trime_assets && crate::generic_rime::is_trime_asset(&relative) {
-            continue;
-        }
         let metadata = import_io(entry.metadata(), "读取文件属性", &path)?;
         let kind = metadata.file_type();
         let is_nomedia = relative.rsplit('/').next() == Some(NOMEDIA_FILE);
@@ -216,7 +223,7 @@ fn collect(
             )));
         }
         if kind.is_dir() && !is_nomedia {
-            collect(&path, &relative, files, size, skip_trime_assets)?;
+            collect(&path, &relative, files, size, from_git)?;
         } else if kind.is_file() {
             if files.len() >= MAX_LOCAL_IMPORT_FILES {
                 return Err(too_many_files_local_error());
@@ -226,7 +233,10 @@ fn collect(
                 return Err(oversized_local_error(&relative, next_size));
             }
             *size = next_size;
-            let file = if relative.ends_with(".custom.yaml") {
+            let file = if !from_git
+                && relative.ends_with(".custom.yaml")
+                && !is_custom_directory_entry(&relative)
+            {
                 let bytes = read_source(&path, metadata.len())?;
                 let content = std::str::from_utf8(&bytes)
                     .map_err(|error| CoreError::Other(error.to_string()))?;
@@ -1073,7 +1083,7 @@ fn filter_files_for_schema_group(
                 continue;
             }
             if let Some(id) = relative.strip_suffix(".custom.yaml")
-                && !matches!(id, "default" | "squirrel" | "weasel")
+                && all_files.contains_key(&format!("{id}.schema.yaml"))
             {
                 if group_owned_schemas.contains(id) {
                     selected.insert(relative.clone(), file.clone());
@@ -1213,7 +1223,7 @@ pub fn import_local_scheme_selected(
 
 fn scan_directory_schemas(
     directory: &Path,
-    skip_trime_assets: bool,
+    from_git: bool,
 ) -> Result<
     (
         BTreeMap<String, ImportFile>,
@@ -1235,7 +1245,7 @@ fn scan_directory_schemas(
     }
     let mut files = BTreeMap::new();
     let mut total_size = 0;
-    collect(directory, "", &mut files, &mut total_size, skip_trime_assets)?;
+    collect(directory, "", &mut files, &mut total_size, from_git)?;
     let mut schemas: Vec<_> = files
         .keys()
         .filter(|name| !name.contains('/'))
@@ -1248,11 +1258,11 @@ fn scan_directory_schemas(
         ));
     }
     files.retain(|name, _| {
-        name.strip_suffix(".custom.yaml").is_none_or(|schema| {
-            !name.contains('/')
-                && !matches!(schema, "squirrel" | "weasel")
-                && schemas.iter().any(|id| id == schema)
-        })
+        is_custom_directory_entry(name)
+            || name.strip_suffix(".custom.yaml").is_none_or(|schema| {
+                !matches!(name.as_str(), "squirrel.custom.yaml" | "weasel.custom.yaml")
+                    && (from_git || (!name.contains('/') && schemas.iter().any(|id| id == schema)))
+            })
     });
     let defaults = ["default.yaml", "default-custom.yaml", "default.custom.yaml"]
         .into_iter()
@@ -1355,8 +1365,7 @@ pub(super) fn import_local_scheme_with(
     let directory = directory
         .canonicalize()
         .map_err(|error| context("读取方案目录", directory, error))?;
-    let skip_trime_assets = core.env().platform == crate::Platform::Android && options.git.is_some();
-    let (files, defaults, schemas) = scan_directory_schemas(&directory, skip_trime_assets)?;
+    let (files, defaults, schemas) = scan_directory_schemas(&directory, options.git.is_some())?;
     let partitions = compute_schema_partitions(&directory, &files, &schemas);
     let groups = group_schemas_into_families(&files, &schemas, &partitions);
 

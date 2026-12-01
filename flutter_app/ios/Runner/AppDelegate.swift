@@ -130,7 +130,6 @@ enum KeyTaoIOSBundledData {
     case either
   }
 
-  private static let appGroupIdentifier = "group.ink.rea.keytao-app"
   private var iosChannel: FlutterMethodChannel?
   private let pathsQueue = DispatchQueue(label: "ink.rea.keytao-app.paths")
   private var preparedPaths: [String: String]?
@@ -224,7 +223,7 @@ enum KeyTaoIOSBundledData {
       }
     }
     let fullAccess: Any = enabled
-      ? (UserDefaults(suiteName: appGroupIdentifier)?.bool(forKey: "keyboardFullAccess") == true) as Any
+      ? (KeyTaoIOSAppGroup.resolve()?.defaults?.bool(forKey: "keyboardFullAccess") == true) as Any
       : NSNull()
     return ["enabled": enabled, "fullAccess": fullAccess]
   }
@@ -564,12 +563,9 @@ enum KeyTaoIOSBundledData {
 
   private static func preparePaths() throws -> [String: String] {
     let manager = FileManager.default
-    guard let group = manager.containerURL(
-      forSecurityApplicationGroupIdentifier: appGroupIdentifier
-    ) else {
-      // A private fallback would break the frozen shared-root contract.
+    guard let appGroup = KeyTaoIOSAppGroup.resolve() else {
       throw NSError(domain: "keytao/ios", code: 1, userInfo: [
-        NSLocalizedDescriptionKey: "App Group group.ink.rea.keytao-app is unavailable."
+        NSLocalizedDescriptionKey: "无法访问 KeyTao 的共享容器。请为主 App 和键盘扩展签入同一个 App Group。"
       ])
     }
     let data = try manager.url(
@@ -578,8 +574,7 @@ enum KeyTaoIOSBundledData {
     let cache = try manager.url(
       for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true
     ).appendingPathComponent("ink.rea.keytao-app", isDirectory: true)
-    // Keep this suffix identical to KeyTaoIOSPaths.userRoot() in the keyboard package.
-    let userRoot = group.appendingPathComponent("keytao", isDirectory: true)
+    let userRoot = appGroup.userRoot
     for directory in [data, cache, userRoot] {
       try manager.createDirectory(at: directory, withIntermediateDirectories: true)
     }

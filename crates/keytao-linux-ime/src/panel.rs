@@ -1184,6 +1184,8 @@ impl PanelRenderer {
             theme.panel.background,
             theme.panel.border_color,
             self.s(theme.panel.border_width),
+            None,
+            theme.panel.material,
         );
 
         let mut y = panel_pad_top;
@@ -1357,10 +1359,17 @@ impl PanelRenderer {
             theme.mode_hint.background,
             theme.mode_hint.border_color,
             self.s(theme.mode_hint.border_width),
+            Some(self.s(1.0)),
+            theme.panel.material,
         );
 
         let x = (width as f32 - text_width) * 0.5 - left;
         let baseline = (hint_height as f32 - text_height) * 0.5 - top;
+        let outline = theme.mode_hint_outline_color();
+        let offset = (hint_size * 0.04).max(1.0);
+        for (dx, dy) in [(0.0, -offset), (-offset, 0.0), (offset, 0.0), (0.0, offset)] {
+            self.draw_text(&mut pm, label, x + dx, baseline + dy, bgra(outline), hint_size);
+        }
         self.draw_text(
             &mut pm,
             &label,

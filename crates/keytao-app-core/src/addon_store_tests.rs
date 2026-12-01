@@ -66,7 +66,7 @@ fn removing_withdrawn_addon_removes_only_its_converted_dictionaries() {
 }
 
 #[test]
-fn android_downloaded_addon_does_not_publish_trime_assets() {
+fn android_downloaded_addon_keeps_frontend_assets_in_its_own_package() {
     let directory = tempfile::tempdir().unwrap();
     let core = core(directory.path());
     let root = directory.path().join("rime");
@@ -85,13 +85,13 @@ fn android_downloaded_addon_does_not_publish_trime_assets() {
     drop(store.commit_isolated(&source, &manifest_bytes(entries)).unwrap());
     let installed = isolated_files(&core, "rime_frost").unwrap();
     assert!(installed.join("rime_frost.schema.yaml").exists());
-    assert!(!installed.join("backgrounds").exists());
-    assert!(!installed.join("trime.yaml").exists());
-    assert!(!installed.join("example.trime.yaml").exists());
+    for (name, bytes) in entries {
+        assert_eq!(fs::read(installed.join(name)).unwrap(), *bytes);
+    }
     assert_eq!(fs::read(root.join("trime.yaml")).unwrap(), b"existing user theme");
     let manifest = store.read_manifest().unwrap().unwrap();
     let manifest = serde_json::from_slice(&manifest).unwrap();
-    assert_eq!(parse_manifest(&manifest, "rime_frost").unwrap().len(), 1);
+    assert_eq!(parse_manifest(&manifest, "rime_frost").unwrap().len(), entries.len());
 }
 
 #[test]

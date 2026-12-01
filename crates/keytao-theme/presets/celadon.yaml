@@ -7,7 +7,7 @@ common:
   cornerRadius: 18
   font: {weight: medium}
 pc:
-  panel: {gap: 5, paddingX: 9, paddingY: 8}
+  panel: {material: frosted, gap: 5, paddingX: 9, paddingY: 8}
   candidate: {cornerRadius: 12, borderWidth: 1}
 mobile:
   keyboard:
@@ -15,7 +15,7 @@ mobile:
 light:
   common: {accentColor: "#18766A", backgroundColor: "#F2FAF7"}
   pc:
-    panel: {borderColor: "#BBD9D0"}
+    panel: {background: "#F2FAF7D9", borderColor: "#BBD9D0"}
     candidate:
       foreground: "#183A33"
       labelColor: "#496B62"
@@ -28,7 +28,7 @@ light:
 dark:
   common: {accentColor: "#82D9C3", backgroundColor: "#142B28"}
   pc:
-    panel: {borderColor: "#42645D"}
+    panel: {background: "#142B28E6", borderColor: "#42645D"}
     candidate:
       foreground: "#DFF3ED"
       labelColor: "#A8C8BF"
