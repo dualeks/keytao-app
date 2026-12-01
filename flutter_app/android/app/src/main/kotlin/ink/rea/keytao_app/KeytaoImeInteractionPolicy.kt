@@ -6,6 +6,17 @@ import org.json.JSONObject
 import java.text.BreakIterator
 import java.util.Locale
 
+internal fun candidateWordActions(hasTarget: Boolean, hasPackage: Boolean, canDelete: Boolean): List<String> =
+    buildList {
+        val canManageStock = hasTarget && hasPackage
+        if (canManageStock) add("pin_candidate")
+        if (canDelete) add("delete") else if (canManageStock) add("hide_candidate")
+        if (hasTarget) {
+            add("edit_code_order")
+            add("insert_code_word")
+        }
+    }
+
 internal class CandidateStripLayout(width: Float, inset: Float, preferredButtonWidth: Float, private val navigation: KeytaoPanelNavigation) {
     private val space = (width - 2 * inset).coerceAtLeast(0f)
     private val cells = if (navigation.canGoPrevious) 3 else 2

@@ -9,6 +9,18 @@ import org.junit.Test
 
 class KeytaoImeInteractionPolicyTest {
     @Test
+    fun candidateWordMenuUsesHideForStockAndDeleteForLearnedWords() {
+        assertEquals(
+            listOf("pin_candidate", "hide_candidate", "edit_code_order", "insert_code_word"),
+            candidateWordActions(hasTarget = true, hasPackage = true, canDelete = false),
+        )
+        assertEquals(
+            listOf("pin_candidate", "delete", "edit_code_order", "insert_code_word"),
+            candidateWordActions(hasTarget = true, hasPackage = true, canDelete = true),
+        )
+        assertEquals(emptyList<String>(), candidateWordActions(hasTarget = false, hasPackage = false, canDelete = false))
+    }
+    @Test
     fun `next page follows the final candidate within the scrolling viewport`() {
         for (width in listOf(90f, 160f, 360f, 820f)) {
             for (previous in listOf(false, true)) {

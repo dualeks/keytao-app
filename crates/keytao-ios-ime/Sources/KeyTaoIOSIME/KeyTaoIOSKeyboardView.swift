@@ -197,6 +197,16 @@ final class KeyTaoIOSKeyboardView: UIView {
         var code: String
         var request: KeyTaoCandidateWordRequest?
         var deletionUnavailable: Bool = false
+
+        var label: String { "\(text) · 编码 \(code)" }
+
+        var actions: [String] {
+            keyTaoCandidateWordActions(
+                hasTarget: request != nil,
+                hasPackage: request?.packageKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
+                canDelete: !deletionUnavailable
+            )
+        }
     }
 
     private struct CandidateMenuActionRect {
@@ -1725,12 +1735,14 @@ final class KeyTaoIOSKeyboardView: UIView {
             return
         }
         let preedit = state.candidatePanel.preedit ?? state.preedit
-        candidateMenu = CandidateMenuState(
+        let menu = CandidateMenuState(
             globalIndex: candidate.selectIndex, pageIndex: local, text: candidate.label,
             code: request?.code ?? candidate.comment.flatMap { $0.isEmpty ? nil : $0 } ?? (preedit.isEmpty ? "暂无编码" : preedit),
             request: request,
             deletionUnavailable: local.map { delegate?.keyboardView(self, candidateIsUserPhrase: $0) != true } ?? true
         )
+        guard !menu.actions.isEmpty else { return }
+        candidateMenu = menu
         performMediumFeedback(playSound: false)
         invalidateLayoutAndDisplay()
     }
@@ -1744,11 +1756,15 @@ final class KeyTaoIOSKeyboardView: UIView {
                 delegate?.performCandidateWordAction(globalIndex: menu.globalIndex, request: request, action: action)
             }
         case "delete":
-            if let index = menu.pageIndex,
-               state.candidates.indices.contains(index), state.candidates[index].text == menu.text,
+            if let index = menu.pageIndex, state.candidates.indices.contains(index),
+               panelCandidateGlobalIndex(index) == menu.globalIndex,
+               state.candidates[index].text == menu.text,
+               menu.request == nil || delegate?.candidateWordRequest(
+                   globalIndex: menu.globalIndex, word: menu.text, schema: state.schemaId
+               ) == menu.request,
                delegate?.keyboardView(self, deleteCandidate: index) != true {
                 menu.deletionUnavailable = true
-                candidateMenu = menu
+                if !menu.actions.isEmpty { candidateMenu = menu }
             }
             performSelectionFeedback(playSound: false)
         default:
@@ -2357,20 +2373,15 @@ final class KeyTaoIOSKeyboardView: UIView {
         let leftPadding = panelGap * 1.5
         let top: CGFloat = 7
         let bottom = config.candidateBarHeightDp - 7
-        var buttons: [String] = []
-        if let request = menu.request {
-            if request.packageKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
-                buttons += ["pin_candidate", "hide_candidate"]
-            }
-            buttons += ["edit_code_order", "insert_code_word"]
-        }
-        if !menu.deletionUnavailable { buttons.append("delete") }
-        let buttonWidth = min(86, (bounds.width - 2 * leftPadding) / CGFloat(buttons.count + 1))
-        let codeRight = bounds.width - leftPadding - CGFloat(buttons.count) * buttonWidth
+        let buttons = menu.actions
+        let buttonWidth = min(48, max(0, (bounds.width - 2 * leftPadding) / CGFloat(buttons.count + 2)))
+        let maxCodeWidth = bounds.width - 2 * leftPadding - CGFloat(buttons.count) * buttonWidth - gap / 2
+        let codeWidth = max(0, min(maxCodeWidth, ceil(textWidth(menu.label, size: candidateLabelSize())) + 14))
+        let codeRight = leftPadding + codeWidth + gap / 2
         let codeRect = CGRect(
             x: leftPadding,
             y: top,
-            width: max(0, codeRight - gap / 2 - leftPadding),
+            width: codeWidth,
             height: max(0, bottom - top)
         )
         var actions = [CandidateMenuActionRect(action: "close", rect: codeRect)]
@@ -2426,12 +2437,13 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func makeAccessibilityElements() -> [UIAccessibilityElement] {
         var elements: [UIAccessibilityElement] = []
-        if candidateMenu != nil {
+        if let menu = candidateMenu {
             return candidateMenuActionRects.map { button in
                 let element = KeyTaoActivatingAccessibilityElement(accessibilityContainer: self)
                 element.accessibilityFrameInContainerSpace = button.rect
                 element.accessibilityTraits = .button
-                element.accessibilityLabel = candidateMenuActionLabel(button.action)
+                element.accessibilityLabel = button.action == "close"
+                    ? "\(menu.text)，关闭候选操作" : candidateMenuActionLabel(button.action)
                 element.activation = { [weak self] in
                     self?.activateCandidateMenuAction(button.action)
                     return self != nil
@@ -2728,42 +2740,49 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func candidateMenuActionLabel(_ action: String) -> String {
         switch action {
-        case "pin_candidate": return "置顶"
-        case "hide_candidate": return "隐藏"
-        case "edit_code_order": return "修改词条"
+        case "pin_candidate": return "置顶候选词"
+        case "hide_candidate": return "隐藏候选词"
+        case "edit_code_order": return "编辑词条"
         case "insert_code_word": return "插入词条"
-        case "delete": return "删除该词"
-        default: return "关闭"
+        case "delete": return "删除用户词"
+        default: return "关闭候选操作"
         }
     }
 
     private func drawCandidateMenu(_ menu: CandidateMenuState) {
-        let codeText = "\(menu.text) · 编码 \(menu.code)"
         guard let codeRect = candidateMenuActionRects.first(where: { $0.action == "close" })?.rect else {
             return
         }
         keyBackgroundColor().setFill()
         UIBezierPath(roundedRect: codeRect, cornerRadius: candidateCornerRadius()).fill()
         drawTruncatedText(
-            menu.deletionUnavailable && menu.request == nil ? "\(codeText) · 无可用操作" : codeText,
-            in: codeRect,
+            menu.label,
+            in: codeRect.insetBy(dx: 7, dy: 0),
             color: theme.mobile.candidateBar.foreground.uiColor,
             size: candidateLabelSize(),
-            alignment: .center
+            alignment: .left
         )
         for button in candidateMenuActionRects.dropFirst() {
             let pressed = pressedCandidateMenuAction?.action == button.action
-            drawSurfaceShadow(button.rect, pressed: pressed)
-            (pressed ? theme.mobile.candidateBar.selectedBackground.uiColor : keyBackgroundColor()).setFill()
-            UIBezierPath(roundedRect: button.rect, cornerRadius: candidateCornerRadius()).fill()
-            let label = candidateMenuActionLabel(button.action)
-            let narrow = button.rect.width < candidateLabelSize() * CGFloat(label.count) + 4
-            drawTruncatedText(
-                narrow ? String(label.prefix(2)) : label,
+            if pressed {
+                theme.mobile.candidateBar.selectedBackground.uiColor.setFill()
+                UIBezierPath(roundedRect: button.rect, cornerRadius: candidateCornerRadius()).fill()
+            }
+            let (glyph, fallback): (String, String)
+            switch button.action {
+            case "pin_candidate": (glyph, fallback) = ("\u{f037}", "↑")
+            case "hide_candidate": (glyph, fallback) = ("\u{ecb7}", "⊘")
+            case "delete": (glyph, fallback) = ("\u{ec26}", "⌫")
+            case "edit_code_order": (glyph, fallback) = ("\u{efe0}", "✎")
+            case "insert_code_word": (glyph, fallback) = ("\u{ee63}", "+")
+            default: continue
+            }
+            drawRemix(
+                glyph,
                 in: button.rect,
                 color: pressed ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.candidateBar.foreground.uiColor,
-                size: candidateLabelSize(),
-                alignment: .center
+                size: min(20, button.rect.width, button.rect.height),
+                fallback: fallback
             )
         }
     }

@@ -144,7 +144,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val code: String,
         val target: CandidateWordTarget?,
         val deletionUnavailable: Boolean = false,
-    )
+    ) {
+        val label: String get() = "$text · 编码 $code"
+
+        val actions: List<String>
+            get() = candidateWordActions(target != null, !target?.packageKey.isNullOrBlank(), !deletionUnavailable)
+    }
     private data class CandidateMenuActionRect(val action: String, val rect: RectF)
     private data class ClipboardDeleteRect(
         val clipboardKey: String, val rect: RectF, val media: Boolean = false, val pin: Boolean = false,
@@ -268,7 +273,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private val voiceLevels = FloatArray(24)
     private var voiceLevelIndex = 0
     private var voiceLevelRedrawAtMs = 0L
-    private var voiceOverlayTouchActive = false
+    private var voiceBarTouchActive = false
 
     internal fun updateVoiceInput(
         available: Boolean,
@@ -537,7 +542,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 (!fromExpandedList || it.hasSameSource(expandedCandidateSource))
         }
         candidateLongPressConsumed = true
-        candidateMenu = CandidateMenuState(
+        val menu = CandidateMenuState(
             globalIndex = candidate.index,
             pageIndex = pageIndex,
             text = candidate.label,
@@ -546,6 +551,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 ?: state.preedit.ifBlank { candidate.comment?.takeIf(String::isNotBlank) ?: "暂无编码" },
             deletionUnavailable = !currentPageWord || listener?.onCandidateIsUserPhrase(pageIndex) != true,
         )
+        if (menu.actions.isEmpty()) return false
+        candidateMenu = menu
         performConfiguredHaptic(strong = true, playSound = false)
         rebuildInteractiveRects()
         invalidate()
@@ -1185,7 +1192,6 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             }
             textPaint.typeface = theme.typeface
             drawFloatingInteractionHints(canvas)
-            drawVoiceInputOverlay(canvas)
             canvas.restoreToCount(contentClip)
             refreshAccessibilityNodes()
             if (
@@ -1442,6 +1448,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             append(voicePrivacyAllowed).append('|')
             append(voicePermanentlyDenied).append('|')
             append(voiceState).append('|')
+            append(candidateMenu?.text).append('|')
+            append(candidateMenu?.actions).append('|')
             append(width).append('x').append(height).append('|')
             append(config.keyboardHeightScale).append('|')
             append(keyRects.size).append('|')
@@ -1473,6 +1481,15 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                     listener?.onUserInteraction()
                 },
             )
+        }
+        candidateMenu?.let { menu ->
+            return candidateMenuActionRects.mapIndexed { index, button ->
+                AccessibilityTarget(
+                    accessibilityCandidateMenuBase + index,
+                    if (button.action == "close") "${menu.text}，关闭候选操作" else candidateMenuActionLabel(button.action),
+                    button.rect,
+                ) { activateCandidateMenuAction(button.action) }
+            }
         }
         val targets = mutableListOf<AccessibilityTarget>()
         candidateExpandRect?.let { rect ->
@@ -1720,23 +1737,23 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         if (secondaryCandidateClick.touch(event.actionMasked, event.downTime, secondary) {
                 showPointerCandidateMenu(event.x, event.y)
             }) return true
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) voiceOverlayTouchActive = false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) voiceBarTouchActive = false
         if (
-            !voiceOverlayTouchActive && voiceState != KeytaoVoiceInput.State.IDLE &&
+            !voiceBarTouchActive && voiceState != KeytaoVoiceInput.State.IDLE &&
             (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN)
         ) {
             val index = event.actionIndex
             val x = event.getX(index)
             val y = event.getY(index)
-            if (voiceOverlayRect().contains(x, y)) {
-                voiceOverlayTouchActive = true
+            if (voiceBarRect().contains(x, y)) {
+                voiceBarTouchActive = true
                 clearActiveKeyTouches()
                 if (voiceCloseRect().contains(x, y)) listener?.onUserInteraction()
             }
         }
-        if (voiceOverlayTouchActive) {
+        if (voiceBarTouchActive) {
             if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                voiceOverlayTouchActive = false
+                voiceBarTouchActive = false
             }
             return true
         }
@@ -2048,6 +2065,10 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private fun drawCandidateBar(canvas: Canvas) {
+        if (voiceState != KeytaoVoiceInput.State.IDLE) {
+            drawVoiceInputBar(canvas)
+            return
+        }
         val barHeight = dp(config.candidateBarHeightDp)
         val content = candidateBarContent()
         paint.style = Paint.Style.FILL
@@ -2131,46 +2152,51 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         menu: CandidateMenuState,
     ) {
         val codeRect = candidateMenuActionRects.firstOrNull { it.action == "close" }?.rect ?: return
-        val codeText = "${menu.text} · 编码 ${menu.code}"
         paint.style = Paint.Style.FILL
         paint.color = theme.keyBackground.toArgb()
         canvas.drawRoundRect(codeRect, dp(candidateCornerRadiusDp()), dp(candidateCornerRadiusDp()), paint)
-        textPaint.textAlign = Paint.Align.CENTER
+        val padding = dp(7f)
+        textPaint.textAlign = Paint.Align.LEFT
         textPaint.textSize = sp(candidateLabelSizeSp())
         textPaint.color = theme.keyForeground.toArgb()
         canvas.save()
         canvas.clipRect(codeRect)
         canvas.drawText(
-            if (menu.deletionUnavailable && menu.target == null) "$codeText · 系统词不可删除" else codeText,
-            codeRect.centerX(),
+            TextUtils.ellipsize(menu.label, textPaint, (codeRect.width() - 2 * padding).coerceAtLeast(0f), TextUtils.TruncateAt.END).toString(),
+            codeRect.left + padding,
             codeRect.centerY() + textBaselineOffset(textPaint),
             textPaint,
         )
         canvas.restore()
         for ((action, rect) in candidateMenuActionRects.drop(1)) {
             val pressed = pressedCandidateMenuAction?.action == action
-            drawSurfaceShadow(canvas, rect)
-            paint.style = Paint.Style.FILL
-            paint.color = if (pressed) theme.keySelectedBackground.toArgb() else theme.keyBackground.toArgb()
-            canvas.drawRoundRect(rect, dp(candidateCornerRadiusDp()), dp(candidateCornerRadiusDp()), paint)
-            textPaint.color = if (pressed) theme.keySelectedForeground.toArgb() else theme.keyForeground.toArgb()
-            val label = when (action) {
-                "pin_candidate" -> "置顶"
-                "hide_candidate" -> "隐藏"
-                "edit_code_order" -> "修改词条"
-                "insert_code_word" -> "插入词条"
-                else -> "删除该词"
+            if (pressed) {
+                paint.color = theme.keySelectedBackground.toArgb()
+                canvas.drawRoundRect(rect, dp(candidateCornerRadiusDp()), dp(candidateCornerRadiusDp()), paint)
             }
-            canvas.save()
-            canvas.clipRect(rect)
-            canvas.drawText(
-                if (textPaint.measureText(label) > rect.width() - dp(4f)) label.take(2) else label,
-                rect.centerX(),
-                rect.centerY() + textBaselineOffset(textPaint),
-                textPaint,
+            val glyph = when (action) {
+                "pin_candidate" -> "\uf037"
+                "hide_candidate" -> "\uecb7"
+                "delete" -> "\uec26"
+                "edit_code_order" -> "\uefe0"
+                "insert_code_word" -> "\uee63"
+                else -> continue
+            }
+            val color = if (pressed) theme.keySelectedForeground else theme.keyForeground
+            drawRemixIcon(
+                canvas, glyph, rect.centerX(), rect.centerY(),
+                minOf(dp(20f), rect.width(), rect.height()), color.toArgb(),
             )
-            canvas.restore()
         }
+    }
+
+    private fun candidateMenuActionLabel(action: String): String = when (action) {
+        "pin_candidate" -> "置顶候选词"
+        "hide_candidate" -> "隐藏候选词"
+        "delete" -> "删除用户词"
+        "edit_code_order" -> "编辑词条"
+        "insert_code_word" -> "插入词条"
+        else -> "关闭候选操作"
     }
 
     private fun rebuildCandidateMenuLayout(barHeight: Float, leftPadding: Float) {
@@ -2181,23 +2207,17 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val gap = dp(panelGapDp).coerceAtLeast(dp(4f))
         val top = dp(7f)
         val bottom = barHeight - dp(7f)
-        val buttons = buildList {
-            if (menu.target != null) {
-                if (!menu.target.packageKey.isNullOrBlank()) {
-                    add("pin_candidate")
-                    add("hide_candidate")
-                }
-                add("edit_code_order")
-                add("insert_code_word")
-            }
-            if (!menu.deletionUnavailable) add("delete")
-        }
-        val buttonWidth = (width - 2 * leftPadding) / (buttons.size + 1)
-        val codeRight = width - leftPadding - buttons.size * buttonWidth
+        val buttons = menu.actions
+        val buttonWidth = min(dp(48f), ((width - 2 * leftPadding) / (buttons.size + 2)).coerceAtLeast(0f))
+        val maxCodeWidth = width - 2 * leftPadding - buttons.size * buttonWidth - gap / 2f
+        textPaint.typeface = theme.typeface
+        textPaint.textSize = sp(candidateLabelSizeSp())
+        val codeWidth = min(maxCodeWidth, kotlin.math.ceil(textPaint.measureText(menu.label)) + dp(14f)).coerceAtLeast(0f)
+        val codeRight = leftPadding + codeWidth + gap / 2f
         val actions = mutableListOf(
             CandidateMenuActionRect(
                 "close",
-                RectF(leftPadding, top, codeRight - gap / 2f, bottom),
+                RectF(leftPadding, top, leftPadding + codeWidth, bottom),
             )
         )
         buttons.forEachIndexed { index, action ->
@@ -2208,6 +2228,27 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             )
         }
         candidateMenuActionRects = actions
+    }
+
+    private fun activateCandidateMenuAction(action: String) {
+        val menu = candidateMenu ?: return
+        candidateMenu = null
+        when (action) {
+            "pin_candidate", "hide_candidate", "edit_code_order", "insert_code_word" -> menu.target?.let {
+                listener?.onCandidateWordAction(menu.globalIndex, it, action)
+            }
+            "delete" -> {
+                val sameRow = panelCandidateGlobalIndex(menu.pageIndex) == menu.globalIndex &&
+                    state.candidates.getOrNull(menu.pageIndex)?.text == menu.text &&
+                    (menu.target == null || menu.target == listener?.candidateWordTarget(menu.globalIndex))
+                if (!sameRow || listener?.onDeleteCandidate(menu.pageIndex) != true) {
+                    candidateMenu = menu.copy(deletionUnavailable = true).takeIf { it.actions.isNotEmpty() }
+                }
+                performConfiguredSelectionFeedback(playSound = false)
+            }
+        }
+        rebuildInteractiveRects()
+        invalidate()
     }
 
     private fun drawBackspaceDeletionPreview(canvas: Canvas) {
@@ -4702,71 +4743,47 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun voiceOverlayRect(): RectF {
-        val margin = min(dp(8f), min(width, height) / 4f)
-        val availableHeight = min(height.toFloat(), dp(config.candidateBarHeightDp + config.effectiveKeyboardHeightDp * 0.5f))
-        val cardWidth = min(dp(280f), width - margin * 2f).coerceAtLeast(0f)
-        val cardHeight = min(dp(128f), availableHeight - margin * 2f).coerceAtLeast(0f)
-        val left = (width - cardWidth) / 2f
-        val top = (availableHeight - cardHeight) / 2f
-        return RectF(left, top, left + cardWidth, top + cardHeight)
-    }
+    private fun voiceBarRect(): RectF = RectF(0f, 0f, width.toFloat(), min(height.toFloat(), dp(config.candidateBarHeightDp)))
 
     private fun voiceCloseRect(): RectF {
-        val card = voiceOverlayRect()
-        val size = min(dp(48f), min(card.width(), card.height()))
-        return RectF(card.right - size, card.top, card.right, card.top + size)
+        val bar = voiceBarRect()
+        val buttonWidth = min(dp(48f), bar.width())
+        return RectF(bar.right - buttonWidth, bar.top, bar.right, bar.bottom)
     }
 
-    private fun drawVoiceInputOverlay(canvas: Canvas) {
-        if (voiceState == KeytaoVoiceInput.State.IDLE) return
-        val card = voiceOverlayRect()
-        val radius = min(dp(theme.panelCornerRadiusDp), card.height() / 2f)
-        drawSurfaceShadow(canvas, card)
-        paint.style = Paint.Style.FILL
-        paint.color = panelBackgroundColor()
-        canvas.drawRoundRect(card, radius, radius, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = max(1f, dp(1f))
-        paint.color = theme.panelBorder.toArgb()
-        canvas.drawRoundRect(card, radius, radius, paint)
-
+    private fun drawVoiceInputBar(canvas: Canvas) {
+        val bar = voiceBarRect()
         val close = voiceCloseRect()
-        val crossRadius = min(dp(5f), close.width() / 6f)
-        val previousCap = paint.strokeCap
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.strokeWidth = dp(2f)
-        paint.color = theme.keyForeground.toArgb()
-        canvas.drawLine(close.centerX() - crossRadius, close.centerY() - crossRadius,
-            close.centerX() + crossRadius, close.centerY() + crossRadius, paint)
-        canvas.drawLine(close.centerX() + crossRadius, close.centerY() - crossRadius,
-            close.centerX() - crossRadius, close.centerY() + crossRadius, paint)
+        paint.style = Paint.Style.FILL
+        paint.color = theme.candidateBar.themeColor("background").toArgb()
+        canvas.drawRect(bar, paint)
+        drawRemixIcon(canvas, "\ueb99", close.centerX(), close.centerY(), minOf(dp(20f), close.width(), close.height()), theme.keyForeground.toArgb())
 
         paint.color = theme.accentColor.toArgb()
-        val centerY = card.top + card.height() * 0.65f
+        val centerX = (bar.left + close.left) / 2f
+        val centerY = bar.centerY()
         if (voiceState == KeytaoVoiceInput.State.TRANSCRIBING) {
-            val spinnerRadius = min(dp(12f), card.height() * 0.13f)
+            val spinnerRadius = min(dp(9f), bar.height() * 0.2f)
+            paint.style = Paint.Style.STROKE
             paint.strokeWidth = dp(3f)
             val angle = (SystemClock.uptimeMillis() % 1_000L) * 0.36f
-            canvas.drawArc(card.centerX() - spinnerRadius, centerY - spinnerRadius,
-                card.centerX() + spinnerRadius, centerY + spinnerRadius, angle, 250f, false, paint)
+            canvas.drawArc(centerX - spinnerRadius, centerY - spinnerRadius,
+                centerX + spinnerRadius, centerY + spinnerRadius, angle, 250f, false, paint)
             postInvalidateOnAnimation()
         } else {
-            paint.style = Paint.Style.FILL
-            val waveformWidth = card.width() * 0.72f
+            val waveformWidth = (close.left - bar.left) * 0.72f
             val spacing = waveformWidth / voiceLevels.size
             val barWidth = min(dp(5f), spacing * 0.55f)
-            val maxHeight = card.height() * 0.36f
+            val maxHeight = bar.height() * 0.55f
             val minHeight = min(dp(4f), maxHeight)
             for (index in voiceLevels.indices) {
                 val level = voiceLevels[(voiceLevelIndex + index) % voiceLevels.size]
                 val barHeight = minHeight + level * (maxHeight - minHeight)
-                val x = card.centerX() - waveformWidth / 2f + spacing * (index + 0.5f)
+                val x = centerX - waveformWidth / 2f + spacing * (index + 0.5f)
                 canvas.drawRoundRect(x - barWidth / 2f, centerY - barHeight / 2f,
                     x + barWidth / 2f, centerY + barHeight / 2f, barWidth / 2f, barWidth / 2f, paint)
             }
         }
-        paint.strokeCap = previousCap
         paint.style = Paint.Style.FILL
     }
 
@@ -6613,37 +6630,13 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             }
             return true
         }
-        candidateMenu?.let { menu ->
+        candidateMenu?.let {
             val action = pressedCandidateMenuAction
             pressedCandidateMenuAction = null
             resetCandidateTouch()
             resetExpandedCandidateTouch()
             if (action != null && action.rect.contains(x, y)) {
-                when (action.action) {
-                    "pin_candidate", "hide_candidate", "edit_code_order", "insert_code_word" -> {
-                        candidateMenu = null
-                        rebuildInteractiveRects()
-                        menu.target?.let {
-                            listener?.onCandidateWordAction(menu.globalIndex, it, action.action)
-                        }
-                    }
-                    "delete" -> {
-                        val sameRow = panelCandidateGlobalIndex(menu.pageIndex) == menu.globalIndex &&
-                            state.candidates.getOrNull(menu.pageIndex)?.text == menu.text
-                        if (sameRow && listener?.onDeleteCandidate(menu.pageIndex) == true) {
-                            candidateMenu = null
-                            candidateMenuActionRects = emptyList()
-                        } else {
-                            candidateMenu = menu.copy(deletionUnavailable = true)
-                        }
-                        rebuildInteractiveRects()
-                        performConfiguredSelectionFeedback(playSound = false)
-                    }
-                    "close" -> {
-                        candidateMenu = null
-                        rebuildInteractiveRects()
-                    }
-                }
+                activateCandidateMenuAction(action.action)
             }
             invalidate()
             return true
@@ -7632,6 +7625,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         private const val accessibilityVoiceCloseNodeId = 2
         private const val accessibilityPreviousPageNodeId = 3
         private const val accessibilityNextPageNodeId = 4
+        private const val accessibilityCandidateMenuBase = 10
         private const val accessibilityToolbarNodeBase = 1_000
         private const val accessibilityCandidateNodeBase = 2_000
         private const val accessibilityExpandedNodeBase = 3_000

@@ -475,6 +475,19 @@ struct KeyTaoInlineCandidateBarLayout {
     }
 }
 
+func keyTaoCandidateWordActions(hasTarget: Bool, hasPackage: Bool, canDelete: Bool) -> [String] {
+    let canManageStock = hasTarget && hasPackage
+    var actions: [String] = []
+    if canManageStock { actions.append("pin_candidate") }
+    if canDelete {
+        actions.append("delete")
+    } else if canManageStock {
+        actions.append("hide_candidate")
+    }
+    if hasTarget { actions += ["edit_code_order", "insert_code_word"] }
+    return actions
+}
+
 public enum KeyTaoIMEInteractionTuning {
     public static let longPressDelayMinMs = 100
     public static let longPressDelayDefaultMs = 300

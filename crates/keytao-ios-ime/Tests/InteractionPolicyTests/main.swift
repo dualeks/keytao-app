@@ -6,6 +6,19 @@ import CoreGraphics
 var failures: [String] = []
 var checks = 0
 
+expect(
+    keyTaoCandidateWordActions(hasTarget: true, hasPackage: true, canDelete: false),
+    ["pin_candidate", "hide_candidate", "edit_code_order", "insert_code_word"],
+    "a stock candidate can be hidden and edited without trying to delete a learned word"
+)
+expect(
+    keyTaoCandidateWordActions(hasTarget: true, hasPackage: true, canDelete: true),
+    ["pin_candidate", "delete", "edit_code_order", "insert_code_word"],
+    "a learned candidate exposes one removal action"
+)
+expect(keyTaoCandidateWordActions(hasTarget: false, hasPackage: false, canDelete: false), [],
+       "without a valid source there is no empty candidate menu")
+
 do {
     let viewport = CGRect(x: 20, y: 8, width: 48, height: 132)
     let four = KeyTaoSymbolStackLayout(height: 132, count: 4, requested: nil, gap: 4)

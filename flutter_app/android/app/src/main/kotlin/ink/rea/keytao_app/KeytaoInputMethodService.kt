@@ -1398,7 +1398,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         }
         val (state, deleted) = engine.deleteCandidate(index)
         applyState(state)
-        keyboardView?.showMessage(if (deleted) "已删除用户词" else "系统词不可删除")
+        keyboardView?.showMessage(if (deleted) "已删除用户词" else "未能删除用户词")
         return deleted
     }
 

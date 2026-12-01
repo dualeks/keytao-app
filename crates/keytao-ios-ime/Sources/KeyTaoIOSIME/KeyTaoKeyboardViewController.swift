@@ -783,12 +783,11 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         defer { releaseMemoryIfNeeded() }
         guard refreshInputDocumentIfNeeded() else { return false }
         guard inputAvailable, engineCapabilities.candidateDeletion else {
-            showMessage("系统词不可删除")
             return false
         }
         let result = engine.deleteCandidate(index)
         apply(result.state)
-        showMessage(result.deleted ? "已删除用户词" : "系统词不可删除")
+        showMessage(result.deleted ? "已删除用户词" : "未能删除用户词")
         return result.deleted
     }
 
