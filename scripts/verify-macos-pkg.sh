@@ -109,6 +109,7 @@ require_command cpio
 require_command gzip
 require_command file
 require_command lipo
+require_command xcrun
 
 if [ ! -f "$PKG_PATH" ]; then
     echo "ERROR: missing pkg: $PKG_PATH" >&2
@@ -180,7 +181,15 @@ require_file "$IME_APP/Contents/Frameworks/rime-plugins/librime-ime-lm.dylib"
 
 require_architectures "$MAIN_APP/Contents/MacOS/KeyTao"
 require_architectures "$MAIN_APP/Contents/Frameworks/keytao_app_bridge.framework/keytao_app_bridge"
-require_architectures "$IME_APP/Contents/MacOS/KeyTaoIME"
+IME_BINARY="$IME_APP/Contents/MacOS/KeyTaoIME"
+require_architectures "$IME_BINARY"
+# An older Swift compiler can silently omit the native Liquid Glass code.
+for arch in $(lipo -archs "$IME_BINARY"); do
+    if ! xcrun nm -arch "$arch" -ju "$IME_BINARY" | grep -Fx '_OBJC_CLASS_$_NSGlassEffectView' >/dev/null; then
+        echo "ERROR: KeyTaoIME ($arch) is missing native Liquid Glass. Build with Xcode 26 or newer." >&2
+        exit 1
+    fi
+done
 require_architectures "$IME_APP/Contents/Frameworks/libkeytao_core_ffi.dylib"
 for bundle in "$MAIN_APP" "$IME_APP"; do
     require_file "$bundle/Contents/Frameworks/rime-plugins/librime-octagram.dylib"

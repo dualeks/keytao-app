@@ -72,6 +72,12 @@ for required in \
     test -f "$required" || die "missing IPA input: $required"
 done
 test -x "$APP/KeyTao" && test -x "$KEYBOARD/KeyTaoKeyboard" || die "missing executable permissions"
+# Older Swift compilers can omit the keyboard's native Liquid Glass code.
+keyboard_symbols="$(xcrun nm -ju "$KEYBOARD/KeyTaoKeyboard")"
+for glass_class in UIGlassEffect UIGlassContainerEffect; do
+    grep -Fxq "_OBJC_CLASS_\$_$glass_class" <<<"$keyboard_symbols" || \
+        die "KeyTaoKeyboard is missing $glass_class. Build with Xcode 26 or newer."
+done
 plist_value() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist"; }
 [ "$(plist_value "$APP" CFBundleIdentifier)" = "ink.rea.keytao-app" ] || die "wrong app identifier"
 [ "$(plist_value "$KEYBOARD" CFBundleIdentifier)" = "ink.rea.keytao-app.keyboard" ] || die "wrong keyboard identifier"

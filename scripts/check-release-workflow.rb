@@ -93,7 +93,7 @@ matrix = desktop.dig('strategy', 'matrix', 'include')
 expected = {
   ['linux', 'x64'] => ['ubuntu-22.04', %w[deb rpm].map { |ext| "dist/keytao-app-#{version}-linux-x64.#{ext}" }],
   ['linux', 'arm64'] => ['ubuntu-24.04-arm', %w[deb rpm].map { |ext| "dist/keytao-app-#{version}-linux-arm64.#{ext}" }],
-  ['macos', 'universal'] => ['macos-15', ['', '-arm64', '-x86_64'].map { |suffix| "target/keytao-macos-pkg/keytao-app-#{version}-macos#{suffix}.dmg" }],
+  ['macos', 'universal'] => ['macos-26', ['', '-arm64', '-x86_64'].map { |suffix| "target/keytao-macos-pkg/keytao-app-#{version}-macos#{suffix}.dmg" }],
   ['windows', 'x64'] => ['windows-latest', ["target/release/bundle/nsis/keytao-app-#{version}-windows-x64-setup.exe"]]
 }
 check(matrix.map { |m| [m['os_name'], m['package_arch']] }.sort == expected.keys.sort, 'Expected exactly four desktop legs')
@@ -132,7 +132,7 @@ android = jobs.fetch('build-android')
 ios = jobs.fetch('build-ios')
 check(ios['steps'].any? { |s| s['run'] == 'bash crates/keytao-ios-ime/test-interaction-policy.sh' }, 'iOS must run keyboard interaction regressions before packaging')
 check(ios['steps'].any? { |s| s['run'] == 'bash crates/keytao-ios-ime/check-swift-sdk.sh' }, 'iOS must typecheck production keyboard sources with the device SDK before packaging')
-check(android['runs-on'] == 'ubuntu-latest' && ios['runs-on'] == 'macos-15', 'Wrong mobile runners')
+check(android['runs-on'] == 'ubuntu-latest' && ios['runs-on'] == 'macos-26', 'Wrong mobile runners')
 android_run = android['steps'].map { |s| s.fetch('run', '') }.join("\n")
 check(android_run.include?('for abi in armeabi-v7a arm64-v8a x86_64; do') && !android_run.include?('sync --all'), 'Android must import only three ABIs; Gradle syncs assets')
 check(android_run.include?('cd flutter_app/android') && android_run.include?('ndk;27.0.12077973'), 'Wrong Android signing directory or NDK')

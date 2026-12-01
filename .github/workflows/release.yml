@@ -104,7 +104,7 @@ jobs:
             artifacts: |
               dist/keytao-app-${{ needs.prepare.outputs.version }}-linux-arm64.deb
               dist/keytao-app-${{ needs.prepare.outputs.version }}-linux-arm64.rpm
-          - platform: macos-15
+          - platform: macos-26
             os_name: macos
             package_arch: universal
             artifacts: |
@@ -490,7 +490,7 @@ jobs:
 
   build-ios:
     needs: prepare
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       RUSTUP_TOOLCHAIN: ${{ needs.prepare.outputs.rust-toolchain }}
