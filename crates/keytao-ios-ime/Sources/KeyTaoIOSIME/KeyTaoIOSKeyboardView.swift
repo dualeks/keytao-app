@@ -277,7 +277,8 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var candidateBackdrop: UIVisualEffectView?
     private var candidateBackdropMaterial: String?
     private var keyGlassGroup: UIVisualEffectView?
-    private var keyGlassBackground: UIImageView?
+    private var keyGlassShell: UIVisualEffectView?
+    private var keyGlassImage: UIImageView?
     private var keyGlassViews: [UIVisualEffectView] = []
     private let dismissKeyboardButton = UIButton(type: .system)
     private static let backgroundImageQueue = DispatchQueue(label: "ink.rea.keytao.keyboard.background", qos: .utility)
@@ -565,7 +566,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         guard signature != backgroundImageSignature else { return }
         backgroundImageSignature = signature
         keyboardBackgroundImage = nil
-        layoutKeyGlassBackground()
+        layoutKeyGlassShell()
         setNeedsDisplay()
         guard let file, let signature else { return }
         Self.backgroundImageQueue.async { [weak self] in
@@ -573,7 +574,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.backgroundImageSignature == signature else { return }
                 self.keyboardBackgroundImage = UIImage(cgImage: image)
-                self.layoutKeyGlassBackground()
+                self.layoutKeyGlassShell()
                 self.setNeedsDisplay()
             }
         }
@@ -914,9 +915,17 @@ final class KeyTaoIOSKeyboardView: UIView {
         layoutCandidateBackdrop()
     }
 
+    private var usesNativeLiquidGlass: Bool {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) { return theme.mobile.candidateBar.material == "liquid" }
+        #endif
+        return false
+    }
+
     private func updateCandidateBackdrop() {
         let material = theme.mobile.candidateBar.material
-        guard let host = superview, material == "liquid" || material == "frosted" else {
+        guard let host = superview, !usesNativeLiquidGlass,
+              material == "liquid" || material == "frosted" else {
             candidateBackdrop?.removeFromSuperview()
             candidateBackdrop = nil
             candidateBackdropMaterial = nil
@@ -924,19 +933,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         if candidateBackdropMaterial != material || candidateBackdrop?.superview !== host {
             candidateBackdrop?.removeFromSuperview()
-            let effect: UIVisualEffect
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *), material == "liquid" {
-                effect = UIGlassEffect(style: .clear)
-            } else {
-                effect = UIBlurEffect(style: .systemMaterial)
-            }
-            #else
-            effect = UIBlurEffect(style: .systemMaterial)
-            #endif
-            let backdrop = UIVisualEffectView(effect: effect)
+            let backdrop = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
             backdrop.isUserInteractionEnabled = false
-            backdrop.clipsToBounds = effect is UIBlurEffect
+            backdrop.clipsToBounds = true
             // Keep the system effect behind the keyboard's custom-drawn content.
             host.insertSubview(backdrop, belowSubview: self)
             candidateBackdrop = backdrop
@@ -944,16 +943,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         if let backdrop = candidateBackdrop {
             backdrop.overrideUserInterfaceStyle = theme.ui.effectiveColorScheme == "dark" ? .dark : .light
-            let radius = theme.mobile.candidateBar.cornerRadius
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *), material == "liquid" {
-                backdrop.cornerConfiguration = .corners(radius: .fixed(Double(radius)))
-            } else {
-                backdrop.layer.cornerRadius = radius
-            }
-            #else
-            backdrop.layer.cornerRadius = radius
-            #endif
+            backdrop.layer.cornerRadius = theme.mobile.candidateBar.cornerRadius
         }
         layoutCandidateBackdrop()
     }
@@ -967,52 +957,71 @@ final class KeyTaoIOSKeyboardView: UIView {
         if !backdrop.isHidden {
             backdrop.frame = convert(frame, to: host)
         }
-        layoutKeyGlassBackground()
     }
 
     private func updateKeyGlassGroup() {
         #if compiler(>=6.2)
-        if #available(iOS 26.0, *), theme.mobile.candidateBar.material == "liquid",
+        if #available(iOS 26.0, *), usesNativeLiquidGlass,
            let host = superview {
             if keyGlassGroup?.superview !== host {
                 keyGlassGroup?.removeFromSuperview()
-                keyGlassBackground?.removeFromSuperview()
+                keyGlassShell?.removeFromSuperview()
+                keyGlassImage?.removeFromSuperview()
                 keyGlassViews.removeAll()
                 let containerEffect = UIGlassContainerEffect()
                 containerEffect.spacing = 0
                 let group = UIVisualEffectView(effect: containerEffect)
                 group.isUserInteractionEnabled = false
                 group.accessibilityElementsHidden = true
-                let background = UIImageView()
-                background.contentMode = .scaleAspectFill
-                background.clipsToBounds = true
-                let front = (candidateBackdrop as UIView?) ?? self
-                host.insertSubview(group, belowSubview: front)
-                host.insertSubview(background, belowSubview: group)
-                keyGlassBackground = background
+                let shell = UIVisualEffectView()
+                shell.isUserInteractionEnabled = false
+                shell.accessibilityElementsHidden = true
+                let image = UIImageView()
+                image.contentMode = .scaleAspectFill
+                image.clipsToBounds = true
+                host.insertSubview(group, belowSubview: self)
+                host.insertSubview(shell, belowSubview: group)
+                host.insertSubview(image, belowSubview: shell)
+                keyGlassImage = image
+                keyGlassShell = shell
                 keyGlassGroup = group
             }
             return
         }
         #endif
         keyGlassGroup?.removeFromSuperview()
-        keyGlassBackground?.removeFromSuperview()
+        keyGlassShell?.removeFromSuperview()
+        keyGlassImage?.removeFromSuperview()
         keyGlassGroup = nil
-        keyGlassBackground = nil
+        keyGlassShell = nil
+        keyGlassImage = nil
         keyGlassViews.removeAll()
     }
 
-    private func layoutKeyGlassBackground() {
-        guard let background = keyGlassBackground, let host = background.superview else { return }
-        let top = candidateBackdrop?.isHidden == false ? config.candidateBarHeightDp : 0
-        let rect = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+    private func layoutKeyGlassShell() {
+        #if compiler(>=6.2)
+        guard #available(iOS 26.0, *), let shell = keyGlassShell,
+              let image = keyGlassImage, let host = shell.superview else { return }
+        let rect = bounds.insetBy(dx: 2, dy: 2)
+        shell.isHidden = rect.isEmpty
+        image.isHidden = shell.isHidden || keyboardBackgroundImage == nil
+        guard !shell.isHidden else { return }
+        let radius = min(theme.mobile.candidateBar.cornerRadius + 10, min(rect.width, rect.height) / 2)
         let color = theme.mobile.keyboard.background.uiColor
-        background.frame = convert(rect, to: host)
-        background.layer.cornerRadius = layoutPresentation.isCompact ? theme.mobile.keyboard.key.cornerRadius : 0
-        background.image = keyboardBackgroundImage
-        background.backgroundColor = keyboardBackgroundImage == nil ? color : .clear
-        background.alpha = keyboardBackgroundImage == nil ? 1 : color.cgColor.alpha
-        background.isHidden = keyGlassGroup?.isHidden != false
+        let tint = color.withAlphaComponent(color.cgColor.alpha * 0.38)
+        if (shell.effect as? UIGlassEffect)?.tintColor != tint {
+            let effect = UIGlassEffect(style: .regular)
+            effect.tintColor = tint
+            shell.effect = effect
+        }
+        shell.overrideUserInterfaceStyle = theme.ui.effectiveColorScheme == "dark" ? .dark : .light
+        shell.cornerConfiguration = .corners(radius: .fixed(Double(radius)))
+        shell.frame = convert(rect, to: host)
+        image.frame = shell.frame
+        image.layer.cornerRadius = radius
+        image.image = keyboardBackgroundImage
+        image.alpha = color.cgColor.alpha
+        #endif
     }
 
     private func layoutKeyGlass() {
@@ -1020,7 +1029,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         guard #available(iOS 26.0, *), let group = keyGlassGroup,
               let host = group.superview else { return }
         group.isHidden = candidatePanelExpanded || keyRects.isEmpty || bounds.isEmpty
-        layoutKeyGlassBackground()
+        layoutKeyGlassShell()
         guard !group.isHidden else { return }
         group.frame = convert(bounds, to: host)
         group.overrideUserInterfaceStyle = theme.ui.effectiveColorScheme == "dark" ? .dark : .light
@@ -2819,30 +2828,29 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func drawBackground() {
-        guard !bounds.isEmpty, let context = UIGraphicsGetCurrentContext() else { return }
+        guard keyGlassShell?.isHidden != false,
+              !bounds.isEmpty, let context = UIGraphicsGetCurrentContext() else { return }
         let borderWidth = theme.mobile.keyboard.key.borderWidth
         let inset = borderWidth / 2
         let path = layoutPresentation.isCompact
             ? UIBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), cornerRadius: theme.mobile.keyboard.key.cornerRadius)
             : UIBezierPath(rect: bounds)
-        if keyGlassGroup?.isHidden != false {
-            context.saveGState()
-            if candidateBackdrop?.isHidden == false {
-                let top = config.candidateBarHeightDp
-                context.clip(to: CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top)))
-            }
-            if let image = keyboardBackgroundImage {
-                path.addClip()
-                let scale = max(bounds.width / image.size.width, bounds.height / image.size.height)
-                let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-                let rect = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
-                image.draw(in: rect, blendMode: .normal, alpha: CGFloat(theme.mobile.keyboard.background.alpha) / 255)
-            } else {
-                theme.mobile.keyboard.background.uiColor.setFill()
-                path.fill()
-            }
-            context.restoreGState()
+        context.saveGState()
+        if candidateBackdrop?.isHidden == false {
+            let top = config.candidateBarHeightDp
+            context.clip(to: CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top)))
         }
+        if let image = keyboardBackgroundImage {
+            path.addClip()
+            let scale = max(bounds.width / image.size.width, bounds.height / image.size.height)
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            let rect = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
+            image.draw(in: rect, blendMode: .normal, alpha: CGFloat(theme.mobile.keyboard.background.alpha) / 255)
+        } else {
+            theme.mobile.keyboard.background.uiColor.setFill()
+            path.fill()
+        }
+        context.restoreGState()
         guard layoutPresentation.isCompact else { return }
         theme.mobile.keyboard.floating.borderColor.uiColor.setStroke()
         path.lineWidth = borderWidth
@@ -2852,7 +2860,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func drawCandidateBar() {
         let barHeight = config.candidateBarHeightDp
         let content = candidateBarContent()
-        if candidateBackdrop?.isHidden != false {
+        if candidateBackdrop?.isHidden != false && keyGlassShell?.isHidden != false {
             let background = content == .toolbar || content == .functionPanel || content == .clipboardSuggestion
                 ? theme.mobile.keyboard.toolbar.background : theme.mobile.candidateBar.background
             background.uiColor.setFill()
