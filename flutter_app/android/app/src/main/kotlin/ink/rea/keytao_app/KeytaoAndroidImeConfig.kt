@@ -220,16 +220,15 @@ data class KeytaoAndroidImeConfig(
     val hasMnemonics: Boolean = false,
     val numberRowMode: String = "auto",
     val keyGroups: Map<String, KeyGroup> = emptyMap(),
+    val hasCustomKeyboardHeight: Boolean = false,
 ) {
     val effectiveKeyboardHeightDp: Float
-        get() {
-            val baseHeight = if (!numberRowEnabled || numberRowMode != "auto" || rows.isEmpty()) {
-                keyboardHeightDp.toFloat()
-            } else {
-                keyboardHeightDp * (rows.size + 1f) / rows.size
-            }
-            return baseHeight * keyboardHeightScaleFactor
-        }
+        get() = keyboardHeightDp * numberRowHeightFactor * keyboardHeightScaleFactor
+
+    private val numberRowHeightFactor: Float
+        get() = if (numberRowEnabled && numberRowMode == "auto" && rows.isNotEmpty()) {
+            (rows.size + 1f) / rows.size
+        } else 1f
 
     val keyboardHeightScaleFactor: Float
         get() = keyboardHeightScale / 100f
@@ -293,6 +292,45 @@ data class KeytaoAndroidImeConfig(
         )
     }
 
+    fun fittedToDefaultHeight(screenHeightDp: Int, wide: Boolean): KeytaoAndroidImeConfig {
+        if (screenHeightDp <= 0 || hasCustomKeyboardHeight || keyboardId !in adaptiveHeightLayouts) return this
+        val totalHeight = (screenHeightDp * 0.15f + 152).roundToInt()
+            .coerceIn(if (wide) 280 else 240, if (wide) 324 else 280)
+        val rowCount = maxOf(rows.size, asciiRows.size, 1) +
+            if (numberRowEnabled && numberRowMode == "auto") 1 else 0
+        val preferredKeyHeight = if (rowCount <= 4) 48f else 36f
+        val minimumKeyboardHeight = preferredKeyHeight * rowCount + keyboardBottomInsetDp
+        val keyboardHeight = maxOf((totalHeight - candidateBarHeightDp).toFloat(), minimumKeyboardHeight)
+        return copy(
+            keyboardHeightDp = (keyboardHeight / numberRowHeightFactor).roundToInt().coerceAtLeast(160),
+            verticalGapDp = minOf(verticalGapDp, (keyboardHeight - minimumKeyboardHeight) / (rowCount + 1)),
+        )
+    }
+
+    fun fittedToCompactLandscape(screenHeightDp: Int): KeytaoAndroidImeConfig {
+        if (screenHeightDp <= 0) return this
+        val keyboardHeight = effectiveKeyboardHeightDp
+        val total = keyboardHeight + candidateBarHeightDp
+        val target = minOf(total, screenHeightDp * 0.55f)
+        if (target >= total) return this
+        val toolbar = minOf(candidateBarHeightDp, maxOf(32, (candidateBarHeightDp * target / total).roundToInt()))
+        val rowCount = maxOf(
+            rows.size + if (numberRowEnabled && numberRowMode != "hidden") 1 else 0,
+            asciiRows.size, numberRows.size,
+            customRows.filterKeys { it != "symbols" && !it.startsWith("symbols_") }.values.maxOfOrNull { it.size } ?: 0,
+            1,
+        )
+        val minimumKeyboardHeight = rowCount * 36f
+        val targetKeyboardHeight = maxOf(target - toolbar, minimumKeyboardHeight)
+        val scale = targetKeyboardHeight / keyboardHeight
+        return copy(
+            keyboardHeightDp = (keyboardHeightDp * scale).roundToInt(),
+            candidateBarHeightDp = toolbar,
+            verticalGapDp = minOf(verticalGapDp * scale, (targetKeyboardHeight - minimumKeyboardHeight) / (rowCount + 1)),
+            maxKeyHeightDp = maxOf(36f / keyboardHeightScaleFactor, maxKeyHeightDp * scale),
+        )
+    }
+
     private fun scaledForCompact(
         horizontalScale: Float,
         verticalScale: Float,
@@ -311,6 +349,10 @@ data class KeytaoAndroidImeConfig(
     }
 
     companion object {
+        private val adaptiveHeightLayouts = setOf(
+            "keytao.qwerty26", "keytao.keytao26", "keytao.keytao30", "keytao.keydo30",
+            "keytao.pinyin9", "keytao.lssp_3x5", "keytao.lssp_4x4",
+        )
         private const val minOneHandedScale = 0.78f
         private const val keyboardHeightScaleMin = 85
         private const val keyboardHeightScaleMax = 130
@@ -439,7 +481,7 @@ data class KeytaoAndroidImeConfig(
                             haptics.put(key.substringAfter('.'), value)
                             root.put("haptics", haptics)
                         }
-                        else -> root.put(key, value)
+                        else -> if (value == JSONObject.NULL) root.remove(key) else root.put(key, value)
                     }
                 }
                 file.parentFile?.mkdirs()
@@ -673,6 +715,7 @@ data class KeytaoAndroidImeConfig(
             if (runtimeRoot == null) return config
             val haptics = runtimeRoot.optJSONObject("haptics")
             val floating = runtimeRoot.optJSONObject("floating")
+            val keyboardHeight = runtimeRoot.optInt("keyboardHeightDp", config.keyboardHeightDp).coerceIn(160, 420)
             return config.copy(
                 hapticsEnabled = when {
                     haptics?.has("enabled") == true -> haptics.optBoolean("enabled", config.hapticsEnabled)
@@ -742,11 +785,9 @@ data class KeytaoAndroidImeConfig(
                 } else {
                     config.toolbarSymbolPinnedCount
                 },
-                keyboardHeightDp = if (runtimeRoot.has("keyboardHeightDp")) {
-                    runtimeRoot.optInt("keyboardHeightDp", config.keyboardHeightDp).coerceIn(160, 420)
-                } else {
-                    config.keyboardHeightDp
-                },
+                keyboardHeightDp = keyboardHeight,
+                hasCustomKeyboardHeight = keyboardHeight != config.keyboardHeightDp &&
+                    keyboardHeight != defaultKeyAreaHeightDp,
                 candidateBarHeightDp = if (runtimeRoot.has("candidateBarHeightDp")) {
                     runtimeRoot.optInt("candidateBarHeightDp", config.candidateBarHeightDp).coerceIn(36, 96)
                 } else {

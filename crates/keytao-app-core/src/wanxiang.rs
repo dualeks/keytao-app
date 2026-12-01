@@ -297,7 +297,7 @@ pub(crate) fn valid_hash(hash: &str) -> bool {
 }
 
 pub(crate) fn grammar_supported() -> bool {
-    !cfg!(target_os = "ios") && keytao_core::octagram_available()
+    keytao_core::octagram_available()
 }
 
 fn read_shared_grammar_manifest(root: &Path) -> Result<Option<GrammarModel>, String> {
@@ -687,7 +687,7 @@ fn commit_grammar(
     let private_schema = receipt.work.join("grammar-schema.yaml");
     fs::write(
         &private_schema,
-        grammar_schema(&content, installed && supported && !cfg!(target_os = "ios")),
+        grammar_schema(&content, installed && supported),
     )
     .map_err(|error| error.to_string())?;
     (schema.sha256, schema.size) = fingerprint(&private_schema)?;

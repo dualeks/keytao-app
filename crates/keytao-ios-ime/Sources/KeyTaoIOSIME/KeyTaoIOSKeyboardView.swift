@@ -274,6 +274,12 @@ final class KeyTaoIOSKeyboardView: UIView {
     private let themeRoot: URL
     private var backgroundImageSignature: String?
     private var keyboardBackgroundImage: UIImage?
+    private var candidateBackdrop: UIVisualEffectView?
+    private var candidateBackdropMaterial: String?
+    private var keyGlassGroup: UIVisualEffectView?
+    private var keyGlassBackground: UIImageView?
+    private var keyGlassViews: [UIVisualEffectView] = []
+    private let dismissKeyboardButton = UIButton(type: .system)
     private static let backgroundImageQueue = DispatchQueue(label: "ink.rea.keytao.keyboard.background", qos: .utility)
     private var state: KeyTaoImeState
     private var layoutPresentation = KeyTaoIOSKeyboardLayoutPresentation(
@@ -513,7 +519,9 @@ final class KeyTaoIOSKeyboardView: UIView {
             showHapticsAccessMessageIfNeeded()
         }
         resetCandidateScroll()
-        resetExpandedCandidateScroll()
+        if navigation.panel != .function(.settings) {
+            resetExpandedCandidateScroll()
+        }
         resetKeyboardScroll()
         invalidateLayoutAndDisplay()
     }
@@ -538,6 +546,9 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     func update(theme: KeyTaoImeTheme) {
         self.theme = theme
+        dismissKeyboardButton.tintColor = theme.mobile.keyboard.toolbar.foreground.uiColor
+        updateCandidateBackdrop()
+        updateKeyGlassGroup()
         refreshBackgroundImage()
         expandedCandidateItemsCacheSignature = ""
         expandedCandidateItemsCache = []
@@ -554,6 +565,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         guard signature != backgroundImageSignature else { return }
         backgroundImageSignature = signature
         keyboardBackgroundImage = nil
+        layoutKeyGlassBackground()
         setNeedsDisplay()
         guard let file, let signature else { return }
         Self.backgroundImageQueue.async { [weak self] in
@@ -561,6 +573,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.backgroundImageSignature == signature else { return }
                 self.keyboardBackgroundImage = UIImage(cgImage: image)
+                self.layoutKeyGlassBackground()
                 self.setNeedsDisplay()
             }
         }
@@ -589,7 +602,9 @@ final class KeyTaoIOSKeyboardView: UIView {
             cancelExpandedCandidateRequest()
             expandedCandidates = []
             resetCandidateScroll()
-            resetExpandedCandidateScroll()
+            if navigation.panel != .function(.settings) {
+                resetExpandedCandidateScroll()
+            }
         }
         if state.candidatePanel.candidates.isEmpty && !functionPanelActive {
             navigate(to: .emptyCandidates)
@@ -649,7 +664,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         currentRimeSchemaID = rimeOptions.currentSchema?.id
         englishSchemaID = rimeOptions.englishSchemaID
         rimeOptionsLoading = false
-        resetExpandedCandidateScroll()
+        if navigation.panel != .function(.settings) {
+            resetExpandedCandidateScroll()
+        }
         expandedCandidateItemsCacheSignature = ""
         expandedCandidateItemsCache = []
         invalidateLayoutAndDisplay()
@@ -885,9 +902,167 @@ final class KeyTaoIOSKeyboardView: UIView {
         return true
     }
 
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        updateCandidateBackdrop()
+        updateKeyGlassGroup()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         rebuildInteractiveRects()
+        layoutCandidateBackdrop()
+    }
+
+    private func updateCandidateBackdrop() {
+        let material = theme.mobile.candidateBar.material
+        guard let host = superview, material == "liquid" || material == "frosted" else {
+            candidateBackdrop?.removeFromSuperview()
+            candidateBackdrop = nil
+            candidateBackdropMaterial = nil
+            return
+        }
+        if candidateBackdropMaterial != material || candidateBackdrop?.superview !== host {
+            candidateBackdrop?.removeFromSuperview()
+            let effect: UIVisualEffect
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *), material == "liquid" {
+                effect = UIGlassEffect(style: .clear)
+            } else {
+                effect = UIBlurEffect(style: .systemMaterial)
+            }
+            #else
+            effect = UIBlurEffect(style: .systemMaterial)
+            #endif
+            let backdrop = UIVisualEffectView(effect: effect)
+            backdrop.isUserInteractionEnabled = false
+            backdrop.clipsToBounds = effect is UIBlurEffect
+            // Keep the system effect behind the keyboard's custom-drawn content.
+            host.insertSubview(backdrop, belowSubview: self)
+            candidateBackdrop = backdrop
+            candidateBackdropMaterial = material
+        }
+        if let backdrop = candidateBackdrop {
+            backdrop.overrideUserInterfaceStyle = theme.ui.effectiveColorScheme == "dark" ? .dark : .light
+            let radius = theme.mobile.candidateBar.cornerRadius
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *), material == "liquid" {
+                backdrop.cornerConfiguration = .corners(radius: .fixed(Double(radius)))
+            } else {
+                backdrop.layer.cornerRadius = radius
+            }
+            #else
+            backdrop.layer.cornerRadius = radius
+            #endif
+        }
+        layoutCandidateBackdrop()
+    }
+
+    private func layoutCandidateBackdrop() {
+        guard let backdrop = candidateBackdrop, let host = backdrop.superview else { return }
+        let bar = CGRect(x: 0, y: 0, width: bounds.width, height: config.candidateBarHeightDp)
+        let frame = bar.insetBy(dx: 2, dy: 2)
+        backdrop.isHidden = frame.isEmpty || bounds.height < bar.height
+            || candidateBarContent() == .fullHeightSymbolKeyboard
+        if !backdrop.isHidden {
+            backdrop.frame = convert(frame, to: host)
+        }
+        layoutKeyGlassBackground()
+    }
+
+    private func updateKeyGlassGroup() {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), theme.mobile.candidateBar.material == "liquid",
+           let host = superview {
+            if keyGlassGroup?.superview !== host {
+                keyGlassGroup?.removeFromSuperview()
+                keyGlassBackground?.removeFromSuperview()
+                keyGlassViews.removeAll()
+                let containerEffect = UIGlassContainerEffect()
+                containerEffect.spacing = 0
+                let group = UIVisualEffectView(effect: containerEffect)
+                group.isUserInteractionEnabled = false
+                group.accessibilityElementsHidden = true
+                let background = UIImageView()
+                background.contentMode = .scaleAspectFill
+                background.clipsToBounds = true
+                let front = (candidateBackdrop as UIView?) ?? self
+                host.insertSubview(group, belowSubview: front)
+                host.insertSubview(background, belowSubview: group)
+                keyGlassBackground = background
+                keyGlassGroup = group
+            }
+            return
+        }
+        #endif
+        keyGlassGroup?.removeFromSuperview()
+        keyGlassBackground?.removeFromSuperview()
+        keyGlassGroup = nil
+        keyGlassBackground = nil
+        keyGlassViews.removeAll()
+    }
+
+    private func layoutKeyGlassBackground() {
+        guard let background = keyGlassBackground, let host = background.superview else { return }
+        let top = candidateBackdrop?.isHidden == false ? config.candidateBarHeightDp : 0
+        let rect = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+        let color = theme.mobile.keyboard.background.uiColor
+        background.frame = convert(rect, to: host)
+        background.layer.cornerRadius = layoutPresentation.isCompact ? theme.mobile.keyboard.key.cornerRadius : 0
+        background.image = keyboardBackgroundImage
+        background.backgroundColor = keyboardBackgroundImage == nil ? color : .clear
+        background.alpha = keyboardBackgroundImage == nil ? 1 : color.cgColor.alpha
+        background.isHidden = keyGlassGroup?.isHidden != false
+    }
+
+    private func layoutKeyGlass() {
+        #if compiler(>=6.2)
+        guard #available(iOS 26.0, *), let group = keyGlassGroup,
+              let host = group.superview else { return }
+        group.isHidden = candidatePanelExpanded || keyRects.isEmpty || bounds.isEmpty
+        layoutKeyGlassBackground()
+        guard !group.isHidden else { return }
+        group.frame = convert(bounds, to: host)
+        group.overrideUserInterfaceStyle = theme.ui.effectiveColorScheme == "dark" ? .dark : .light
+        let viewport = CGRect(x: 0, y: keyboardScrollViewportTop, width: bounds.width, height: keyboardScrollViewportHeight)
+        var count = 0
+        func placeGlass(_ frame: CGRect, style: KeyTaoImeTheme.KeyStyle) {
+            guard !frame.isEmpty else { return }
+            if count == keyGlassViews.count {
+                let view = UIVisualEffectView()
+                group.contentView.addSubview(view)
+                keyGlassViews.append(view)
+            }
+            let view = keyGlassViews[count]
+            let radius = min(style.cornerRadius, min(frame.width, frame.height) / 2)
+            let tint = style.background.uiColor.withAlphaComponent(CGFloat(style.background.alpha) / 255 * 0.30)
+            if (view.effect as? UIGlassEffect)?.tintColor != tint {
+                let effect = UIGlassEffect(style: .clear)
+                effect.tintColor = tint
+                view.effect = effect
+            }
+            view.cornerConfiguration = .corners(radius: .fixed(Double(radius)))
+            view.frame = frame
+            view.isHidden = false
+            count += 1
+        }
+        for (index, key) in keyRects.enumerated() {
+            let visibleRect = key.rect.intersection(keyRectsCategorized && !key.sticky ? viewport : bounds)
+            guard !visibleRect.isEmpty else { continue }
+            let style = keyboardKeyStyle(key.spec, mnemonic: activeKeyMnemonic(key.spec))
+            if let stack = key.spec.stack, !stack.isEmpty {
+                let layout = stackLayout(key)
+                let offset = layout.offset(stackOffsets[index] ?? 0)
+                for item in stack.indices {
+                    let frame = layout.rect(for: item, viewport: key.rect, offset: offset)
+                    placeGlass(frame.intersection(visibleRect), style: style)
+                }
+            } else {
+                placeGlass(visibleRect, style: style)
+            }
+        }
+        for view in keyGlassViews.dropFirst(count) { view.isHidden = true }
+        #endif
     }
 
     override var accessibilityElements: [Any]? {
@@ -1079,6 +1254,18 @@ final class KeyTaoIOSKeyboardView: UIView {
         isAccessibilityElement = false
         isMultipleTouchEnabled = true
         contentMode = .redraw
+        dismissKeyboardButton.setImage(
+            UIImage(
+                systemName: "keyboard.chevron.compact.down",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 18)
+            ),
+            for: .normal
+        )
+        dismissKeyboardButton.tintColor = theme.mobile.keyboard.toolbar.foreground.uiColor
+        dismissKeyboardButton.accessibilityLabel = "收起键盘"
+        dismissKeyboardButton.accessibilityIdentifier = "keytao-toolbar-dismiss-keyboard"
+        dismissKeyboardButton.addTarget(self, action: #selector(dismissKeyboard), for: .touchUpInside)
+        addSubview(dismissKeyboardButton)
         let secondaryClick = UITapGestureRecognizer(target: self, action: #selector(secondaryCandidateClick(_:)))
         secondaryClick.buttonMaskRequired = .secondary
         secondaryClick.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
@@ -1087,6 +1274,10 @@ final class KeyTaoIOSKeyboardView: UIView {
         mediumHapticGenerator.prepare()
         selectionHapticGenerator.prepare()
         notificationHapticGenerator.prepare()
+    }
+
+    @objc private func dismissKeyboard() {
+        handleToolbarCommand(KeyTaoKeyCommand(type: KeyTaoCommandType.dismissKeyboard, value: nil, fallbackValue: nil))
     }
 
     @objc private func secondaryCandidateClick(_ recognizer: UITapGestureRecognizer) {
@@ -1106,6 +1297,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         backgroundColor = .clear
         rebuildInteractiveRects()
+        layoutCandidateBackdrop()
         setNeedsDisplay()
     }
 
@@ -1878,6 +2070,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             if let offset = drag.update(at: point) {
                 stackOffsets[currentTouch.keyIndex] = stackLayout(currentTouch.key).offset(offset)
                 accessibilityElementsDirty = true
+                layoutKeyGlass()
                 setNeedsDisplay(keyDrawingBounds(currentTouch.key.rect))
             }
             activeTouches.move(identifier) { touch in
@@ -2320,8 +2513,14 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func rebuildInteractiveRects() {
         (keyRects, keyRectsCategorized) = keyboardLayout()
+        layoutKeyGlass()
         accessibilityElementsDirty = true
         let barContent = candidateBarContent()
+        dismissKeyboardButton.frame = CGRect(
+            x: candidateBarContentWidth, y: 0, width: bounds.width - candidateBarContentWidth,
+            height: config.candidateBarHeightDp
+        )
+        dismissKeyboardButton.isHidden = barContent == .fullHeightSymbolKeyboard
         candidateExpandRect = barContent == .candidates ? expandButtonRect() : nil
         toolbarRects = barContent == .functionPanel || barContent == .toolbar ? toolbarLayout() : []
         switch barContent {
@@ -2329,7 +2528,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             layoutInlineCandidateBar()
         case .clipboardSuggestion:
             let rect = CGRect(x: panelGap * 1.5, y: 4,
-                              width: max(0, bounds.width - panelGap * 3),
+                              width: max(0, candidateBarContentWidth - panelGap * 3),
                               height: max(0, config.candidateBarHeightDp - 8))
             inlineCandidateRects = [CandidateRect(identifierIndex: -6000, selectIndex: -6000,
                 rect: rect, global: false, command: .panel("pasteClipboardSuggestion"),
@@ -2363,6 +2562,8 @@ final class KeyTaoIOSKeyboardView: UIView {
         availabilityMessage?.isEmpty == false ? availabilityMessage : switchHintMessage
     }
 
+    private var candidateBarContentWidth: CGFloat { max(0, bounds.width - 44) }
+
     private func candidateBarContent() -> KeyTaoCandidateBarContent {
         let message = candidateBarMessage
         if candidateMenu != nil { return .candidateMenu }
@@ -2384,8 +2585,8 @@ final class KeyTaoIOSKeyboardView: UIView {
         let top: CGFloat = 7
         let bottom = config.candidateBarHeightDp - 7
         let buttons = menu.actions
-        let buttonWidth = min(48, max(0, (bounds.width - 2 * leftPadding) / CGFloat(buttons.count + 2)))
-        let maxCodeWidth = bounds.width - 2 * leftPadding - CGFloat(buttons.count) * buttonWidth - gap / 2
+        let buttonWidth = min(48, max(0, (candidateBarContentWidth - 2 * leftPadding) / CGFloat(buttons.count + 2)))
+        let maxCodeWidth = candidateBarContentWidth - 2 * leftPadding - CGFloat(buttons.count) * buttonWidth - gap / 2
         let codeWidth = max(0, min(maxCodeWidth, ceil(textWidth(menu.label, size: candidateLabelSize())) + 14))
         let codeRight = leftPadding + codeWidth + gap / 2
         let codeRect = CGRect(
@@ -2419,15 +2620,15 @@ final class KeyTaoIOSKeyboardView: UIView {
         let height = max(0, config.candidateBarHeightDp - verticalInset * 2)
         if !backspacePreviewPendingSelection {
             let dismissWidth: CGFloat = 40
-            let dismissX = max(gap, bounds.width - gap - dismissWidth)
+            let dismissX = max(gap, candidateBarContentWidth - gap - dismissWidth)
             let previewWidth = max(0, dismissX - panelGap - gap)
             return (
                 preview: CGRect(x: gap, y: verticalInset, width: previewWidth, height: height),
-                dismiss: CGRect(x: dismissX, y: verticalInset, width: max(0, bounds.width - gap - dismissX), height: height)
+                dismiss: CGRect(x: dismissX, y: verticalInset, width: max(0, candidateBarContentWidth - gap - dismissX), height: height)
             )
         }
         return (
-            preview: CGRect(x: gap, y: verticalInset, width: max(0, bounds.width - gap * 2), height: height),
+            preview: CGRect(x: gap, y: verticalInset, width: max(0, candidateBarContentWidth - gap * 2), height: height),
             dismiss: nil
         )
     }
@@ -2439,16 +2640,16 @@ final class KeyTaoIOSKeyboardView: UIView {
         let barHeight = config.candidateBarHeightDp
         let leftPadding = panelGap * 1.5
         let dismissHeight = min(34, max(0, barHeight - 10))
-        let dismissWidth = min(40, max(0, bounds.width - leftPadding * 2))
-        let dismissX = max(leftPadding, bounds.width - leftPadding - dismissWidth)
+        let dismissWidth = min(40, max(0, candidateBarContentWidth - leftPadding * 2))
+        let dismissX = max(leftPadding, candidateBarContentWidth - leftPadding - dismissWidth)
         let dismissY = (barHeight - dismissHeight) / 2
         return CGRect(x: dismissX, y: dismissY, width: dismissWidth, height: dismissHeight)
     }
 
-    private func makeAccessibilityElements() -> [UIAccessibilityElement] {
-        var elements: [UIAccessibilityElement] = []
+    private func makeAccessibilityElements() -> [Any] {
+        var elements: [Any] = dismissKeyboardButton.isHidden ? [] : [dismissKeyboardButton]
         if let menu = candidateMenu {
-            return candidateMenuActionRects.map { button in
+            elements.append(contentsOf: candidateMenuActionRects.map { button in
                 let element = KeyTaoActivatingAccessibilityElement(accessibilityContainer: self)
                 element.accessibilityFrameInContainerSpace = button.rect
                 element.accessibilityTraits = .button
@@ -2459,7 +2660,8 @@ final class KeyTaoIOSKeyboardView: UIView {
                     return self != nil
                 }
                 return element
-            }
+            })
+            return elements
         }
         if isEmojiSearching {
             let query = UIAccessibilityElement(accessibilityContainer: self)
@@ -2495,6 +2697,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                             guard let self else { return false }
                             self.stackOffsets[keyIndex] = next
                             self.accessibilityElementsDirty = true
+                            self.layoutKeyGlass()
                             self.setNeedsDisplay(key.rect)
                             UIAccessibility.post(notification: .layoutChanged, argument: nil)
                             return true
@@ -2622,17 +2825,23 @@ final class KeyTaoIOSKeyboardView: UIView {
         let path = layoutPresentation.isCompact
             ? UIBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), cornerRadius: theme.mobile.keyboard.key.cornerRadius)
             : UIBezierPath(rect: bounds)
-        if let image = keyboardBackgroundImage {
+        if keyGlassGroup?.isHidden != false {
             context.saveGState()
-            path.addClip()
-            let scale = max(bounds.width / image.size.width, bounds.height / image.size.height)
-            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-            let rect = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
-            image.draw(in: rect, blendMode: .normal, alpha: CGFloat(theme.mobile.keyboard.background.alpha) / 255)
+            if candidateBackdrop?.isHidden == false {
+                let top = config.candidateBarHeightDp
+                context.clip(to: CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top)))
+            }
+            if let image = keyboardBackgroundImage {
+                path.addClip()
+                let scale = max(bounds.width / image.size.width, bounds.height / image.size.height)
+                let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+                let rect = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
+                image.draw(in: rect, blendMode: .normal, alpha: CGFloat(theme.mobile.keyboard.background.alpha) / 255)
+            } else {
+                theme.mobile.keyboard.background.uiColor.setFill()
+                path.fill()
+            }
             context.restoreGState()
-        } else {
-            theme.mobile.keyboard.background.uiColor.setFill()
-            path.fill()
         }
         guard layoutPresentation.isCompact else { return }
         theme.mobile.keyboard.floating.borderColor.uiColor.setStroke()
@@ -2643,10 +2852,12 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func drawCandidateBar() {
         let barHeight = config.candidateBarHeightDp
         let content = candidateBarContent()
-        let background = content == .toolbar || content == .functionPanel || content == .clipboardSuggestion
-            ? theme.mobile.keyboard.toolbar.background : theme.mobile.candidateBar.background
-        background.uiColor.setFill()
-        UIBezierPath(rect: CGRect(x: 0, y: 0, width: bounds.width, height: barHeight)).fill()
+        if candidateBackdrop?.isHidden != false {
+            let background = content == .toolbar || content == .functionPanel || content == .clipboardSuggestion
+                ? theme.mobile.keyboard.toolbar.background : theme.mobile.candidateBar.background
+            background.uiColor.setFill()
+            UIBezierPath(rect: CGRect(x: 0, y: 0, width: bounds.width, height: barHeight)).fill()
+        }
         let leftPadding = panelGap * 1.5
         let message = candidateBarMessage
         switch content {
@@ -2656,7 +2867,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             }
             return
         case .statusMessage:
-            let textRight = max(leftPadding, (statusMessageDismissRect?.minX ?? (bounds.width - leftPadding)) - (statusMessageDismissRect != nil ? panelGap : 0))
+            let textRight = max(leftPadding, (statusMessageDismissRect?.minX ?? (candidateBarContentWidth - leftPadding)) - (statusMessageDismissRect != nil ? panelGap : 0))
             drawTruncatedText(
                 message ?? "请先在 KeyTao App 安装键道方案",
                 in: CGRect(x: leftPadding, y: 0, width: max(0, textRight - leftPadding), height: barHeight),
@@ -2990,7 +3201,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         if functionPanelMode != .clipboard || clipboardItems.isEmpty {
             drawText(
                 functionPanelTitle(),
-                in: CGRect(x: 0, y: 0, width: bounds.width, height: config.candidateBarHeightDp),
+                in: CGRect(x: 0, y: 0, width: candidateBarContentWidth, height: config.candidateBarHeightDp),
                 color: theme.mobile.candidateBar.commentColor.uiColor,
                 size: labelSize,
                 weight: theme.font.weight,
@@ -3001,7 +3212,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         if expandedCandidatesLoading || clipboardItemsLoading || rimeOptionsLoading || (isRimeMenuOpen && rimeProgress != nil) {
             let width: CGFloat = 44
             let rect = CGRect(
-                x: (bounds.width - width) / 2,
+                x: (candidateBarContentWidth - width) / 2,
                 y: config.candidateBarHeightDp - 3,
                 width: width,
                 height: 2
@@ -4116,18 +4327,8 @@ final class KeyTaoIOSKeyboardView: UIView {
         if isUnsupportedEditKey(key) {
             context?.setAlpha(0.38)
         }
-        let mnemonicActive = config.mnemonicHintsEnabled
-            && config.hasMnemonics
-            && layerMode == .letters
-            && !isEnglishMode
-            && !state.asciiMode
-        let activeMnemonic = mnemonicActive ? KeyTaoMnemonicHints.forKey(key) : nil
-        let groupName = activeMnemonic?.group ?? key.group
-        let isDarkTheme = theme.ui.effectiveColorScheme == "dark"
-        let groupStyle = groupName.flatMap { config.keyGroups[$0]?.resolve(isDark: isDarkTheme) }
-        let style = resolvedKeyStyle(key, selected: isActiveKey(key)).applying(
-            groupStyle: groupStyle, backgroundOpacity: theme.mobile.keyboard.backgroundOpacity ?? 1
-        )
+        let activeMnemonic = activeKeyMnemonic(key)
+        let style = keyboardKeyStyle(key, mnemonic: activeMnemonic)
         if let stack = key.stack, !stack.isEmpty {
             drawStackKey(
                 stack,
@@ -4142,13 +4343,10 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
 
         var keyRect = rect
-        if pressProgress > 0 {
+        if pressProgress > 0, keyGlassGroup?.isHidden != false {
             keyRect.origin.y += pressProgress
         }
-        drawSurfaceShadow(keyRect, pressed: pressProgress > 0.5, style: style)
-        keySurfaceColor(style, pressProgress: pressProgress).setFill()
-        UIBezierPath(roundedRect: keyRect, cornerRadius: style.cornerRadius).fill()
-        drawKeyOutline(style, rect: keyRect)
+        drawKeySurface(keyRect, style: style, pressProgress: pressProgress)
         drawShiftStateDecoration(key, rect: keyRect, style: style)
 
         let label = displayLabel(key)
@@ -4181,7 +4379,12 @@ final class KeyTaoIOSKeyboardView: UIView {
             symbol = "\u{f307}"
         default: symbol = nil
         }
-        if let symbol {
+        if actionForMode(key).type == KeyTaoCommandType.keyboardPicker, let globe = Self.inputModeSwitchImage {
+            let size = min(22 * style.fontScale, keyRect.height * 0.55, keyRect.width * 0.6)
+            globe.withTintColor(color, renderingMode: .alwaysOriginal).draw(
+                in: CGRect(x: keyRect.midX - size / 2, y: keyRect.midY - size / 2, width: size, height: size)
+            )
+        } else if let symbol {
             drawRemix(symbol, in: keyRect, color: color,
                       size: min(25 * style.fontScale, keyRect.height * 0.55, keyRect.width * 0.6), fallback: label)
         } else {
@@ -4318,13 +4521,10 @@ final class KeyTaoIOSKeyboardView: UIView {
             let itemPressProgress = pressed ? pressProgress : 0
             var itemRect = layout.rect(for: index, viewport: rect, offset: offset)
             guard itemRect.intersects(rect) else { continue }
-            if itemPressProgress > 0 {
+            if itemPressProgress > 0, keyGlassGroup?.isHidden != false {
                 itemRect.origin.y += itemPressProgress
             }
-            drawSurfaceShadow(itemRect, pressed: itemPressProgress > 0.5, style: style)
-            keySurfaceColor(style, pressProgress: itemPressProgress).setFill()
-            UIBezierPath(roundedRect: itemRect, cornerRadius: style.cornerRadius).fill()
-            drawKeyOutline(style, rect: itemRect)
+            drawKeySurface(itemRect, style: style, pressProgress: itemPressProgress)
 
             let label = stackLabelForMode(item)
             let baseSize = keyLabelSize(for: label, keySize: itemRect.size) * style.fontScale
@@ -4332,6 +4532,22 @@ final class KeyTaoIOSKeyboardView: UIView {
             let color = keyForegroundColor(style, pressProgress: itemPressProgress)
             drawText(label, in: itemRect, color: color, font: font, alignment: .center)
         }
+    }
+
+    private func drawKeySurface(_ rect: CGRect, style: KeyTaoImeTheme.KeyStyle, pressProgress: CGFloat) {
+        let path = UIBezierPath(roundedRect: rect, cornerRadius: style.cornerRadius)
+        if keyGlassGroup?.isHidden == false {
+            if pressProgress > 0 {
+                let color = style.pressedBackground.uiColor
+                color.withAlphaComponent(color.cgColor.alpha * pressProgress * 0.48).setFill()
+                path.fill()
+            }
+            return
+        }
+        drawSurfaceShadow(rect, pressed: pressProgress > 0.5, style: style)
+        keySurfaceColor(style, pressProgress: pressProgress).setFill()
+        path.fill()
+        drawKeyOutline(style, rect: rect)
     }
 
     private func keySurfaceColor(_ style: KeyTaoImeTheme.KeyStyle, pressProgress: CGFloat) -> UIColor {
@@ -5267,7 +5483,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 : (functionPanelMode == .rime ? editWidth + 6 : 0)
             let hidesClipboardEntry = functionPanelMode == .clipboard && !config.clipboardHistoryEnabled
             let showsActiveEntry = !settingsColorPickerOpen && !hidesClipboardEntry
-                && bounds.width >= leftPadding * 2 + backWidth + activeWidth + settingsWidth + controlsWidth + 12
+                && candidateBarContentWidth >= leftPadding * 2 + backWidth + activeWidth + settingsWidth + controlsWidth + 12
             let activeOffset = showsActiveEntry ? activeWidth + 6 : 0
             var rects = [
                 ToolbarRect(
@@ -5305,11 +5521,11 @@ final class KeyTaoIOSKeyboardView: UIView {
             rects.append(
                 ToolbarRect(
                     action: settingsAction,
-                    rect: CGRect(x: bounds.width - leftPadding - settingsWidth, y: top, width: settingsWidth, height: chipHeight)
+                    rect: CGRect(x: candidateBarContentWidth - leftPadding - settingsWidth, y: top, width: settingsWidth, height: chipHeight)
                 )
             )
             if functionPanelMode == .rime {
-                let settingsLeft = bounds.width - leftPadding - settingsWidth
+                let settingsLeft = candidateBarContentWidth - leftPadding - settingsWidth
                 rects.insert(
                     ToolbarRect(
                         action: editAction,
@@ -5374,14 +5590,14 @@ final class KeyTaoIOSKeyboardView: UIView {
         let barHeight = config.candidateBarHeightDp
         let leftPadding = panelGap * 1.5
         let size = min(38, barHeight - 10)
-        return CGRect(x: bounds.width - leftPadding - size, y: (barHeight - size) / 2, width: size, height: size)
+        return CGRect(x: candidateBarContentWidth - leftPadding - size, y: (barHeight - size) / 2, width: size, height: size)
     }
 
     private func logoRect() -> CGRect {
         let size: CGFloat = bounds.width < 300 ? 24 : 30
         let leftPadding = panelGap * 1.5
         let barHeight = config.candidateBarHeightDp
-        return CGRect(x: bounds.width - leftPadding - size, y: (barHeight - size) / 2, width: size, height: size)
+        return CGRect(x: candidateBarContentWidth - leftPadding - size, y: (barHeight - size) / 2, width: size, height: size)
     }
 
     private func candidateDrawItems(inlineOnly: Bool) -> [CandidateDrawItem] {
@@ -5911,19 +6127,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 rows.insert(persistentNumberRow(), at: 0)
             }
         }
-        rows = applyEngineCapabilities(to: rows)
-        rows = applyInputModeSwitchKey(to: rows)
-        if let last = rows.indices.last,
-           layerMode == .letters || rows[last].contains(where: { $0.action?.type == KeyTaoCommandType.enter }),
-           !rows.joined().contains(where: { $0.action?.type == KeyTaoCommandType.dismissKeyboard }) {
-            let beforeReturn = rows[last].firstIndex(where: { $0.action?.type == KeyTaoCommandType.enter }) ?? rows[last].endIndex
-            let dismiss = KeyTaoKeySpec(
-                label: "收起", weight: 1.45,
-                action: KeyTaoKeyCommand(type: KeyTaoCommandType.dismissKeyboard, value: nil, fallbackValue: nil)
-            )
-            rows[last] = insertingSystemKey(dismiss, into: rows[last], at: beforeReturn)
-        }
-        return rows
+        return applyInputModeSwitchKey(to: applyEngineCapabilities(to: rows))
     }
 
     /// Without `RimeChangePage` the common layer degrades paging to a
@@ -7600,6 +7804,21 @@ final class KeyTaoIOSKeyboardView: UIView {
         theme.mobile.candidateBar.foreground.uiColor
     }
 
+    private func activeKeyMnemonic(_ key: KeyTaoKeySpec) -> KeyTaoKeyMnemonic? {
+        guard config.mnemonicHintsEnabled, config.hasMnemonics,
+              layerMode == .letters, !isEnglishMode, !state.asciiMode else { return nil }
+        return KeyTaoMnemonicHints.forKey(key)
+    }
+
+    private func keyboardKeyStyle(_ key: KeyTaoKeySpec, mnemonic: KeyTaoKeyMnemonic?) -> KeyTaoImeTheme.KeyStyle {
+        let groupName = mnemonic?.group ?? key.group
+        let isDark = theme.ui.effectiveColorScheme == "dark"
+        let groupStyle = groupName.flatMap { config.keyGroups[$0]?.resolve(isDark: isDark) }
+        return resolvedKeyStyle(key, selected: isActiveKey(key)).applying(
+            groupStyle: groupStyle, backgroundOpacity: theme.mobile.keyboard.backgroundOpacity ?? 1
+        )
+    }
+
     private func resolvedKeyStyle(_ key: KeyTaoKeySpec? = nil, selected: Bool = false) -> KeyTaoImeTheme.KeyStyle {
         let keyboard = theme.mobile.keyboard
         guard let key else { return keyboard.key }
@@ -7787,6 +8006,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private static let inputModeSwitchKeyWeight: CGFloat = 1.05
+    private static let inputModeSwitchImage = UIImage(systemName: "globe")
     private static let keyPreviewMargin: CGFloat = 4
     private static let keyPreviewMinimumWidth: CGFloat = 48
     private static let keyPreviewMinimumHeight: CGFloat = 48

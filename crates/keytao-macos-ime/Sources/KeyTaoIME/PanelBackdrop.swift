@@ -7,9 +7,12 @@ final class PanelBackdrop {
     private weak var host: NSView?
     private weak var content: NSView?
     private var materialView: NSView?
+    private var desktopBackdrop: NSVisualEffectView?
     private var currentMaterial: CandidatePanelMaterial = .flat
     private let tintView = NSView()
     private var maskRadius: CGFloat?
+
+    var usesNativeGlass: Bool { desktopBackdrop != nil }
 
     func attach(to view: NSView, content: NSView, imageGravity: CALayerContentsGravity = .resizeAspectFill) {
         host = view
@@ -42,6 +45,11 @@ final class PanelBackdrop {
             content.removeFromSuperview()
             content.translatesAutoresizingMaskIntoConstraints = true
             tintView.removeFromSuperview()
+            desktopBackdrop?.removeFromSuperview()
+            desktopBackdrop = nil
+            layer.removeFromSuperlayer()
+            layer.frame = content.bounds
+            content.layer?.insertSublayer(layer, at: 0)
             materialView?.removeFromSuperview()
             materialView = requested == .flat ? nil : makeMaterialView(requested)
             maskRadius = nil
@@ -52,6 +60,18 @@ final class PanelBackdrop {
                 content.frame = materialView.bounds
                 #if compiler(>=6.2)
                 if #available(macOS 26.0, *), let glass = materialView as? NSGlassEffectView {
+                    // Give the glass a backdrop from the desktop behind the non-activating panel.
+                    let desktop = NSVisualEffectView(frame: host.bounds)
+                    desktop.autoresizingMask = [.width, .height]
+                    desktop.blendingMode = .behindWindow
+                    desktop.material = .menu
+                    desktop.state = .active
+                    desktop.wantsLayer = true
+                    host.addSubview(desktop, positioned: .below, relativeTo: glass)
+                    layer.removeFromSuperlayer()
+                    layer.frame = desktop.bounds
+                    desktop.layer?.addSublayer(layer)
+                    desktopBackdrop = desktop
                     glass.contentView = content
                 } else {
                     materialView.addSubview(content)
@@ -70,6 +90,9 @@ final class PanelBackdrop {
             if materialView.appearance?.name != appearance {
                 materialView.appearance = NSAppearance(named: appearance)
             }
+            if desktopBackdrop?.appearance?.name != appearance {
+                desktopBackdrop?.appearance = materialView.appearance
+            }
         }
         if let frost = materialView as? NSVisualEffectView {
             tintView.layer?.backgroundColor = fill.nsColor.withAlphaComponent(CGFloat(fill.alpha) / 255 * 0.28).cgColor
@@ -81,7 +104,11 @@ final class PanelBackdrop {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), let glass = materialView as? NSGlassEffectView {
             if glass.cornerRadius != radius { glass.cornerRadius = radius }
-            let tint = fill.nsColor.withAlphaComponent(CGFloat(fill.alpha) / 255 * 0.38)
+            if radius != maskRadius {
+                maskRadius = radius
+                desktopBackdrop?.maskImage = Self.roundedMask(radius)
+            }
+            let tint = fill.nsColor.withAlphaComponent(CGFloat(fill.alpha) / 255 * 0.16)
             if glass.tintColor != tint { glass.tintColor = tint }
         }
         #endif
@@ -91,7 +118,7 @@ final class PanelBackdrop {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), material == .liquid {
             let glass = NSGlassEffectView()
-            glass.style = .regular
+            glass.style = .clear
             return glass
         }
         #endif

@@ -443,6 +443,18 @@ class AboutPage extends StatelessWidget {
                     ),
                   ),
                   ValueRow(AppStrings.platform, c.aboutValues['平台']!),
+                  SettingRow(
+                    chinese ? '问题反馈' : 'Feedback',
+                    description: chinese
+                        ? '提交使用问题或改进建议。'
+                        : 'Report a problem or suggest an improvement.',
+                    keepInline: true,
+                    child: ActionButton(
+                      'GitHub Issues',
+                      icon: RemixIcons.externalLinkLine,
+                      onPress: () => c.open('$repositoryUrl/issues'),
+                    ),
+                  ),
                 ],
               ),
             ),

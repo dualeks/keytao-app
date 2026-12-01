@@ -1883,7 +1883,7 @@ fn link_shared_grammar_models(
     user: &Files,
     bundled: &RuntimeFiles,
 ) -> Result<(), CoreError> {
-    if cfg!(target_os = "ios") {
+    if cfg!(target_os = "ios") && !crate::wanxiang::grammar_supported() {
         return Ok(());
     }
     let Some(spec) = crate::grammar_models::find_spec(model_id) else {

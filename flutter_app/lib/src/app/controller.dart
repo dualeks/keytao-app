@@ -708,6 +708,9 @@ class AppController extends ChangeNotifier {
   Map<String, dynamic>? storage;
   Map<String, dynamic>? ime;
   Map<String, dynamic>? voiceInput;
+  bool _voiceInputBusy = false;
+  bool get voiceInputBusy => _voiceInputBusy;
+  int _voiceInputRevision = 0;
   bool iosKeyboardEnabled = false;
   bool? iosKeyboardFullAccess;
   MacosImeStatusDto? macosIme;
@@ -1510,7 +1513,7 @@ class AppController extends ChangeNotifier {
       isManagingWanxiangGrammar &&
       (managingGrammarModelId == null || managingGrammarModelId == modelId);
   bool get showWanxiangGrammar =>
-      !isIos && (grammarModels?.available ?? wanxiangGrammar?.available ?? false);
+      grammarModels?.available ?? wanxiangGrammar?.available ?? false;
   bool get canManageWanxiangGrammar =>
       !busy &&
       showWanxiangGrammar &&
@@ -1520,9 +1523,7 @@ class AppController extends ChangeNotifier {
       supportsGrammarModel(model.id) &&
       (!prefersLibjd || model.installed);
   bool get canToggleWanxiangGrammarOnPackages =>
-      !isIos &&
-      !prefersLibjd &&
-      (grammarModels?.available ?? wanxiangGrammar?.available ?? false);
+      !prefersLibjd && showWanxiangGrammar;
   String? grammarModelForPackage(String packageKey) {
     final id = effectivePackageGrammarModels[packageKey];
     if (id == null) return null;
@@ -2579,7 +2580,10 @@ class AppController extends ChangeNotifier {
           ime = await android.imeStatus();
         }),
         read(() async {
-          voiceInput = await android.voiceInputStatus();
+          if (voiceInputBusy) return;
+          final revision = _voiceInputRevision;
+          final status = await android.voiceInputStatus();
+          if (revision == _voiceInputRevision) voiceInput = status;
         }),
       ]);
       if (storageReady && _androidStartupMigrationPending) {
@@ -5388,7 +5392,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> _readWanxiangGrammar() async {
     try {
-      wanxiangGrammar = isIos ? null : await core.wanxiangGrammarStatus();
+      wanxiangGrammar = await core.wanxiangGrammarStatus();
     } catch (failure) {
       wanxiangGrammar = null;
       wanxiangGrammarError ??= errorText(failure);
@@ -5558,7 +5562,7 @@ class AppController extends ChangeNotifier {
         if (isAndroid) await _requireStorage();
         grammarModels = await save();
         try {
-          wanxiangGrammar = isIos ? null : await core.wanxiangGrammarStatus();
+          wanxiangGrammar = await core.wanxiangGrammarStatus();
         } catch (_) {}
         await _readLocal();
       } catch (failure) {
@@ -5642,30 +5646,41 @@ class AppController extends ChangeNotifier {
     ime = {...?ime, 'keyboardFlushBottom': enabled};
   });
 
-  Future<bool> refreshVoiceInputStatus() => run(() async {
-    if (!isAndroid) return;
+  Future<bool> _runVoiceInputAction(Future<void> Function() action) async {
+    if (!isAndroid || _disposed || voiceInputBusy) return false;
+    _voiceInputBusy = true;
+    _voiceInputRevision++;
+    _changed();
+    try {
+      await action();
+      return true;
+    } catch (failure) {
+      if (!_disposed) showToast(errorText(failure));
+      return false;
+    } finally {
+      _voiceInputBusy = false;
+      _changed();
+    }
+  }
+
+  Future<bool> refreshVoiceInputStatus() => _runVoiceInputAction(() async {
     voiceInput = await android.voiceInputStatus();
   });
 
-  Future<bool> setVoiceInputEnabled(bool enabled) => run(() async {
-    if (!isAndroid) return;
+  Future<bool> setVoiceInputEnabled(bool enabled) => _runVoiceInputAction(() async {
     voiceInput = await android.setVoiceInputEnabled(enabled);
   });
 
-  Future<bool> requestVoicePermission() => run(() async {
-    if (!isAndroid) return;
+  Future<bool> requestVoicePermission() => _runVoiceInputAction(() async {
     voiceInput = await android.requestVoicePermission();
   });
 
-  Future<bool> setVoiceEngine(String? component) => run(() async {
-    if (!isAndroid) return;
+  Future<bool> setVoiceEngine(String? component) => _runVoiceInputAction(() async {
     voiceInput = await android.setVoiceEngine(component);
   });
 
-  Future<bool> openVoiceModelSettings() => run(() async {
-    if (!isAndroid) return;
-    await android.openVoiceModelSettings();
-  });
+  Future<bool> openVoiceModelSettings() =>
+      _runVoiceInputAction(android.openVoiceModelSettings);
 
   Future<bool> _saveAndroid(
     Map<String, Object> patch, {

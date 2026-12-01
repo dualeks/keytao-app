@@ -592,6 +592,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val keyGlassHighlight = LinearGradient(
+        0f, 0f, 0f, 1f,
+        intArrayOf(0x4dffffff, 0x00ffffff, 0x18000000),
+        floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP,
+    )
+    private val keyGlassMatrix = Matrix()
     private var backgroundImageSignature: String? = null
     private var keyboardImage: Bitmap? = null
     private val keyboardImagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -697,7 +703,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         updateLanguageLayout(wasEnglish)
         rimeOptionsLoading = false
         invalidateExpandedCandidateItemsCache()
-        resetExpandedCandidateScroll()
+        if (navigation.panel != KeyboardPanel.SETTINGS) resetExpandedCandidateScroll()
         rebuildInteractiveRects()
         invalidate()
     }
@@ -849,7 +855,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             expandedCandidates = emptyList()
             invalidateExpandedCandidateItemsCache()
             resetCandidateScroll()
-            resetExpandedCandidateScroll()
+            if (navigation.panel != KeyboardPanel.SETTINGS) resetExpandedCandidateScroll()
         }
         val wasExpanded = candidatePanelExpanded
         if (next.candidatePanel.candidates.isEmpty() && !functionPanelActive) {
@@ -4394,12 +4400,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val groupStyle = groupName?.let { config.keyGroups[it]?.resolve(theme.isDark) }
         val style = resolvedKeyStyle(key, command).withGroupStyle(groupStyle, theme.backgroundOpacity)
         textPaint.typeface = style.typeface
-        drawKeyShadow(canvas, keyRect, style)
-
-        paint.style = Paint.Style.FILL
-        paint.color = keySurfaceColor(style, pressProgress)
-        canvas.drawRoundRect(keyRect, dp(style.cornerRadius), dp(style.cornerRadius), paint)
-        drawKeyOutline(canvas, keyRect, style)
+        drawKeySurface(canvas, keyRect, style, pressProgress)
         if (command.type == KeyCommandTypes.SHIFT) drawShiftStateDecoration(canvas, keyRect, style)
 
         val label = displayLabel(key)
@@ -4642,12 +4643,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             if (itemPressProgress > 0f) {
                 keyRect.offset(0f, dp(1f) * itemPressProgress)
             }
-            drawKeyShadow(canvas, keyRect, style)
-
-            paint.style = Paint.Style.FILL
-            paint.color = keySurfaceColor(style, itemPressProgress)
-            canvas.drawRoundRect(keyRect, dp(style.cornerRadius), dp(style.cornerRadius), paint)
-            drawKeyOutline(canvas, keyRect, style)
+            drawKeySurface(canvas, keyRect, style, itemPressProgress)
 
             val label = stackLabelForMode(item)
             val maxLabelWidth = keyRect.width() - dp(10f)
@@ -4664,8 +4660,22 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         canvas.restore()
     }
 
-    private fun keySurfaceColor(style: KeytaoKeyStyle, pressProgress: Float): Int {
-        return (if (pressProgress > 0f) style.pressedBackground else style.background).toArgb()
+    private fun drawKeySurface(canvas: Canvas, rect: RectF, style: KeytaoKeyStyle, pressProgress: Float) {
+        drawKeyShadow(canvas, rect, style)
+        val radius = dp(style.cornerRadius)
+        paint.style = Paint.Style.FILL
+        paint.color = (if (pressProgress > 0f) style.pressedBackground else style.background).toArgb()
+        canvas.drawRoundRect(rect, radius, radius, paint)
+        if (theme.hasLiquidMaterial && rect.height() > 0f) {
+            keyGlassMatrix.setScale(1f, rect.height())
+            keyGlassMatrix.postTranslate(0f, rect.top)
+            keyGlassHighlight.setLocalMatrix(keyGlassMatrix)
+            paint.color = Color.WHITE
+            paint.shader = keyGlassHighlight
+            canvas.drawRoundRect(rect, radius, radius, paint)
+            paint.shader = null
+        }
+        drawKeyOutline(canvas, rect, style)
     }
 
     private fun drawShiftStateDecoration(canvas: Canvas, rect: RectF, style: KeytaoKeyStyle) {

@@ -291,6 +291,7 @@ public enum KeyTaoEnterKeyBehavior {
 
 public struct KeyTaoIOSImeConfig: Codable, Equatable {
     public var keyboardHeightDp: CGFloat
+    var hasCustomKeyboardHeight = false
     public var candidateBarHeightDp: CGFloat
     public var clipboardRowHeightDp: CGFloat
     public var clipboardDeleteHitWidthDp: CGFloat
@@ -344,13 +345,14 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
     public var keyGroups: [String: KeyTaoKeyGroup]
 
     public var effectiveKeyboardHeightDp: CGFloat {
-        let baseHeight: CGFloat
+        keyboardHeightDp * numberRowHeightFactor * keyboardHeightScaleFactor
+    }
+
+    private var numberRowHeightFactor: CGFloat {
         if numberRowEnabled, numberRow == "auto", !rows.isEmpty {
-            baseHeight = keyboardHeightDp * CGFloat(rows.count + 1) / CGFloat(rows.count)
-        } else {
-            baseHeight = keyboardHeightDp
+            return CGFloat(rows.count + 1) / CGFloat(rows.count)
         }
-        return baseHeight * keyboardHeightScaleFactor
+        return 1
     }
 
     public var keyboardHeightScaleFactor: CGFloat {
@@ -888,6 +890,30 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         return next
     }
 
+    func fittedToDefaultHeight(screenHeight: CGFloat, wide: Bool) -> KeyTaoIOSImeConfig {
+        guard screenHeight > 0, !hasCustomKeyboardHeight else { return self }
+        switch id {
+        case "keytao.qwerty26", "keytao.keytao26", "keytao.keytao30", "keytao.keydo30",
+             "keytao.pinyin9", "keytao.lssp_3x5", "keytao.lssp_4x4":
+            break
+        default:
+            return self
+        }
+        let rowCount = max(rows.count, asciiRows.count) + (numberRowEnabled && numberRow == "auto" ? 1 : 0)
+        let heights = KeyTaoIOSKeyboardSizing.defaultHeights(
+            screenHeight: screenHeight,
+            wide: wide,
+            candidateBarHeight: candidateBarHeightDp,
+            rowCount: rowCount,
+            verticalGap: verticalGapDp,
+            bottomInset: keyboardBottomInsetDp
+        )
+        var next = self
+        next.keyboardHeightDp = max(160, heights.keyboard / numberRowHeightFactor)
+        next.verticalGapDp = heights.verticalGap
+        return next
+    }
+
     func fittedToCompactLandscape(screenHeight: CGFloat) -> KeyTaoIOSImeConfig {
         let customRowCount = customRows.filter { $0.key != "symbols" && !$0.key.hasPrefix("symbols_") }.values.map(\.count).max() ?? 0
         let heights = KeyTaoIOSKeyboardSizing.compactLandscapeHeights(
@@ -962,6 +988,9 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         }
         if let keyboardHeightDp = runtime.keyboardHeightDp {
             next.keyboardHeightDp = Self.clamp(keyboardHeightDp, min: 160, max: 420)
+            // Older settings saved the stock height even when the user never adjusted it.
+            next.hasCustomKeyboardHeight = next.keyboardHeightDp != config.keyboardHeightDp
+                && next.keyboardHeightDp != Self.fallback.keyboardHeightDp
         }
         if let candidateBarHeightDp = runtime.candidateBarHeightDp {
             next.candidateBarHeightDp = Self.clamp(candidateBarHeightDp, min: 36, max: 96)

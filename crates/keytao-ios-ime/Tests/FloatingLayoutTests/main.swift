@@ -148,6 +148,28 @@ expectScale(
     "the interactive resize stays below the screen edge"
 )
 
+let compactPortrait = KeyTaoIOSKeyboardSizing.defaultHeights(
+    screenHeight: 667, candidateBarHeight: 50, rowCount: 4, verticalGap: 6, bottomInset: 0
+)
+expectScale(compactPortrait.keyboard + 50, 252, "SE3 portrait keeps more room for the host")
+expectScale((compactPortrait.keyboard - compactPortrait.verticalGap * 5) / 4, 44, "SE3 letter rows keep a 44pt target")
+
+let compactPortraitNumberRow = KeyTaoIOSKeyboardSizing.defaultHeights(
+    screenHeight: 667, candidateBarHeight: 50, rowCount: 5, verticalGap: 6, bottomInset: 0
+)
+expectScale(compactPortraitNumberRow.keyboard, compactPortrait.keyboard, "SE3 number row shares the default height")
+expectScale((compactPortraitNumberRow.keyboard - compactPortraitNumberRow.verticalGap * 6) / 5, 36, "five rows keep a 36pt target")
+
+let tallPortrait = KeyTaoIOSKeyboardSizing.defaultHeights(
+    screenHeight: 874, candidateBarHeight: 50, rowCount: 4, verticalGap: 6, bottomInset: 0
+)
+expectScale(tallPortrait.keyboard + 50, 280, "a taller phone uses the portrait ceiling")
+
+let tablet = KeyTaoIOSKeyboardSizing.defaultHeights(
+    screenHeight: 1194, wide: true, candidateBarHeight: 50, rowCount: 4, verticalGap: 6, bottomInset: 0
+)
+expectScale(tablet.keyboard + 50, 324, "a wide tablet uses the tablet ceiling")
+
 let landscapeHeights = KeyTaoIOSKeyboardSizing.compactLandscapeHeights(
     screenHeight: 375, keyboardHeight: 266, candidateBarHeight: 52, rowCount: 4, verticalGap: 5
 )

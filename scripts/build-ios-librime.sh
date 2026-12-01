@@ -5,6 +5,7 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LIBRIME_VERSION="${LIBRIME_VERSION:-$(source "$PROJECT_DIR/scripts/librime-versions.env"; printf '%s' "$LIBRIME_VERSION")}"
 CHINESE_IME_LM_REF="$(source "$PROJECT_DIR/scripts/librime-versions.env"; printf '%s' "$CHINESE_IME_LM_REF")"
+LIBRIME_OCTAGRAM_REF="$(source "$PROJECT_DIR/scripts/librime-versions.env"; printf '%s' "$LIBRIME_OCTAGRAM_REF")"
 source "$PROJECT_DIR/scripts/prepare-ime-lm.sh"
 CACHE_ROOT="${KEYTAO_IOS_LIBRIME_CACHE:-$PROJECT_DIR/.cache/ios-librime}"
 BUILD_ROOT="${KEYTAO_IOS_LIBRIME_BUILD_ROOT:-$PROJECT_DIR/target/ios-librime-build}"
@@ -125,6 +126,15 @@ prepare_librime_source() {
         deps/yaml-cpp >&2
     patch_opencc_for_ios "$source_dir/deps/opencc"
     ensure_librime_lua_plugin "$source_dir"
+    local octagram="$source_dir/plugins/octagram"
+    if [[ ! -d "$octagram/.git" ]]; then
+        git init -q "$octagram"
+        git -C "$octagram" remote add origin https://github.com/lotem/librime-octagram.git
+    fi
+    if [[ "$(git -C "$octagram" rev-parse --verify HEAD 2>/dev/null || true)" != "$LIBRIME_OCTAGRAM_REF" ]]; then
+        git -C "$octagram" fetch --depth 1 origin "$LIBRIME_OCTAGRAM_REF" >&2
+        git -C "$octagram" checkout --detach "$LIBRIME_OCTAGRAM_REF" >&2
+    fi
     prepare_ime_lm "$CACHE_ROOT/src/chinese-ime-lm" "$source_dir"
     printf '%s\n' "$source_dir"
 }
@@ -308,10 +318,15 @@ build_target() {
         -DBUILD_MERGED_PLUGINS=ON \
         -DENABLE_EXTERNAL_PLUGINS=OFF \
         -DBUILD_TEST=OFF \
+        -DBUILD_TOOLS=OFF \
+        -DBUILD_SAMPLE=OFF \
         -DBUILD_DATA=OFF
     "$cmake_bin" --build "$work/build/librime" --target install --parallel "${KEYTAO_IOS_BUILD_JOBS:-$(sysctl -n hw.ncpu)}"
 
     [ -f "$install_dir/lib/librime.a" ] || die "missing built librime archive: $install_dir/lib/librime.a"
+    local symbols
+    symbols="$(xcrun nm -jU "$install_dir/lib/librime.a")"
+    grep -Fxq '__Z28rime_require_module_octagramv' <<<"$symbols" || die "missing merged Octagram module for $target"
     mkdir -p "$sdk_dir/include" "$sdk_dir/lib" "$sdk_dir/rime-data"
     cp "$install_dir/include"/rime*.h "$sdk_dir/include/"
     cp "$install_dir/lib/librime.a" "$sdk_dir/lib/librime.a"

@@ -136,7 +136,15 @@ class MobileKeyboardPreview extends StatelessWidget {
     (text: '支', comment: 'zhī'),
     (text: '只能', comment: 'zhǐ néng'),
   ];
-  static const _width = 400.0;
+  static const _adaptiveHeightLayouts = {
+    'keytao.qwerty26',
+    'keytao.keytao26',
+    'keytao.keytao30',
+    'keytao.keydo30',
+    'keytao.pinyin9',
+    'keytao.lssp_3x5',
+    'keytao.lssp_4x4',
+  };
   static const _punctuation = {'，', '。', ',', '.'};
   static final _cjk = RegExp(r'[\u3400-\u9fff]');
   static final _layoutCache = Expando<Map<String, dynamic>>();
@@ -239,7 +247,24 @@ class MobileKeyboardPreview extends StatelessWidget {
     final classes = keyboard['keyClasses'] as Map<String, dynamic>;
     final states = keyboard['keyStates'] as Map<String, dynamic>;
     final baseKey = keyboard['key'] as Map<String, dynamic>;
+    final glassHighlight = candidateBar['material'] == 'liquid'
+        ? const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0x4DFFFFFF), Color(0x00FFFFFF), Color(0x18000000)],
+            stops: [0, 0.52, 1],
+          )
+        : null;
     final layout = _layout();
+    final platform = Theme.of(context).platform;
+    final ios = platform == TargetPlatform.iOS;
+    final android = platform == TargetPlatform.android;
+    final mobilePreview = ios || android;
+    final screen = MediaQuery.sizeOf(context);
+    final width = mobilePreview && screen.width > 0 ? screen.width : 400.0;
+    final wide = screen.shortestSide >= 600 && screen.width >= 600;
+    final compactLandscape =
+        mobilePreview && screen.width > screen.height && !wide;
     final isDarkTheme =
         (theme['ui'] as Map<String, dynamic>?)?['effectiveColorScheme'] ==
         'dark';
@@ -279,11 +304,10 @@ class MobileKeyboardPreview extends StatelessWidget {
                   .map(_PreviewKey.fromJson)
                   .toList(),
           ];
+    final numberRowEnabled =
+        numberRowMode == 'auto' && keyboardSettings?.numberRowEnabled == true;
     final includeNumberRow =
-        showToolbar &&
-        layerName == 'letters' &&
-        numberRowMode == 'auto' &&
-        keyboardSettings?.numberRowEnabled == true;
+        showToolbar && layerName == 'letters' && numberRowEnabled;
     final rowOffset = includeNumberRow ? 1 : 0;
     final rows = [
       if (includeNumberRow)
@@ -293,29 +317,91 @@ class MobileKeyboardPreview extends StatelessWidget {
         ],
       ...letterRows,
     ];
-    final barHeight = showToolbar
-        ? (layoutOverride?['candidateBarHeight'] as num?)?.toDouble() ??
-              keyboardSettings?.candidateBarHeightDp.toDouble() ??
-              (layout?['candidateBarHeight'] as num?)?.toDouble() ??
-              50.0
-        : 0.0;
-    final heightScale = showToolbar
-        ? (keyboardSettings?.keyboardHeightScale ?? 100) / 100
+    final layoutHeight = (layout?['height'] as num?)?.toDouble() ?? 238.0;
+    final hasLayoutOverride =
+        layoutOverride != null || layoutJsonOverride?.isNotEmpty == true;
+    final heightScale = (keyboardSettings?.keyboardHeightScale ?? 100) / 100;
+    var baseHeight = hasLayoutOverride
+        ? layoutHeight
+        : keyboardSettings?.keyboardHeightDp.toDouble() ?? layoutHeight;
+    var configuredBarHeight =
+        (hasLayoutOverride
+            ? null
+            : keyboardSettings?.candidateBarHeightDp.toDouble()) ??
+        (layout?['candidateBarHeight'] as num?)?.toDouble() ??
+        50.0;
+    var gapFloor = (layout?['verticalGap'] as num?)?.toDouble() ?? 6.0;
+    var maxKeyHeight = (layout?['maxKeyHeight'] as num?)?.toDouble() ?? 54.0;
+    final baseRowCount =
+        (layout?['rows'] as List?)?.length ?? _bundledRows.length;
+    final asciiRowCount =
+        (layout?['asciiRows'] as List?)?.length ?? baseRowCount;
+    final numberFactor = numberRowEnabled && baseRowCount > 0
+        ? (baseRowCount + 1) / baseRowCount
         : 1.0;
-    final baseHeight =
-        (layoutOverride?['height'] as num?)?.toDouble() ??
-        keyboardSettings?.keyboardHeightDp.toDouble() ??
-        (layout?['height'] as num?)?.toDouble() ??
-        238.0;
-    final configuredHeight =
-        baseHeight * heightScale * rows.length / math.max(1, letterRows.length);
+    final layoutId = layout == null ? 'keytao.qwerty26' : layout['id'];
+    final hasCustomHeight =
+        baseHeight != layoutHeight.roundToDouble() && baseHeight != 238;
+    // Match the docked keyboard's device sizing before fitting the preview.
+    if (mobilePreview &&
+        !compactLandscape &&
+        screen.height > 0 &&
+        !hasCustomHeight &&
+        _adaptiveHeightLayouts.contains(layoutId)) {
+      final total = (screen.height * 0.15 + 152).round().clamp(
+        wide ? 280 : 240,
+        wide ? 324 : 280,
+      );
+      final rowCount =
+          math.max(1, math.max(baseRowCount, asciiRowCount)) +
+          (numberRowEnabled ? 1 : 0);
+      final minimum =
+          (rowCount <= 4 ? (ios ? 44.0 : 48.0) : 36.0) * rowCount +
+          ((layout?['bottomInset'] as num?)?.toDouble() ?? 0);
+      final fittedHeight = math.max(total - configuredBarHeight, minimum);
+      final fittedBase = fittedHeight / numberFactor;
+      baseHeight = math.max(
+        160.0,
+        android ? fittedBase.roundToDouble() : fittedBase,
+      );
+      gapFloor = math.min(gapFloor, (fittedHeight - minimum) / (rowCount + 1));
+    }
+    var configuredHeight = baseHeight * heightScale * numberFactor;
+    if (compactLandscape && screen.height > 0) {
+      final total = configuredHeight + configuredBarHeight;
+      final target = math.min(total, screen.height * 0.55);
+      if (target < total) {
+        final scaledBar = configuredBarHeight * target / total;
+        configuredBarHeight = math.min(
+          configuredBarHeight,
+          math.max(32.0, android ? scaledBar.roundToDouble() : scaledBar),
+        );
+        final rowCount = math.max(
+          math.max(baseRowCount + (numberRowEnabled ? 1 : 0), asciiRowCount),
+          (layout?['numberRows'] as List?)?.length ?? 0,
+        );
+        final minimum = (ios ? 32.0 : 36.0) * rowCount;
+        final fittedHeight = math.max(target - configuredBarHeight, minimum);
+        final scale = fittedHeight / configuredHeight;
+        gapFloor = math.min(
+          gapFloor * scale,
+          (fittedHeight - minimum) / (rowCount + 1),
+        );
+        maxKeyHeight = math.max(
+          (ios ? 32.0 : 36.0) / heightScale,
+          maxKeyHeight * scale,
+        );
+        configuredHeight = android
+            ? (baseHeight * scale).roundToDouble() * heightScale * numberFactor
+            : fittedHeight;
+      }
+    }
+    final barHeight = showToolbar ? configuredBarHeight : 0.0;
     final outerInset = (layout?['outerInset'] as num?)?.toDouble() ?? 6.0;
-    final gapFloor = (layout?['verticalGap'] as num?)?.toDouble() ?? 6.0;
-    final maxKeyHeight = (layout?['maxKeyHeight'] as num?)?.toDouble() ?? 54.0;
     final keyHeight = math.min(
       maxKeyHeight * heightScale,
       math.max(
-        36.0,
+        ios && compactLandscape ? 32.0 : 36.0,
         (configuredHeight - gapFloor * (rows.length + 1)) / rows.length,
       ),
     );
@@ -323,10 +409,9 @@ class MobileKeyboardPreview extends StatelessWidget {
       gapFloor,
       (configuredHeight - keyHeight * rows.length) / (rows.length + 1),
     );
-    final height =
-        barHeight + keyHeight * rows.length + verticalGap * (rows.length + 1);
+    final height = barHeight + configuredHeight;
     final fadeStart = barHeight + keyHeight + 2 * verticalGap;
-    final showFull = editorPreview || fullHeight;
+    final showFull = mobilePreview || editorPreview || fullHeight;
     final visibleHeight = showFull
         ? height
         : math.min(height, fadeStart + keyHeight);
@@ -336,7 +421,7 @@ class MobileKeyboardPreview extends StatelessWidget {
       if (a.length != b.length) return a.length > b.length ? a : b;
       return rowWeight(a) >= rowWeight(b) ? a : b;
     });
-    final maximumRowWidth = _width - 2 * outerInset;
+    final maximumRowWidth = math.max(1.0, width - 2 * outerInset);
     final requestedGap = (layout?['horizontalGap'] as num?)?.toDouble() ?? 4.0;
     final horizontalGap = math.min(
       requestedGap,
@@ -554,6 +639,7 @@ class MobileKeyboardPreview extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
               color: bgColor,
+              gradient: glassHighlight,
               borderRadius: BorderRadius.circular(
                 _metric(style, 'cornerRadius'),
               ),
@@ -873,6 +959,7 @@ class MobileKeyboardPreview extends StatelessWidget {
             height: effectiveHeight,
             decoration: BoxDecoration(
               color: bgColor,
+              gradient: glassHighlight,
               borderRadius: BorderRadius.circular(
                 _metric(style, 'cornerRadius'),
               ),
@@ -944,18 +1031,22 @@ class MobileKeyboardPreview extends StatelessWidget {
     Widget buildRowsSurface() {
       final hasSpans = rows.any((row) => row.any((k) => k.rowSpan > 1));
       if (!hasSpans) {
-        return Column(
-          children: [
-            SizedBox(height: verticalGap),
-            for (final (index, row) in rows.indexed) ...[
-              keyRow(row, index),
-              SizedBox(height: verticalGap),
+        return SizedBox(
+          height: configuredHeight,
+          width: width,
+          child: Stack(
+            children: [
+              for (final (index, row) in rows.indexed)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: verticalGap + index * (keyHeight + verticalGap),
+                  child: keyRow(row, index),
+                ),
             ],
-          ],
+          ),
         );
       }
-      final rowsHeight =
-          keyHeight * rows.length + verticalGap * (rows.length + 1);
       final positioned = <Widget>[];
       var activeSpans = <({double weight, int remaining})>[];
       for (var rowIndex = 0; rowIndex < rows.length; rowIndex++) {
@@ -1002,8 +1093,8 @@ class MobileKeyboardPreview extends StatelessWidget {
         activeSpans = nextSpans;
       }
       return SizedBox(
-        width: _width,
-        height: rowsHeight,
+        width: width,
+        height: configuredHeight,
         child: Stack(children: positioned),
       );
     }
@@ -1234,7 +1325,7 @@ class MobileKeyboardPreview extends StatelessWidget {
     final keyboardSurface = edit(
       Container(
         key: const ValueKey('mobile-keyboard-preview'),
-        width: _width,
+        width: width,
         height: height,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(color: image == null ? background : null),
@@ -1524,22 +1615,31 @@ class MobileKeyboardPreview extends StatelessWidget {
       'mobile.keyboard.background',
       '键盘背景',
     );
-    Widget content = AspectRatio(
-      aspectRatio: _width / visibleHeight,
-      child: FittedBox(
-        fit: BoxFit.contain,
-        child: showFull
-            ? keyboardSurface
-            : ClipRect(
-                key: const ValueKey('mobile-keyboard-preview-viewport'),
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  heightFactor: visibleHeight / height,
-                  child: keyboardSurface,
-                ),
-              ),
-      ),
-    );
+    Widget content = mobilePreview
+        ? Align(
+            alignment: Alignment.topCenter,
+            heightFactor: 1,
+            child: SizedBox(
+              height: height,
+              child: FittedBox(fit: BoxFit.fill, child: keyboardSurface),
+            ),
+          )
+        : AspectRatio(
+            aspectRatio: width / visibleHeight,
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: showFull
+                  ? keyboardSurface
+                  : ClipRect(
+                      key: const ValueKey('mobile-keyboard-preview-viewport'),
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        heightFactor: visibleHeight / height,
+                        child: keyboardSurface,
+                      ),
+                    ),
+            ),
+          );
     if (!showFull) {
       content = ShaderMask(
         blendMode: BlendMode.dstIn,

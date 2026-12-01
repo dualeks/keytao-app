@@ -41,6 +41,14 @@ done
 [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || die "build number must be numeric"
 command -v "$FLUTTER_BIN" >/dev/null || die "Flutter not found: $FLUTTER_BIN"
 
+RIME_LIB="$PROJECT_DIR/vendor/librime/ios/iphoneos-arm64/lib"
+REBUILD_RIME="scripts/build-ios-librime.sh --target aarch64-apple-ios"
+[[ -s "$RIME_LIB/libchinese_ime_lm_ffi.a" && -s "$RIME_LIB/librime.a" ]] ||
+    die "iOS librime is missing model support; rebuild with $REBUILD_RIME"
+rime_symbols="$(xcrun nm -jU "$RIME_LIB/librime.a")"
+grep -Fxq '__Z28rime_require_module_octagramv' <<<"$rime_symbols" ||
+    die "iOS librime is missing Octagram; rebuild with $REBUILD_RIME"
+
 if [ "$BUILD_FFI" = true ]; then
     "$PROJECT_DIR/scripts/build-ios-ffi.sh" --target aarch64-apple-ios --release
 fi
@@ -83,10 +91,10 @@ for executable in "$KEYBOARD/KeyTaoKeyboard" "$APP/Frameworks/keytao_app_bridge.
     strings="$(strings "$executable")"
     grep -Fq 'unrecognized bundled iOS libjd ABI' <<<"$strings" || \
         die "libjd-engine is not linked in $executable"
-    if [[ -f "$PROJECT_DIR/vendor/librime/ios/iphoneos-arm64/lib/libchinese_ime_lm_ffi.a" ]]; then
-        grep -Fq 'ime_lm: cannot open model file' <<<"$strings" || \
-            die "Rime candidate filter is not linked in $executable"
-    fi
+    grep -Fq 'ime_lm: cannot open model file' <<<"$strings" ||
+        die "Rime candidate filter is not linked in $executable"
+    grep -Fq "registering components from module 'grammar'." <<<"$strings" ||
+        die "Octagram is not linked in $executable"
 done
 
 mkdir -p "$OUTPUT_DIR"

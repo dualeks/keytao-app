@@ -502,33 +502,26 @@ void main() {
   });
 
   testWidgets(
-    'models section shows standalone Wanxiang model outside Wanxiang card, never iOS',
+    'models section shows Wanxiang on every platform with Octagram',
     (tester) async {
       for (final platform in BridgePlatform.values) {
         final c = _GrammarController(platform);
         addTearDown(c.dispose);
         await _pump(tester, c);
         expect(
-          find.byKey(rowKey),
-          platform == BridgePlatform.ios ? findsNothing : findsOneWidget,
+          find.descendant(
+            of: find.byKey(const ValueKey('addon-models')),
+            matching: find.byKey(rowKey),
+          ),
+          findsOneWidget,
         );
-        if (platform != BridgePlatform.ios) {
-          // Lives in the dedicated Models section, not inside Wanxiang card.
-          expect(
-            find.descendant(
-              of: find.byKey(const ValueKey('addon-models')),
-              matching: find.byKey(rowKey),
-            ),
-            findsOneWidget,
-          );
-          expect(
-            find.descendant(
-              of: find.byKey(const ValueKey('addon-wanxiang')),
-              matching: find.byKey(rowKey),
-            ),
-            findsNothing,
-          );
-        }
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('addon-wanxiang')),
+            matching: find.byKey(rowKey),
+          ),
+          findsNothing,
+        );
         c.wanxiangGrammar = WanxiangGrammarStatusDto(
           available: false,
           installed: false,

@@ -147,6 +147,7 @@ class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
     val keyboard = mobile.getJSONObject("keyboard")
     val backgroundOpacity = keyboard.optDouble("backgroundOpacity", 1.0).coerceIn(0.0, 1.0)
     val candidateBar = mobile.getJSONObject("candidateBar")
+    val hasLiquidMaterial = candidateBar.optString("material") == "liquid"
     val toolbar = keyboard.getJSONObject("toolbar")
     val floating = keyboard.getJSONObject("floating")
     val key = KeytaoKeyStyle(keyboard.getJSONObject("key"), fontFamily)

@@ -723,6 +723,10 @@ pub fn librime_lua_available() -> bool {
 /// macOS preflights loadability; other desktop platforms check module/file presence
 /// because loading a separate plugin runs its registration constructor.
 pub fn octagram_available() -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        cfg!(keytao_ios_octagram)
+    }
     #[cfg(any(
         target_os = "linux",
         target_os = "windows",
@@ -737,7 +741,8 @@ pub fn octagram_available() -> bool {
         target_os = "linux",
         target_os = "windows",
         target_os = "macos",
-        target_os = "android"
+        target_os = "android",
+        target_os = "ios"
     )))]
     false
 }
@@ -811,7 +816,7 @@ fn grammar_model_at(root: &Path, file_name: &str) -> std::io::Result<PathBuf> {
 }
 
 fn deployed_grammar_model_files(user_dir: &Path) -> Vec<PathBuf> {
-    if cfg!(target_os = "ios") {
+    if cfg!(all(target_os = "ios", not(keytao_ios_octagram))) {
         return Vec::new();
     }
     let Ok(dirs) = RuntimeDirs::resolve(user_dir, user_dir) else {
@@ -1369,7 +1374,7 @@ mod desktop {
         fn rime_require_module_levers();
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", all(target_os = "ios", keytao_ios_octagram)))]
     extern "C" {
         #[link_name = "_Z28rime_require_module_octagramv"]
         fn rime_require_module_octagram();
@@ -2659,7 +2664,7 @@ mod desktop {
                 if !deployer_only {
                     require_levers_module();
                     require_lua_module();
-                    #[cfg(not(target_os = "ios"))]
+                    #[cfg(any(not(target_os = "ios"), keytao_ios_octagram))]
                     if use_octagram {
                         require_octagram_module();
                     }
@@ -2793,7 +2798,7 @@ mod desktop {
         false
     }
 
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(any(not(target_os = "ios"), keytao_ios_octagram))]
     unsafe fn octagram_module_registered() -> bool {
         let api = rime_get_api();
         rime_api_member!(api, find_module)
@@ -2844,7 +2849,7 @@ mod desktop {
             .collect()
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", all(target_os = "ios", keytao_ios_octagram)))]
     pub(super) unsafe fn require_octagram_module() -> bool {
         rime_require_module_octagram();
         octagram_module_registered()

@@ -290,6 +290,7 @@ public struct KeyTaoImeTheme: Codable {
         }
 
         public struct CandidateBar: Codable {
+            public var material: String?
             public var background: KeyTaoThemeColor
             public var itemBackground: KeyTaoThemeColor
             public var foreground: KeyTaoThemeColor

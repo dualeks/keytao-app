@@ -1,0 +1,76 @@
+version: 3
+meta:
+  id: keytao.liquid-glass
+  name: 系统液态玻璃
+  appearance: both
+common:
+  cornerRadius: 18
+  font: {weight: medium}
+pc:
+  panel: {material: liquid, orientation: horizontal, gap: 5, paddingX: 9, paddingY: 7, borderWidth: 0, shadow: false}
+  candidate: {cornerRadius: 12, paddingX: 9, paddingY: 5, borderWidth: 0, separatorVisible: false}
+  modeHint: {cornerRadius: 14, borderWidth: 0, shadow: false}
+mobile:
+  keyboard:
+    key: {cornerRadius: 12, borderWidth: 0.75, shadowOffsetY: 0}
+  candidateBar: {material: liquid, cornerRadius: 12, borderWidth: 0, selectedBorderWidth: 0}
+light:
+  common: {accentColor: "#3264D0", backgroundColor: "#ECF1F9"}
+  pc:
+    panel: {background: "#F4F7FF55"}
+    candidate:
+      background: "#FFFFFF00"
+      foreground: "#18263D"
+      labelColor: "#344766"
+      commentColor: "#344766"
+      hoverBackground: "#FFFFFF6B"
+      selectedBackground: "#CADBFA90"
+      selectedForeground: "#11254D"
+      selectedLabelColor: "#234785"
+      selectedCommentColor: "#234785"
+    navigation: {foreground: "#344766"}
+    modeHint: {background: "#F4F7FF55", foreground: "#18263D"}
+  mobile:
+    keyboard:
+      background: "#DBE6F88C"
+      key:
+        background: "#F7FBFF78"
+        foreground: "#17263F"
+        hintForeground: "#455877"
+        pressedBackground: "#A4C2F6D4"
+        pressedForeground: "#11254D"
+        borderColor: "#FFFFFFC7"
+      keyTypes:
+        function: {background: "#B7CCF481"}
+        enter: {background: "#98BAF4B5", foreground: "#102852"}
+    candidateBar: {background: "#F4F7FFCF", itemBackground: "#FFFFFF00", selectedBackground: "#CADBFA90", expandedBackground: "#EEF3FB"}
+dark:
+  common: {accentColor: "#A9C3FF", backgroundColor: "#202737"}
+  pc:
+    panel: {background: "#20293A66"}
+    candidate:
+      background: "#FFFFFF00"
+      foreground: "#F2F6FF"
+      labelColor: "#D0DBEE"
+      commentColor: "#D0DBEE"
+      hoverBackground: "#E6EEFF29"
+      selectedBackground: "#38568096"
+      selectedForeground: "#F6F9FF"
+      selectedLabelColor: "#E4ECFF"
+      selectedCommentColor: "#E4ECFF"
+    navigation: {foreground: "#D0DBEE"}
+    modeHint: {background: "#20293A66", foreground: "#F2F6FF"}
+  mobile:
+    keyboard:
+      background: "#1A2338A6"
+      key:
+        background: "#3D4F7185"
+        foreground: "#F2F6FF"
+        hintForeground: "#C7D5F0"
+        pressedBackground: "#577EBBD4"
+        pressedForeground: "#FFFFFF"
+        borderColor: "#BDCFFF6B"
+      keyTypes:
+        function: {background: "#4A5D8187"}
+        enter: {background: "#537AB7BA", foreground: "#F5F8FF"}
+    candidateBar: {background: "#20293ADF", itemBackground: "#FFFFFF00", selectedBackground: "#38568096", expandedBackground: "#252F41"}

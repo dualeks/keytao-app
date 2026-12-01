@@ -54,7 +54,10 @@ fn module_gate_requires_model_and_deployed_wanxiang_language() {
     }
 
     enable_wanxiang(&dir);
-    assert_eq!(wanxiang_grammar_enabled(&dir), !cfg!(target_os = "ios"));
+    assert_eq!(
+        wanxiang_grammar_enabled(&dir),
+        cfg!(any(not(target_os = "ios"), keytao_ios_octagram))
+    );
     fs::remove_file(dir.join(WANXIANG_GRAMMAR_FILE)).unwrap();
     assert!(!wanxiang_grammar_enabled(&dir));
     fs::create_dir(dir.join(WANXIANG_GRAMMAR_FILE)).unwrap();

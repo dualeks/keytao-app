@@ -1,16 +1,35 @@
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(keytao_ios_ime_lm)");
+    println!("cargo:rustc-check-cfg=cfg(keytao_ios_octagram)");
     println!("cargo:rerun-if-env-changed=RIME_LIB_DIR");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
         if let Some(dir) = std::env::var_os("RIME_LIB_DIR") {
-            let marker = std::path::Path::new(&dir).join("libchinese_ime_lm_ffi.a");
+            let dir = std::path::Path::new(&dir);
+            let rime = dir.join("librime.a");
+            println!("cargo:rerun-if-changed={}", rime.display());
+            if rime.is_file() {
+                let symbols = std::process::Command::new("xcrun")
+                    .args(["nm", "-jU"])
+                    .arg(&rime)
+                    .output()
+                    .expect("Unable to inspect iOS librime");
+                assert!(
+                    symbols.status.success(),
+                    "Unable to inspect {}",
+                    rime.display()
+                );
+                if String::from_utf8_lossy(&symbols.stdout)
+                    .lines()
+                    .any(|name| name == "__Z28rime_require_module_octagramv")
+                {
+                    println!("cargo:rustc-cfg=keytao_ios_octagram");
+                }
+            }
+            let marker = dir.join("libchinese_ime_lm_ffi.a");
             println!("cargo:rerun-if-changed={}", marker.display());
             if marker.is_file() {
                 println!("cargo:rustc-cfg=keytao_ios_ime_lm");
-                println!(
-                    "cargo:rustc-link-search=native={}",
-                    std::path::Path::new(&dir).display()
-                );
+                println!("cargo:rustc-link-search=native={}", dir.display());
                 println!("cargo:rustc-link-lib=static=chinese_ime_lm_ffi");
             }
         }

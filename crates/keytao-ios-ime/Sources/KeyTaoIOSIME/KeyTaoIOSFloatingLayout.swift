@@ -3,6 +3,24 @@ import Foundation
 enum KeyTaoIOSKeyboardSizing {
     static let minimumLandscapeKeyHeight: CGFloat = 32
 
+    static func defaultHeights(
+        screenHeight: CGFloat,
+        wide: Bool = false,
+        candidateBarHeight: CGFloat,
+        rowCount: Int,
+        verticalGap: CGFloat,
+        bottomInset: CGFloat
+    ) -> (keyboard: CGFloat, verticalGap: CGFloat) {
+        let range: ClosedRange<CGFloat> = wide ? 280...324 : 240...280
+        let totalHeight = min(range.upperBound, max(range.lowerBound, (screenHeight * 0.15 + 152).rounded()))
+        let rows = CGFloat(max(1, rowCount))
+        let preferredKeyHeight: CGFloat = rowCount <= 4 ? 44 : 36
+        let keyboard = max(totalHeight - candidateBarHeight, preferredKeyHeight * rows + bottomInset)
+        // Shrink gaps first so compact phones keep a comfortable key height.
+        let gap = min(verticalGap, (keyboard - preferredKeyHeight * rows - bottomInset) / (rows + 1))
+        return (keyboard, max(0, gap))
+    }
+
     static func compactLandscapeHeights(
         screenHeight: CGFloat,
         keyboardHeight: CGFloat,

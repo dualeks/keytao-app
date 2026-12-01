@@ -30,13 +30,14 @@ iOS 系统键盘必须作为 containing app 内的 custom keyboard extension 发
 
 - extension 主类继承 `UIInputViewController`，键盘 UI 添加到 controller 的 primary view。
 - extension target 的 `Info.plist` 使用 `NSExtensionPointIdentifier = com.apple.keyboard-service`。
-- 必须在需要时提供切换到下一个键盘的入口。生效布局来自用户可编辑的 `keyboard.yaml`，因此这个保证不放在布局文件里，而由 `KeyTaoIOSKeyboardView.applyInputModeSwitchKey()` 在渲染前强制注入：`needsInputModeSwitchKey` 为 true 且当前层没有 `keyboardPicker` 键时，在最后一行首位插入 🌐 键并从该行最宽的键（各布局里都是空格）扣掉同等 weight；为 false 时把已有的 `keyboardPicker` 键剔除。
+- `needsInputModeSwitchKey` 为 true 时，`KeyTaoIOSKeyboardView.applyInputModeSwitchKey()` 保留布局中的 `keyboardPicker` 键，或者在底行左侧插入使用系统地球图标的切换键。系统已经提供切换入口时，键盘布局会移除该键。
 - 🌐 键上覆盖一个透明 `UIButton`，按 Apple 文档把 `handleInputModeList(from:with:)` 绑定到 `.allTouchEvents`：轻点切到下一个键盘，长按弹出系统键盘选择器。覆盖层不可用时（候选面板展开等）仍回落到 `advanceToNextInputMode()`。
+- 默认收起键盘按钮固定在候选栏右端，调用 `dismissKeyboard()`。全高符号页隐藏候选栏时同时隐藏该按钮。
 - 文本只能通过 `textDocumentProxy` 的 `insertText()` / `deleteBackward()` 等接口进入宿主输入框。
 - iOS 会在 secure text input、phone pad / name phone pad 等场景临时替换为系统键盘；宿主 App 也可以拒绝第三方键盘。
 - extension 只能在自己的主 view 内绘制，不能像 macOS/Windows/Linux 那样在光标附近显示独立候选窗；但从 iOS 13 起 `UITextDocumentProxy` 提供 `setMarkedText(_:selectedRange:)` / `unmarkText()`，宿主输入框内的 preedit 是可用的。
 - 默认没有网络、App Group 或 containing app shared container 权限；当前模板设置 `RequestsOpenAccess=true`，用户仍必须在系统设置里显式允许“完全访问”，KeyTao 才能读取 App Group 里的方案、主题和 reload stamp。
-- iOS 16+ 会对 extension 主动读取 `UIPasteboard` 弹出系统粘贴提示，因此 iOS 不在键盘显示时读取剪贴板或自动展示粘贴建议。用户主动打开剪贴板面板时是媒体读取的唯一入口：先做 `hasImages` 元数据预检，再按 pasteboard type 读取原始字节；系统可能在这次明确操作时请求粘贴授权，不重编码图片。
+- iOS 16+ 可能会在扩展读取 `UIPasteboard` 时弹出系统粘贴提示。「显示剪贴板提示」开启时，键盘显示或剪贴板变化会触发自动读取。关闭后仍可打开剪贴板面板或手动粘贴。剪贴板面板通过 `hasImages` 预检并按 pasteboard type 读取媒体原始字节。
 
 官方参考：
 

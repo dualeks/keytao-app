@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -216,6 +218,93 @@ void main() {
         'setVoiceEngine:null',
         'openVoiceModelSettings',
       ]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'android voice controls remain usable while unrelated app work is pending',
+    (tester) async {
+      final controller = ViewController(BridgePlatform.android);
+      final ready = {
+        'enabled': true,
+        'ready': true,
+        'engineInstalled': true,
+        'engineSelected': true,
+        'selectedEngineName': 'Muse',
+        'engines': [
+          {'label': 'Muse', 'component': 'muse/muse.Recognizer'},
+        ],
+        'hasModelSettings': true,
+        'permissionGranted': true,
+      };
+      controller.voiceInput = ready;
+      final appWork = Completer<void>();
+      final voiceCheck = Completer<Map<String, Object>>();
+      final calls = <String>[];
+      const channel = MethodChannel('keytao/android');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return switch (call.method) {
+          'voiceInputStatus' => await voiceCheck.future,
+          'setVoiceEngine' => {
+            ...ready,
+            'preferredEngineComponent': call.arguments['component'],
+          },
+          _ => null,
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final work = controller.run(() => appWork.future);
+      addTearDown(() {
+        if (!appWork.isCompleted) appWork.complete();
+        if (!voiceCheck.isCompleted) voiceCheck.complete(ready);
+      });
+      await _pumpInputPage(tester, controller);
+
+      final voiceSection = find.byWidgetPredicate(
+        (widget) => widget is Section && widget.title == AppStrings.voiceInput,
+      );
+      Finder button(String label) => find.descendant(
+        of: voiceSection,
+        matching: find.widgetWithText(ActionButton, label),
+      );
+      final recheck = button(AppStrings.recheck);
+      final choose = button(AppStrings.voiceChooseEngine);
+      final settings = button(AppStrings.voiceChooseModel);
+      expect(find.text(AppStrings.ready), findsOneWidget);
+      expect(controller.busy, isTrue);
+      for (final control in [choose, settings, recheck]) {
+        expect(tester.widget<ActionButton>(control).onPress, isNotNull);
+      }
+      await tester.ensureVisible(recheck);
+      await tester.tap(recheck);
+      await tester.pump();
+      expect(calls, ['voiceInputStatus']);
+      expect(tester.widget<ActionButton>(recheck).onPress, isNull);
+      voiceCheck.complete(ready);
+      await tester.pumpAndSettle();
+
+      await tester.tap(choose);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FTile, 'Muse'));
+      await tester.pumpAndSettle();
+      expect(
+        controller.voiceInput?['preferredEngineComponent'],
+        'muse/muse.Recognizer',
+      );
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      expect(calls, [
+        'voiceInputStatus',
+        'setVoiceEngine',
+        'openVoiceModelSettings',
+      ]);
+      expect(controller.busy, isTrue);
+      appWork.complete();
+      await work;
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),

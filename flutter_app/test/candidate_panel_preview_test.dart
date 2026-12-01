@@ -502,7 +502,7 @@ void main() {
     }
   });
 
-  testWidgets('phone preview renders keyboard rows without desktop settings', (
+  testWidgets('phone preview matches the full docked keyboard height', (
     tester,
   ) async {
     _narrowScreen(tester);
@@ -537,13 +537,17 @@ void main() {
     final first = find.byKey(const ValueKey('keyboard-preview-key-q'));
     final second = find.byKey(const ValueKey('keyboard-preview-key-a'));
     final third = find.byKey(const ValueKey('keyboard-preview-key-z'));
-    final cropped = tester.getRect(viewport);
-    expect(tester.getRect(first).bottom, lessThan(cropped.bottom));
-    expect(tester.getRect(second).top, lessThan(cropped.bottom));
-    expect(tester.getRect(third).top, greaterThan(cropped.bottom));
+    expect(viewport, findsNothing);
+    final bounds = tester.getRect(keyboard);
+    expect(bounds.height, 318); // The fixture configures 266 dp plus a 52 dp bar.
+    expect(tester.getRect(first).bottom, lessThan(bounds.bottom));
+    expect(tester.getRect(second).bottom, lessThan(bounds.bottom));
+    expect(tester.getRect(third).bottom, lessThan(bounds.bottom));
     expect(
-      find.ancestor(of: viewport, matching: find.byType(ShaderMask)),
-      findsOneWidget,
+      tester
+          .getRect(find.byKey(const ValueKey('keyboard-preview-key-空格')))
+          .bottom,
+      lessThan(bounds.bottom),
     );
     expect(
       find.descendant(of: keyboard, matching: find.text('1')),
@@ -558,6 +562,30 @@ void main() {
       findsNothing,
     );
     expect(find.bySemanticsLabel('KeyTao 键盘预览，键道6，静态展示'), findsOneWidget);
+    tester.view.physicalSize = const Size(360, 667);
+    await tester.pumpWidget(KeyTaoTheme(
+      platform: BridgePlatform.android,
+      home: FScaffold(
+        child: CandidatePanelPreview(
+          theme: controller.resolveCandidatePanelPreview(
+            colorScheme: UiColorSchemeDto.light,
+            accentColor: '#3B73D9',
+            fontSize: 20,
+            systemDark: false,
+          ),
+          showPreedit: false,
+          keyboard: true,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(keyboard).height, 252);
+    tester.view.physicalSize = const Size(667, 360);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(keyboard).height, 198);
+    tester.view.physicalSize = const Size(820, 1180);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(keyboard).height, 324);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
@@ -597,6 +625,7 @@ void main() {
       await tester.pumpAndSettle();
       final space = find.byKey(const ValueKey('keyboard-preview-key-空格'));
       final keyboard = find.byKey(const ValueKey('mobile-keyboard-preview'));
+      expect(tester.getRect(keyboard).height, 280);
       expect(
         tester.getRect(space).bottom,
         lessThan(tester.getRect(keyboard).bottom),

@@ -869,10 +869,16 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         )
         keyboardLayoutState = normalized
         val layoutMode = presentedKeyboardLayoutMode()
+        val screen = resources.configuration
+        val wide = screen.smallestScreenWidthDp >= 600 && screen.screenWidthDp >= 600
+        val compactLandscape = presentationIsLandscape && !wide && screen.screenHeightDp in 1 until 600
+        val settingsConfig = if (compactLandscape) config else config.fittedToDefaultHeight(screen.screenHeightDp, wide)
         val presentedConfig = when (layoutMode) {
-            KeyboardLayoutMode.FULL -> config
-            KeyboardLayoutMode.ONE_HANDED -> config.scaledForOneHanded(normalized.oneHandedScale)
-            KeyboardLayoutMode.FLOATING -> config.scaledForFloating(
+            KeyboardLayoutMode.FULL -> if (compactLandscape) {
+                settingsConfig.fittedToCompactLandscape(screen.screenHeightDp)
+            } else settingsConfig
+            KeyboardLayoutMode.ONE_HANDED -> settingsConfig.scaledForOneHanded(normalized.oneHandedScale)
+            KeyboardLayoutMode.FLOATING -> settingsConfig.scaledForFloating(
                 FloatingKeyboardProfile(enabled = true, scale = normalized.floatingScale),
                 isLandscape = presentationIsLandscape,
             )
@@ -885,7 +891,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         keyboardHost?.updatePresentation(
             normalized.copy(mode = layoutMode),
             config.floating.marginDp,
-            normalKeyboardHeightDp(config) + safeBottomInset,
+            normalKeyboardHeightDp(if (layoutMode == KeyboardLayoutMode.FULL) presentedConfig else settingsConfig) + safeBottomInset,
             safeBottomInset.toFloat(),
             presentationIsLandscape,
             theme,
@@ -896,7 +902,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             oneHandedSide = normalized.oneHandedSide,
             oneHandedAvailable = !candidateStripOnly && !presentationIsLandscape,
         )
-        keyboardView?.updateSettingsConfig(config)
+        keyboardView?.updateSettingsConfig(settingsConfig)
         keyboardView?.updateConfig(presentedConfig)
         keyboardView?.updateBottomInsetDp(
             if (layoutMode == KeyboardLayoutMode.FLOATING) 0 else resolveKeyboardBottomInsetDp(
@@ -1558,14 +1564,12 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                 showUnavailableMessage()
                 return
             }
-            val patch = defaultPanelSettingsPatch()
-            var next = baseKeyboardConfig ?: loadPresentationConfig()
-            patch.forEach { (settingKey, settingValue) ->
-                next = applySettingToConfig(next, settingKey, settingValue.toString()) ?: next
+            val configWritten = KeytaoAndroidImeConfig.persistSettings(this, defaultPanelSettingsPatch())
+            if (configWritten) {
+                val next = loadPresentationConfig()
+                baseKeyboardConfig = next
+                applyKeyboardPresentation(next, keyboardLayoutState)
             }
-            baseKeyboardConfig = next
-            applyKeyboardPresentation(next, keyboardLayoutState)
-            val configWritten = KeytaoAndroidImeConfig.persistSettings(this, patch)
             val themeWritten = KeytaoNativeBridge.writeThemeAppearance(
                 themeFile.absolutePath,
                 "auto",
@@ -1621,7 +1625,10 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         value: String,
     ): KeytaoAndroidImeConfig? {
         return when (key) {
-            "keyboardHeightDp" -> current.copy(keyboardHeightDp = value.toFloatOrNull()?.roundToInt()?.coerceIn(160, 420) ?: return null)
+            "keyboardHeightDp" -> current.copy(
+                keyboardHeightDp = value.toFloatOrNull()?.roundToInt()?.coerceIn(160, 420) ?: return null,
+                hasCustomKeyboardHeight = true,
+            )
             "candidateBarHeightDp" -> current.copy(candidateBarHeightDp = value.toFloatOrNull()?.roundToInt()?.coerceIn(36, 96) ?: return null)
             "candidateFontScale" -> current.copy(candidateFontScale = value.toFloatOrNull()?.coerceIn(0.8f, 1.4f) ?: return null)
             "keyHintVisible" -> current.copy(keyHintVisible = value.toBooleanStrictOrNull() ?: return null)
@@ -1640,8 +1647,9 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         "candidateFontScale" to 1.0f,
         "keyHintVisible" to true,
         "mnemonicHintsEnabled" to false,
-        "keyboardHeightDp" to KeytaoAndroidImeConfig.defaultKeyAreaHeightDp,
-        "candidateBarHeightDp" to KeytaoAndroidImeConfig.defaultCandidateBarHeightDp,
+        "keyboardHeightDp" to JSONObject.NULL,
+        "keyboardHeightScale" to JSONObject.NULL,
+        "candidateBarHeightDp" to JSONObject.NULL,
         "numberRowEnabled" to false,
         "haptics.enabled" to true,
         "haptics.intensity" to 42,

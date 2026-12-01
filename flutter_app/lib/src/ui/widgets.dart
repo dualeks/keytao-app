@@ -1534,23 +1534,41 @@ class AppUpdateBanner extends StatelessWidget {
             children: [
               FBadge(child: Text('v${update.latestVersion}')),
               Text(AppStrings.currentVersion(update.currentVersion)),
-              Text(label),
+              if (action != AppUpdateAction.restart) Text(label),
             ],
           ),
-          suffix: Icon(icon, size: 16),
-          onPress: canRunAction
+          suffix: action == AppUpdateAction.restart ? null : Icon(icon, size: 16),
+          onPress: canRunAction && action != AppUpdateAction.restart
               ? action == AppUpdateAction.download
                     ? _download
                     : controller.openAppUpdate
               : null,
         ),
         if (action == AppUpdateAction.restart)
-          FTile(
-            title: Text(AppStrings.openAppUpdatePackage(locale)),
-            suffix: const Icon(RemixIcons.archiveStackLine, size: 16),
-            onPress: controller.canRunAppUpdate
-                ? () => controller.openAppUpdate(interactive: true)
-                : null,
+          FTile.raw(
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              children: [
+                ActionButton(
+                  label,
+                  icon: icon,
+                  primary: true,
+                  onPress: canRunAction ? controller.openAppUpdate : null,
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    foregroundColor: context.theme.colors.mutedForeground,
+                    textStyle: context.theme.typography.body.xs,
+                  ),
+                  onPressed: canRunAction
+                      ? () => controller.openAppUpdate(interactive: true)
+                      : null,
+                  child: Text(AppStrings.openAppUpdatePackage(locale)),
+                ),
+              ],
+            ),
           ),
         if (controller.appUpdateBusy)
           FTile.raw(

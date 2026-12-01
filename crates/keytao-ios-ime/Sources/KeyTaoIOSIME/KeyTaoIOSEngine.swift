@@ -709,6 +709,8 @@ final class KeyTaoIOSEngine {
                     var haptics = root["haptics"] as? [String: Any] ?? [:]
                     haptics[String(key.dropFirst("haptics.".count))] = value
                     root["haptics"] = haptics
+                } else if value is NSNull {
+                    root.removeValue(forKey: key)
                 } else {
                     root[key] = value
                 }

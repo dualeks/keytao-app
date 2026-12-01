@@ -1317,6 +1317,7 @@ class _SettingsCardState extends State<SettingsCard> {
       );
     }
     final status = c.voiceInput;
+    final busy = c.voiceInputBusy;
     final enabled = status?['enabled'] != false;
     final engineInstalled = status?['engineInstalled'] == true;
     final engineSelected = status?['engineSelected'] == true;
@@ -1386,7 +1387,7 @@ class _SettingsCardState extends State<SettingsCard> {
           key: const ValueKey('mobile-toggle-voiceInputEnabled'),
           value: enabled,
           hint: AppStrings.voiceInputEnabledHint,
-          onChanged: c.busy ? null : c.setVoiceInputEnabled,
+          onChanged: busy ? null : c.setVoiceInputEnabled,
         ),
         ValueRow(AppStrings.voiceEngine, engineValue),
         ValueRow(AppStrings.voicePermission, permissionValue),
@@ -1410,25 +1411,25 @@ class _SettingsCardState extends State<SettingsCard> {
                     ? AppStrings.voiceOpenPermissionSettings
                     : AppStrings.voiceRequestPermission,
                 primary: engineInstalled && engineSelected,
-                onPress: c.busy ? null : c.requestVoicePermission,
+                onPress: busy ? null : c.requestVoicePermission,
               ),
             ActionButton(
               AppStrings.voiceChooseEngine,
               primary: !engineSelected,
-              onPress: c.busy || status == null
+              onPress: busy || status == null
                   ? null
                   : () => _chooseVoiceEngine(context, status),
             ),
             if (engineInstalled)
               ActionButton(
                 AppStrings.voiceChooseModel,
-                onPress: c.busy || !hasModelSettings
+                onPress: busy || !hasModelSettings
                     ? null
                     : c.openVoiceModelSettings,
               ),
             ActionButton(
               AppStrings.recheck,
-              onPress: c.busy ? null : c.refreshVoiceInputStatus,
+              onPress: busy ? null : c.refreshVoiceInputStatus,
             ),
           ],
         ),

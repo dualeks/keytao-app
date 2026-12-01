@@ -306,6 +306,7 @@ class CandidatePanel: NSPanel {
         shadowLayer.shadowRadius = (shadow?.blurRadius ?? 0) / 2
         backdrop.apply(theme.panel.backgroundImage, fill: theme.panel.background, material: theme.panel.material,
                        radius: theme.panel.cornerRadius, scheme: theme.ui.effectiveColorScheme)
+        containerView.layer?.masksToBounds = !backdrop.usesNativeGlass
         containerView.layer?.cornerRadius = theme.panel.cornerRadius
         containerView.layer?.borderColor = theme.panel.borderColor.cgColor
         containerView.layer?.borderWidth = theme.panel.borderWidth

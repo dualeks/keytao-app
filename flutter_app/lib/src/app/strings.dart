@@ -351,7 +351,7 @@ abstract final class AppStrings {
   static String openAppUpdatePackage(Locale locale) =>
       locale.languageCode.startsWith('zh') ? '打开升级包' : 'Open installer';
   static String restartForAppUpdate(Locale locale) =>
-      locale.languageCode.startsWith('zh') ? '重启并安装' : 'Restart and install';
+      locale.languageCode.startsWith('zh') ? '安装并重启' : 'Install and restart';
   static String appUpdateDownloading(Locale locale) =>
       locale.languageCode.startsWith('zh') ? '正在下载升级包…' : 'Downloading update…';
   static String appUpdateInstalling(Locale locale) =>

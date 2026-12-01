@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart' show TextButton;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -304,7 +305,7 @@ void main() {
     expect(core.downloads, ['2']);
     expect(dialog, findsNothing);
     expect(find.text('正在下载升级包…'), findsOneWidget);
-    expect(find.text('重启并安装'), findsNothing);
+    expect(find.text('安装并重启'), findsNothing);
 
     core.events.add(
       const BridgeEvent(
@@ -328,9 +329,16 @@ void main() {
     core.download.complete(true);
     await tester.pumpAndSettle();
     expect(find.byType(FDeterminateProgress), findsNothing);
-    expect(find.text('重启并安装'), findsOneWidget);
+    expect(find.text('安装并重启'), findsOneWidget);
 
-    final restart = find.text('重启并安装');
+    final restart = find.text('安装并重启');
+    expect(
+      tester
+          .widget<ActionButton>(find.widgetWithText(ActionButton, '安装并重启'))
+          .primary,
+      isTrue,
+    );
+    expect(find.widgetWithText(TextButton, '打开升级包'), findsOneWidget);
     await tester.ensureVisible(restart);
     await tester.tap(restart);
     await tester.pumpAndSettle();

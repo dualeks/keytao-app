@@ -130,6 +130,7 @@ if [ -f "$candidate/include/rime_api.h" ] && [ -f "$candidate/lib/librime.a" ]; 
     fi
     echo "Checking Rust iOS FFI target with librime runtime: $candidate"
     KEYTAO_IOS_RIME_ROOT="$candidate" \
+    RIME_LIB_DIR="$candidate/lib" \
     SDKROOT="$SDKROOT" \
     cargo check -p keytao-core-ffi --target "$RUST_TARGET"
 else

@@ -30,10 +30,10 @@ pub const KEYBOARD_SHARE_FILE_THRESHOLD: usize = THEME_SHARE_FILE_THRESHOLD;
 pub const MAX_KEYBOARD_SOURCE_BYTES: usize = 256 * 1024;
 pub const MAX_KEYBOARD_SHARE_TEXT_BYTES: usize = 384 * 1024;
 const MAX_KEYBOARD_JSON_DEPTH: usize = 32;
+const RETIRED_CALM_KEYBOARD_ID: &str = "keytao.calm26";
 
 const BUILT_IN_KEYBOARDS: &[(&str, &str)] = &[
     ("keytao.qwerty26", include_str!("../keyboards/qwerty26.yaml")),
-    ("keytao.calm26", include_str!("../keyboards/calm26.yaml")),
     ("keytao.pinyin9", include_str!("../keyboards/pinyin9.yaml")),
     ("keytao.keytao30", include_str!("../keyboards/keytao30.yaml")),
     ("keytao.keytao26", include_str!("../keyboards/keytao26.yaml")),
@@ -124,7 +124,8 @@ fn keyboards_dir(keyboard_path: &Path) -> PathBuf {
 }
 
 fn is_built_in_id(id: &str) -> bool {
-    BUILT_IN_KEYBOARDS.iter().any(|(built_in, _)| *built_in == id)
+    id == RETIRED_CALM_KEYBOARD_ID
+        || BUILT_IN_KEYBOARDS.iter().any(|(built_in, _)| *built_in == id)
 }
 
 fn validate_keyboard_id(id: &str) -> Result<String, String> {
@@ -210,7 +211,8 @@ fn active_keyboard_id(keyboard_path: &Path) -> String {
     let Ok(content) = fs::read_to_string(keyboard_path) else {
         return DEFAULT_KEYBOARD_ID.into();
     };
-    let layout = resolve_mobile_layout_from_yaml(&content);
+    let source = current_compiled_builtin(&content).unwrap_or(&content);
+    let layout = resolve_mobile_layout_from_yaml(source);
     layout.id
 }
 
@@ -314,14 +316,18 @@ pub(crate) fn current_compiled_builtin(source: &str) -> Option<&'static str> {
     let object = value.as_object_mut()?;
     let id = object.remove("keyboardId")?;
     let stored_hash = object.remove("keyboardHash")?;
-    let (id, yaml) = BUILT_IN_KEYBOARDS
-        .iter()
-        .find(|(key, _)| id.as_str() == Some(*key))?;
-    if value.pointer("/meta/id")?.as_str()? != *id
+    let id = id.as_str()?;
+    if value.pointer("/meta/id")?.as_str()? != id
         || stored_hash.as_str()? != keyboard_source_hash(&value).ok()?
     {
         return None;
     }
+    let id = if id == RETIRED_CALM_KEYBOARD_ID {
+        DEFAULT_KEYBOARD_ID
+    } else {
+        id
+    };
+    let (_, yaml) = BUILT_IN_KEYBOARDS.iter().find(|(key, _)| *key == id)?;
     Some(*yaml)
 }
 
@@ -987,6 +993,30 @@ mod tests {
     }
 
     #[test]
+    fn retired_calm_layout_resolves_to_standard_without_overwriting_edits() {
+        let (dir, path) = temp_keyboard_path("retired-calm");
+        let calm = include_str!("../tests/fixtures/legacy-calm26.yaml");
+        let compiled = compile_keyboard_yaml(RETIRED_CALM_KEYBOARD_ID, calm).unwrap();
+        fs::write(&path, &compiled).unwrap();
+        assert_eq!(
+            crate::mobile_layout::resolve_mobile_layout_from_paths(None, Some(&path)).id,
+            DEFAULT_KEYBOARD_ID
+        );
+        let list = list_keyboards(&path).unwrap();
+        assert!(!list.iter().any(|layout| layout.id == RETIRED_CALM_KEYBOARD_ID));
+        assert!(list
+            .iter()
+            .any(|layout| layout.id == DEFAULT_KEYBOARD_ID && layout.current));
+        let edited = compiled.replace("静简26布局", "My Edited Layout");
+        fs::write(&path, &edited).unwrap();
+        assert_eq!(
+            crate::mobile_layout::resolve_mobile_layout_from_paths(None, Some(&path)).name,
+            "My Edited Layout"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn built_in_keyboards_resolve_with_expected_mnemonics_and_recommendations() {
         let (dir, path) = temp_keyboard_path("builtins");
         let list = list_keyboards(&path).unwrap();
@@ -995,7 +1025,6 @@ mod tests {
             ids,
             [
                 "keytao.qwerty26",
-                "keytao.calm26",
                 "keytao.pinyin9",
                 "keytao.keytao30",
                 "keytao.keytao26",
@@ -1017,11 +1046,6 @@ mod tests {
             assert_eq!(preview["outerInset"].as_f64(), Some(6.0));
             assert_eq!(preview["verticalGap"].as_f64(), Some(6.0));
         }
-        let calm: Value =
-            serde_json::from_str(&by_id("keytao.calm26").preview_layout_json).unwrap();
-        assert_eq!(calm["numberRow"], "hidden");
-        assert_eq!(calm["rows"][3][2]["action"]["type"], "space");
-        assert_eq!(calm["rows"][3][2]["weight"].as_f64().unwrap() as f32, 4.2);
         assert!(!by_id("keytao.qwerty26").has_mnemonics);
         assert!(by_id("keytao.keytao30").has_mnemonics);
         assert!(by_id("keytao.keytao26").has_mnemonics);

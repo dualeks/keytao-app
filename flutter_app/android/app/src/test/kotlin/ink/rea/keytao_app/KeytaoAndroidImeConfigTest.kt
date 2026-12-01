@@ -11,6 +11,30 @@ import java.nio.file.Files
 
 class KeytaoAndroidImeConfigTest {
     @Test
+    fun `default heights adapt to phone and tablet without overriding custom settings`() {
+        val standard = KeytaoAndroidImeConfig.parse(
+            java.io.File("src/main/res/raw/keytao_android_ime.json").readText(),
+        )
+        val phone = standard.fittedToDefaultHeight(screenHeightDp = 667, wide = false)
+        val tablet = standard.fittedToDefaultHeight(screenHeightDp = 1194, wide = true)
+        assertEquals(252f, phone.effectiveKeyboardHeightDp + phone.candidateBarHeightDp, 0f)
+        assertEquals(324f, tablet.effectiveKeyboardHeightDp + tablet.candidateBarHeightDp, 0f)
+        val numberRow = standard.copy(numberRowEnabled = true)
+            .fittedToDefaultHeight(screenHeightDp = 667, wide = false)
+        assertEquals(phone.effectiveKeyboardHeightDp, numberRow.effectiveKeyboardHeightDp, 1f)
+        val landscape = standard.fittedToCompactLandscape(screenHeightDp = 375)
+        assertEquals(206.25f, landscape.effectiveKeyboardHeightDp + landscape.candidateBarHeightDp, 1f)
+
+        val tallBuiltIn = JSONObject("""{"id":"keytao.lssp_3x5","height":300}""")
+        val defaults = JSONObject(java.io.File("src/main/res/raw/keytao_android_ime.json").readText())
+        val legacy = KeytaoAndroidImeConfig.parseSources(tallBuiltIn, """{"keyboardHeightDp":300}""", defaults)
+        assertEquals(252f, legacy.fittedToDefaultHeight(667, false).effectiveKeyboardHeightDp + 50, 0f)
+        val manual = KeytaoAndroidImeConfig.parseSources(tallBuiltIn, """{"keyboardHeightDp":270}""", defaults)
+        assertEquals(270, manual.fittedToDefaultHeight(667, false).keyboardHeightDp)
+        assertEquals(300, legacy.copy(keyboardId = "my.layout").fittedToDefaultHeight(667, false).keyboardHeightDp)
+    }
+
+    @Test
     fun `hidden number rows apply in both languages while embedded layouts allow an English number row`() {
         val hidden = KeytaoAndroidImeConfig.parse("""{"numberRow":"hidden","numberRowEnabled":true}""")
         assertFalse(hidden.supportsNumberRow(false))

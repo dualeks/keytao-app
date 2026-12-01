@@ -108,6 +108,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     private var currentThemeCacheKey: String?
     private var rimeOptionsReloadStamp: String?
     private var lastPresentationLandscape: Bool?
+    private var lastPresentationWideTablet = false
     private var currentState = KeyTaoImeState.empty
     private var bypassAsciiActive = false
     private var asciiModeBeforeBypass = false
@@ -315,10 +316,10 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             clipboardChangeObserver = NotificationCenter.default.addObserver(
                 forName: UIPasteboard.changedNotification, object: nil, queue: .main
             ) { [weak self] _ in
-                self?.refreshCurrentClipboardText()
+                self?.refreshCurrentClipboardText(automatic: true)
             }
         }
-        refreshCurrentClipboardText()
+        refreshCurrentClipboardText(automatic: true)
         KeyTaoLog.event("lifecycle", "view_did_appear", duration: (KeyTaoLog.now() - started) * 1000)
     }
 
@@ -813,7 +814,6 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             completion([])
             return
         }
-        refreshCurrentClipboardText()
         guard clipboardCaptureAllowed else {
             completion(clipboardEntries())
             return
@@ -1001,16 +1001,10 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             return
         }
         if key == "reset" {
-            let patch = defaultPanelSettingsPatch()
-            var next = baseKeyboardConfig ?? engine.loadConfig()
-            for (settingKey, settingValue) in patch {
-                next = applySetting(to: next, key: settingKey, value: String(describing: settingValue)) ?? next
-            }
-            baseKeyboardConfig = next
-            applyKeyboardPresentation(config: next)
-            let configWritten = engine.persistSettings(patch: patch)
+            let configWritten = engine.persistSettings(patch: defaultPanelSettingsPatch())
             let themeWritten = engine.persistThemeUi(colorScheme: "auto", accentHex: "", resetAppearance: true)
             engine.releaseCaches()
+            if configWritten { applyKeyboardPresentation(config: engine.loadConfig()) }
             updateThemeForCurrentAppearance()
             if !configWritten || !themeWritten {
                 keyboardView?.showSwitchHint("键盘内设置恢复失败", duration: 2.5)
@@ -1061,6 +1055,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         case "keyboardHeightDp":
             guard let number = Double(value) else { return nil }
             next.keyboardHeightDp = max(160, min(420, CGFloat(number.rounded())))
+            next.hasCustomKeyboardHeight = true
         case "candidateBarHeightDp":
             guard let number = Double(value) else { return nil }
             next.candidateBarHeightDp = max(36, min(96, CGFloat(number.rounded())))
@@ -1097,8 +1092,9 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         let normalized = layoutState.normalized()
         let isLandscape = currentInterfaceIsLandscape()
         let presentation = keyboardLayoutPresentation(state: normalized, isLandscape: isLandscape)
-        let presented = presentedKeyboardConfig(config, state: normalized, presentation: presentation)
-        keyboardView.update(settingsConfig: config)
+        let settingsConfig = screenSizedKeyboardConfig(config, isLandscape: isLandscape)
+        let presented = presentedKeyboardConfig(settingsConfig, state: normalized, presentation: presentation)
+        keyboardView.update(settingsConfig: settingsConfig)
         keyboardView.update(config: presented)
         let keyboardHeight = presented.effectiveKeyboardHeightDp + presented.candidateBarHeightDp
             + keyboardView.emojiSearchExtraHeight
@@ -1113,8 +1109,9 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             "candidateFontScale": 1.0,
             "keyHintVisible": true,
             "mnemonicHintsEnabled": false,
-            "keyboardHeightDp": KeyTaoIOSImeConfig.fallback.keyboardHeightDp,
-            "candidateBarHeightDp": KeyTaoIOSImeConfig.fallback.candidateBarHeightDp,
+            "keyboardHeightDp": NSNull(),
+            "keyboardHeightScale": NSNull(),
+            "candidateBarHeightDp": NSNull(),
             "numberRowEnabled": false,
             "haptics.enabled": true,
             "haptics.intensity": 42,
@@ -2071,7 +2068,10 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         }
     }
 
-    private func refreshCurrentClipboardText() {
+    private func refreshCurrentClipboardText(automatic: Bool = false) {
+        if automatic && !clipboardAccessPolicy.canSuggest(enabled: clipboardConfig.clipboardSuggestionEnabled) {
+            return
+        }
         keyboardView?.update(clipboardFullAccess: hasFullAccess)
         loadClipboardHistoryIfNeeded()
         guard clipboardReadAllowed else {
@@ -2563,7 +2563,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             return
         }
         let isLandscape = currentInterfaceIsLandscape()
-        guard force || lastPresentationLandscape != isLandscape else {
+        guard force || lastPresentationLandscape != isLandscape
+            || lastPresentationWideTablet != isWideTabletKeyboard else {
             return
         }
         applyKeyboardPresentation(config: config)
@@ -2585,6 +2586,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         let fallbackProfile = config.floating.profile(isLandscape: isLandscape)
         let state = layoutStateStore.load(isLandscape: isLandscape, fallback: fallbackProfile)
         lastPresentationLandscape = isLandscape
+        lastPresentationWideTablet = isWideTabletKeyboard
         applyKeyboardPresentation(config: config, state: state)
     }
 
@@ -2601,8 +2603,9 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         let presentation = keyboardLayoutPresentation(state: normalized, isLandscape: isLandscape)
         layoutState = normalized
         layoutPresentation = presentation
-        let presentedConfig = presentedKeyboardConfig(config, state: normalized, presentation: presentation)
-        keyboardView.update(settingsConfig: config)
+        let settingsConfig = screenSizedKeyboardConfig(config, isLandscape: isLandscape)
+        let presentedConfig = presentedKeyboardConfig(settingsConfig, state: normalized, presentation: presentation)
+        keyboardView.update(settingsConfig: settingsConfig)
         keyboardView.update(config: presentedConfig)
         keyboardView.updateLayoutPresentation(presentation)
 
@@ -2745,6 +2748,20 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             scale: state.scale,
             orientation: state.orientation
         )
+    }
+
+    private var isWideTabletKeyboard: Bool {
+        guard traitCollection.userInterfaceIdiom == .pad else { return false }
+        let screen = view.window?.windowScene?.screen.bounds ?? UIScreen.main.bounds
+        let width = view.bounds.width > 0 ? view.bounds.width : screen.width
+        return width >= 600
+    }
+
+    private func screenSizedKeyboardConfig(_ config: KeyTaoIOSImeConfig, isLandscape: Bool) -> KeyTaoIOSImeConfig {
+        let idiom = traitCollection.userInterfaceIdiom
+        guard idiom == .pad || (idiom == .phone && !isLandscape) else { return config }
+        let bounds = view.window?.windowScene?.screen.bounds ?? UIScreen.main.bounds
+        return config.fittedToDefaultHeight(screenHeight: bounds.height, wide: isWideTabletKeyboard)
     }
 
     private func presentedKeyboardConfig(

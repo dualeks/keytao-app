@@ -181,6 +181,7 @@ pub(crate) fn ensure_grammar_model_for_schemas(
     imported_package: bool,
     choices: &crate::runtime_materialize::ModelChoices,
 ) -> Result<bool, String> {
+    let supports_grammar = !cfg!(target_os = "ios") || crate::wanxiang::grammar_supported();
     let mut changed = false;
     for id in schemas {
         if id == crate::addon::EASY_EN_ADDON_ID {
@@ -205,13 +206,15 @@ pub(crate) fn ensure_grammar_model_for_schemas(
                 crate::managed_custom::set_patch(&without_wanxiang, "grammar-hint", None)?;
             let custom = crate::upload_bundle::read_rime_yaml(without_managed.as_bytes())
                 .map_err(|error| error.to_string())?;
-            let managed_patch = if cfg!(target_os = "ios") { None } else {
+            let managed_patch = if supports_grammar {
                 choices.models.get(id).and_then(|model| {
                     let language = imported_package.then(|| crate::grammar_models::imported_override_language(model));
                     crate::grammar_models::managed_patch_for_schema(model, language.as_deref().unwrap_or(model), choices.parameters_for(id, model), |class| {
                         crate::runtime_materialize::translator_namespaces(root, &schema, &custom, class)
                     })
                 })
+            } else {
+                None
             };
             let (source, native_language) = match extract_grammar_language(root, &custom, 0) {
                 Some(language) => (&relative, language),
@@ -240,7 +243,7 @@ pub(crate) fn ensure_grammar_model_for_schemas(
             Ok(())
         })();
         if let Err(error) = result {
-            if choices.models.contains_key(id) && !cfg!(target_os = "ios") {
+            if choices.models.contains_key(id) && supports_grammar {
                 return Err(format!("无法生成 {id} 的语法模型设置：{error}"));
             }
             tracing::warn!(schema = id, %error, "Skipped managed grammar model patch");
@@ -250,6 +253,7 @@ pub(crate) fn ensure_grammar_model_for_schemas(
 }
 
 pub(crate) fn ensure_for_schemas(root: &Path, schemas: &BTreeSet<String>) -> Result<bool, String> {
+    let supports_grammar = !cfg!(target_os = "ios") || crate::wanxiang::grammar_supported();
     let mut changed = false;
     let mut needed = false;
     let mut uncertain = false;
@@ -270,7 +274,7 @@ pub(crate) fn ensure_for_schemas(root: &Path, schemas: &BTreeSet<String>) -> Res
             let custom: Value =
                 serde_yaml::from_str(&original).map_err(|error| error.to_string())?;
             let has_grammar =
-                !cfg!(target_os = "ios") && resolve_schema_grammar_language(root, &schema, &custom).is_some();
+                supports_grammar && resolve_schema_grammar_language(root, &schema, &custom).is_some();
             if has_grammar {
                 let script = crate::packages::safe_path(root, SCRIPT_PATH)?;
                 let existing = match fs::read(&script) {

@@ -394,6 +394,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
   bool _searchingStock = false;
   bool _loading = true;
   bool _saving = false;
+  bool _submitting = false;
   bool _editing = false;
   bool _comparisonAvailable = false;
   Object? _pendingRequest;
@@ -968,39 +969,44 @@ class _UserWordsPageState extends State<UserWordsPage> {
   Future<bool> _confirmSubmission(Map<String, dynamic> preview) =>
       _confirmSubmissionSheet(context, preview);
 
-  Future<void> _submitSelected() async {
-    if (!await _commitPendingDelete() || !mounted) return;
+  Future<void> _submitWords(List<UserWordDto> entries) async {
     final c = widget.controller;
-    if (!c.canContributeDictionary(_wordPackage, _scheme) ||
+    final accountId = c.accountUser?.id;
+    final scheme = _scheme;
+    final package = _wordPackage;
+    if (!await _commitPendingDelete() || !mounted) return;
+    bool isCurrent() =>
+        mounted && _scheme == scheme && c.accountUser?.id == accountId;
+    if (!isCurrent() ||
+        !c.canContributeDictionary(package, scheme) ||
         _saving ||
         _pendingLoading ||
         c.busy ||
-        c.accountUser == null ||
-        _selected.isEmpty) {
+        accountId == null ||
+        entries.isEmpty) {
       return;
     }
     setState(() {
       _saving = true;
+      _submitting = true;
       _error = null;
     });
     try {
       final entriesJson = jsonEncode({
-        'package': _wordPackage,
-        'schema': _scheme,
+        'package': package,
+        'schema': scheme,
         'entries': [
-          for (final comparison in _entries)
-            if (_canSubmit(comparison) &&
-                _selected.contains(
-                  _wordKey(comparison.entry.word, comparison.entry.code),
-                ))
-              {'word': comparison.entry.word, 'code': comparison.entry.code},
+          for (final entry in entries) {'word': entry.word, 'code': entry.code},
         ],
       });
       final previewJson = await core.accountPrepareSubmission(
         entriesJson: entriesJson,
       );
       var preview = jsonDecode(previewJson) as Map<String, dynamic>;
-      if (!mounted) return;
+      if (!isCurrent()) return;
+      if (preview['account_id'] != accountId) {
+        throw StateError('登录账号已切换，请重新提交');
+      }
       setState(() {
         for (final entry in _submissionObjects(preview['already_published'])) {
           _published.add(
@@ -1016,15 +1022,27 @@ class _UserWordsPageState extends State<UserWordsPage> {
           ..removeAll(_published)
           ..removeAll(_pending);
       });
-      if (_submissionObjects(preview['items']).isEmpty) return;
-      while (mounted && await _confirmSubmission(preview)) {
+      if (_submissionObjects(preview['items']).isEmpty) {
+        c.showToast('这些词条已发布或正在审核');
+        return;
+      }
+      var needsReview =
+          _submissionObjects(preview['warnings']).isNotEmpty ||
+          _submissionObjects(preview['conflicts']).isNotEmpty;
+      while (isCurrent()) {
+        if (needsReview) {
+          setState(() => _submitting = false);
+          if (!await _confirmSubmission(preview) || !isCurrent()) return;
+          setState(() => _submitting = true);
+        }
         final result = jsonDecode(
           await core.accountSubmitWords(previewJson: jsonEncode(preview)),
         ) as Map<String, dynamic>;
-        if (!mounted) return;
+        if (!isCurrent()) return;
         if (result['confirmation']
             case final Map<String, dynamic> confirmation) {
           preview = confirmation;
+          needsReview = true;
           continue;
         }
         if (result['status'] != 'Submitted') {
@@ -1041,14 +1059,19 @@ class _UserWordsPageState extends State<UserWordsPage> {
             _selected.remove(key);
           }
         });
+        final submitted = _submissionObjects(result['items']).length;
+        c.showToast('已提交审核 $submitted 条');
         break;
       }
     } catch (failure) {
       await c.reloadAccountSession();
-      if (mounted) setState(() => _error = errorText(failure));
+      if (isCurrent()) setState(() => _error = errorText(failure));
     } finally {
       if (mounted) {
-        setState(() => _saving = false);
+        setState(() {
+          _submitting = false;
+          _saving = false;
+        });
         _controllerChanged();
       }
     }
@@ -1127,6 +1150,16 @@ class _UserWordsPageState extends State<UserWordsPage> {
         _scheme,
         for (final package in c.installedPackages) package.schemeKey,
       };
+      final submissionEntries = (_selected.isEmpty ? entries : _entries)
+          .where(
+            (row) => _canSubmit(row) &&
+                (_selected.isEmpty
+                    ? !_hasConflict(row)
+                    : _selected.contains(_wordKey(row.entry.word, row.entry.code))),
+          )
+          .take(500)
+          .map((row) => row.entry)
+          .toList();
       return Scaffold(
         backgroundColor: context.theme.colors.background,
         body: FScaffold(
@@ -1246,12 +1279,16 @@ class _UserWordsPageState extends State<UserWordsPage> {
                               ),
                               if (canContribute)
                                 ActionButton(
-                                  _selected.isEmpty
-                                      ? '提交到加词平台'
-                                      : '提交到加词平台 (${_selected.length})',
-                                  onPress: cloudBlocked || _selected.isEmpty
+                                  submissionEntries.isEmpty
+                                      ? '检测并提交'
+                                      : '检测并提交（${submissionEntries.length}）',
+                                  loading: _submitting,
+                                  tooltip: _selected.isEmpty
+                                      ? '检测当前列表中无本地冲突的可提交词条'
+                                      : '检测已勾选的词条',
+                                  onPress: cloudBlocked || submissionEntries.isEmpty
                                       ? null
-                                      : _submitSelected,
+                                      : () => _submitWords(submissionEntries),
                                 ),
                             ],
                             if (!c.isKeytaoScheme(_scheme) &&

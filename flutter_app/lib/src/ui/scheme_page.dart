@@ -868,16 +868,6 @@ class _CardShelfState extends State<_CardShelf> {
         mainAxisSize: MainAxisSize.min,
         children: [arrow(-1), arrow(1)],
       );
-      final toolbarActions = [
-        if (widget.actions.isNotEmpty) ...[
-          ...widget.actions.take(widget.actions.length - 1),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [widget.actions.last, paging],
-          ),
-        ] else
-          paging,
-      ];
       Widget cardRow(int row) => Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: gap,
@@ -893,29 +883,21 @@ class _CardShelfState extends State<_CardShelf> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (width <
-              MediaQuery.textScalerOf(context)
-                  .scale(widget.actions.isEmpty ? 230 : 475))
-            Column(
-              key: ValueKey('${widget.id}-toolbar'),
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                title,
-                Wrap(
-                  spacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: toolbarActions,
-                ),
-              ],
-            )
-          else
-            Row(
-              key: ValueKey('${widget.id}-toolbar'),
-              children: [
-                Expanded(child: title),
-                ...toolbarActions,
-              ],
-            ),
+          Wrap(
+            key: ValueKey('${widget.id}-toolbar'),
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              title,
+              Wrap(
+                spacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [...widget.actions, paging],
+              ),
+            ],
+          ),
           const SizedBox(height: 10),
           SingleChildScrollView(
             key: ValueKey('${widget.id}-shelf'),
