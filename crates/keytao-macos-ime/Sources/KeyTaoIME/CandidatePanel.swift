@@ -145,7 +145,7 @@ class CandidatePanel: NSPanel {
             && model.candidates.contains { !($0.comment ?? "").isEmpty }
         let active = options.prefix(model.candidates.count)
         for (option, candidate) in zip(active, model.candidates) {
-            option.update(candidate, style: theme.candidate, fonts: fonts)
+            option.update(candidate, style: theme.candidate, fonts: fonts, usesNativeGlass: backdrop.usesNativeGlass)
         }
         for option in options.dropFirst(model.candidates.count) {
             option.isHidden = true
@@ -304,8 +304,12 @@ class CandidatePanel: NSPanel {
         shadowLayer.shadowColor = shadow?.color.cgColor
         shadowLayer.shadowOffset = CGSize(width: 0, height: -(shadow?.offsetY ?? 0))
         shadowLayer.shadowRadius = (shadow?.blurRadius ?? 0) / 2
+        let ink = theme.candidate.foreground
+        let needsDarkGlass = theme.panel.material == .liquid && theme.ui.effectiveColorScheme == .light
+            && min(ink.red, ink.green, ink.blue) >= 208
         backdrop.apply(theme.panel.backgroundImage, fill: theme.panel.background, material: theme.panel.material,
-                       radius: theme.panel.cornerRadius, scheme: theme.ui.effectiveColorScheme)
+                       radius: theme.panel.cornerRadius, scheme: needsDarkGlass ? .dark : theme.ui.effectiveColorScheme,
+                       showsGlassRim: theme.panel.borderWidth == 0, strongGlassTint: needsDarkGlass)
         containerView.layer?.masksToBounds = !backdrop.usesNativeGlass
         containerView.layer?.cornerRadius = theme.panel.cornerRadius
         containerView.layer?.borderColor = theme.panel.borderColor.cgColor
@@ -375,6 +379,8 @@ private final class CandidateOptionView: NSControl {
     private var textSize = NSSize.zero
     private var commentSize = NSSize.zero
     private var stacksComment = false
+    private var usesNativeGlass = false
+    private let glassRim = PanelBackdrop.GlassRimView()
     private var hovered = false {
         didSet { applyState() }
     }
@@ -386,6 +392,11 @@ private final class CandidateOptionView: NSControl {
         self.style = style
         super.init(frame: .zero)
         wantsLayer = true
+        glassRim.frame = bounds
+        glassRim.autoresizingMask = [.width, .height]
+        glassRim.layerContentsRedrawPolicy = .duringViewResize
+        glassRim.isHidden = true
+        addSubview(glassRim)
         for field in [labelField, textField, commentField] {
             field.lineBreakMode = .byTruncatingTail
             addSubview(field)
@@ -398,10 +409,12 @@ private final class CandidateOptionView: NSControl {
         return nil
     }
 
-    func update(_ candidate: KeyTaoPanelCandidate, style: ImeTheme.CandidateOption, fonts: CandidatePanelFonts) {
+    func update(_ candidate: KeyTaoPanelCandidate, style: ImeTheme.CandidateOption, fonts: CandidatePanelFonts,
+                usesNativeGlass: Bool) {
         revision &+= 1
         tag = candidate.index
         self.style = style
+        self.usesNativeGlass = usesNativeGlass
         isSelectedOption = candidate.selected
         labelSize = setText(candidate.label, font: fonts.label, field: labelField, previous: labelSize)
         textSize = setText(candidate.text, font: fonts.text, field: textField, previous: textSize)
@@ -569,7 +582,10 @@ private final class CandidateOptionView: NSControl {
             : hovered ? style.hoverBackground : style.background
         layer?.backgroundColor = background.cgColor
         layer?.cornerRadius = style.cornerRadius
-        layer?.borderWidth = style.borderWidth
+        let showsGlassRim = usesNativeGlass && isSelectedOption
+        glassRim.isHidden = !showsGlassRim
+        if glassRim.radius != style.cornerRadius { glassRim.radius = style.cornerRadius }
+        layer?.borderWidth = showsGlassRim ? 0 : style.borderWidth
         layer?.borderColor = (isSelectedOption ? style.selectedBorderColor : style.borderColor).cgColor
         labelField.textColor = (isSelectedOption ? style.selectedLabelColor : style.labelColor).nsColor
         textField.textColor = (pressed ? style.pressedForeground : isSelectedOption ? style.selectedForeground : style.foreground).nsColor

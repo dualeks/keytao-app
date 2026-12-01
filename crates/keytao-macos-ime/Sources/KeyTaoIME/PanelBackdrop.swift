@@ -7,12 +7,17 @@ final class PanelBackdrop {
     private weak var host: NSView?
     private weak var content: NSView?
     private var materialView: NSView?
-    private var desktopBackdrop: NSVisualEffectView?
     private var currentMaterial: CandidatePanelMaterial = .flat
     private let tintView = NSView()
+    private let glassRim = GlassRimView()
     private var maskRadius: CGFloat?
 
-    var usesNativeGlass: Bool { desktopBackdrop != nil }
+    var usesNativeGlass: Bool {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) { return materialView is NSGlassEffectView }
+        #endif
+        return false
+    }
 
     func attach(to view: NSView, content: NSView, imageGravity: CALayerContentsGravity = .resizeAspectFill) {
         host = view
@@ -23,14 +28,16 @@ final class PanelBackdrop {
         view.addSubview(content)
         layer.contentsGravity = imageGravity
         layer.masksToBounds = true
-        layer.actions = ["contents": NSNull(), "opacity": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        layer.actions = ["contents": NSNull(), "opacity": NSNull(), "bounds": NSNull(),
+                         "position": NSNull(), "cornerRadius": NSNull()]
         layer.frame = content.bounds
         layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         content.layer?.insertSublayer(layer, at: 0)
     }
 
     func apply(_ id: String?, fill: ThemeColor, material: CandidatePanelMaterial?, radius: CGFloat,
-               scheme: EffectiveThemeColorScheme) {
+               scheme: EffectiveThemeColorScheme, showsGlassRim: Bool = false,
+               strongGlassTint: Bool = false) {
         let image = Self.cache.image(for: id)
         layer.contents = image
         layer.opacity = Float(fill.alpha) / 255
@@ -45,10 +52,10 @@ final class PanelBackdrop {
             content.removeFromSuperview()
             content.translatesAutoresizingMaskIntoConstraints = true
             tintView.removeFromSuperview()
-            desktopBackdrop?.removeFromSuperview()
-            desktopBackdrop = nil
+            glassRim.removeFromSuperview()
             layer.removeFromSuperlayer()
             layer.frame = content.bounds
+            layer.cornerRadius = 0
             content.layer?.insertSublayer(layer, at: 0)
             materialView?.removeFromSuperview()
             materialView = requested == .flat ? nil : makeMaterialView(requested)
@@ -60,19 +67,15 @@ final class PanelBackdrop {
                 content.frame = materialView.bounds
                 #if compiler(>=6.2)
                 if #available(macOS 26.0, *), let glass = materialView as? NSGlassEffectView {
-                    // Give the glass a backdrop from the desktop behind the non-activating panel.
-                    let desktop = NSVisualEffectView(frame: host.bounds)
-                    desktop.autoresizingMask = [.width, .height]
-                    desktop.blendingMode = .behindWindow
-                    desktop.material = .menu
-                    desktop.state = .active
-                    desktop.wantsLayer = true
-                    host.addSubview(desktop, positioned: .below, relativeTo: glass)
+                    // Let the native glass sample the image or desktop directly.
                     layer.removeFromSuperlayer()
-                    layer.frame = desktop.bounds
-                    desktop.layer?.addSublayer(layer)
-                    desktopBackdrop = desktop
+                    layer.frame = host.bounds
+                    host.layer?.insertSublayer(layer, at: 0)
                     glass.contentView = content
+                    glassRim.frame = content.bounds
+                    glassRim.autoresizingMask = [.width, .height]
+                    glassRim.layerContentsRedrawPolicy = .duringViewResize
+                    content.addSubview(glassRim, positioned: .below, relativeTo: nil)
                 } else {
                     materialView.addSubview(content)
                 }
@@ -90,9 +93,6 @@ final class PanelBackdrop {
             if materialView.appearance?.name != appearance {
                 materialView.appearance = NSAppearance(named: appearance)
             }
-            if desktopBackdrop?.appearance?.name != appearance {
-                desktopBackdrop?.appearance = materialView.appearance
-            }
         }
         if let frost = materialView as? NSVisualEffectView {
             tintView.layer?.backgroundColor = fill.nsColor.withAlphaComponent(CGFloat(fill.alpha) / 255 * 0.28).cgColor
@@ -104,14 +104,42 @@ final class PanelBackdrop {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), let glass = materialView as? NSGlassEffectView {
             if glass.cornerRadius != radius { glass.cornerRadius = radius }
-            if radius != maskRadius {
-                maskRadius = radius
-                desktopBackdrop?.maskImage = Self.roundedMask(radius)
-            }
-            let tint = fill.nsColor.withAlphaComponent(CGFloat(fill.alpha) / 255 * 0.16)
+            if layer.cornerRadius != radius { layer.cornerRadius = radius }
+            glassRim.isHidden = !showsGlassRim
+            if glassRim.radius != radius { glassRim.radius = radius }
+            let tint = fill.nsColor.withAlphaComponent(CGFloat(fill.alpha) / 255 * (strongGlassTint ? 0.85 : 0.16))
             if glass.tintColor != tint { glass.tintColor = tint }
         }
         #endif
+    }
+
+    final class GlassRimView: NSView {
+        var radius: CGFloat = 0 {
+            didSet { needsDisplay = true }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let width: CGFloat = 1.25
+            let inset = width / 2
+            let rect = bounds.insetBy(dx: inset, dy: inset)
+            let corner = max(0, min(radius, min(bounds.width, bounds.height) / 2) - inset)
+            guard !rect.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
+            context.saveGState()
+            defer { context.restoreGState() }
+            context.addPath(CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil))
+            context.setLineWidth(width)
+            context.replacePathWithStrokedPath()
+            context.clip()
+            let highlight = NSGradient(colorsAndLocations:
+                (.white.withAlphaComponent(0.52), 0),
+                (.white.withAlphaComponent(0.14), 0.48),
+                (.black.withAlphaComponent(0.24), 1)
+            )
+            highlight?.draw(from: NSPoint(x: rect.minX, y: rect.maxY),
+                            to: NSPoint(x: rect.maxX, y: rect.minY), options: [])
+        }
     }
 
     private func makeMaterialView(_ material: CandidatePanelMaterial) -> NSView {

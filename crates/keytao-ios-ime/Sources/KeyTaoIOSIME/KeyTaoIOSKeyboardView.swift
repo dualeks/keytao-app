@@ -121,7 +121,6 @@ private enum SettingsPanelLayout {
     static let previewSwatchWidth: CGFloat = 44
     static let previewSwatchHeight: CGFloat = 28
     static let customSwatchSegments = 24
-    static let chipAccentLightValue: CGFloat = 0.60
 }
 
 final class KeyTaoIOSKeyboardView: UIView {
@@ -277,8 +276,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var candidateBackdrop: UIVisualEffectView?
     private var candidateBackdropMaterial: String?
     private var keyGlassGroup: UIVisualEffectView?
-    private var keyGlassShell: UIVisualEffectView?
-    private var keyGlassImage: UIImageView?
+    private var keyGlassBackdrop: UIImageView?
     private var keyGlassViews: [UIVisualEffectView] = []
     private let dismissKeyboardButton = UIButton(type: .system)
     private static let backgroundImageQueue = DispatchQueue(label: "ink.rea.keytao.keyboard.background", qos: .utility)
@@ -566,7 +564,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         guard signature != backgroundImageSignature else { return }
         backgroundImageSignature = signature
         keyboardBackgroundImage = nil
-        layoutKeyGlassShell()
+        layoutKeyGlassBackdrop()
         setNeedsDisplay()
         guard let file, let signature else { return }
         Self.backgroundImageQueue.async { [weak self] in
@@ -574,7 +572,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.backgroundImageSignature == signature else { return }
                 self.keyboardBackgroundImage = UIImage(cgImage: image)
-                self.layoutKeyGlassShell()
+                self.layoutKeyGlassBackdrop()
                 self.setNeedsDisplay()
             }
         }
@@ -951,7 +949,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func layoutCandidateBackdrop() {
         guard let backdrop = candidateBackdrop, let host = backdrop.superview else { return }
         let bar = CGRect(x: 0, y: 0, width: bounds.width, height: config.candidateBarHeightDp)
-        let frame = bar.insetBy(dx: 2, dy: 2)
+        let frame = (showsFunctionPage ? bounds : bar).insetBy(dx: 2, dy: 2)
         backdrop.isHidden = frame.isEmpty || bounds.height < bar.height
             || candidateBarContent() == .fullHeightSymbolKeyboard
         if !backdrop.isHidden {
@@ -965,77 +963,60 @@ final class KeyTaoIOSKeyboardView: UIView {
            let host = superview {
             if keyGlassGroup?.superview !== host {
                 keyGlassGroup?.removeFromSuperview()
-                keyGlassShell?.removeFromSuperview()
-                keyGlassImage?.removeFromSuperview()
+                keyGlassBackdrop?.removeFromSuperview()
                 keyGlassViews.removeAll()
-                let containerEffect = UIGlassContainerEffect()
-                containerEffect.spacing = 0
-                let group = UIVisualEffectView(effect: containerEffect)
+                let effect = UIGlassContainerEffect()
+                effect.spacing = 0
+                let group = UIVisualEffectView(effect: effect)
                 group.isUserInteractionEnabled = false
                 group.accessibilityElementsHidden = true
-                let shell = UIVisualEffectView()
-                shell.isUserInteractionEnabled = false
-                shell.accessibilityElementsHidden = true
-                let image = UIImageView()
-                image.contentMode = .scaleAspectFill
-                image.clipsToBounds = true
+                let backdrop = UIImageView()
+                backdrop.contentMode = .scaleAspectFill
+                backdrop.clipsToBounds = true
                 host.insertSubview(group, belowSubview: self)
-                host.insertSubview(shell, belowSubview: group)
-                host.insertSubview(image, belowSubview: shell)
-                keyGlassImage = image
-                keyGlassShell = shell
+                host.insertSubview(backdrop, belowSubview: group)
+                keyGlassBackdrop = backdrop
                 keyGlassGroup = group
             }
             return
         }
         #endif
         keyGlassGroup?.removeFromSuperview()
-        keyGlassShell?.removeFromSuperview()
-        keyGlassImage?.removeFromSuperview()
+        keyGlassBackdrop?.removeFromSuperview()
         keyGlassGroup = nil
-        keyGlassShell = nil
-        keyGlassImage = nil
+        keyGlassBackdrop = nil
         keyGlassViews.removeAll()
     }
 
-    private func layoutKeyGlassShell() {
-        #if compiler(>=6.2)
-        guard #available(iOS 26.0, *), let shell = keyGlassShell,
-              let image = keyGlassImage, let host = shell.superview else { return }
+    private func layoutKeyGlassBackdrop() {
+        guard let backdrop = keyGlassBackdrop, let host = backdrop.superview else { return }
         let rect = bounds.insetBy(dx: 2, dy: 2)
-        shell.isHidden = rect.isEmpty
-        image.isHidden = shell.isHidden || keyboardBackgroundImage == nil
-        guard !shell.isHidden else { return }
-        let radius = min(theme.mobile.candidateBar.cornerRadius + 10, min(rect.width, rect.height) / 2)
-        let color = theme.mobile.keyboard.background.uiColor
-        let tint = color.withAlphaComponent(color.cgColor.alpha * 0.38)
-        if (shell.effect as? UIGlassEffect)?.tintColor != tint {
-            let effect = UIGlassEffect(style: .regular)
-            effect.tintColor = tint
-            shell.effect = effect
-        }
-        shell.overrideUserInterfaceStyle = theme.ui.effectiveColorScheme == "dark" ? .dark : .light
-        shell.cornerConfiguration = .corners(radius: .fixed(Double(radius)))
-        shell.frame = convert(rect, to: host)
-        image.frame = shell.frame
-        image.layer.cornerRadius = radius
-        image.image = keyboardBackgroundImage
-        image.alpha = color.cgColor.alpha
-        #endif
+        backdrop.isHidden = rect.isEmpty
+        guard !backdrop.isHidden else { return }
+        let keyboard = theme.mobile.keyboard
+        let color = (showsFunctionPage ? keyboard.pageBackground : keyboard.background).uiColor
+        backdrop.frame = convert(rect, to: host)
+        backdrop.layer.cornerRadius = min(theme.mobile.candidateBar.cornerRadius + 10, min(rect.width, rect.height) / 2)
+        backdrop.layer.borderWidth = pixel
+        backdrop.layer.borderColor = keyboard.key.borderColor.uiColor.cgColor
+        backdrop.image = keyboardBackgroundImage
+        backdrop.backgroundColor = keyboardBackgroundImage == nil
+            ? color.withAlphaComponent(color.cgColor.alpha * 0.6) : .clear
+        backdrop.alpha = keyboardBackgroundImage == nil ? 1 : CGFloat(keyboard.background.alpha) / 255
     }
 
     private func layoutKeyGlass() {
         #if compiler(>=6.2)
         guard #available(iOS 26.0, *), let group = keyGlassGroup,
               let host = group.superview else { return }
-        group.isHidden = candidatePanelExpanded || keyRects.isEmpty || bounds.isEmpty
-        layoutKeyGlassShell()
+        group.isHidden = bounds.isEmpty
+        layoutKeyGlassBackdrop()
         guard !group.isHidden else { return }
         group.frame = convert(bounds, to: host)
         group.overrideUserInterfaceStyle = theme.ui.effectiveColorScheme == "dark" ? .dark : .light
         let viewport = CGRect(x: 0, y: keyboardScrollViewportTop, width: bounds.width, height: keyboardScrollViewportHeight)
         var count = 0
-        func placeGlass(_ frame: CGRect, style: KeyTaoImeTheme.KeyStyle) {
+        func placeGlass(_ frame: CGRect, color: KeyTaoThemeColor, radius: CGFloat, tintStrength: CGFloat = 0.30) {
             guard !frame.isEmpty else { return }
             if count == keyGlassViews.count {
                 let view = UIVisualEffectView()
@@ -1043,19 +1024,20 @@ final class KeyTaoIOSKeyboardView: UIView {
                 keyGlassViews.append(view)
             }
             let view = keyGlassViews[count]
-            let radius = min(style.cornerRadius, min(frame.width, frame.height) / 2)
-            let tint = style.background.uiColor.withAlphaComponent(CGFloat(style.background.alpha) / 255 * 0.30)
-            if (view.effect as? UIGlassEffect)?.tintColor != tint {
+            let corner = min(radius, min(frame.width, frame.height) / 2)
+            let tint = color.alpha > 0 ? color.uiColor.withAlphaComponent(CGFloat(color.alpha) / 255 * tintStrength) : nil
+            let currentEffect = view.effect as? UIGlassEffect
+            if currentEffect == nil || currentEffect?.tintColor != tint {
                 let effect = UIGlassEffect(style: .clear)
                 effect.tintColor = tint
                 view.effect = effect
             }
-            view.cornerConfiguration = .corners(radius: .fixed(Double(radius)))
+            view.cornerConfiguration = .corners(radius: .fixed(Double(corner)))
             view.frame = frame
             view.isHidden = false
             count += 1
         }
-        for (index, key) in keyRects.enumerated() {
+        for (index, key) in keyRects.enumerated() where !candidatePanelExpanded {
             let visibleRect = key.rect.intersection(keyRectsCategorized && !key.sticky ? viewport : bounds)
             guard !visibleRect.isEmpty else { continue }
             let style = keyboardKeyStyle(key.spec, mnemonic: activeKeyMnemonic(key.spec))
@@ -1064,10 +1046,58 @@ final class KeyTaoIOSKeyboardView: UIView {
                 let offset = layout.offset(stackOffsets[index] ?? 0)
                 for item in stack.indices {
                     let frame = layout.rect(for: item, viewport: key.rect, offset: offset)
-                    placeGlass(frame.intersection(visibleRect), style: style)
+                    placeGlass(frame.intersection(visibleRect), color: style.background, radius: style.cornerRadius)
                 }
             } else {
-                placeGlass(visibleRect, style: style)
+                placeGlass(visibleRect, color: style.background, radius: style.cornerRadius)
+            }
+        }
+        let toolbar = theme.mobile.keyboard.toolbar
+        func placeToolbarGlass(_ frame: CGRect, active: Bool = false, selected: Bool = false) {
+            let color = toolbarButtonBackground(active: active, selected: selected)
+            placeGlass(frame, color: color, radius: toolbar.buttonCornerRadius)
+        }
+        for chip in toolbarRects {
+            placeToolbarGlass((chip.drawingRect ?? chip.rect).intersection(chip.rect),
+                              active: isAccentToolbar(chip.action), selected: chip.action.selected)
+        }
+        if !dismissKeyboardButton.isHidden { placeToolbarGlass(dismissKeyboardChipRect) }
+        for rect in [candidateExpandRect, statusMessageDismissRect, backspacePreviewDismissRect].compactMap({ $0 }) {
+            placeToolbarGlass(rect)
+        }
+        for action in candidateMenuActionRects { placeToolbarGlass(action.rect) }
+        let candidateBar = theme.mobile.candidateBar
+        func placeCandidateGlass(_ frame: CGRect, selected: Bool) {
+            let color = selected ? candidateBar.selectedBackground : candidateBar.itemBackground
+            placeGlass(frame, color: color, radius: candidateBar.cornerRadius, tintStrength: selected ? 0.72 : 0.30)
+        }
+        if candidateBarContent() == .candidates {
+            let selected = Set(state.candidatePanel.candidates.filter(\.selected).map(\.index))
+            for row in inlineCandidateRects {
+                placeCandidateGlass(row.rect, selected: selected.contains(row.identifierIndex))
+            }
+        }
+        if candidatePanelExpanded {
+            let panel = expandedPanelRect
+            for item in expandedCandidateItemsCache {
+                if item.style == .colorPreview, let rect = expandedSectionRects[item.identifierIndex] {
+                    let chips = colorPickerChipRects(rect)
+                    placeToolbarGlass(chips.cancel.intersection(panel))
+                    placeToolbarGlass(chips.confirm.intersection(panel), selected: true)
+                    continue
+                }
+                guard let row = expandedCandidateRects.first(where: { $0.identifierIndex == item.identifierIndex }) else {
+                    continue
+                }
+                let rect = row.drawingRect ?? row.rect
+                if showsFunctionPage && functionPanelMode == .settings {
+                    guard item.style == .option else { continue }
+                    let chip = isSettingsFooterItem(item) ? rect : settingsChoiceRect(item, in: rect)
+                    placeToolbarGlass(chip.intersection(panel),
+                                      selected: !isSettingsSegmentedItem(item) && item.selected)
+                } else {
+                    placeCandidateGlass(rect.intersection(panel), selected: item.selected)
+                }
             }
         }
         for view in keyGlassViews.dropFirst(count) { view.isHidden = true }
@@ -2522,7 +2552,6 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func rebuildInteractiveRects() {
         (keyRects, keyRectsCategorized) = keyboardLayout()
-        layoutKeyGlass()
         accessibilityElementsDirty = true
         let barContent = candidateBarContent()
         dismissKeyboardButton.frame = CGRect(
@@ -2565,6 +2594,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             backspacePreviewDismissRect = nil
         }
         statusMessageDismissRect = barContent == .statusMessage ? statusMessageDismissLayout() : nil
+        layoutKeyGlass()
     }
 
     private var candidateBarMessage: String? {
@@ -2572,6 +2602,19 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private var candidateBarContentWidth: CGFloat { max(0, bounds.width - 44) }
+
+    private var dismissKeyboardChipRect: CGRect {
+        let frame = dismissKeyboardButton.frame
+        let insetY = max(6, (frame.height - 34) / 2)
+        return frame.insetBy(dx: 4, dy: insetY)
+    }
+
+    private var showsFunctionPage: Bool { candidatePanelExpanded && functionPanelActive }
+
+    private var expandedPanelRect: CGRect {
+        let top = config.candidateBarHeightDp
+        return CGRect(x: 0, y: top, width: bounds.width, height: max(0, keyboardBottom() - top))
+    }
 
     private func candidateBarContent() -> KeyTaoCandidateBarContent {
         let message = candidateBarMessage
@@ -2828,7 +2871,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func drawBackground() {
-        guard keyGlassShell?.isHidden != false,
+        guard keyGlassBackdrop?.isHidden != false,
               !bounds.isEmpty, let context = UIGraphicsGetCurrentContext() else { return }
         let borderWidth = theme.mobile.keyboard.key.borderWidth
         let inset = borderWidth / 2
@@ -2836,17 +2879,15 @@ final class KeyTaoIOSKeyboardView: UIView {
             ? UIBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), cornerRadius: theme.mobile.keyboard.key.cornerRadius)
             : UIBezierPath(rect: bounds)
         context.saveGState()
-        if candidateBackdrop?.isHidden == false {
-            let top = config.candidateBarHeightDp
-            context.clip(to: CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top)))
-        }
+        let hasBackdrop = candidateBackdrop?.isHidden == false
+        if hasBackdrop { context.clip(to: expandedPanelRect) }
         if let image = keyboardBackgroundImage {
             path.addClip()
             let scale = max(bounds.width / image.size.width, bounds.height / image.size.height)
             let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
             let rect = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
             image.draw(in: rect, blendMode: .normal, alpha: CGFloat(theme.mobile.keyboard.background.alpha) / 255)
-        } else {
+        } else if !hasBackdrop || !showsFunctionPage {
             theme.mobile.keyboard.background.uiColor.setFill()
             path.fill()
         }
@@ -2860,11 +2901,14 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func drawCandidateBar() {
         let barHeight = config.candidateBarHeightDp
         let content = candidateBarContent()
-        if candidateBackdrop?.isHidden != false && keyGlassShell?.isHidden != false {
+        if candidateBackdrop?.isHidden != false && keyGlassBackdrop?.isHidden != false {
             let background = content == .toolbar || content == .functionPanel || content == .clipboardSuggestion
                 ? theme.mobile.keyboard.toolbar.background : theme.mobile.candidateBar.background
             background.uiColor.setFill()
             UIBezierPath(rect: CGRect(x: 0, y: 0, width: bounds.width, height: barHeight)).fill()
+        }
+        if !dismissKeyboardButton.isHidden {
+            drawToolbarSurface(dismissKeyboardChipRect, pressed: false, active: false, selected: false)
         }
         let leftPadding = panelGap * 1.5
         let message = candidateBarMessage
@@ -2982,8 +3026,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         guard let codeRect = candidateMenuActionRects.first(where: { $0.action == "close" })?.rect else {
             return
         }
-        keyBackgroundColor().setFill()
-        UIBezierPath(roundedRect: codeRect, cornerRadius: candidateCornerRadius()).fill()
+        drawToolbarSurface(codeRect, pressed: false, active: false, selected: false)
         drawTruncatedText(
             menu.label,
             in: codeRect.insetBy(dx: 7, dy: 0),
@@ -2993,10 +3036,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         )
         for button in candidateMenuActionRects.dropFirst() {
             let pressed = pressedCandidateMenuAction?.action == button.action
-            if pressed {
-                theme.mobile.candidateBar.selectedBackground.uiColor.setFill()
-                UIBezierPath(roundedRect: button.rect, cornerRadius: candidateCornerRadius()).fill()
-            }
+            drawToolbarSurface(button.rect, pressed: pressed, active: false, selected: false)
             let (glyph, fallback): (String, String)
             switch button.action {
             case "pin_candidate": (glyph, fallback) = ("\u{f037}", "↑")
@@ -3155,10 +3195,18 @@ final class KeyTaoIOSKeyboardView: UIView {
         guard let context = UIGraphicsGetCurrentContext() else {
             return
         }
-        let top = config.candidateBarHeightDp
-        let panelRect = CGRect(x: 0, y: top, width: bounds.width, height: keyboardBottom() - top)
-        (functionPanelActive ? theme.mobile.keyboard.pageBackground : theme.mobile.candidateBar.expandedBackground).uiColor.setFill()
-        UIBezierPath(rect: panelRect).fill()
+        let panelRect = expandedPanelRect
+        let top = panelRect.minY
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.clip(to: panelRect)
+        if keyGlassBackdrop?.isHidden != false {
+            let color = (showsFunctionPage ? theme.mobile.keyboard.pageBackground : theme.mobile.candidateBar.expandedBackground).uiColor
+            let showsBackdrop = showsFunctionPage && candidateBackdrop?.isHidden == false
+            let opacity: CGFloat = showsBackdrop ? 0.38 : (showsFunctionPage && keyboardBackgroundImage != nil ? 0.66 : 1)
+            color.withAlphaComponent(color.cgColor.alpha * opacity).setFill()
+            UIBezierPath(rect: panelRect).fill()
+        }
         context.setStrokeColor(theme.mobile.keyboard.key.borderColor.uiColor.cgColor)
         context.setLineWidth(max(1, pixel))
         context.move(to: CGPoint(x: 0, y: top))
@@ -3257,13 +3305,17 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         let selected = item.selected || pressed
         let candidateBar = theme.mobile.candidateBar
-        if selected {
+        let glass = keyGlassGroup?.isHidden == false
+        if selected && !glass {
             drawSurfaceShadow(rect, pressed: pressed, cornerRadius: candidateBar.cornerRadius)
         }
-        (selected ? candidateBar.selectedBackground : candidateBar.itemBackground).uiColor.setFill()
-        UIBezierPath(roundedRect: rect, cornerRadius: candidateBar.cornerRadius).fill()
+        if !glass || pressed {
+            let color = (selected ? candidateBar.selectedBackground : candidateBar.itemBackground).uiColor
+            color.withAlphaComponent(color.cgColor.alpha * (glass ? 0.45 : 1)).setFill()
+            UIBezierPath(roundedRect: rect, cornerRadius: candidateBar.cornerRadius).fill()
+        }
         let borderWidth = selected ? candidateBar.selectedBorderWidth : candidateBar.borderWidth
-        if borderWidth > 0 {
+        if !glass && borderWidth > 0 {
             let outline = rect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2)
             let path = UIBezierPath(roundedRect: outline, cornerRadius: candidateBar.cornerRadius)
             path.lineWidth = borderWidth
@@ -3350,36 +3402,38 @@ final class KeyTaoIOSKeyboardView: UIView {
         )
     }
 
-    private func drawSettingsToggle(_ item: CandidateDrawItem, rect: CGRect) {
-        let controlRect = CGRect(
-            x: rect.maxX - SettingsPanelLayout.toggleWidth,
+    private func settingsChoiceRect(_ item: CandidateDrawItem, in rect: CGRect) -> CGRect {
+        let width = isSettingsSegmentedItem(item)
+            ? SettingsPanelLayout.segmentWidth * CGFloat(item.swatches.count)
+            : SettingsPanelLayout.toggleWidth
+        return CGRect(
+            x: rect.maxX - width,
             y: rect.midY - SettingsPanelLayout.controlHeight / 2,
-            width: SettingsPanelLayout.toggleWidth,
+            width: width,
             height: SettingsPanelLayout.controlHeight
         )
+    }
+
+    private func drawSettingsToggle(_ item: CandidateDrawItem, rect: CGRect) {
+        let controlRect = settingsChoiceRect(item, in: rect)
+        let toolbar = theme.mobile.keyboard.toolbar
         drawSettingsLabel(item.label, rect: rect, controlLeft: controlRect.minX)
-        (item.selected ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.keyboard.key.borderColor.uiColor).setFill()
-        UIBezierPath(roundedRect: controlRect, cornerRadius: controlRect.height / 2).fill()
+        drawToolbarSurface(controlRect, pressed: false, active: false, selected: item.selected)
         drawTruncatedText(
             item.text,
             in: controlRect,
-            color: item.selected ? theme.mobile.candidateBar.selectedBackground.uiColor : theme.mobile.candidateBar.commentColor.uiColor,
+            color: (item.selected ? toolbar.selectedForeground : toolbar.foreground).uiColor,
             size: SettingsPanelLayout.secondaryTextSize,
             alignment: .center
         )
     }
 
     private func drawSettingsSegmentedControl(_ item: CandidateDrawItem, rect: CGRect) {
-        let controlWidth = SettingsPanelLayout.segmentWidth * CGFloat(item.swatches.count)
-        let controlRect = CGRect(
-            x: rect.maxX - controlWidth,
-            y: rect.midY - SettingsPanelLayout.controlHeight / 2,
-            width: controlWidth,
-            height: SettingsPanelLayout.controlHeight
-        )
+        let controlRect = settingsChoiceRect(item, in: rect)
+        let toolbar = theme.mobile.keyboard.toolbar
+        let radius = min(toolbar.buttonCornerRadius, controlRect.height / 2)
         drawSettingsLabel(item.label, rect: rect, controlLeft: controlRect.minX)
-        keyBackgroundColor().setFill()
-        UIBezierPath(roundedRect: controlRect, cornerRadius: controlRect.height / 4).fill()
+        drawToolbarSurface(controlRect, pressed: false, active: false, selected: false)
         for (index, value) in item.swatches.enumerated() {
             let segmentRect = CGRect(
                 x: controlRect.minX + SettingsPanelLayout.segmentWidth * CGFloat(index),
@@ -3389,27 +3443,17 @@ final class KeyTaoIOSKeyboardView: UIView {
             )
             let selected = schemeLabel(value) == item.text
             if selected {
-                theme.mobile.candidateBar.selectedForeground.uiColor.setFill()
-                UIBezierPath(roundedRect: segmentRect, cornerRadius: controlRect.height / 4).fill()
+                toolbar.selectedBackground.uiColor.setFill()
+                UIBezierPath(roundedRect: segmentRect, cornerRadius: radius).fill()
             }
             drawTruncatedText(
                 schemeLabel(value),
                 in: segmentRect,
-                color: selected ? theme.mobile.candidateBar.selectedBackground.uiColor : theme.mobile.candidateBar.commentColor.uiColor,
+                color: (selected ? toolbar.selectedForeground : toolbar.foreground).uiColor,
                 size: SettingsPanelLayout.secondaryTextSize,
                 alignment: .center
             )
         }
-        let border = UIBezierPath(
-            roundedRect: controlRect.insetBy(
-                dx: SettingsPanelLayout.sliderThumbBorderWidth / 2,
-                dy: SettingsPanelLayout.sliderThumbBorderWidth / 2
-            ),
-            cornerRadius: controlRect.height / 4
-        )
-        border.lineWidth = SettingsPanelLayout.sliderThumbBorderWidth
-        accentBorderColor().setStroke()
-        border.stroke()
     }
 
     private func drawSettingsSlider(_ item: CandidateDrawItem, rect: CGRect) {
@@ -3695,32 +3739,15 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func drawColorPickerChip(_ rect: CGRect, label: String, accentFilled: Bool) {
         let pressed = pressedCandidate?.rect == rect
-        drawSurfaceShadow(rect, pressed: pressed, cornerRadius: candidateCornerRadius())
-        let fill: UIColor
-        let foreground: UIColor
-        if accentFilled {
-            let accent = theme.ui.accentColor ?? theme.mobile.candidateBar.selectedLabelColor
-            fill = accent.uiColor
-            // A near-white or near-black accent needs the opposite label, not the panel colour.
-            foreground = accentIsLight(accent.hex) ? .black : .white
-        } else {
-            fill = pressed ? theme.mobile.candidateBar.selectedBackground.uiColor : keyBackgroundColor()
-            foreground = pressed ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.candidateBar.foreground.uiColor
-        }
-        fill.setFill()
-        UIBezierPath(roundedRect: rect, cornerRadius: candidateCornerRadius()).fill()
+        let toolbar = theme.mobile.keyboard.toolbar
+        drawToolbarSurface(rect, pressed: pressed, active: false, selected: accentFilled)
         drawTruncatedText(
             label,
             in: rect.insetBy(dx: SettingsPanelLayout.footerHorizontalPadding, dy: 0),
-            color: foreground,
+            color: (accentFilled || pressed ? toolbar.selectedForeground : toolbar.foreground).uiColor,
             size: SettingsPanelLayout.footerTextSize,
             alignment: .center
         )
-    }
-
-    private func accentIsLight(_ hex: String) -> Bool {
-        guard let hsv = KeyTaoColorMath.hsv(fromHex: hex) else { return false }
-        return hsv.value > SettingsPanelLayout.chipAccentLightValue
     }
 
     private func colorPickerChipRects(_ rect: CGRect) -> (cancel: CGRect, confirm: CGRect) {
@@ -3776,13 +3803,12 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func drawSettingsFooterChip(_ item: CandidateDrawItem, rect: CGRect, pressed: Bool) {
-        drawSurfaceShadow(rect, pressed: pressed, cornerRadius: candidateCornerRadius())
-        (pressed ? theme.mobile.candidateBar.selectedBackground.uiColor : keyBackgroundColor()).setFill()
-        UIBezierPath(roundedRect: rect, cornerRadius: candidateCornerRadius()).fill()
+        let toolbar = theme.mobile.keyboard.toolbar
+        drawToolbarSurface(rect, pressed: pressed, active: false, selected: false)
         drawTruncatedText(
             item.label,
             in: rect.insetBy(dx: SettingsPanelLayout.footerHorizontalPadding, dy: 0),
-            color: pressed ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.candidateBar.foreground.uiColor,
+            color: (pressed ? toolbar.selectedForeground : toolbar.foreground).uiColor,
             size: SettingsPanelLayout.footerTextSize,
             alignment: .center
         )
@@ -3817,10 +3843,8 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func settingsHitRect(_ item: CandidateDrawItem, rect: CGRect) -> CGRect {
         let controlWidth: CGFloat
         if isSettingsFooterItem(item) { return rect }
-        if isSettingsSegmentedItem(item) {
-            controlWidth = SettingsPanelLayout.segmentWidth * CGFloat(item.swatches.count)
-        } else if item.style == .option {
-            controlWidth = SettingsPanelLayout.toggleWidth
+        if item.style == .option {
+            controlWidth = settingsChoiceRect(item, in: rect).width
         } else if item.style == .swatches {
             controlWidth = rect.maxX - settingsSwatchStartX(rect: rect, count: item.swatches.count)
         } else if item.style == .slider {
@@ -4208,16 +4232,29 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
     }
 
+    private func toolbarButtonBackground(active: Bool, selected: Bool) -> KeyTaoThemeColor {
+        let toolbar = theme.mobile.keyboard.toolbar
+        if selected { return toolbar.selectedBackground }
+        return active ? toolbar.activeBackground : toolbar.buttonBackground
+    }
+
     private func drawToolbarSurface(_ rect: CGRect, pressed: Bool, active: Bool, selected: Bool) {
+        guard !rect.isEmpty else { return }
         let toolbar = theme.mobile.keyboard.toolbar
         let accent = active || selected
         let background = pressed
             ? (accent ? toolbar.pressedBackground : theme.mobile.keyboard.key.pressedBackground)
-            : (selected ? toolbar.selectedBackground : (active ? toolbar.activeBackground : toolbar.buttonBackground))
-        drawSurfaceShadow(rect, pressed: pressed, cornerRadius: toolbar.buttonCornerRadius)
-        background.uiColor.setFill()
-        UIBezierPath(roundedRect: rect, cornerRadius: toolbar.buttonCornerRadius).fill()
-        if toolbar.buttonBorderWidth > 0 {
+            : toolbarButtonBackground(active: active, selected: selected)
+        let glass = keyGlassGroup?.isHidden == false
+        if !glass {
+            drawSurfaceShadow(rect, pressed: pressed, cornerRadius: toolbar.buttonCornerRadius)
+        }
+        if !glass || pressed {
+            let color = background.uiColor
+            color.withAlphaComponent(color.cgColor.alpha * (glass ? 0.45 : 1)).setFill()
+            UIBezierPath(roundedRect: rect, cornerRadius: toolbar.buttonCornerRadius).fill()
+        }
+        if !glass && toolbar.buttonBorderWidth > 0 {
             let outline = rect.insetBy(dx: toolbar.buttonBorderWidth / 2, dy: toolbar.buttonBorderWidth / 2)
             let path = UIBezierPath(roundedRect: outline, cornerRadius: toolbar.buttonCornerRadius)
             path.lineWidth = toolbar.buttonBorderWidth
@@ -6721,6 +6758,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         guard scrollX != toolbarScrollX else { return false }
         toolbarScrollX = scrollX
         toolbarRects = toolbarLayout()
+        layoutKeyGlass()
         accessibilityElementsDirty = true
         setNeedsDisplay()
         return true

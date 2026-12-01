@@ -8,7 +8,7 @@ common:
   font: {weight: medium}
 pc:
   panel: {material: liquid, orientation: horizontal, gap: 5, paddingX: 9, paddingY: 7, borderWidth: 0, shadow: false}
-  candidate: {cornerRadius: 12, paddingX: 9, paddingY: 5, borderWidth: 0, separatorVisible: false}
+  candidate: {cornerRadius: 12, paddingX: 9, paddingY: 5, borderWidth: 0.75, borderColor: "#FFFFFF00", selectedBorderColor: "#D6E6FF7A", separatorVisible: false}
   modeHint: {cornerRadius: 14, borderWidth: 0, shadow: false}
 mobile:
   keyboard:
@@ -17,18 +17,19 @@ mobile:
 light:
   common: {accentColor: "#3264D0", backgroundColor: "#ECF1F9"}
   pc:
-    panel: {background: "#F4F7FF55"}
+    panel: {background: "#2B364BCD"}
     candidate:
       background: "#FFFFFF00"
-      foreground: "#18263D"
-      labelColor: "#344766"
-      commentColor: "#344766"
-      hoverBackground: "#FFFFFF6B"
-      selectedBackground: "#CADBFA90"
-      selectedForeground: "#11254D"
-      selectedLabelColor: "#234785"
-      selectedCommentColor: "#234785"
-    navigation: {foreground: "#344766"}
+      foreground: "#FFFFFF"
+      labelColor: "#EAF2FF"
+      commentColor: "#EAF2FF"
+      hoverBackground: "#8297B12B"
+      selectedBackground: "#234C8BCC"
+      selectedForeground: "#FFFFFF"
+      selectedLabelColor: "#FFFFFF"
+      selectedCommentColor: "#EAF2FF"
+      pressedForeground: "#FFFFFF"
+    navigation: {foreground: "#EAF2FF"}
     modeHint: {background: "#F4F7FF55", foreground: "#18263D"}
   mobile:
     keyboard:
@@ -40,10 +41,24 @@ light:
         pressedBackground: "#A4C2F6D4"
         pressedForeground: "#11254D"
         borderColor: "#FFFFFFC7"
+      toolbar: {foreground: "#18263D", selectedForeground: "#11254D"}
+      keyStates:
+        selected: {background: "#CADBFA90", foreground: "#11254D"}
       keyTypes:
         function: {background: "#B7CCF481"}
         enter: {background: "#98BAF4B5", foreground: "#102852"}
-    candidateBar: {background: "#F4F7FFCF", itemBackground: "#FFFFFF00", selectedBackground: "#CADBFA90", expandedBackground: "#EEF3FB"}
+    candidateBar:
+      background: "#F4F7FFCF"
+      itemBackground: "#FFFFFF00"
+      foreground: "#18263D"
+      labelColor: "#344766"
+      commentColor: "#344766"
+      preeditForeground: "#344766"
+      selectedBackground: "#CADBFA90"
+      selectedForeground: "#11254D"
+      selectedLabelColor: "#234785"
+      selectedCommentColor: "#234785"
+      expandedBackground: "#EEF3FB"
 dark:
   common: {accentColor: "#A9C3FF", backgroundColor: "#202737"}
   pc:
