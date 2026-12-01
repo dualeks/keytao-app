@@ -14,12 +14,14 @@ import '../rust/api/core.dart' as core;
 import '../rust/api/timing.dart' show AppOperationName;
 import '../rust/api/types.dart';
 import '../settings/android_settings.dart';
+import 'builtin_schemes.dart' show bundledSchemeName, isBundledSchemePackage;
 import 'operation_timing.dart';
 import 'options.dart'
     show
         AppPage,
         defaultDownloadSource,
         keytaoWebsiteOrigins,
+        recommendedSchemes,
         schemeAssets,
         schemeDisplayName,
         schemeRepositoryUrls,
@@ -1058,7 +1060,7 @@ class AppController extends ChangeNotifier {
         .where((name) => name.isNotEmpty)
         .firstOrNull;
     if (cloudName != null) return cloudName;
-    return schemeDisplayName(normalized);
+    return bundledSchemeName(normalized) ?? schemeDisplayName(normalized);
   }
 
   bool isLocalScheme(String key) {
@@ -1203,7 +1205,7 @@ class AppController extends ChangeNotifier {
   bool canHideScheme(String key) =>
       !busy &&
       _schemeVisibilityKey(key) != 'keytao' &&
-      !isLocalScheme(key) &&
+      (!isLocalScheme(key) || isBundledSchemePackage(key)) &&
       !isSchemeDeployed(key);
 
   bool isSchemeHidden(String key) =>
@@ -1213,7 +1215,7 @@ class AppController extends ChangeNotifier {
   Future<void> setSchemeHidden(String key, bool hidden) async {
     if ((hidden && !canHideScheme(key)) ||
         _schemeVisibilityKey(key) == 'keytao' ||
-        isLocalScheme(key)) {
+        (isLocalScheme(key) && !isBundledSchemePackage(key))) {
       return;
     }
     final keys = hiddenSchemes;
@@ -3531,10 +3533,13 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<bool> installSchemePackage(String key) => _installSchemePackage(
-    key,
-    latest: installedPackageFor(key)?.active == true,
-  );
+  Future<bool> installSchemePackage(String key) =>
+      recommendedSchemes.containsKey(key)
+      ? downloadSchemePackage(key)
+      : _installSchemePackage(
+          key,
+          latest: installedPackageFor(key)?.active == true,
+        );
 
   Future<bool> _installSchemePackage(String key, {required bool latest}) {
     if (!schemeAssets.containsKey(key)) return Future.value(false);

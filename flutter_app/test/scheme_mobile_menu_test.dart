@@ -46,13 +46,13 @@ void main() {
       );
       expect(easyEnglish.left, keytao.left);
       expect(easyEnglish.top, greaterThan(keytao.bottom));
-      for (final url in linkedSchemeRepositories.values) {
-        final repository = find.byKey(ValueKey('shelf-repository-$url'));
+      for (final key in recommendedSchemes.keys) {
+        final repository = find.byKey(ValueKey('shelf-scheme-$key'));
         expect(tester.getRect(repository).left, greaterThan(keytao.left));
         expect(
           find.descendant(
             of: repository,
-            matching: find.byIcon(RemixIcons.externalLinkLine),
+            matching: find.byIcon(RemixIcons.download2Line),
           ),
           findsOneWidget,
         );

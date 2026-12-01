@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:keytao/src/app/builtin_schemes.dart';
 import 'package:keytao/src/app/controller.dart';
 import 'package:keytao/src/app/strings.dart';
 import 'package:keytao/src/rust/api/core.dart' show AddonStatusDto;
@@ -44,6 +46,17 @@ class _VisibilityController extends ViewController {
   _VisibilityController([super.platform = BridgePlatform.macOs]);
 
   final installs = <String>[];
+  String? bundledDirectory;
+
+  @override
+  BridgeInfo get info => bundledDirectory == null
+      ? super.info
+      : BridgeInfo(
+          platform: super.info.platform,
+          appVersion: super.info.appVersion,
+          userRoot: super.info.userRoot,
+          bundledSchemeDirectory: bundledDirectory,
+        );
 
   @override
   Future<bool> installSchemePackage(String key) async {
@@ -261,7 +274,7 @@ void main() {
     );
     await tester.tapAt(const Offset(2, 2));
     await tester.pumpAndSettle();
-    for (final key in ['txjx', 'keydo']) {
+    for (final key in ['txjx', 'keydo', 'local-rime-wubi86']) {
       final hide = find.byKey(ValueKey('hide-scheme-$key'));
       expect(hide, findsNothing);
       await openMenu(key);
@@ -271,6 +284,10 @@ void main() {
     }
     expect(find.byKey(const ValueKey('scheme-package-txjx')), findsNothing);
     expect(find.byKey(const ValueKey('scheme-package-keydo')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('shelf-scheme-local-rime-wubi86')),
+      findsNothing,
+    );
     final add = find.byKey(const ValueKey('add-scheme-button'));
     expect(
       tester.getBottomLeft(add).dy,
@@ -287,14 +304,86 @@ void main() {
     );
     await tester.tap(restore);
     await tester.pumpAndSettle();
+    final restoreWubi = find.byKey(
+      const ValueKey('add-hidden-scheme-local-rime-wubi86'),
+    );
+    expect(restoreWubi, findsOneWidget);
+    await tester.tap(restoreWubi);
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ActionButton, AppStrings.close));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('scheme-package-txjx')), findsOneWidget);
-    expect(c.installs, isEmpty);
+    final wubi = find.byKey(const ValueKey('shelf-scheme-local-rime-wubi86'));
+    final download = find.descendant(
+      of: wubi,
+      matching: find.byIcon(RemixIcons.download2Line),
+    );
+    await tester.ensureVisible(download);
+    await tester.pumpAndSettle();
+    await tester.tap(download);
+    await tester.pumpAndSettle();
+    expect(c.installs, ['local-rime-wubi86']);
     expect(find.byKey(const ValueKey('add-custom-scheme')), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'desktop shelves place recommendations before bundled schemes and collapse when they fit',
+    (tester) async {
+      final bundle = Directory.systemTemp.createTempSync('scheme-shelf-');
+      addTearDown(() => bundle.deleteSync(recursive: true));
+      File('${bundle.path}/luna_pinyin.schema.yaml')
+          .writeAsStringSync('schema: {}');
+      controller.dispose();
+      final c = _VisibilityController()..bundledDirectory = bundle.path;
+      controller = c;
+      await tester.runAsync(() async {
+        await _pumpLibrary(tester, c);
+        expect(await c.listBundledSchemes(), hasLength(1));
+      });
+      await tester.pumpAndSettle();
+
+      Finder card(String key) => find.byKey(ValueKey('shelf-scheme-$key'));
+      const bundledKey = 'local-bundled-luna-pinyin';
+      final wubi = card('local-rime-wubi86');
+      final bundled = card(bundledKey);
+      expect(
+        tester.getTopLeft(wubi).dx,
+        lessThan(tester.getTopLeft(bundled).dx),
+      );
+      final more = find.descendant(
+        of: bundled,
+        matching: find.byIcon(RemixIcons.moreLine),
+      );
+      await tester.ensureVisible(more);
+      await tester.pumpAndSettle();
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('hide-scheme-$bundledKey')));
+      await tester.pumpAndSettle();
+      expect(bundled, findsNothing);
+      final add = find.byKey(const ValueKey('add-scheme-button'));
+      await tester.ensureVisible(add);
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      final restore = find.byKey(
+        const ValueKey('add-hidden-scheme-$bundledKey'),
+      );
+      expect(tester.widget<ActionButton>(restore).label, '朙月拼音');
+      await tester.tap(restore);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ActionButton, AppStrings.close));
+      await tester.pumpAndSettle();
+      expect(bundled, findsOneWidget);
+
+      tester.view.physicalSize = const Size(6000, 1000);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(wubi).dy, tester.getTopLeft(card('keytao')).dy);
+      expect(tester.getTopLeft(bundled).dy, tester.getTopLeft(wubi).dy);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'add menu ends with the existing Git dialog and keeps local import',

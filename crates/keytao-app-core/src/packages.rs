@@ -161,6 +161,11 @@ pub async fn download_scheme_package(
     let _operation = AppOperation::start("download_scheme_package");
     crate::package_migration::ensure_before_write(core, user_root).await?;
     if crate::scheme::is_local_scheme_key(scheme_key) {
+        if let Some(recommendation) = git_import::recommended_scheme(scheme_key)
+            && PackageStore::new(core).read_meta(scheme_key)?.is_none()
+        {
+            return recommendation.install(core, user_root).await;
+        }
         sync_git_scheme(core, user_root, scheme_key).await?;
         return Ok(());
     }

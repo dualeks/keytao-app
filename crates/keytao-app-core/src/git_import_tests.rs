@@ -15,6 +15,58 @@ impl EventSink for NullSink {
     fn emit(&self, _: CoreEvent) {}
 }
 
+#[test]
+fn recommended_scheme_keeps_its_lookup_files_without_enabling_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let core = open_core(temp.path());
+    let upstream = temp.path().join("upstream");
+    let scheme = temp.path().join("scheme");
+    fs::create_dir(&upstream).unwrap();
+    fs::create_dir(&scheme).unwrap();
+    let entry = recommended_scheme("local-rime-wubi86").unwrap();
+    for id in [entry.schema, "pinyin_simp", "unrelated"] {
+        fs::write(
+            upstream.join(format!("{id}.schema.yaml")),
+            format!("schema: {{schema_id: {id}, name: Fixture}}\ntranslator: {{dictionary: {id}}}\n"),
+        )
+        .unwrap();
+        fs::write(
+            upstream.join(format!("{id}.dict.yaml")),
+            format!("---\nname: {id}\nversion: '1'\n...\n词\tci\n"),
+        )
+        .unwrap();
+    }
+    copy_recommended_sources(&upstream, &scheme, entry.schema, true).unwrap();
+    copy_recommended_sources(&upstream, &scheme, "pinyin_simp", true).unwrap();
+
+    let key = import_local_scheme_with(
+        &core,
+        &scheme,
+        entry.name,
+        None,
+        LocalImportOptions {
+            git: Some(GitSchemeConfig {
+                repo_url: entry.repo.into(),
+                mode: GitSchemeMode::Branch,
+                branch: None,
+                asset_name: None,
+                schema_id: Some(entry.schema.into()),
+            }),
+            recommended_key: Some(entry.key),
+            selected_schemas: Some(&[entry.schema.into()]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(key, entry.key);
+    let store = crate::package_store::PackageStore::new(&core);
+    let (files, _) = store.read_files(&key).unwrap();
+    assert!(files.iter().any(|(name, _)| name == "pinyin_simp.dict.yaml"));
+    assert!(!files.iter().any(|(name, _)| name.starts_with("unrelated")));
+    let (_, config) = files.iter().find(|(name, _)| name == "default.custom.yaml").unwrap();
+    assert_eq!(crate::scheme_files::parse_schema_list(std::str::from_utf8(config).unwrap()), [entry.schema]);
+}
+
 fn open_core(dir: &Path) -> Arc<Core> {
     Core::new(
         AppEnv {

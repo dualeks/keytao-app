@@ -27,6 +27,11 @@ const _bundledSchemes = [
 bool isBundledSchemePackage(String key) =>
     _bundledSchemes.any((choice) => choice.packageKey == key);
 
+String? bundledSchemeName(String key) => _bundledSchemes
+    .where((choice) => choice.packageKey == key)
+    .firstOrNull
+    ?.name;
+
 extension BuiltinSchemeLibrary on AppController {
   Future<List<BundledSchemeChoice>> listBundledSchemes() async {
     final directory = info.bundledSchemeDirectory;

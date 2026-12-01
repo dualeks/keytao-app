@@ -303,10 +303,7 @@ void main() {
         rowPositions.add(tester.getTopLeft(card).dy);
         expect(tester.getSize(card).width, tester.getSize(cards.first).width);
       }
-      expect(
-        rowPositions,
-        hasLength(device.platform == BridgePlatform.android ? 2 : 1),
-      );
+      expect(rowPositions, hasLength(2));
       expect(
         tester.getTopLeft(modelShelf).dy,
         greaterThan(tester.getBottomLeft(schemeShelf).dy),

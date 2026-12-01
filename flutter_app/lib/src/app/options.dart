@@ -25,11 +25,23 @@ const schemeRepositoryUrls = {
   'rime_frost': 'https://github.com/gaboolic/rime-frost',
   'rime_lssp': 'https://github.com/arsenali/rime-triple-pinyin-lssp',
 };
-const linkedSchemeRepositories = {
-  '五笔 86': 'https://github.com/rime/rime-wubi',
-  '五笔 98': 'https://github.com/lotem/rime-wubi98',
-  '新世纪五笔': 'https://github.com/CNMan/rime-data',
-  '小鹤双拼': 'https://github.com/rime/rime-double-pinyin',
+const recommendedSchemes = {
+  'local-rime-wubi86': (
+    name: '五笔 86',
+    url: 'https://github.com/rime/rime-wubi',
+  ),
+  'local-rime-wubi98': (
+    name: '五笔 98',
+    url: 'https://github.com/lotem/rime-wubi98',
+  ),
+  'local-rime-wubi06': (
+    name: '新世纪五笔',
+    url: 'https://github.com/CNMan/rime-data',
+  ),
+  'local-rime-flypy': (
+    name: '小鹤双拼',
+    url: 'https://github.com/rime/rime-double-pinyin',
+  ),
 };
 // 星猫键道在同一个 release 里发两个包：顶功版 xmjd6.zip、非顶版 feiding-xmjd6.zip。
 // 选中「星猫键道」后再列一次具体文件；键名直接作为后端 scheme 参数，值即 asset 名。
@@ -50,7 +62,8 @@ String schemeDisplayName(String key) {
     'rime_mint' => AppStrings.rimeMint,
     'rime_frost' => AppStrings.rimeFrost,
     'triple_pinyin_lssp' => AppStrings.rimeLssp,
-    _ => schemes[normalized] ?? normalized,
+    _ =>
+      schemes[normalized] ?? recommendedSchemes[normalized]?.name ?? normalized,
   };
 }
 const logoAsset = 'assets/logo.png';

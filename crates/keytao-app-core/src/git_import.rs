@@ -886,6 +886,9 @@ pub async fn import_git_scheme(
     crate::package_migration::ensure_before_write(core, user_root).await?;
 
     let (normalized, host) = normalize_config(config)?;
+    let recommendation = RECOMMENDED_SCHEMES.iter().find(|entry| {
+        normalized.repo_url == entry.repo && normalized.schema_id.as_deref() == Some(entry.schema)
+    });
     let mut cancel = core.download_cancel.subscribe();
     cancel.borrow_and_update();
 
@@ -910,6 +913,21 @@ pub async fn import_git_scheme(
         .or_else(|| ResolvedDownload::archive_version(&headers))
         .or(resolved.version_hint);
 
+    let lookup = if recommendation.is_some_and(|entry| entry.pinyin_lookup) {
+        let (archive, _) = download_to_temp_with(
+            core,
+            client.get("https://codeload.github.com/rime/rime-pinyin-simp/zip/refs/heads/master"),
+            &mut cancel,
+            None,
+            Some(MAX_EXPANDED_BYTES),
+        )
+        .await
+        .map_err(CoreError::Other)?;
+        Some(archive)
+    } else {
+        None
+    };
+
     emit_progress(core, "extracting", 65, "正在解压并校验方案文件...");
     let cache_dir = core.env().cache_dir.clone();
     let (scheme_dir, stage) = tokio::task::spawn_blocking(move || {
@@ -917,8 +935,27 @@ pub async fn import_git_scheme(
         let stage = tempfile::Builder::new()
             .prefix(".git-scheme-")
             .tempdir_in(&cache_dir)?;
-        extract_archive_to_dir(downloaded.path(), stage.path())?;
-        let scheme_dir = locate_scheme_root(stage.path())?;
+        let upstream = stage.path().join("upstream");
+        fs::create_dir(&upstream)?;
+        extract_archive_to_dir(downloaded.path(), &upstream)?;
+        let mut scheme_dir = locate_scheme_root(&upstream)?;
+        if let Some(entry) = recommendation {
+            let curated = stage.path().join("scheme");
+            fs::create_dir(&curated)?;
+            copy_recommended_sources(&scheme_dir, &curated, entry.schema, entry.dictionary)?;
+            if let Some(archive) = lookup {
+                let dependency = stage.path().join("lookup");
+                fs::create_dir(&dependency)?;
+                extract_archive_to_dir(archive.path(), &dependency)?;
+                copy_recommended_sources(
+                    &locate_scheme_root(&dependency)?,
+                    &curated,
+                    "pinyin_simp",
+                    true,
+                )?;
+            }
+            scheme_dir = curated;
+        }
         Ok::<_, CoreError>((scheme_dir, stage))
     })
     .await
@@ -930,6 +967,7 @@ pub async fn import_git_scheme(
     let scheme_key = scheme_key.map(str::to_owned);
     let import = move |core: &Core| {
         let _stage = stage;
+        let selected = recommendation.map(|entry| [entry.schema.to_owned()]);
         import_local_scheme_with(
             core,
             &scheme_dir,
@@ -940,7 +978,8 @@ pub async fn import_git_scheme(
                 version_override: version.as_deref(),
                 origin: Some(&origin),
                 git: Some(normalized),
-                selected_schemas: None,
+                selected_schemas: selected.as_ref().map(|schemas| schemas.as_slice()),
+                recommended_key: recommendation.map(|entry| entry.key),
             },
         )
     };
@@ -954,6 +993,90 @@ pub async fn import_git_scheme(
 
     emit_progress(core, "done", 100, "下载完成！");
     Ok(key)
+}
+
+pub(super) struct RecommendedGitScheme {
+    pub(super) key: &'static str,
+    name: &'static str,
+    repo: &'static str,
+    schema: &'static str,
+    dictionary: bool,
+    pinyin_lookup: bool,
+}
+
+const RECOMMENDED_SCHEMES: &[RecommendedGitScheme] = &[
+    RecommendedGitScheme {
+        key: "local-rime-wubi86",
+        name: "五笔 86",
+        repo: "https://github.com/rime/rime-wubi",
+        schema: "wubi86",
+        dictionary: true,
+        pinyin_lookup: true,
+    },
+    RecommendedGitScheme {
+        key: "local-rime-wubi98",
+        name: "五笔 98",
+        repo: "https://github.com/lotem/rime-wubi98",
+        schema: "wubi98",
+        dictionary: true,
+        pinyin_lookup: true,
+    },
+    RecommendedGitScheme {
+        key: "local-rime-wubi06",
+        name: "新世纪五笔",
+        repo: "https://github.com/CNMan/rime-data",
+        schema: "wubi06_tygfhzb",
+        dictionary: true,
+        pinyin_lookup: false,
+    },
+    RecommendedGitScheme {
+        key: "local-rime-flypy",
+        name: "小鹤双拼",
+        repo: "https://github.com/rime/rime-double-pinyin",
+        schema: "double_pinyin_flypy",
+        dictionary: false,
+        pinyin_lookup: false,
+    },
+];
+
+pub(super) fn recommended_scheme(key: &str) -> Option<&'static RecommendedGitScheme> {
+    RECOMMENDED_SCHEMES.iter().find(|entry| entry.key == key)
+}
+
+impl RecommendedGitScheme {
+    pub(super) async fn install(&self, core: &Core, root: &Path) -> Result<(), CoreError> {
+        import_git_scheme(
+            core,
+            root,
+            GitSchemeConfig {
+                repo_url: self.repo.into(),
+                mode: GitSchemeMode::Branch,
+                branch: None,
+                asset_name: None,
+                schema_id: Some(self.schema.into()),
+            },
+            self.name,
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+}
+
+fn copy_recommended_sources(
+    source: &Path,
+    target: &Path,
+    schema: &str,
+    dictionary: bool,
+) -> Result<(), CoreError> {
+    let extensions: &[_] = if dictionary { &["schema.yaml", "dict.yaml"] } else { &["schema.yaml"] };
+    for extension in extensions {
+        let file = format!("{schema}.{extension}");
+        let input = source.join(&file);
+        fs::copy(&input, target.join(file))
+            .map_err(|error| crate::package_fs::context("读取推荐方案文件", &input, error))?;
+    }
+    Ok(())
 }
 
 pub async fn sync_git_scheme(

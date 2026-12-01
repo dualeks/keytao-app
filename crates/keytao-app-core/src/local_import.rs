@@ -449,6 +449,7 @@ fn import_local_archive_scheme(
             origin: Some(&origin),
             git: None,
             selected_schemas,
+            recommended_key: None,
         },
     )
 }
@@ -1168,6 +1169,7 @@ pub(super) struct LocalImportOptions<'a> {
     pub origin: Option<&'a str>,
     pub git: Option<super::GitSchemeConfig>,
     pub selected_schemas: Option<&'a [String]>,
+    pub recommended_key: Option<&'a str>,
 }
 
 pub fn import_local_scheme(
@@ -1359,11 +1361,12 @@ pub(super) fn import_local_scheme_with(
     let groups = group_schemas_into_families(&files, &schemas, &partitions);
 
     // If re-syncing a previously split Git scheme, narrow to its family group.
-    if let Some(target_schema) = options
-        .git
-        .as_ref()
-        .and_then(|g| g.schema_id.as_deref())
-        .filter(|id| schemas.iter().any(|s| s == id))
+    if options.recommended_key.is_none()
+        && let Some(target_schema) = options
+            .git
+            .as_ref()
+            .and_then(|g| g.schema_id.as_deref())
+            .filter(|id| schemas.iter().any(|s| s == id))
     {
         let target_group = groups
             .iter()
@@ -1429,6 +1432,7 @@ pub(super) fn import_local_scheme_with(
                         git
                     }),
                     selected_schemas: None,
+                    recommended_key: None,
                 };
                 let imported_key = write_single_imported_package(
                     core,
@@ -1540,6 +1544,11 @@ fn write_single_imported_package(
             return Err(CoreError::Other("本地方案不存在".into()));
         }
         key.to_owned()
+    } else if let Some(key) = options.recommended_key {
+        if state.installed_packages.contains_key(key) || store.checked_package_path(key)?.try_exists()? {
+            return Err(CoreError::Other("推荐方案的位置已被占用".into()));
+        }
+        key.to_owned()
     } else {
         let base_slug = slug_hint
             .map(slug_from_str)
@@ -1550,6 +1559,7 @@ fn write_single_imported_package(
         while state.installed_packages.contains_key(&key)
             || store.package_path(&key).exists()
             || store.metadata_path(&key).exists()
+            || super::git_import::recommended_scheme(&key).is_some()
         {
             key = format!("{base}-{suffix}");
             suffix += 1;

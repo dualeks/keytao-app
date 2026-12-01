@@ -357,7 +357,9 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
         builder: (_, _) {
           final hidden = c.hiddenSchemes.where(c.isSchemeHidden);
           final remembered = c.rememberedGitSchemes.where(
-            (package) => c.installedPackageFor(package.schemeKey) == null,
+            (package) =>
+                c.installedPackageFor(package.schemeKey) == null &&
+                !recommendedSchemes.containsKey(package.schemeKey),
           );
           void open(VoidCallback action) {
             Navigator.pop(dialogContext);
@@ -512,6 +514,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
       for (final pkg in c.installedPackages) visibleKey(pkg.schemeKey),
       ...addons.keys,
       ...accountPackages.keys.map(visibleKey),
+      ...recommendedSchemes.keys,
       ...bundled.keys,
     };
     final activeKey = visibleKey(c.activeSchemeKey);
@@ -563,7 +566,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
             id: 'scheme',
             title: '方案库',
             noun: '方案',
-            twoRows: c.isMobile,
+            twoRows: true,
             actions: [
               _SchemeSource(controller: c),
               IconButton(
@@ -591,16 +594,14 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
               ),
             ],
             children: [
-              for (final key in ordered)
+              for (final key in [
+                ...ordered.where((key) => !isBundledSchemePackage(key)),
+                ...ordered.where(isBundledSchemePackage),
+              ])
                 _ShelfCard(
                   key: ValueKey('shelf-scheme-$key'),
                   active: key == activeKey && c.hasUsableBuild,
                   child: cardFor(key),
-                ),
-              for (final entry in linkedSchemeRepositories.entries)
-                _ShelfCard(
-                  key: ValueKey('shelf-repository-${entry.value}'),
-                  child: _repositoryCard(context, entry.key, entry.value),
                 ),
             ],
           ),
@@ -681,36 +682,38 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
               fontWeight: FontWeight.w700,
             ),
           ),
-          ActionButton(
-            _addingBundled == choice.packageKey ? AppStrings.installing : '添加',
-            icon: RemixIcons.addLine,
-            iconOnly: widget.controller.isMobile,
-            loading: _addingBundled == choice.packageKey,
-            onPress: widget.controller.busy || _addingBundled != null
-                ? null
-                : () => _addBundled(choice),
-          ),
-        ],
-      );
-
-  Widget _repositoryCard(BuildContext context, String name, String url) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 9,
-        children: [
-          const _CardStamp(icon: RemixIcons.gitBranchLine),
-          Text(
-            name,
-            style: context.theme.typography.body.lg.copyWith(
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          ActionButton(
-            '仓库地址',
-            icon: RemixIcons.externalLinkLine,
-            iconOnly: widget.controller.isMobile,
-            onPress: () => widget.controller.open(url),
+          Row(
+            spacing: 8,
+            children: [
+              ActionButton(
+                _addingBundled == choice.packageKey
+                    ? AppStrings.installing
+                    : '添加',
+                icon: RemixIcons.addLine,
+                iconOnly: widget.controller.isMobile,
+                loading: _addingBundled == choice.packageKey,
+                onPress: widget.controller.busy || _addingBundled != null
+                    ? null
+                    : () => _addBundled(choice),
+              ),
+              FPopoverMenu(
+                menuAnchor: Alignment.topRight,
+                childAnchor: Alignment.bottomRight,
+                menuBuilder: (_, popover, _) => [
+                  FItemGroup(
+                    children: [
+                      _hideSchemeMenuItem(
+                        widget.controller,
+                        choice.packageKey,
+                        popover,
+                      ),
+                    ],
+                  ),
+                ],
+                builder: (_, popover, _) =>
+                    _SchemeMoreButton(onPress: popover.toggle),
+              ),
+            ],
           ),
         ],
       );
@@ -804,7 +807,11 @@ class _CardShelfState extends State<_CardShelf> {
           ? (widget.id == 'model' ? (width * .76).clamp(198.0, 268.0) : 198.0)
           : (width * .244).clamp(210.0, 278.0);
       const gap = 12.0;
-      final rowCount = widget.twoRows && widget.children.length > 1 ? 2 : 1;
+      final fitsOneRow =
+          widget.children.length * (cardWidth + gap) - gap <= width;
+      final rowCount = widget.twoRows && widget.children.length > 1 && !fitsOneRow
+          ? 2
+          : 1;
       final columns = (widget.children.length + rowCount - 1) ~/ rowCount;
       final maxOffset =
           ((cardWidth + gap) * columns - gap - width).clamp(
@@ -1349,7 +1356,9 @@ class SchemePackageRow extends StatelessWidget {
                         showChangelog(context, c, changelogBody);
                       },
                     ),
-                  if ((schemeRepositoryUrls[schemeKey] ?? package?.git?.repoUrl)
+                  if ((schemeRepositoryUrls[schemeKey] ??
+                          recommendedSchemes[schemeKey]?.url ??
+                          package?.git?.repoUrl)
                       case final url?)
                     FItem(
                       title: const Text('仓库地址'),
@@ -1473,20 +1482,21 @@ class SchemePackageRow extends StatelessWidget {
                                 c.downloadSchemePackage(schemeKey);
                               },
                       ),
-                      FItem(
-                        title: const Text('配置 Git 来源'),
-                        prefix: const Icon(RemixIcons.equalizerLine),
-                        onPress: c.busy
-                            ? null
-                            : () {
-                                popover.hide();
-                                showGitSchemeDialog(
-                                  context,
-                                  c,
-                                  existing: package,
-                                );
-                              },
-                      ),
+                      if (!recommendedSchemes.containsKey(schemeKey))
+                        FItem(
+                          title: const Text('配置 Git 来源'),
+                          prefix: const Icon(RemixIcons.equalizerLine),
+                          onPress: c.busy
+                              ? null
+                              : () {
+                                  popover.hide();
+                                  showGitSchemeDialog(
+                                    context,
+                                    c,
+                                    existing: package,
+                                  );
+                                },
+                        ),
                     ] else if (isLocal)
                       FItem(
                         title: const Text('重新导入'),
@@ -1552,7 +1562,8 @@ class SchemePackageRow extends StatelessWidget {
                             },
                     ),
                   ],
-                  if (!isLocal && schemeKey != 'keytao')
+                  if ((!isLocal || isBundledSchemePackage(schemeKey)) &&
+                      schemeKey != 'keytao')
                     _hideSchemeMenuItem(c, schemeKey, popover),
                 ],
               ),
