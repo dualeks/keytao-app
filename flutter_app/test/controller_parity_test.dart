@@ -739,6 +739,36 @@ void main() {
     RustLib.dispose();
   });
 
+  test('deployment keeps its lock while independent actions wait in order', () async {
+    final release = Completer<void>();
+    final actions = <String>[];
+    final deploy = controller.run(() async {
+      controller.operation = OperationKind.deploy;
+      await release.future;
+      controller.operation = null;
+      actions.add('deployed');
+    });
+    final refresh = controller.run(
+      () async => actions.add('refreshed'),
+      waitForDeployment: true,
+    );
+    final model = controller.run(
+      () async => actions.add('model downloaded'),
+      waitForDeployment: true,
+    );
+    expect(controller.busy, isTrue);
+    expect(controller.busyOutsideDeployment, isFalse);
+    expect(controller.canSaveTheme, isTrue);
+    expect(await controller.run(() async => actions.add('engine changed')), isFalse);
+    expect(actions, isEmpty);
+    release.complete();
+    expect(await deploy, isTrue);
+    expect(await refresh, isTrue);
+    expect(await model, isTrue);
+    expect(actions, ['deployed', 'refreshed', 'model downloaded']);
+    expect(controller.busy, isFalse);
+  });
+
   test('algorithm toggle preserves the preferred engine and clears preview', () async {
     controller.dispose();
     controller = create(mobile: false)

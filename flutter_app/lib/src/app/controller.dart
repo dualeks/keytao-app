@@ -299,6 +299,8 @@ class AppController extends ChangeNotifier {
   bool get isSwitchingInput => _switchingInput;
   bool get busy =>
       busyWithoutPendingUserWordDeletes || _pendingUserWordDeletes.isNotEmpty;
+  bool get _deploymentInProgress => isDeploying || hasPackageDeployProgress;
+  bool get busyOutsideDeployment => busy && !_deploymentInProgress;
   bool get busyWithoutPendingUserWordDeletes =>
       _busy ||
       _initializeBridge != null ||
@@ -307,6 +309,7 @@ class AppController extends ChangeNotifier {
       _installingAppUpdate ||
       (isMobile && savingTheme);
   set busy(bool value) => _busy = value;
+  Completer<void>? _operationFinished;
   bool _platformStarted = false;
   bool _windowsActionRequested = false;
   bool _windowsActionInFlight = false;
@@ -500,7 +503,7 @@ class AppController extends ChangeNotifier {
       !savingTheme &&
       !_applyingCloudProfile &&
       !_installingAppUpdate &&
-      (!isMobile || !busy);
+      (!isMobile || !busyOutsideDeployment);
   int _releaseRequest = 0;
   int _schemeUpdatesRequest = 0;
   AppPage activePage = AppPage.input;
@@ -1171,7 +1174,7 @@ class AppController extends ChangeNotifier {
   }
 
   bool canHideScheme(String key) =>
-      !busy &&
+      !busyOutsideDeployment &&
       _schemeVisibilityKey(key) != 'keytao' &&
       (!isLocalScheme(key) || isBundledSchemePackage(key)) &&
       !isSchemeDeployed(key);
@@ -1483,9 +1486,21 @@ class AppController extends ChangeNotifier {
       showWanxiangGrammar &&
       (!prefersLibjd || wanxiangGrammar?.installed == true);
   bool canManageGrammarModel(core.GrammarModelItemDto model) =>
-      !busy &&
+      (!busy ||
+          (_deploymentInProgress &&
+              (!model.installed || !_modelInUse(model.id)))) &&
       supportsGrammarModel(model.id) &&
       (!prefersLibjd || model.installed);
+  bool _modelInUse(String id) =>
+      effectivePackageGrammarModels.containsValue(id) ||
+      (grammarModels?.schemaModels?.values.any((models) =>
+              models.containsValue(id)) ??
+          false) ||
+      (grammarModels?.rerankerModels?.values.any((models) =>
+              models.containsValue(id)) ??
+          false) ||
+      (id == rerankerModelId &&
+          (grammarModels?.rerankerPackages?.isNotEmpty ?? false));
   bool get canToggleWanxiangGrammarOnPackages =>
       !prefersLibjd && showWanxiangGrammar;
   String? grammarModelForPackage(String packageKey) {
@@ -2172,8 +2187,19 @@ class AppController extends ChangeNotifier {
   Future<bool> run(
     Future<void> Function() action, {
     bool switchingInput = false,
+    bool waitForDeployment = false,
   }) async {
+    if (!_disposed &&
+        waitForDeployment &&
+        _deploymentInProgress &&
+        _operationFinished != null) {
+      showToast('部署完成后继续此操作');
+      while (!_disposed && _operationFinished != null) {
+        await _operationFinished!.future;
+      }
+    }
     if (busy || _disposed) return false;
+    final finished = _operationFinished = Completer<void>();
     busy = true;
     _switchingInput = switchingInput;
     error = null;
@@ -2200,6 +2226,8 @@ class AppController extends ChangeNotifier {
       _packageDeployProgress.clear();
       _switchingInput = false;
       busy = false;
+      _operationFinished = null;
+      finished.complete();
       _changed();
       _resumeDeferredActions();
     }
@@ -2655,7 +2683,14 @@ class AppController extends ChangeNotifier {
 
   Future<bool> refreshState() => _refreshState();
 
-  Future<bool> _refreshState({bool initializeWorkspace = false}) async {
+  Future<bool> refreshWorkspace() => _deploymentInProgress
+      ? _refreshState(waitForDeployment: true)
+      : refreshState();
+
+  Future<bool> _refreshState({
+    bool initializeWorkspace = false,
+    bool waitForDeployment = false,
+  }) async {
     final result = await run(() async {
       if (initializeWorkspace) {
         await measureAppOperation(
@@ -2713,7 +2748,7 @@ class AppController extends ChangeNotifier {
         if (isWindows) windowsImeError = startupImeError;
         if (isLinux) linuxImeError = startupImeError;
       }
-    });
+    }, waitForDeployment: waitForDeployment);
     if (!result) return false;
     if (!_startupStarted && !_disposed) {
       _startupStarted = true;
@@ -3059,13 +3094,13 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> refreshSchemeLibrary() async {
-    if (_disposed || busy || schemeLibraryRefreshing) {
+    if (_disposed || busyOutsideDeployment || schemeLibraryRefreshing) {
       return false;
     }
     _refreshingSchemeLibrary = true;
     try {
       await refreshSchemeUpdates(forceAddonVersions: true);
-      return !_disposed && await refreshState();
+      return !_disposed && await refreshWorkspace();
     } finally {
       _refreshingSchemeLibrary = false;
       _changed();
@@ -3212,7 +3247,7 @@ class AppController extends ChangeNotifier {
         schemes.containsKey(value) ||
         xmjdVariantSchemes.containsKey(value) ||
         installedPackageFor(value) != null;
-    if (busy || !known) return;
+    if (busyOutsideDeployment || !known) return;
     _manuallySelectedScheme = true;
     if (value == scheme) return;
     scheme = value;
@@ -3234,7 +3269,7 @@ class AppController extends ChangeNotifier {
   }
 
   void selectWanxiangVariant(String? value) {
-    if (busy ||
+    if (busyOutsideDeployment ||
         value == null ||
         value == selectedWanxiangVariant ||
         !AppStrings.wanxiangVariants.containsKey(value)) {
@@ -3629,7 +3664,7 @@ class AppController extends ChangeNotifier {
     } finally {
       await directory.delete(recursive: true);
     }
-  });
+  }, waitForDeployment: true);
 
   Future<bool> importLocalScheme({
     String? schemeKey,
@@ -4606,7 +4641,7 @@ class AppController extends ChangeNotifier {
       _readSchemeSyncState(
         await core.setSchemeSyncPreferences(followAccountSync: enabled),
       );
-    });
+    }, waitForDeployment: true);
     if (!enabled) _schemeSyncDebounce?.cancel();
     if (result && enabled) {
       await checkCloudProfileAfterLogin();
@@ -4620,7 +4655,7 @@ class AppController extends ChangeNotifier {
       _readSchemeSyncState(
         await core.setSchemeSyncPreferences(schemeKey: key, sync_: enabled),
       );
-    });
+    }, waitForDeployment: true);
     if (result) {
       if (!enabled) _pendingCloudPackageUploads.remove(key);
       scheduleSchemeProfileSync(packageKey: enabled ? key : null);
@@ -4826,6 +4861,7 @@ class AppController extends ChangeNotifier {
   Future<bool> _schemeCloudAction(
     Future<void> Function() action, {
     bool modal = false,
+    bool waitForDeployment = false,
   }) async {
     if (schemeSyncBusy) return false;
     return run(() async {
@@ -4848,7 +4884,7 @@ class AppController extends ChangeNotifier {
       } finally {
         schemeSyncBusy = false;
       }
-    });
+    }, waitForDeployment: waitForDeployment);
   }
 
   Future<void> _uploadSchemeProfile() async {
@@ -4859,14 +4895,14 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> uploadSchemeProfile() =>
-      _schemeCloudAction(_uploadSchemeProfile);
+      _schemeCloudAction(_uploadSchemeProfile, waitForDeployment: true);
 
   Future<bool> fetchCloudProfile() => _schemeCloudAction(() async {
     final envelope = jsonDecode(await core.fetchSchemeProfile()) as Map;
     if (envelope['profile'] is! Map) throw StateError('云端暂无配置');
     pendingCloudProfile = Map<String, dynamic>.from(envelope['profile'] as Map);
     if (envelope['updateAt'] case final String time) lastSchemeSyncAt = time;
-  });
+  }, waitForDeployment: true);
 
   Future<void> _applyCloudSettings(Map<String, dynamic> settings) async {
     if (settings['download_source'] case final String value) source = value;
@@ -4990,7 +5026,7 @@ class AppController extends ChangeNotifier {
     cloudPackages = (jsonDecode(await core.listCloudPackages()) as List)
         .map((value) => Map<String, dynamic>.from(value as Map))
         .toList();
-  });
+  }, waitForDeployment: true);
 
   Future<Map<String, dynamic>?> previewCloudPackage(String key) async {
     Map<String, dynamic>? preview;
@@ -4998,7 +5034,7 @@ class AppController extends ChangeNotifier {
       preview = Map<String, dynamic>.from(
         jsonDecode(await core.previewCloudPackage(schemeKey: key)) as Map,
       );
-    }, modal: true);
+    }, modal: true, waitForDeployment: true);
     return preview;
   }
 
@@ -5012,7 +5048,7 @@ class AppController extends ChangeNotifier {
         cloudPackages = (jsonDecode(await core.listCloudPackages()) as List)
             .map((value) => Map<String, dynamic>.from(value as Map))
             .toList();
-      }, modal: true);
+      }, modal: true, waitForDeployment: true);
 
   Future<bool> downloadCloudPackage(String id) => _schemeCloudAction(() async {
     if (!cloudPackages.any((package) => package['id'] == id)) {
@@ -5054,7 +5090,7 @@ class AppController extends ChangeNotifier {
     await core.deleteCloudPackage(id: id);
     cloudPackages.removeWhere((package) => package['id'] == id);
     scheduleSchemeProfileSync();
-  });
+  }, waitForDeployment: true);
 
   void scheduleUserDictionarySync() => _scheduleDictionarySync(pullOnly: false);
 
@@ -5383,7 +5419,7 @@ class AppController extends ChangeNotifier {
         managingGrammarModelId = null;
         operation = null;
       }
-    });
+    }, waitForDeployment: installed || !_modelInUse(wanxiangHansModelId));
   }
 
   Future<bool> manageGrammarModel(String modelId, bool installed) {
@@ -5425,7 +5461,7 @@ class AppController extends ChangeNotifier {
         managingGrammarModelId = null;
         operation = null;
       }
-    });
+    }, waitForDeployment: installed || !_modelInUse(modelId));
   }
 
   Future<bool> setPackageWanxiangGrammar(String key, bool enabled) =>
@@ -5580,7 +5616,7 @@ class AppController extends ChangeNotifier {
   Future<bool> setKeyboardFlushBottom(bool enabled) => run(() async {
     await android.setKeyboardFlushBottom(enabled);
     ime = {...?ime, 'keyboardFlushBottom': enabled};
-  });
+  }, waitForDeployment: true);
 
   Future<bool> _runVoiceInputAction(Future<void> Function() action) async {
     if (!isAndroid || _disposed || voiceInputBusy) return false;
@@ -5643,7 +5679,7 @@ class AppController extends ChangeNotifier {
     }
     await _persistSchemeSettings();
     if (resetKeyboardLayout) showToast('已恢复键盘默认设置');
-  });
+  }, waitForDeployment: true);
 
   Future<bool> saveSchemaSwitch(SchemaSwitchDto entry, int value) =>
       run(() async {
@@ -5751,7 +5787,7 @@ class AppController extends ChangeNotifier {
       androidSettings = await core.getAndroidImeInputSettings();
     }
     await _refreshKeyboardLibrary();
-  });
+  }, waitForDeployment: true);
 
   Future<bool> deleteKeyboardProfile(String id) => run(() async {
     if (isAndroid) await _requireStorage();
@@ -5760,7 +5796,7 @@ class AppController extends ChangeNotifier {
       androidSettings = await core.getAndroidImeInputSettings();
     }
     await _refreshKeyboardLibrary();
-  });
+  }, waitForDeployment: true);
 
   Future<KeyboardExportDto> exportKeyboardProfile(String id) =>
       core.exportKeyboard(id: id);
@@ -6187,13 +6223,13 @@ class AppController extends ChangeNotifier {
     }
     desktopEnglishMode = await core.setDesktopEnglishMode(mode: value);
     await _persistSchemeSettings();
-  });
+  }, waitForDeployment: true);
   Future<bool> saveDesktopEnglishSwitchKey(String value) => run(() async {
     final saved = await core.setDesktopEnglishSwitchKey(key: value);
     desktopEnglishSwitchKey = saved.key;
     desktopSchemaEnglishSwitchKeys = saved.schemaKeys;
     await _persistSchemeSettings();
-  });
+  }, waitForDeployment: true);
 
   Future<bool> open(String value) async {
     if (_disposed) return false;
@@ -6360,17 +6396,30 @@ class AppController extends ChangeNotifier {
     await android.openStoragePermissionSettings();
     await _readStorage();
   });
-  Future<bool> openInputMethodSettings() => run(
+  Future<bool> _openSystemImeControl(Future<void> Function() action) async {
+    if (!_deploymentInProgress) return run(action);
+    if (_disposed) return false;
+    try {
+      await action();
+      return true;
+    } catch (failure) {
+      if (!_disposed) showToast(errorText(failure));
+      return false;
+    }
+  }
+
+  Future<bool> openInputMethodSettings() => _openSystemImeControl(
     isIos ? const IosHost().openSettings : android.openInputMethodSettings,
   );
-  Future<bool> showInputMethodPicker() => run(android.showInputMethodPicker);
+  Future<bool> showInputMethodPicker() =>
+      _openSystemImeControl(android.showInputMethodPicker);
   Future<bool> resetAndroidSettings() => _saveAndroid(
     {...androidDefaults}..remove('phrases'),
     resetKeyboardLayout: true,
   );
 
   Future<void> refreshRimeSyncSettings() async {
-    if (_disposed || isMobile || busy || rimeSyncLoading) return;
+    if (_disposed || isMobile || busyOutsideDeployment || rimeSyncLoading) return;
     rimeSyncLoading = true;
     rimeSyncError = null;
     _changed();
@@ -6384,7 +6433,10 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<bool> _rimeSyncAction(Future<void> Function() action) {
+  Future<bool> _rimeSyncAction(
+    Future<void> Function() action, {
+    bool waitForDeployment = false,
+  }) {
     if (isMobile || rimeSyncLoading) return Future.value(false);
     return run(() async {
       rimeSyncError = null;
@@ -6394,7 +6446,7 @@ class AppController extends ChangeNotifier {
         rimeSyncError = errorText(failure);
         rethrow;
       }
-    });
+    }, waitForDeployment: waitForDeployment);
   }
 
   Future<void> _saveRimeSyncSettings(
@@ -6408,7 +6460,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> saveRimeSyncSettings(String installationId, String syncDir) =>
-      _rimeSyncAction(() => _saveRimeSyncSettings(installationId, syncDir));
+      _rimeSyncAction(
+        () => _saveRimeSyncSettings(installationId, syncDir),
+        waitForDeployment: true,
+      );
 
   Future<bool> regenerateRimeInstallationId() {
     final settings = rimeSyncSettings;
@@ -6418,7 +6473,7 @@ class AppController extends ChangeNotifier {
         installationId: await core.newRimeInstallationId(),
         syncDir: settings.syncDir,
       );
-    });
+    }, waitForDeployment: true);
   }
 
   Future<bool> pickRimeSyncDirectory(String installationId) =>
@@ -6426,7 +6481,7 @@ class AppController extends ChangeNotifier {
         final selected = await pickDesktopDirectory();
         if (selected == null || selected.isEmpty) return;
         await _saveRimeSyncSettings(installationId, selected);
-      });
+      }, waitForDeployment: true);
 
   Future<bool> resetRimeSyncDirectory(String installationId) =>
       saveRimeSyncSettings(installationId, '');
@@ -6459,6 +6514,7 @@ class AppController extends ChangeNotifier {
         await _open(directory.path);
       }
     },
+    waitForDeployment: true,
   );
 
   Future<bool> syncRimeUserData() => _rimeSyncAction(() async {

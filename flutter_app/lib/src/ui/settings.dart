@@ -383,7 +383,7 @@ class _SettingsCardState extends State<SettingsCard> {
           AppStrings.checking,
           child: ActionButton(
             AppStrings.recheck,
-            onPress: c.busy ? null : c.refreshState,
+            onPress: c.busyOutsideDeployment ? null : c.refreshWorkspace,
           ),
         ),
       );
@@ -944,7 +944,7 @@ class _SettingsCardState extends State<SettingsCard> {
   List<Widget> _mobile(BuildContext context) {
     final c = controller;
     final s = c.androidSettings;
-    final enabled = !c.busy && s != null;
+    final enabled = !c.busyOutsideDeployment && s != null;
     final clipboardEnabled = s?.clipboardHistoryEnabled ?? true;
     final portraitLabel = c.isIos
         ? AppStrings.oneHandedPortrait
@@ -1152,7 +1152,7 @@ class _SettingsCardState extends State<SettingsCard> {
                 AppStrings.keyboardFlushBottom,
                 hint: AppStrings.keyboardFlushBottomHint,
                 value: c.ime?['keyboardFlushBottom'] == true,
-                onChanged: c.busy || c.ime == null
+                onChanged: c.busyOutsideDeployment || c.ime == null
                     ? null
                     : c.setKeyboardFlushBottom,
               ),
@@ -1208,7 +1208,7 @@ class _SettingsCardState extends State<SettingsCard> {
   Widget _mobileKeyboardControls() {
     final c = controller;
     final settings = c.androidSettings;
-    final enabled = settings != null && !c.busy;
+    final enabled = settings != null && !c.busyOutsideDeployment;
     Widget toggle(String label, String field, bool value) => SwitchSetting(
       label,
       key: ValueKey('mobile-toggle-$field'),
@@ -1492,7 +1492,9 @@ class AccountCard extends StatelessWidget {
                 ActionButton(
                   AppStrings.rimeSync(Localizations.localeOf(context)),
                   key: const ValueKey('rime-sync-button'),
-                  onPress: c.busy ? null : () => showRimeSyncDialog(context, c),
+                  onPress: c.busyOutsideDeployment
+                      ? null
+                      : () => showRimeSyncDialog(context, c),
                 ),
               ],
             ),
@@ -1503,18 +1505,18 @@ class AccountCard extends StatelessWidget {
               children: [
                 ActionButton(
                   '上传配置',
-                  onPress: c.busy ? null : c.uploadSchemeProfile,
+                  onPress: c.busyOutsideDeployment ? null : c.uploadSchemeProfile,
                 ),
                 ActionButton(
                   '从云端下载',
-                  onPress: c.busy ? null : c.fetchCloudProfile,
+                  onPress: c.busyOutsideDeployment ? null : c.fetchCloudProfile,
                 ),
               ],
             ),
             SwitchSetting(
               '跟随账号同步',
               value: c.followAccountSync,
-              onChanged: c.busy ? null : c.setFollowAccountSync,
+              onChanged: c.busyOutsideDeployment ? null : c.setFollowAccountSync,
             ),
             ValueRow('上次同步', cloudSyncDate(c.lastSchemeSyncAt)),
             SettingRow(
@@ -1523,7 +1525,7 @@ class AccountCard extends StatelessWidget {
                 tipBuilder: (_, _) => const Text('刷新云端方案'),
                 child: FButton.icon(
                   variant: FButtonVariant.ghost,
-                  onPress: c.busy ? null : c.refreshCloudPackages,
+                  onPress: c.busyOutsideDeployment ? null : c.refreshCloudPackages,
                   child: Icon(
                     RemixIcons.refreshLine,
                     size: context.platformVariant.touch ? 18 : 16,
@@ -1561,7 +1563,7 @@ class AccountCard extends StatelessWidget {
                       ),
                       ActionButton(
                         '删除',
-                        onPress: c.busy
+                        onPress: c.busyOutsideDeployment
                             ? null
                             : () =>
                                   c.deleteCloudPackage(package['id'] as String),
@@ -1596,7 +1598,10 @@ class SchemaSwitchesSection extends StatelessWidget {
           ErrorMessage(error),
           ActionRow(
             children: [
-              ActionButton('重试', onPress: c.busy ? null : c.refreshState),
+              ActionButton(
+                '重试',
+                onPress: c.busyOutsideDeployment ? null : c.refreshWorkspace,
+              ),
             ],
           ),
         ],

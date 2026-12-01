@@ -2551,6 +2551,19 @@ void main() {
     await tester.tap(open);
     await tester.pumpAndSettle();
     expect(c.actions, ['open:${target.path}']);
+    c.busy = true;
+    c.operation = OperationKind.deploy;
+    c.rebuild();
+    await tester.pump();
+    expect(
+      tester
+          .widget<ActionButton>(find.byKey(const ValueKey('rime-sync-button')))
+          .onPress,
+      isNull,
+    );
+    await tester.tap(open);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(c.actions, ['open:${target.path}', 'open:${target.path}']);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 

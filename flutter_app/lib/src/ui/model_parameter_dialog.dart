@@ -80,35 +80,40 @@ Future<void> showModelParameterDialog(
                 onPress: saving ? null : () => Navigator.pop(context),
               ),
               if (canEdit)
-                ActionButton(
-                  saving ? '正在保存…' : '保存',
-                  primary: true,
-                  loading: saving,
-                  onPress: !editable || mapEquals(saved, draft)
-                      ? null
-                      : () async {
-                          update(() {
-                            saving = true;
-                            failure = null;
-                          });
-                          final ok = await controller.setSchemaModelParameters(
-                            packageKey,
-                            schema.id,
-                            model.id,
-                            Map.of(draft),
-                          );
-                          if (!context.mounted) return;
-                          if (ok) {
-                            Navigator.pop(context);
-                          } else {
+                ListenableBuilder(
+                  listenable: controller,
+                  builder: (_, _) => ActionButton(
+                    saving ? '正在保存…' : '保存',
+                    primary: true,
+                    loading: saving,
+                    onPress:
+                        controller.busy || !editable || mapEquals(saved, draft)
+                        ? null
+                        : () async {
                             update(() {
-                              saving = false;
-                              failure =
-                                  controller.wanxiangGrammarError ??
-                                  '保存失败，请重试。';
+                              saving = true;
+                              failure = null;
                             });
-                          }
-                        },
+                            final ok = await controller
+                                .setSchemaModelParameters(
+                                  packageKey,
+                                  schema.id,
+                                  model.id,
+                                  Map.of(draft),
+                                );
+                            if (!context.mounted) return;
+                            if (ok) {
+                              Navigator.pop(context);
+                            } else {
+                              update(() {
+                                saving = false;
+                                failure =
+                                    controller.wanxiangGrammarError ??
+                                    '保存失败，请重试。';
+                              });
+                            }
+                          },
+                  ),
                 ),
             ],
             child: Column(

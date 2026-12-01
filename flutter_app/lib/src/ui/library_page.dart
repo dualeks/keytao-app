@@ -32,7 +32,7 @@ class LibraryPage extends StatelessWidget {
                   '查看自造词',
                   icon: RemixIcons.bookOpenLine,
                   onPress:
-                      c.busy ||
+                      c.busyOutsideDeployment ||
                           (c.installedPackages.isEmpty &&
                               c.local?.installed != true)
                       ? null
@@ -50,7 +50,7 @@ class LibraryPage extends StatelessWidget {
                       AppStrings.phrases,
                       child: ActionButton(
                         '编辑',
-                        onPress: !c.busy && c.androidSettings != null
+                        onPress: !c.busyOutsideDeployment && c.androidSettings != null
                             ? () => showFDialog<void>(
                                 context: context,
                                 barrierDismissible: false,
@@ -71,7 +71,7 @@ class LibraryPage extends StatelessWidget {
                 trailing: ActionButton(
                   '浏览与编辑',
                   icon: RemixIcons.bookOpenLine,
-                  onPress: c.busy || (c.installedPackages.isEmpty && c.local?.installed != true)
+                  onPress: c.busyOutsideDeployment || (c.installedPackages.isEmpty && c.local?.installed != true)
                       ? null
                       : () => openDictionaryEditor(context, c),
                 ),

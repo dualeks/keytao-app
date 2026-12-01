@@ -88,7 +88,7 @@ class _LoginDialogState extends State<_LoginDialog> {
           actions: [
             ActionButton(
               '退出登录',
-              onPress: c.busy || c.loggingIn ? null : _logout,
+              onPress: c.busyOutsideDeployment || c.loggingIn ? null : _logout,
             ),
             ActionButton(
               AppStrings.close,

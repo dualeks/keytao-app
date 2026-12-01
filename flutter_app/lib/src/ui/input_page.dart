@@ -187,7 +187,7 @@ class InputSettingsPage extends StatelessWidget {
                   },
                   semanticLabels: controller.englishModes,
                   disabled: controller.disabledEnglishModes,
-                  onChanged: controller.busy
+                  onChanged: controller.busyOutsideDeployment
                       ? null
                       : controller.saveDesktopEnglish,
                 ),
@@ -271,12 +271,12 @@ class _DesktopEnglishSwitchKeyRow extends StatelessWidget {
               children: [
                 Semantics(
                   label: AppStrings.englishSwitchKey,
-                  enabled: !controller.busy,
+                  enabled: !controller.busyOutsideDeployment,
                   child: SizedBox(
                     width: 204,
                     child: FSelect<String>(
                       size: FTextFieldSizeVariant.md,
-                      enabled: !controller.busy,
+                      enabled: !controller.busyOutsideDeployment,
                       control: FSelectControl.lifted(
                         value: current,
                         onChange: (value) {
@@ -294,7 +294,7 @@ class _DesktopEnglishSwitchKeyRow extends StatelessWidget {
                   child: FButton.icon(
                     key: const ValueKey('english-switch-key-record-button'),
                     variant: FButtonVariant.outline,
-                    onPress: controller.busy
+                    onPress: controller.busyOutsideDeployment
                         ? null
                         : () async {
                             final selected = await showEnglishSwitchKeyDialog(
@@ -374,7 +374,9 @@ class _DeploymentActivity extends StatelessWidget {
               ActionButton(
                 '查看备份',
                 compact: true,
-                onPress: c.busy ? null : () => showPackageOrphans(context, c),
+                onPress: c.busyOutsideDeployment
+                    ? null
+                    : () => showPackageOrphans(context, c),
               ),
               ActionButton(
                 '知道了',
@@ -869,7 +871,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                       child: FButton.icon(
                         key: const ValueKey('rime-sync-settings-button'),
                         variant: FButtonVariant.outline,
-                        onPress: c.busy || c.rimeSyncLoading
+                        onPress: c.busyOutsideDeployment || c.rimeSyncLoading
                             ? null
                             : () => showRimeSyncDialog(context, c),
                         style: FButtonStyleDelta.delta(
@@ -893,7 +895,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                         ),
                         child: Icon(
                           RemixIcons.moreLine,
-                          color: c.busy || c.rimeSyncLoading
+                          color: c.busyOutsideDeployment || c.rimeSyncLoading
                               ? palette.unselected
                               : palette.ink,
                           semanticLabel: AppStrings.syncSettings(
@@ -910,7 +912,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                   key: const ValueKey('input-open-directory-button'),
                   icon: desktop ? RemixIcons.folderOpenLine : null,
                   compact: !desktop,
-                  onPress: c.busy ? null : c.openActiveSchemeDirectory,
+                  onPress: c.busyOutsideDeployment ? null : c.openActiveSchemeDirectory,
                 ),
             ],
           ),
@@ -1191,7 +1193,7 @@ class IosImeCard extends StatelessWidget {
             ActionButton(
               AppStrings.openSystemSettings,
               icon: RemixIcons.settings3Line,
-              onPress: controller.busy
+              onPress: controller.busyOutsideDeployment
                   ? null
                   : controller.openInputMethodSettings,
             ),
@@ -1267,20 +1269,20 @@ class AndroidImeCard extends StatelessWidget {
             ActionButton(
               AppStrings.openSystemSettings,
               icon: RemixIcons.settings3Line,
-              onPress: c.busy ? null : c.openInputMethodSettings,
+              onPress: c.busyOutsideDeployment ? null : c.openInputMethodSettings,
             ),
             ActionButton(
               AppStrings.chooseKeytao,
               primary: true,
               icon: RemixIcons.keyboardLine,
-              onPress: c.busy || c.ime?['canShowPicker'] != true
+              onPress: c.busyOutsideDeployment || c.ime?['canShowPicker'] != true
                   ? null
                   : c.showInputMethodPicker,
             ),
             ActionButton(
               AppStrings.recheck,
               icon: RemixIcons.refreshLine,
-              onPress: c.busy ? null : c.refreshState,
+              onPress: c.busyOutsideDeployment ? null : c.refreshWorkspace,
             ),
           ],
         ),

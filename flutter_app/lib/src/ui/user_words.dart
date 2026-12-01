@@ -345,7 +345,7 @@ class UserWordsNotice extends StatelessWidget {
               children: [
                 ActionButton(
                   report.conflicts.isEmpty ? '查看自造词' : '查看冲突',
-                  onPress: c.busy
+                  onPress: c.busyOutsideDeployment
                       ? null
                       : () => openUserWords(
                           context,
@@ -454,7 +454,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
         c.scheduleUserDictionaryPull();
       }
     }
-    if (!widget.controller.busy &&
+    if (!widget.controller.busyOutsideDeployment &&
         !_loading &&
         !_saving &&
         _pendingDelete == null &&
@@ -566,7 +566,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
   }
 
   Future<void> _load() async {
-    if (widget.controller.busy) {
+    if (widget.controller.busyOutsideDeployment) {
       setState(() => _loading = false);
       return;
     }
@@ -1114,6 +1114,8 @@ class _UserWordsPageState extends State<UserWordsPage> {
           _saving ||
           _confirmingSync ||
           _deleteCommit != null;
+      final browsingBlocked =
+          c.busyOutsideDeployment || _saving || _confirmingSync || _deleteCommit != null;
       final blocked = editingBlocked || _loading;
       final cloudBlocked = blocked || _opening || _pendingLoading || c.syncingDictionary;
       final query = _search.text.toLowerCase();
@@ -1228,7 +1230,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
                                   variant: key == _scheme
                                       ? FButtonVariant.outline
                                       : FButtonVariant.ghost,
-                                  onPress: editingBlocked
+                                  onPress: browsingBlocked
                                       ? null
                                       : () async {
                                           if (!await _commitPendingDelete() ||

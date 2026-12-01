@@ -119,7 +119,8 @@ class _RimeSyncDialogState extends State<_RimeSyncDialog> {
     final c = widget.controller;
     final locale = Localizations.localeOf(context);
     final settings = c.rimeSyncSettings;
-    final enabled = !c.busy && !c.rimeSyncLoading && settings != null;
+    final enabled =
+        !c.busyOutsideDeployment && !c.rimeSyncLoading && settings != null;
     final canSave = enabled && _hasChanges;
     final defaultTag = FBadge(
       variant: FBadgeVariant.outline,
@@ -241,7 +242,7 @@ class _RimeSyncDialogState extends State<_RimeSyncDialog> {
                   key: const ValueKey('rime-sync-now'),
                   primary: true,
                   icon: RemixIcons.refreshLine,
-                  onPress: enabled ? _sync : null,
+                  onPress: enabled && !c.busy ? _sync : null,
                 ),
               ],
             ),

@@ -205,12 +205,12 @@ class SchemePage extends StatelessWidget {
                   ActionButton(
                     AppStrings.checkLocal,
                     icon: RemixIcons.refreshLine,
-                    onPress: c.busy ? null : c.refreshState,
+                    onPress: c.busyOutsideDeployment ? null : c.refreshWorkspace,
                   ),
                   ActionButton(
                     AppStrings.openDirectory,
                     icon: RemixIcons.folderOpenLine,
-                    onPress: c.isAndroid || c.busy
+                    onPress: c.isAndroid || c.busyOutsideDeployment
                         ? null
                         : c.openActiveSchemeDirectory,
                   ),
@@ -702,7 +702,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(RemixIcons.refreshLine, size: 18),
-                onPressed: c.busy || c.schemeLibraryRefreshing
+                onPressed: c.busyOutsideDeployment || c.schemeLibraryRefreshing
                     ? null
                     : c.refreshSchemeLibrary,
               ),
@@ -1301,8 +1301,8 @@ FItem _exportSchemeZipItem(
   key: ValueKey('export-scheme-$key'),
   title: const Text('导出方案 ZIP'),
   prefix: const Icon(RemixIcons.fileZipLine),
-  enabled: !controller.busy,
-  onPress: controller.busy
+  enabled: !controller.busyOutsideDeployment,
+  onPress: controller.busyOutsideDeployment
       ? null
       : () {
           popover.hide();
@@ -1636,7 +1636,7 @@ class SchemePackageRow extends StatelessWidget {
                               : AppStrings.selectSchemas,
                         ),
                         prefix: const Icon(RemixIcons.listCheck3),
-                        onPress: c.busy
+                        onPress: c.busyOutsideDeployment
                             ? null
                             : () {
                                 popover.hide();
@@ -1668,7 +1668,7 @@ class SchemePackageRow extends StatelessWidget {
                       FItem(
                         title: const Text('自造词'),
                         prefix: const Icon(RemixIcons.bookOpenLine),
-                        onPress: c.busy
+                        onPress: c.busyOutsideDeployment
                             ? null
                             : () {
                                 popover.hide();
@@ -1679,8 +1679,8 @@ class SchemePackageRow extends StatelessWidget {
                       FItem(
                         title: const Text('上传'),
                         prefix: const Icon(RemixIcons.upload2Line),
-                        enabled: !c.busy && package.hasPackageZip,
-                        onPress: c.busy || !package.hasPackageZip
+                        enabled: !c.busyOutsideDeployment && package.hasPackageZip,
+                        onPress: c.busyOutsideDeployment || !package.hasPackageZip
                             ? null
                             : () {
                                 popover.hide();
@@ -1739,7 +1739,7 @@ class SchemePackageRow extends StatelessWidget {
                         suffix: c.syncedSchemes.contains(schemeKey)
                             ? const Icon(RemixIcons.checkLine)
                             : null,
-                        onPress: c.busy
+                        onPress: c.busyOutsideDeployment
                             ? null
                             : () {
                                 popover.hide();
@@ -1820,7 +1820,7 @@ class SchemePackageRow extends StatelessWidget {
                   padding: EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
                 ),
               ),
-              onPress: c.busy ? null : () => c.selectScheme(schemeKey),
+              onPress: c.busyOutsideDeployment ? null : () => c.selectScheme(schemeKey),
               onSecondaryPress: menu.show,
               child: Flexible(child: titleLabel),
             ),
@@ -1831,7 +1831,7 @@ class SchemePackageRow extends StatelessWidget {
             options: xmjdVariants,
             selected: schemeKey,
             optionKeyPrefix: 'xmjd-variant',
-            onSelect: c.busy ? null : c.selectScheme,
+            onSelect: c.busyOutsideDeployment ? null : c.selectScheme,
             onSecondaryPress: menu.show,
           );
     final state =
@@ -2046,13 +2046,13 @@ class _SchemeSource extends StatelessWidget {
     return Semantics(
       key: const ValueKey('scheme-source'),
       label: '下载来源',
-      enabled: !c.busy,
+      enabled: !c.busyOutsideDeployment,
       child: FPopoverMenu(
         menuAnchor: Alignment.topRight,
         childAnchor: Alignment.bottomRight,
         menuBuilder: (_, popover, _) => [
           FItemGroup(
-            enabled: !c.busy,
+            enabled: !c.busyOutsideDeployment,
             children: [
               for (final entry in downloadSources.entries)
                 FItem(
@@ -2061,7 +2061,7 @@ class _SchemeSource extends StatelessWidget {
                   suffix: c.source == entry.key
                       ? const Icon(RemixIcons.checkLine)
                       : null,
-                  onPress: c.busy
+                  onPress: c.busyOutsideDeployment
                       ? null
                       : () {
                           popover.hide();
@@ -2074,7 +2074,7 @@ class _SchemeSource extends StatelessWidget {
         builder: (_, popover, _) => FButton(
           variant: FButtonVariant.ghost,
           mainAxisSize: MainAxisSize.min,
-          onPress: c.busy ? null : popover.toggle,
+          onPress: c.busyOutsideDeployment ? null : popover.toggle,
           child: Flexible(
             child: Text(
               '来源 · ${downloadSources[c.source] ?? c.source}',
@@ -2120,7 +2120,7 @@ class SchemeSelection extends StatelessWidget {
                           variant: c.schemeFamily == entry.key
                               ? FButtonVariant.primary
                               : FButtonVariant.outline,
-                          onPress: c.busy || (c.isAndroid && c.releaseLoading)
+                          onPress: c.busyOutsideDeployment || (c.isAndroid && c.releaseLoading)
                               ? null
                               : () => c.selectSchemeFamily(entry.key),
                           child: Flexible(
@@ -2156,7 +2156,7 @@ class SchemeSelection extends StatelessWidget {
             value: c.scheme,
             options: xmjdVariantSchemes,
             hint: '两包词库内容相同，只差顶功开关',
-            onChanged: c.busy || (c.isAndroid && c.releaseLoading)
+            onChanged: c.busyOutsideDeployment || (c.isAndroid && c.releaseLoading)
                 ? null
                 : c.selectScheme,
           ),
@@ -2279,7 +2279,7 @@ FItem _checkSchemeUpdateItem(
   FPopoverController menu,
 ) {
   final checking = c.checkingSchemePackages.contains(key);
-  final enabled = !c.busy && !checking;
+  final enabled = !c.busyOutsideDeployment && !checking;
   return FItem(
     title: Text(checking ? AppStrings.checking : AppStrings.checkUpdate),
     prefix: const Icon(RemixIcons.refreshLine),
@@ -2307,8 +2307,8 @@ FItem _schemaModelMenuItem(
     showPackageName ? c.packageDisplayName(key) : AppStrings.grammarModelMenu,
   ),
   prefix: const Icon(RemixIcons.cpuLine),
-  enabled: !c.busy,
-  onPress: c.busy
+  enabled: !c.busyOutsideDeployment,
+  onPress: c.busyOutsideDeployment
       ? null
       : () {
           popover.hide();
@@ -2422,7 +2422,7 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
       key: ValueKey('model-parameters-${option.id}'),
       compact: true,
       tooltip: '查看${option.shortName}参数',
-      onPress: c.busy
+      onPress: c.busyOutsideDeployment
           ? null
           : () => showModelParameterDialog(
               context,
@@ -2689,7 +2689,7 @@ class _ModelsSectionState extends State<_ModelsSection> {
                   icon: RemixIcons.equalizerLine,
                   iconOnly: c.isMobile,
                   compact: true,
-                  onPress: c.busy ? null : popover.toggle,
+                  onPress: c.busyOutsideDeployment ? null : popover.toggle,
                 ),
               ),
           ],
@@ -3022,7 +3022,9 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                             options: AppStrings.wanxiangVariants,
                             selected: c.selectedWanxiangVariant,
                             optionKeyPrefix: 'wanxiang-variant',
-                            onSelect: c.busy ? null : c.selectWanxiangVariant,
+                            onSelect: c.busyOutsideDeployment
+                                ? null
+                                : c.selectWanxiangVariant,
                             onSecondaryPress: menu.show,
                           )
                         : name,
@@ -3114,8 +3116,8 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                                   : AppStrings.selectSchemas,
                             ),
                             prefix: const Icon(RemixIcons.listCheck3),
-                            enabled: !c.busy,
-                            onPress: c.busy
+                            enabled: !c.busyOutsideDeployment,
+                            onPress: c.busyOutsideDeployment
                                 ? null
                                 : () {
                                     popover.hide();
@@ -3131,8 +3133,8 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                           FItem(
                             title: const Text('打开方案目录'),
                             prefix: const Icon(RemixIcons.folderOpenLine),
-                            enabled: !c.busy,
-                            onPress: c.busy
+                            enabled: !c.busyOutsideDeployment,
+                            onPress: c.busyOutsideDeployment
                                 ? null
                                 : () {
                                     popover.hide();
