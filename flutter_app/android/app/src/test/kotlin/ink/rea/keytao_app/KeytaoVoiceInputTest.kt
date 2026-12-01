@@ -203,6 +203,40 @@ class KeytaoVoiceInputTest {
     }
 
     @Test
+    fun `available system recognizer does not need to appear in the engine picker`() {
+        val status = KeytaoVoiceSupport.resolveStatus(
+            enabled = true,
+            recognitionAvailable = true,
+            engines = emptyList(),
+            configuredComponent = "com.vendor.speech/.SystemRecognizer",
+            permissionGranted = true,
+            permissionPermanentlyDenied = false,
+        )
+        assertTrue(status.ready)
+        assertTrue(status.usesSystemDefault)
+        assertFalse(status.selectionInvalid)
+        assertNull(status.selectedEngineName)
+    }
+
+    @Test
+    fun `on device fallback ignores stale system selection and other engines`() {
+        val otherEngine = VoiceEngineInfo("Other Voice", "org.example.voice", "org.example.voice/.Recognizer")
+        val status = KeytaoVoiceSupport.resolveStatus(
+            enabled = true,
+            recognitionAvailable = true,
+            engines = listOf(otherEngine),
+            configuredComponent = "com.removed.pkg/.OldService",
+            permissionGranted = true,
+            permissionPermanentlyDenied = false,
+            usesOnDeviceRecognizer = true,
+        )
+        assertTrue(status.ready)
+        assertTrue(status.usesSystemDefault)
+        assertFalse(status.selectionInvalid)
+        assertNull(status.selectedEngineComponent)
+    }
+
+    @Test
     fun `voice support status distinguishes missing engine, unselected engine, and ready engine`() {
         val google = VoiceEngineInfo(
             label = "Google Speech",
@@ -231,7 +265,7 @@ class KeytaoVoiceInputTest {
 
         val stale = KeytaoVoiceSupport.resolveStatus(
             enabled = true,
-            recognitionAvailable = true,
+            recognitionAvailable = false,
             engines = listOf(google, futo),
             configuredComponent = "com.removed.pkg/.OldService",
             permissionGranted = true,
@@ -272,7 +306,7 @@ class KeytaoVoiceInputTest {
 
         val removed = KeytaoVoiceSupport.resolveStatus(
             enabled = true,
-            recognitionAvailable = true,
+            recognitionAvailable = false,
             engines = listOf(google),
             configuredComponent = google.component,
             preferredComponent = futo.component,

@@ -71,6 +71,8 @@ internal object KeytaoVoiceSupport {
     private const val disabledFlagFileName = "voice-input-disabled"
     private const val voiceRecognitionServiceSetting = "voice_recognition_service"
     private const val androidXmlNamespace = "http://schemas.android.com/apk/res/android"
+    private enum class AutomaticRecognizer { SYSTEM, ON_DEVICE }
+
     // The settings activity and the IME read this preference from separate processes.
     private fun engineFile(context: Context) = File(context.noBackupFilesDir, "voice-recognition-engine")
 
@@ -96,9 +98,17 @@ internal object KeytaoVoiceSupport {
     }
 
     fun createRecognizer(context: Context): SpeechRecognizer {
-        val name = preferredEngine(context) ?: return SpeechRecognizer.createSpeechRecognizer(context)
-        val component = requireNotNull(ComponentName.unflattenFromString(name)) { "语音引擎已不可用，请重新选择" }
-        return SpeechRecognizer.createSpeechRecognizer(context, component)
+        val name = preferredEngine(context)
+        if (name != null) {
+            val component = requireNotNull(ComponentName.unflattenFromString(name)) { "语音引擎已不可用，请重新选择" }
+            return SpeechRecognizer.createSpeechRecognizer(context, component)
+        }
+        val recognizer = checkNotNull(automaticRecognizer(context, configuredEngine(context))) { "没有可用的系统语音引擎" }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && recognizer == AutomaticRecognizer.ON_DEVICE) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        }
     }
 
     fun isVoiceInputEnabled(context: Context): Boolean {
@@ -118,11 +128,32 @@ internal object KeytaoVoiceSupport {
 
     fun isRecognitionAvailable(context: Context): Boolean {
         return runCatching {
-            val name = preferredEngine(context) ?: return@runCatching SpeechRecognizer.isRecognitionAvailable(context)
-            val component = ComponentName.unflattenFromString(name) ?: return@runCatching false
-            val service = Intent(RecognitionService.SERVICE_INTERFACE).setComponent(component)
-            context.packageManager.resolveService(service, 0) != null
+            val preferred = preferredEngine(context)
+            preferred?.let { canResolveEngine(context, it) }
+                ?: (automaticRecognizer(context, configuredEngine(context)) != null)
         }.getOrDefault(false)
+    }
+
+    private fun configuredEngine(context: Context): String? = runCatching {
+        Settings.Secure.getString(context.contentResolver, voiceRecognitionServiceSetting)?.trim()?.ifEmpty { null }
+    }.getOrNull()
+
+    private fun canResolveEngine(context: Context, name: String): Boolean = runCatching {
+        val component = ComponentName.unflattenFromString(name) ?: return@runCatching false
+        val service = Intent(RecognitionService.SERVICE_INTERFACE).setComponent(component)
+        context.packageManager.resolveService(service, 0)?.serviceInfo != null
+    }.getOrDefault(false)
+
+    private fun automaticRecognizer(context: Context, configured: String?): AutomaticRecognizer? {
+        if (configured != null && canResolveEngine(context, configured)) return AutomaticRecognizer.SYSTEM
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
+        ) {
+            return AutomaticRecognizer.ON_DEVICE
+        }
+        return AutomaticRecognizer.SYSTEM.takeIf {
+            configured == null && runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+        }
     }
 
     fun hasRecordAudioPermission(context: Context): Boolean {
@@ -131,19 +162,20 @@ internal object KeytaoVoiceSupport {
 
     fun inspectStatus(context: Context, permissionPermanentlyDenied: Boolean = false): VoiceInputStatus {
         val engines = queryInstalledEngines(context)
-        val configuredComponent = runCatching {
-            Settings.Secure.getString(context.contentResolver, voiceRecognitionServiceSetting)
-        }.getOrNull()
-        val recognitionAvailable = isRecognitionAvailable(context)
+        val preferred = preferredEngine(context)
+        val configured = configuredEngine(context)
+        val automatic = if (preferred == null) automaticRecognizer(context, configured) else null
+        val recognitionAvailable = preferred?.let { canResolveEngine(context, it) } ?: (automatic != null)
         val permissionGranted = hasRecordAudioPermission(context)
         return resolveStatus(
             enabled = isVoiceInputEnabled(context),
             recognitionAvailable = recognitionAvailable,
             engines = engines,
-            configuredComponent = configuredComponent,
-            preferredComponent = preferredEngine(context),
+            configuredComponent = configured,
+            preferredComponent = preferred,
             permissionGranted = permissionGranted,
             permissionPermanentlyDenied = !permissionGranted && permissionPermanentlyDenied,
+            usesOnDeviceRecognizer = automatic == AutomaticRecognizer.ON_DEVICE,
         )
     }
 
@@ -155,30 +187,27 @@ internal object KeytaoVoiceSupport {
         permissionGranted: Boolean,
         permissionPermanentlyDenied: Boolean,
         preferredComponent: String? = null,
+        usesOnDeviceRecognizer: Boolean = false,
     ): VoiceInputStatus {
-        val normalizedConfigured = normalizeComponentName(preferredComponent ?: configuredComponent)
+        val activeComponent = preferredComponent ?: configuredComponent.takeUnless { usesOnDeviceRecognizer }
+        val normalizedConfigured = normalizeComponentName(activeComponent)
         val matched = normalizedConfigured?.let { target ->
             engines.firstOrNull { normalizeComponentName(it.component) == target }
         }
-        val engineInstalled = engines.isNotEmpty() || recognitionAvailable
-        val selectionInvalid = normalizedConfigured != null && matched == null &&
+        val usesSystemDefault = preferredComponent == null && recognitionAvailable
+        val selectionInvalid = !recognitionAvailable && normalizedConfigured != null &&
             (preferredComponent != null || engines.isNotEmpty())
-        val usesSystemDefault = normalizedConfigured == null && recognitionAvailable && engineInstalled
         val selectedEngine = when {
+            !recognitionAvailable -> null
             matched != null -> matched
-            usesSystemDefault && engines.size == 1 -> engines.first()
+            usesSystemDefault && normalizedConfigured == null && !usesOnDeviceRecognizer && engines.size == 1 -> engines.first()
             else -> null
-        }
-        val engineSelected = when {
-            matched != null -> true
-            usesSystemDefault -> true
-            else -> false
         }
         return VoiceInputStatus(
             enabled = enabled,
             recognitionAvailable = recognitionAvailable,
-            engineInstalled = engineInstalled,
-            engineSelected = engineSelected,
+            engineInstalled = engines.isNotEmpty() || recognitionAvailable,
+            engineSelected = recognitionAvailable,
             usesSystemDefault = usesSystemDefault,
             selectionInvalid = selectionInvalid,
             preferredEngineComponent = preferredComponent,
