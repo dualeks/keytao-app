@@ -234,7 +234,7 @@ Android 构建需要 Zig 0.17 和 Android NDK。三种 ABI 的 libjd-engine 均�
 
 1. `node scripts/sync-version.mjs --set <version>`，同步更新 `Cargo.toml` 和 `flutter_app/pubspec.yaml`，然后提交。
 2. 可选预跑：在分支上手动触发 Release 工作流（`workflow_dispatch`），构建全部平台并运行 `build-nix`，不创建 Release。
-3. 打 tag `v<version>` 并推送，`release.yml` 构建并发布 Release；tag 含 `alpha` 时标记为 prerelease。
+3. 撰写本版更新说明，按平台列出用户可见的新功能、修复和兼容性变化。推送 tag `v<version>` 后，在构建完成前用 `gh release create v<version> --draft --verify-tag --notes-file <file>` 保存说明。`release.yml` 会复用该草稿，上传产物后公开发布，带预发布后缀的版本标记为 prerelease。
 4. Release 附件全部上传后，`release.yml` 自动执行 `scripts/update-nix-release.sh <version>`，更新 `flake.nix` 中的版本与哈希、检查 flake，并将变更提交到 `main`。
 
 `update-nix-release.sh` 用 `nix store prefetch-file` 获取 x64 / arm64 两份 deb 的 SHA-256，全部成功后才更新 `flake.nix` 的版本与哈希；它不更新 `flake.lock`。如需手动恢复同步，可在已安装 Nix 和 Python 3 的环境执行该脚本，再检查并提交 `flake.nix`。`build-nix` 只在 `workflow_dispatch` 时运行，构建 `flake.nix` 固定的已发布 deb 并执行 `nix flake check --no-build`。
