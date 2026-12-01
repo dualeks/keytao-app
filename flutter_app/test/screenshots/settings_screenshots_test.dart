@@ -342,7 +342,6 @@ void main() {
             addTearDown(
               tester.platformDispatcher.clearPlatformBrightnessTestValue,
             );
-            const webViewChannel = MethodChannel('com.infradise.webview_core');
             final messenger = tester.binding.defaultBinaryMessenger;
             if (device.platform == BridgePlatform.macOs) {
               const windowChannel = MethodChannel('ink.rea.keytao/window');
@@ -354,18 +353,6 @@ void main() {
               });
               addTearDown(
                 () => messenger.setMockMethodCallHandler(windowChannel, null),
-              );
-            }
-            int? webViewId;
-            if (page == AppPage.website) {
-              messenger.setMockMethodCallHandler(webViewChannel, (call) async {
-                if (call.method == 'create') {
-                  webViewId = (call.arguments as Map)['controllerId'] as int;
-                }
-                return null;
-              });
-              addTearDown(
-                () => messenger.setMockMethodCallHandler(webViewChannel, null),
               );
             }
 
@@ -421,20 +408,6 @@ void main() {
                 ),
               ),
             );
-            if (page == AppPage.website) {
-              await tester.pump();
-              expect(webViewId, isNotNull);
-              await messenger.handlePlatformMessage(
-                webViewChannel.name,
-                webViewChannel.codec.encodeMethodCall(
-                  MethodCall('onPageFinished', {
-                    'controllerId': webViewId,
-                    'url': controller.websiteOrigin,
-                  }),
-                ),
-                null,
-              );
-            }
             await tester.pumpAndSettle();
             if (page == AppPage.input) {
               final logos = find.byType(SchemaLogo);
@@ -594,33 +567,31 @@ void main() {
 
             expect(tester.takeException(), isNull);
             await _capture(tester, name);
-            if (page != AppPage.website) {
-              final scrollable = tester.state<ScrollableState>(
-                find
-                    .descendant(
-                      of: find.byKey(PageStorageKey(page.id)),
-                      matching: find.byType(Scrollable),
-                    )
-                    .first,
+            final scrollable = tester.state<ScrollableState>(
+              find
+                  .descendant(
+                    of: find.byKey(PageStorageKey(page.id)),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            );
+            final extent = scrollable.position.maxScrollExtent.ceil();
+            if (extent > 0) {
+              tester.view.physicalSize = Size(
+                device.size.width,
+                device.size.height + extent,
               );
-              final extent = scrollable.position.maxScrollExtent.ceil();
-              if (extent > 0) {
-                tester.view.physicalSize = Size(
-                  device.size.width,
-                  device.size.height + extent,
-                );
-                await tester.pumpAndSettle();
-                expect(
-                  scrollable.position.maxScrollExtent,
-                  lessThanOrEqualTo(1),
-                );
-                expect(tester.takeException(), isNull);
-                await _capture(tester, '$name-full');
-                tester.view.physicalSize = device.size;
-                await tester.pumpAndSettle();
-              } else {
-                await _capture(tester, '$name-full');
-              }
+              await tester.pumpAndSettle();
+              expect(
+                scrollable.position.maxScrollExtent,
+                lessThanOrEqualTo(1),
+              );
+              expect(tester.takeException(), isNull);
+              await _capture(tester, '$name-full');
+              tester.view.physicalSize = device.size;
+              await tester.pumpAndSettle();
+            } else {
+              await _capture(tester, '$name-full');
             }
             if (page == libraryPage) {
               for (final (key, title) in [
@@ -708,9 +679,6 @@ void main() {
             await tester.pumpWidget(const SizedBox.shrink());
           },
           skip: !enabled,
-          variant: page == AppPage.website
-              ? TargetPlatformVariant.only(TargetPlatform.linux)
-              : const DefaultTestVariant(),
         );
       }
     }

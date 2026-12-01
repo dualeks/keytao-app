@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io' show ProcessResult;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keytao/src/app/controller.dart';
+import 'package:keytao/src/app/options.dart' show keytaoWordPlatformUrl;
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
 import 'package:keytao/src/ui/theme.dart';
@@ -63,12 +65,18 @@ class _PageCore extends FakeLiveSyncCore {
 void main() {
   late _PageCore core;
   late AppController controller;
+  late List<(String, List<String>)> browserOpens;
 
   setUp(() {
+    browserOpens = [];
     core = _PageCore();
     RustLib.initMock(api: core);
     controller =
         AppController(
+            runDesktopOpen: (program, args) async {
+              browserOpens.add((program, args));
+              return ProcessResult(0, 0, '', '');
+            },
             info: const BridgeInfo(
               platform: BridgePlatform.macOs,
               appVersion: 'test',
@@ -136,12 +144,18 @@ void main() {
       controller.scheduleUserDictionaryPull();
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('星猫本地词'), findsOneWidget);
+      final wordPlatform = find.widgetWithText(ActionButton, '加词平台');
+      expect(wordPlatform, findsNothing);
       expect(core.calls, isEmpty);
       expect(core.sessionReads, 0);
 
       controller.accountUser = null;
       await tester.tap(find.text('键道6'));
       await tester.pumpAndSettle();
+      await tester.tap(wordPlatform);
+      await tester.pumpAndSettle(const Duration(milliseconds: 120));
+      expect(browserOpens.single.$1, 'open');
+      expect(browserOpens.single.$2, [keytaoWordPlatformUrl]);
       expect(core.calls, isEmpty);
       expect(core.sessionReads, 0);
     },

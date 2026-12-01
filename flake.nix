@@ -33,7 +33,6 @@
           wayland
           dbus
           gtk3
-          webkitgtk_4_1
           glib
           gdk-pixbuf
           pango
@@ -187,7 +186,6 @@
             dbus
             glib
             gtk3
-            webkitgtk_4_1
             gdk-pixbuf
             pango
             atk
@@ -199,7 +197,7 @@
             snappy
             libunwind
             zlib
-          ];
+          ] ++ pkgs.lib.optional (pkgs.lib.versionOlder releaseVersion "2.3.0") pkgs.webkitgtk_4_1;
           # Flutter loads GL/EGL dynamically, so DT_NEEDED alone is insufficient.
           runtimeDependencies = [ pkgs.libglvnd ];
           unpackPhase = ''

@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../app/options.dart';
 import '../rust/api/types.dart';
+import 'about_page.dart';
 import 'english_switch_key_picker.dart';
 import 'package_orphans.dart';
 import 'remix_icons.dart';
@@ -111,6 +112,48 @@ class InputSettingsPage extends StatelessWidget {
     fullWidth: true,
     spacing: 0,
     children: [
+      if (controller.isMobile)
+        HairlineGridCell(
+          child: FButton.raw(
+            key: const ValueKey('settings-about'),
+            variant: FButtonVariant.ghost,
+            onPress: () {
+              controller.refreshLogs();
+              Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (routeContext) => FScaffold(
+                    childPad: false,
+                    header: SafeArea(
+                      bottom: false,
+                      child: FHeader.nested(
+                        title: const Text('关于 KeyTao'),
+                        prefixes: [
+                          FHeaderAction.back(
+                            key: const ValueKey('about-back'),
+                            onPress: () => Navigator.of(routeContext).pop(),
+                            semanticsLabel: '返回',
+                          ),
+                        ],
+                      ),
+                    ),
+                    child: ListenableBuilder(
+                      listenable: controller,
+                      builder: (_, _) => AboutPage(controller: controller),
+                    ),
+                  ),
+                ),
+              );
+            },
+            child: const Row(
+              spacing: 10,
+              children: [
+                Icon(RemixIcons.informationLine, size: 18),
+                Expanded(child: Text('关于 KeyTao')),
+                Icon(RemixIcons.arrowRightSLine, size: 18),
+              ],
+            ),
+          ),
+        ),
       SettingsCard(controller: controller, inputCells: _settingsCells(context)),
     ],
   );

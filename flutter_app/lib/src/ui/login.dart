@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
+import '../app/options.dart' show keytaoWordPlatformUrl;
 import '../app/strings.dart';
 import '../rust/api/core.dart' as core;
 import '../rust/api/types.dart';
@@ -65,7 +66,7 @@ class _LoginDialogState extends State<_LoginDialog> {
   void _register() {
     if (widget.controller.loggingIn) return;
     Navigator.pop(context);
-    unawaited(widget.controller.openWebsitePath('/register'));
+    unawaited(widget.controller.open('$keytaoWordPlatformUrl/register'));
   }
 
   Future<void> _logout() async {

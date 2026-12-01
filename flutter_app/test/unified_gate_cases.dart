@@ -30,8 +30,7 @@ void unifiedGateCases(BridgePlatform platform) {
     AppPage.skin,
     AppPage.library,
     AppPage.settings,
-    AppPage.about,
-    AppPage.website,
+    if (!mobile) AppPage.about,
   ];
   testWidgets(
     '${platform.name} onboarding opens on the first incomplete step',
@@ -151,7 +150,6 @@ void unifiedGateCases(BridgePlatform platform) {
               'skin',
               'library',
               'about',
-              'website',
               'settings',
             ]);
             expect(c.visiblePages, expectedPages);
@@ -167,7 +165,7 @@ void unifiedGateCases(BridgePlatform platform) {
               findsNothing,
             );
             expect(find.byKey(const ValueKey('nav-extension')), findsNothing);
-            expect(find.byKey(const ValueKey('nav-website')), findsOneWidget);
+            expect(find.byKey(const ValueKey('nav-website')), findsNothing);
             expect(find.byKey(const ValueKey('nav-more')), findsNothing);
             expect(
               find.byKey(const ValueKey('workbench-trial-input')),
@@ -218,7 +216,7 @@ void unifiedGateCases(BridgePlatform platform) {
               AppPage.skin,
               AppPage.library,
               AppPage.settings,
-              AppPage.about,
+              if (!mobile) AppPage.about,
               AppPage.input,
             ]) {
               await tester.tap(find.byKey(ValueKey('nav-${page.id}')));
@@ -257,7 +255,6 @@ void unifiedGateCases(BridgePlatform platform) {
                   '${index + 1}',
                 );
                 expect((item.shortcut as CharacterActivator).meta, isTrue);
-                if (page == AppPage.website) continue;
                 item.onSelected!();
                 await tester.pumpAndSettle();
                 expect(c.activePage, page);

@@ -17,7 +17,6 @@ RUN set -e; for attempt in 1 2 3; do \
             mold \
             clang libclang-dev \
             libgtk-3-dev \
-            libwebkit2gtk-4.1-dev \
             liblzma-dev libglu1-mesa libegl1 \
             libdbus-1-dev \
             libboost-regex-dev libsnappy-dev \

@@ -19,8 +19,8 @@ import 'operation_timing.dart';
 import 'options.dart'
     show
         AppPage,
+        SchemeLibraryTag,
         defaultDownloadSource,
-        keytaoWebsiteOrigins,
         recommendedSchemes,
         schemeAssets,
         schemeDisplayName,
@@ -493,8 +493,6 @@ class AppController extends ChangeNotifier {
   final Set<String> _iosUpgradeDeploymentAttempts = {};
   bool _editingLogs = false;
   bool get canEditLogs => !logsLoading && !_editingLogs;
-  bool _savingWebsiteSettings = false;
-  bool get canEditWebsiteSettings => !_savingWebsiteSettings;
   bool savingTheme = false;
   int skinRevision = 0;
   int themeLibraryRevision = 0;
@@ -506,41 +504,6 @@ class AppController extends ChangeNotifier {
   int _releaseRequest = 0;
   int _schemeUpdatesRequest = 0;
   AppPage activePage = AppPage.input;
-  late String websiteOrigin = keytaoWebsiteOrigins.contains(info.websiteOrigin)
-      ? info.websiteOrigin!
-      : keytaoWebsiteOrigins.first;
-  late final _websiteHidden = ValueNotifier(info.websiteHidden);
-  ValueListenable<bool> get websiteHiddenChanges => _websiteHidden;
-  bool get websiteHidden => _websiteHidden.value;
-  String? _pendingWebsitePath;
-  int websiteNavigationRevision = 0;
-
-  String? takePendingWebsitePath() {
-    final path = _pendingWebsitePath;
-    _pendingWebsitePath = null;
-    return path;
-  }
-
-  Future<void> openWebsitePath(String path) async {
-    if (_disposed) return;
-    final normalized = path.startsWith('/') ? path : '/$path';
-    if (websiteHidden) {
-      final unhidden = await saveWebsiteSettings(hidden: false);
-      if (_disposed) return;
-      if (!unhidden || websiteHidden) {
-        open(Uri.parse(websiteOrigin).replace(path: normalized).toString());
-        return;
-      }
-    }
-    _pendingWebsitePath = normalized;
-    websiteNavigationRevision++;
-    if (activePage == AppPage.website) {
-      _changed();
-    } else {
-      selectPage(AppPage.website);
-    }
-  }
-
   late final _reduceMotion = ValueNotifier(info.reduceMotion);
   ValueListenable<bool> get reduceMotionChanges => _reduceMotion;
   bool get reduceMotion => _reduceMotion.value;
@@ -551,8 +514,7 @@ class AppController extends ChangeNotifier {
     AppPage.skin,
     AppPage.library,
     AppPage.settings,
-    AppPage.about,
-    if (!websiteHidden) AppPage.website,
+    if (!isMobile) AppPage.about,
   ];
   OperationKind? operation;
   bool checkingStorage = false;
@@ -951,6 +913,8 @@ class AppController extends ChangeNotifier {
   DebugLogFileDto? runtimeLog;
   String? sharedLogPath;
   String scheme = 'keytao';
+  final schemeLibraryTagOrder = SchemeLibraryTag.values.toList();
+  final schemeLibraryTags = {...SchemeLibraryTag.recommended};
   String source = defaultDownloadSource;
   ReleaseInfoDto? latestRelease;
   SchemeReleaseDto? schemeRelease;
@@ -2169,7 +2133,7 @@ class AppController extends ChangeNotifier {
     if (page == AppPage.scheme) {
       page = AppPage.input;
     }
-    if (activePage == page || (page == AppPage.website && websiteHidden)) {
+    if (activePage == page) {
       return;
     }
     activePage = page;
@@ -2184,30 +2148,6 @@ class AppController extends ChangeNotifier {
       unawaited(refreshSchemas());
     }
     _changed();
-  }
-
-  Future<bool> saveWebsiteSettings({String? origin, bool? hidden}) async {
-    if (_disposed || !canEditWebsiteSettings) return false;
-    _savingWebsiteSettings = true;
-    _changed();
-    try {
-      final nextOrigin = origin ?? websiteOrigin;
-      final nextHidden = hidden ?? websiteHidden;
-      await core.setWebsiteSettings(origin: nextOrigin, hidden: nextHidden);
-      if (_disposed) return false;
-      websiteOrigin = nextOrigin;
-      _websiteHidden.value = nextHidden;
-      if (websiteHidden && activePage == AppPage.website) {
-        selectPage(AppPage.input);
-      }
-      return true;
-    } catch (failure) {
-      if (!_disposed) showToast(errorText(failure));
-      return false;
-    } finally {
-      _savingWebsiteSettings = false;
-      _changed();
-    }
   }
 
   Future<bool> saveReduceMotion(bool enabled) async {
@@ -2700,10 +2640,6 @@ class AppController extends ChangeNotifier {
         if (_disposed) return;
         _info = configured;
         _initializeBridge = null;
-        _websiteHidden.value = configured.websiteHidden;
-        websiteOrigin = keytaoWebsiteOrigins.contains(configured.websiteOrigin)
-            ? configured.websiteOrigin!
-            : keytaoWebsiteOrigins.first;
         _reduceMotion.value = configured.reduceMotion;
         _appUpdatePrereleases = configured.appUpdatePrereleases;
       }
@@ -6647,7 +6583,6 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _websiteHidden.dispose();
     _reduceMotion.dispose();
     _dictionarySyncDebounce?.cancel();
     _dictionaryPullTimer?.cancel();

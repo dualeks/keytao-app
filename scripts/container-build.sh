@@ -12,7 +12,6 @@ tar -C /app --exclude=target --exclude=build --exclude=.build --exclude=.gradle 
   -cf - Cargo.toml Cargo.lock .cargo crates \
   docs/themes/recipes packaging/icons \
   flutter_app/pubspec.yaml flutter_app/pubspec.lock flutter_app/lib \
-  flutter_app/third_party/webview_core \
   flutter_app/assets flutter_app/hook flutter_app/linux packaging/linux scripts \
   | tar -C "$WORK_DIR" -xf -
 cd "$WORK_DIR"

@@ -41,11 +41,20 @@ void main() {
       final keytao = tester.getRect(
         find.byKey(const ValueKey('shelf-scheme-keytao')),
       );
-      final easyEnglish = tester.getRect(
-        find.byKey(const ValueKey('shelf-scheme-easy_en')),
+      final second = tester.getRect(
+        find.byKey(const ValueKey('shelf-scheme-xmjd')),
       );
-      expect(easyEnglish.left, keytao.left);
-      expect(easyEnglish.top - keytao.bottom, closeTo(8, .01));
+      expect(second.left, keytao.left);
+      expect(second.top - keytao.bottom, closeTo(8, .01));
+      final all = find.byKey(const ValueKey('scheme-tag-all'));
+      final wubi = find.byKey(const ValueKey('shelf-scheme-local-rime-wubi86'));
+      expect(wubi, findsNothing);
+      final recommended = find.byKey(const ValueKey('scheme-tag-recommended'));
+      await tester.drag(
+        recommended,
+        tester.getCenter(all) - tester.getCenter(recommended),
+      );
+      await tester.pumpAndSettle();
       for (final key in recommendedSchemes.keys) {
         final repository = find.byKey(ValueKey('shelf-scheme-$key'));
         expect(tester.getRect(repository).left, greaterThan(keytao.left));
@@ -57,6 +66,9 @@ void main() {
           findsOneWidget,
         );
       }
+      await tester.tap(recommended);
+      await tester.pumpAndSettle();
+      expect(wubi, findsNothing);
       final txjx = find.byKey(const ValueKey('shelf-scheme-txjx'));
       final more = find.descendant(
         of: txjx,
@@ -88,6 +100,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getCenter(more).dx, lessThan(center.dx));
       expect(find.widgetWithText(FItem, '仓库地址'), findsNothing);
+
+      final pinyin = find.byKey(const ValueKey('scheme-tag-pinyin'));
+      final jiandao = find.byKey(const ValueKey('scheme-tag-jiandao'));
+      await tester.ensureVisible(pinyin);
+      await tester.pumpAndSettle();
+      final finger = await tester.startGesture(tester.getCenter(pinyin));
+      await tester.pump(const Duration(milliseconds: 550));
+      await finger.moveTo(tester.getCenter(jiandao));
+      await tester.pump();
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(pinyin).dx, lessThan(tester.getTopLeft(jiandao).dx));
     },
     variant: TargetPlatformVariant({
       TargetPlatform.iOS,

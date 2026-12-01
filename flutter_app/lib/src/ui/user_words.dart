@@ -1268,6 +1268,12 @@ class _UserWordsPageState extends State<UserWordsPage> {
                                 () => _conflictsOnly = !_conflictsOnly,
                               ),
                             ),
+                            if (c.isKeytaoScheme(_scheme))
+                              ActionButton(
+                                '加词平台',
+                                icon: RemixIcons.externalLinkLine,
+                                onPress: () => c.open(keytaoWordPlatformUrl),
+                              ),
                             if (c.isKeytaoScheme(_scheme) &&
                                 c.accountUser != null) ...[
                               if (_selected.isNotEmpty && canContribute)

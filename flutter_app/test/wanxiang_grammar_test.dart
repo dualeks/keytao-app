@@ -251,7 +251,7 @@ void main() {
       await _pump(tester, c);
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('shelf-model-metasequoia-4m')),
+        find.byKey(const ValueKey('shelf-model-metasequoia-25m')),
         findsOneWidget,
       );
       expect(
@@ -259,9 +259,19 @@ void main() {
         findsNothing,
       );
       for (final (id, action, icon, install) in [
-        ('metasequoia-4m', '卸载', RemixIcons.deleteBin6Line, false),
         ('metasequoia-25m', '下载', RemixIcons.download2Line, true),
+        ('metasequoia-4m', '卸载', RemixIcons.deleteBin6Line, false),
       ]) {
+        if (id == 'metasequoia-4m') {
+          final title = find.byKey(
+            const ValueKey('model-variant-title-metasequoia-25m'),
+          );
+          await tester.ensureVisible(title);
+          await tester.tap(title);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(ValueKey('model-variant-$id')));
+          await tester.pumpAndSettle();
+        }
         final card = find.byKey(ValueKey('shelf-model-$id'));
         final button = find.descendant(of: card, matching: find.byIcon(icon));
         expect(find.descendant(of: card, matching: find.text(action)), findsNothing);
@@ -532,14 +542,14 @@ void main() {
         await _pump(tester, c);
         expect(find.byKey(rowKey), findsNothing);
       }
-      // Still visible when Wanxiang Pinyin itself is not installed, listing all 4 models.
+      // The default variants remain visible without Wanxiang Pinyin installed.
       final c = _GrammarController(BridgePlatform.macOs)..wanxiang = null;
       addTearDown(c.dispose);
       await _pump(tester, c);
       expect(find.byKey(rowKey), findsOneWidget);
       expect(
         find.byKey(const ValueKey('grammar-model-wanxiang-lts-zh-hant')),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.byKey(const ValueKey('grammar-model-zh-hans-t-essay-bgw')),
@@ -547,6 +557,20 @@ void main() {
       );
       expect(
         find.byKey(const ValueKey('grammar-model-zh-hant-t-essay-bgw')),
+        findsNothing,
+      );
+      final title = find.byKey(
+        const ValueKey('model-variant-title-wanxiang-lts-zh-hans'),
+      );
+      await tester.ensureVisible(title);
+      await tester.tap(title);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('model-variant-wanxiang-lts-zh-hant')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('grammar-model-wanxiang-lts-zh-hant')),
         findsOneWidget,
       );
     },
@@ -1045,6 +1069,10 @@ void main() {
       await _pump(tester, c);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('addon-models')), findsNothing);
+      final all = find.byKey(const ValueKey('scheme-tag-all'));
+      await tester.ensureVisible(all);
+      await tester.tap(all);
+      await tester.pumpAndSettle();
       final more = find.descendant(
         of: find.byKey(const ValueKey('shelf-scheme-$key')),
         matching: find.byIcon(RemixIcons.moreLine),

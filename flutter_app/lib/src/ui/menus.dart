@@ -18,23 +18,16 @@ class AppMenus extends StatelessWidget {
   final BridgePlatform platform;
   final AppController? controller;
   @override
-  Widget build(BuildContext context) => controller == null
-      ? _buildMenus()
-      : ListenableBuilder(
-          listenable: controller!.websiteHiddenChanges,
-          builder: (_, _) => _buildMenus(),
-        );
-
-  Widget _buildMenus() {
+  Widget build(BuildContext context) {
     final pages =
         controller?.visiblePages ??
-        const [
+        [
           AppPage.input,
           AppPage.skin,
           AppPage.library,
           AppPage.settings,
-          AppPage.about,
-          AppPage.website,
+          if (platform != BridgePlatform.ios && platform != BridgePlatform.android)
+            AppPage.about,
         ];
     if (platform != BridgePlatform.macOs) {
       final usesCommand = platform == BridgePlatform.ios;

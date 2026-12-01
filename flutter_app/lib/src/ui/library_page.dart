@@ -92,13 +92,6 @@ class LibraryPage extends StatelessWidget {
                 title: '应用设置',
                 children: [
                   SwitchSetting(
-                    '显示网站',
-                    value: !c.websiteHidden,
-                    onChanged: c.canEditWebsiteSettings
-                        ? (visible) => c.saveWebsiteSettings(hidden: !visible)
-                        : null,
-                  ),
-                  SwitchSetting(
                     '减少动画',
                     value: c.reduceMotion,
                     onChanged: c.canSaveReduceMotion

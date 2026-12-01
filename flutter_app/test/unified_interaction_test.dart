@@ -234,7 +234,7 @@ void main() {
         matching: find.byType(FSwitch),
       );
 
-      expect(find.text('显示网站'), findsOneWidget);
+      expect(find.text('显示网站'), findsNothing);
       expect(c.reduceMotion, isFalse);
       expect(effective(), isFalse);
       await tester.ensureVisible(toggle);
@@ -334,15 +334,15 @@ void main() {
     await tester.tap(picker);
     await tester.pumpAndSettle();
     final field = find.descendant(
-      of: find.byType(FDialog),
+      of: find.widgetWithText(FTextField, 'HEX'),
       matching: find.byType(EditableText),
     );
     await tester.enterText(field, '#GGGGGG');
     await tester.pump();
     expect(
       tester
-          .widget<ActionButton>(
-            find.widgetWithText(ActionButton, AppStrings.apply),
+          .widget<FButton>(
+            find.widgetWithText(FButton, AppStrings.apply),
           )
           .onPress,
       isNull,
@@ -352,7 +352,7 @@ void main() {
     await tester.tap(find.text(AppStrings.apply));
     await tester.pumpAndSettle();
     expect(c.savedAccent, '#AB12EF');
-    expect(find.byType(FDialog), findsNothing);
+    expect(field, findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));

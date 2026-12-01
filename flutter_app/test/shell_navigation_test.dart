@@ -1,12 +1,11 @@
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keytao/src/app/app.dart';
-import 'package:keytao/src/app/options.dart' show AppPage, repositoryUrl;
+import 'package:keytao/src/app/options.dart'
+    show AppPage, keytaoWordPlatformUrl, repositoryUrl;
 import 'package:keytao/src/rust/api/types.dart';
-import 'package:webview_core/webview_core.dart' show WebViewWidget;
 
 import 'view_fixture.dart';
 
@@ -54,7 +53,6 @@ double offsetOf(WidgetTester tester, String page) => tester
     .value
     .dx;
 
-const _webViewChannel = MethodChannel('com.infradise.webview_core');
 const _desktopPlatforms = TargetPlatformVariant({
   TargetPlatform.macOS,
   TargetPlatform.windows,
@@ -65,24 +63,6 @@ BridgePlatform get _desktopPlatform =>
     ? BridgePlatform.windows
     : BridgePlatform.macOs;
 
-Future<Finder> openWebsite(WidgetTester tester) async {
-  await tester.tap(find.byKey(const ValueKey('nav-website')));
-  await tester.pump();
-  final webView = find.byType(WebViewWidget);
-  final browser = tester.widget<WebViewWidget>(webView).controller;
-  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-    _webViewChannel.name,
-    _webViewChannel.codec.encodeMethodCall(
-      MethodCall('onPageFinished', {
-        'controllerId': browser.controllerId,
-        'url': 'https://keytao.rea.ink',
-      }),
-    ),
-    null,
-  );
-  await tester.pumpAndSettle();
-  return webView;
-}
 
 void main() {
   testWidgets('GitHub Star opens the repository and stays available', (
@@ -136,8 +116,7 @@ void main() {
         ('skin', desktop ? '皮肤与键盘' : '皮肤'),
         ('library', desktop ? '词库与设置' : '词库'),
         ('settings', desktop ? '输入设置' : '设置'),
-        ('about', desktop ? '关于 KeyTao' : '关于'),
-        ('website', '网站'),
+        if (desktop) ('about', '关于 KeyTao'),
       ]) {
         final tab = find.byKey(ValueKey('nav-$id'));
         expect(tab.hitTestable(), findsOneWidget);
@@ -153,6 +132,10 @@ void main() {
       expect(find.byKey(const ValueKey('nav-scheme')), findsNothing);
       expect(find.byKey(const ValueKey('nav-debug')), findsNothing);
       expect(find.byKey(const ValueKey('nav-more')), findsNothing);
+      expect(find.byKey(const ValueKey('nav-website')), findsNothing);
+      if (!desktop) {
+        expect(find.byKey(const ValueKey('nav-about')), findsNothing);
+      }
       expect(tester.takeException(), isNull);
     });
 
@@ -225,17 +208,6 @@ void main() {
     testWidgets('macOS tabs open matching pages at width $width', (
       tester,
     ) async {
-      final messenger = tester.binding.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(
-        SystemChannels.platform_views,
-        (_) async => null,
-      );
-      addTearDown(
-        () => messenger.setMockMethodCallHandler(
-          SystemChannels.platform_views,
-          null,
-        ),
-      );
       final controller = await mountShell(
         tester,
         BridgePlatform.macOs,
@@ -247,7 +219,6 @@ void main() {
         AppPage.library,
         AppPage.settings,
         AppPage.about,
-        AppPage.website,
       ]);
       expect(find.byKey(const ValueKey('nav-scheme')), findsNothing);
 
@@ -267,9 +238,6 @@ void main() {
         expect(offsetOf(tester, page.id), 0);
       }
 
-      await openWebsite(tester);
-      expect(controller.activePage, AppPage.website);
-      expect(offsetOf(tester, 'website'), 0);
 
       expect(AppPage.fromId('scheme'), AppPage.scheme);
       controller.selectPage(AppPage.fromId('scheme')!);
@@ -286,61 +254,37 @@ void main() {
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   }
 
-  testWidgets(
-    'mobile website receives vertical drags and yields horizontal swipes',
-    (tester) async {
-      final messenger = tester.binding.defaultBinaryMessenger;
-      var touches = 0;
-      messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
-        call,
-      ) async {
-        if (call.method == 'create') return 0;
-        if (call.method == 'resize') return call.arguments;
-        if (call.method == 'touch') touches++;
-        return null;
-      });
-      addTearDown(
-        () => messenger.setMockMethodCallHandler(
-          SystemChannels.platform_views,
-          null,
-        ),
+
+  for (final platform in [BridgePlatform.ios, BridgePlatform.android]) {
+    testWidgets('about opens from settings on ${platform.name}', (tester) async {
+      final controller = _GitHubStarController(platform);
+      await mountShell(
+        tester,
+        platform,
+        controller: controller,
+        size: const Size(390, 800),
       );
-      final controller = await mountShell(tester, BridgePlatform.android);
-      final webView = await openWebsite(tester);
-
-      await tester.tap(webView);
-      expect(touches, 2);
-
-      touches = 0;
-      final selection = await tester.startGesture(tester.getCenter(webView));
-      await tester.pump(kLongPressTimeout);
-      expect(touches, greaterThan(0));
-      await selection.up();
-
-      touches = 0;
-      final vertical = await tester.startGesture(tester.getCenter(webView));
-      await vertical.moveBy(const Offset(0, -120));
-      expect(touches, greaterThan(0));
-      await vertical.up();
+      await tester.tap(find.byKey(const ValueKey('nav-settings')));
       await tester.pumpAndSettle();
-      expect(controller.activePage, AppPage.website);
-
-      await tester.drag(
-        webView,
-        const Offset(160, 0),
-        kind: PointerDeviceKind.mouse,
-      );
+      await tester.tap(find.byKey(const ValueKey('settings-about')));
       await tester.pumpAndSettle();
-      expect(controller.activePage, AppPage.website);
-
-      touches = 0;
-      await tester.drag(webView, const Offset(160, 0));
+      expect(find.byKey(const PageStorageKey('about')), findsOneWidget);
+      final platformLink = find.byKey(const ValueKey('about-word-platform'));
+      await tester.ensureVisible(platformLink);
+      await tester.tap(platformLink);
+      expect(controller.opened, [keytaoWordPlatformUrl]);
+      for (final name in ['KeyTao', 'keytao-app', 'keytao-next', 'keytao-bot']) {
+        final link = find.bySemanticsLabel('打开 $name 的 GitHub 首页');
+        await tester.ensureVisible(link);
+        await tester.tap(link);
+        expect(controller.opened.last, 'https://github.com/xkinput/$name');
+      }
+      await tester.tap(find.byKey(const ValueKey('about-back')));
       await tester.pumpAndSettle();
-      expect(controller.activePage, AppPage.about);
-      expect(touches, 0);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
-  );
+      expect(controller.activePage, AppPage.settings);
+      expect(find.byKey(const ValueKey('settings-about')), findsOneWidget);
+    });
+  }
 
   testWidgets('desktop slow mouse drag selects page text', (tester) async {
     final controller = await mountShell(tester, _desktopPlatform);
@@ -468,80 +412,6 @@ void main() {
     );
   }
 
-  testWidgets('Windows website receives trackpad pans without switching tabs', (
-    tester,
-  ) async {
-    final messenger = tester.binding.defaultBinaryMessenger;
-    final wheelEvents = <Map<Object?, Object?>>[];
-    messenger.setMockMethodCallHandler(_webViewChannel, (call) async {
-      if (call.method == 'pointerEvent') {
-        final args = call.arguments as Map<Object?, Object?>;
-        if (args['kind'] == 'wheel') wheelEvents.add(args);
-      }
-      return null;
-    });
-    addTearDown(
-      () => messenger.setMockMethodCallHandler(_webViewChannel, null),
-    );
-    final controller = await mountShell(tester, BridgePlatform.windows);
-    final webView = await openWebsite(tester);
-
-    await tester.drag(
-      webView,
-      const Offset(0, -140),
-      kind: PointerDeviceKind.trackpad,
-    );
-    await tester.pumpAndSettle();
-    expect(wheelEvents.any((event) => (event['deltaY'] as num) < 0), isTrue);
-    expect(controller.activePage, AppPage.website);
-
-    await tester.drag(
-      webView,
-      const Offset(440, 0),
-      kind: PointerDeviceKind.trackpad,
-    );
-    await tester.pumpAndSettle();
-    expect(wheelEvents.any((event) => (event['deltaX'] as num) < 0), isTrue);
-    expect(controller.activePage, AppPage.website);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
-
-  testWidgets('Windows website keeps mouse and pen drags within the WebView', (
-    tester,
-  ) async {
-    final messenger = tester.binding.defaultBinaryMessenger;
-    final pointerEvents = <Object?>[];
-    messenger.setMockMethodCallHandler(_webViewChannel, (call) async {
-      if (call.method == 'pointerEvent') {
-        pointerEvents.add((call.arguments as Map<Object?, Object?>)['kind']);
-      }
-      return null;
-    });
-    addTearDown(
-      () => messenger.setMockMethodCallHandler(_webViewChannel, null),
-    );
-    final controller = await mountShell(tester, BridgePlatform.windows);
-    final webView = await openWebsite(tester);
-
-    for (final kind in const [
-      PointerDeviceKind.mouse,
-      PointerDeviceKind.stylus,
-      PointerDeviceKind.invertedStylus,
-    ]) {
-      pointerEvents.clear();
-      await tester.drag(webView, const Offset(440, 0), kind: kind);
-      await tester.pumpAndSettle();
-      expect(controller.activePage, AppPage.website, reason: kind.name);
-      expect(pointerEvents, containsAllInOrder(['down', 'move', 'up']));
-    }
-
-    await tester.dragFrom(
-      tester.getRect(webView).topCenter - const Offset(0, 16),
-      const Offset(440, 0),
-      kind: PointerDeviceKind.mouse,
-    );
-    await tester.pumpAndSettle();
-    expect(controller.activePage, AppPage.about);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('mobile chrome uses less space while scrolling', (tester) async {
     await mountShell(tester, BridgePlatform.android);

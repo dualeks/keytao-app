@@ -1,7 +1,7 @@
 name: keytao
 description: "KeyTao cross-platform input method and scheme manager."
 publish_to: 'none'
-version: 2.2.1+2002001
+version: 2.3.0+2003000
 
 environment:
   sdk: ^3.13.4
@@ -18,8 +18,6 @@ dependencies:
   flutter_rust_bridge_hooks: 2.13.0
   forui: 0.27.2
   hooks: ^2.0.2
-  webview_core:
-    path: third_party/webview_core
 
 dev_dependencies:
   flutter_test:
@@ -36,5 +34,3 @@ flutter:
     - assets/logo.png
     - assets/keytao_pinyin_t9.schema.yaml
     - assets/licenses/
-    - third_party/webview_core/NOTICE
-    - third_party/webview_core/LICENSE

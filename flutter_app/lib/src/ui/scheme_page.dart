@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/foundation.dart' show mergeSort;
 import 'package:flutter/material.dart';
 import 'package:forui/forui.dart';
@@ -275,6 +276,112 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
   String? _addingBundled;
   String? _bundleError;
 
+  void _moveTag(SchemeLibraryTag tag, SchemeLibraryTag target) {
+    final order = widget.controller.schemeLibraryTagOrder;
+    final index = order.indexOf(target);
+    setState(() => order.insert(index, order.removeAt(order.indexOf(tag))));
+  }
+
+  Widget _filterTags(BuildContext context, List<SchemeLibraryTag> order) {
+    final c = widget.controller;
+    final selected = c.schemeLibraryTags;
+    final all = order.every(selected.contains);
+    final recommended = order.every(
+      (tag) => selected.contains(tag) ==
+          SchemeLibraryTag.recommended.contains(tag),
+    );
+    final mode = all ? true : (recommended ? false : null);
+    final palette = AppPalette.of(context);
+    final accent = ChromeAccent.of(context);
+    Widget tagButton(SchemeLibraryTag tag) {
+      final checked = selected.contains(tag);
+      final button = Semantics(
+        checked: checked,
+        child: ActionButton(
+          tag.label,
+          key: ValueKey('scheme-tag-${tag.name}'),
+          compact: true,
+          success: checked,
+          icon: checked ? RemixIcons.checkLine : RemixIcons.draggable,
+          tooltip: c.isMobile ? null : '拖动排序',
+          onPress: () => setState(() {
+            if (!selected.remove(tag)) selected.add(tag);
+          }),
+        ),
+      );
+      final feedback = InheritedTheme.captureAll(
+        context,
+        Material(type: MaterialType.transparency, child: button),
+      );
+      return DragTarget<SchemeLibraryTag>(
+        key: ValueKey(tag),
+        onWillAcceptWithDetails: (details) => details.data != tag,
+        onAcceptWithDetails: (details) => _moveTag(details.data, tag),
+        builder: (_, candidates, _) {
+          final child = Opacity(
+            opacity: candidates.isEmpty ? 1 : .55,
+            child: button,
+          );
+          return c.isMobile
+              ? LongPressDraggable(
+                  data: tag,
+                  feedback: feedback,
+                  childWhenDragging: Opacity(opacity: .35, child: button),
+                  child: child,
+                )
+              : Draggable(
+                  data: tag,
+                  feedback: feedback,
+                  childWhenDragging: Opacity(opacity: .35, child: button),
+                  child: child,
+                );
+        },
+      );
+    }
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        CupertinoSlidingSegmentedControl<bool>(
+          key: const ValueKey('scheme-filter-mode'),
+          groupValue: mode,
+          backgroundColor: palette.controlSurface,
+          thumbColor: accent,
+          children: {
+            for (final (value, id, label) in const [
+              (true, 'all', '全部'),
+              (false, 'recommended', '推荐'),
+            ])
+              value: Padding(
+                key: ValueKey('scheme-tag-$id'),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                child: Text(
+                  label,
+                  style: context.theme.typography.body.sm.copyWith(
+                    color: mode == value
+                        ? ChromeAccent.foreground(accent)
+                        : palette.ink,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+          },
+          onValueChanged: (value) {
+            if (value == null) return;
+            setState(() => selected
+              ..clear()
+              ..addAll(value
+                  ? SchemeLibraryTag.values
+                  : SchemeLibraryTag.recommended));
+          },
+        ),
+        for (final tag in order) tagButton(tag),
+      ],
+    );
+  }
+
   void _resetBundled() {
     _storageReady = widget.controller.storageReady;
     _bundled = null;
@@ -470,7 +577,9 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
   @override
   Widget build(BuildContext context) =>
       FutureBuilder<List<BundledSchemeChoice>>(
-        future: widget.controller.startupStatus == null && widget.controller.startupError == null
+        future:
+            widget.controller.startupStatus == null &&
+                widget.controller.startupError == null
             ? (_bundled ??= widget.controller.listBundledSchemes())
             : null,
         builder: (context, result) => _library(context, result),
@@ -537,6 +646,18 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
           ? c.schemeUsageCount('xmjd') + c.schemeUsageCount('xmjd-feiding')
           : c.schemeUsageCount(key),
     );
+    final tags = {for (final key in ordered) key: _schemeLibraryTag(c, key)};
+    final tagOrder = [
+      for (final tag in c.schemeLibraryTagOrder)
+        if (tag != SchemeLibraryTag.mine || tags.containsValue(tag)) tag,
+    ];
+    final filtered = [
+      for (final tag in tagOrder)
+        if (c.schemeLibraryTags.contains(tag))
+          ...ordered.where((key) => tags[key] == tag),
+      if (tagOrder.every(c.schemeLibraryTags.contains))
+        ...ordered.where((key) => tags[key] == null),
+    ];
     Widget cardFor(String key) {
       if (addons[key] case final addon?) return addon;
       final choice = bundled[key];
@@ -567,6 +688,8 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
             title: '方案库',
             noun: '方案',
             twoRows: true,
+            filters: _filterTags(context, tagOrder),
+            emptyMessage: '没有符合筛选条件的方案',
             actions: [
               _SchemeSource(controller: c),
               IconButton(
@@ -594,10 +717,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
               ),
             ],
             children: [
-              for (final key in [
-                ...ordered.where((key) => !isBundledSchemePackage(key)),
-                ...ordered.where(isBundledSchemePackage),
-              ])
+              for (final key in filtered)
                 _ShelfCard(
                   key: ValueKey('shelf-scheme-$key'),
                   active: key == activeKey && c.hasUsableBuild,
@@ -751,6 +871,35 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
   }
 }
 
+SchemeLibraryTag? _schemeLibraryTag(AppController c, String key) {
+  if (isBundledSchemePackage(key)) return SchemeLibraryTag.builtin;
+  if (schemes.containsKey(key) || xmjdVariantSchemes.containsKey(key)) {
+    return SchemeLibraryTag.jiandao;
+  }
+  if (key == 'wanxiang' || c.rimeAddons.containsKey(key)) {
+    return SchemeLibraryTag.pinyin;
+  }
+  final installed = c.installedPackageFor(key);
+  if (!recommendedSchemes.containsKey(key) &&
+      (installed?.source == 'local' || installed?.git != null)) {
+    return SchemeLibraryTag.mine;
+  }
+  final name = '$key ${c.packageDisplayName(key)}'.toLowerCase();
+  if (name.contains('键道') || name.contains('jiandao')) {
+    return SchemeLibraryTag.jiandao;
+  }
+  if (name.contains('五笔') || name.contains('wubi')) {
+    return SchemeLibraryTag.wubi;
+  }
+  if (name.contains('小鹤') || name.contains('flypy')) {
+    return SchemeLibraryTag.flypy;
+  }
+  if (name.contains('拼音') || name.contains('pinyin') || name.contains('双拼')) {
+    return SchemeLibraryTag.pinyin;
+  }
+  return null;
+}
+
 List<T> _libraryOrder<T>(
   Iterable<T> items,
   bool Function(T) downloaded,
@@ -777,6 +926,8 @@ class _CardShelf extends StatefulWidget {
     required this.noun,
     this.actions = const [],
     this.twoRows = false,
+    this.filters,
+    this.emptyMessage,
     required this.children,
   });
   final String id;
@@ -785,6 +936,8 @@ class _CardShelf extends StatefulWidget {
   final List<Widget> actions;
   final List<Widget> children;
   final bool twoRows;
+  final Widget? filters;
+  final String? emptyMessage;
 
   @override
   State<_CardShelf> createState() => _CardShelfState();
@@ -810,16 +963,14 @@ class _CardShelfState extends State<_CardShelf> {
       final fitsOneRow =
           widget.children.length * (cardWidth + singleRowGap) - singleRowGap <=
           width;
-      final rowCount = widget.twoRows && widget.children.length > 1 && !fitsOneRow
-          ? 2
-          : 1;
+      final rowCount =
+          widget.twoRows && widget.children.length > 1 && !fitsOneRow ? 2 : 1;
       final gap = rowCount == 2 ? 8.0 : singleRowGap;
       final columns = (widget.children.length + rowCount - 1) ~/ rowCount;
-      final maxOffset =
-          ((cardWidth + gap) * columns - gap - width).clamp(
-            0.0,
-            double.infinity,
-          );
+      final maxOffset = ((cardWidth + gap) * columns - gap - width).clamp(
+        0.0,
+        double.infinity,
+      );
       Widget arrow(int dir) => AnimatedBuilder(
         animation: _scroll,
         builder: (_, _) {
@@ -898,13 +1049,20 @@ class _CardShelfState extends State<_CardShelf> {
               ),
             ],
           ),
+          if (widget.filters case final filters?) ...[
+            const SizedBox(height: 10),
+            filters,
+          ],
           const SizedBox(height: 10),
+          if (widget.children.isEmpty && widget.emptyMessage != null)
+            Text(widget.emptyMessage!),
           SingleChildScrollView(
             key: ValueKey('${widget.id}-shelf'),
             primary: false,
             controller: _scroll,
             scrollDirection: Axis.horizontal,
-            child: (widget.id == 'model' || rowCount == 2) &&
+            child:
+                (widget.id == 'model' || rowCount == 2) &&
                     widget.children.isNotEmpty
                 ? Table(
                     defaultColumnWidth: FixedColumnWidth(cardWidth),
@@ -925,9 +1083,14 @@ class _CardShelfState extends State<_CardShelf> {
                           ),
                         TableRow(
                           children: [
-                            for (var column = 0; column < columns; column++) ...[
+                            for (
+                              var column = 0;
+                              column < columns;
+                              column++
+                            ) ...[
                               if (column > 0) const SizedBox.shrink(),
-                              if (column * rowCount + row < widget.children.length)
+                              if (column * rowCount + row <
+                                  widget.children.length)
                                 widget.children[column * rowCount + row]
                               else
                                 const SizedBox.shrink(),
@@ -971,6 +1134,65 @@ class _ShelfCard extends StatelessWidget {
       child: child,
     );
   }
+}
+
+class _CardVariantTitle extends StatelessWidget {
+  const _CardVariantTitle({
+    super.key,
+    required this.label,
+    required this.options,
+    required this.selected,
+    required this.optionKeyPrefix,
+    required this.onSelect,
+    this.onSecondaryPress,
+  });
+
+  final Widget label;
+  final Map<String, String> options;
+  final String selected;
+  final String optionKeyPrefix;
+  final ValueChanged<String>? onSelect;
+  final VoidCallback? onSecondaryPress;
+
+  @override
+  Widget build(BuildContext context) => FPopoverMenu(
+    menuAnchor: Alignment.topLeft,
+    childAnchor: Alignment.bottomLeft,
+    maxHeight: 320,
+    menuBuilder: (_, popover, _) => [
+      FItemGroup(
+        children: [
+          for (final entry in options.entries)
+            FItem(
+              key: ValueKey('$optionKeyPrefix-${entry.key}'),
+              title: Text(entry.value),
+              semanticsChecked: entry.key == selected,
+              suffix: entry.key == selected
+                  ? const Icon(RemixIcons.checkLine)
+                  : null,
+              onPress: () {
+                popover.hide();
+                if (entry.key != selected) onSelect?.call(entry.key);
+              },
+            ),
+        ],
+      ),
+    ],
+    builder: (_, popover, _) => FButton(
+      variant: FButtonVariant.ghost,
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.start,
+      style: const FButtonStyleDelta.delta(
+        contentStyle: FButtonContentStyleDelta.delta(
+          padding: EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
+        ),
+      ),
+      onPress: onSelect == null ? null : popover.toggle,
+      onSecondaryPress: onSecondaryPress,
+      suffix: const Icon(RemixIcons.arrowDownSLine, size: 14),
+      child: Flexible(child: label),
+    ),
+  );
 }
 
 class _CardStamp extends StatelessWidget {
@@ -1574,67 +1796,43 @@ class SchemePackageRow extends StatelessWidget {
     final name = c.packageDisplayName(schemeKey);
     const xmjdVariants = {'xmjd': '顶功', 'xmjd-feiding': '非顶'};
     final xmjdVariant = xmjdVariants[schemeKey];
-    Widget titleButton(VoidCallback onPress) => Semantics(
-      selected: c.scheme == schemeKey,
-      hint: xmjdVariant == null ? null : '切换顶功或非顶',
-      child: FButton(
-        variant: FButtonVariant.ghost,
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.start,
-        style: const FButtonStyleDelta.delta(
-          contentStyle: FButtonContentStyleDelta.delta(
-            padding: EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
-          ),
-        ),
-        onPress: c.busy ? null : onPress,
-        onSecondaryPress: menu.show,
-        suffix: xmjdVariant == null
-            ? null
-            : const Icon(RemixIcons.arrowDownSLine, size: 14),
-        child: Flexible(
-          child: Text(
-            xmjdVariant != null && package?.displayName == null
-                ? schemes['xmjd']!
-                : name,
-            semanticsLabel: name,
-            maxLines: mobile ? 1 : null,
-            overflow: mobile ? TextOverflow.ellipsis : null,
-            style: context.theme.typography.body.sm.copyWith(
-              fontSize: 17,
-              height: 1.1,
-              fontWeight: FontWeight.w700,
-              letterSpacing: compact ? 0 : -.34,
-            ),
-          ),
-        ),
+    final titleLabel = Text(
+      xmjdVariant == null ? name : '${schemes['xmjd']}·$xmjdVariant',
+      semanticsLabel: name,
+      maxLines: mobile ? 1 : null,
+      overflow: mobile ? TextOverflow.ellipsis : null,
+      style: context.theme.typography.body.sm.copyWith(
+        fontSize: 17,
+        height: 1.1,
+        fontWeight: FontWeight.w700,
+        letterSpacing: compact ? 0 : -.34,
       ),
     );
     final title = xmjdVariant == null
-        ? titleButton(() => c.selectScheme(schemeKey))
-        : FPopoverMenu(
-            menuAnchor: Alignment.topLeft,
-            childAnchor: Alignment.bottomLeft,
-            menuBuilder: (_, popover, _) => [
-              FItemGroup(
-                enabled: !c.busy,
-                children: [
-                  for (final MapEntry(key: key, value: label)
-                      in xmjdVariants.entries)
-                    FItem(
-                      title: Text(label),
-                      semanticsChecked: key == schemeKey,
-                      suffix: key == schemeKey
-                          ? const Icon(RemixIcons.checkLine)
-                          : null,
-                      onPress: () {
-                        popover.hide();
-                        if (key != schemeKey) c.selectScheme(key);
-                      },
-                    ),
-                ],
+        ? Semantics(
+            selected: c.scheme == schemeKey,
+            child: FButton(
+              variant: FButtonVariant.ghost,
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.start,
+              style: const FButtonStyleDelta.delta(
+                contentStyle: FButtonContentStyleDelta.delta(
+                  padding: EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
+                ),
               ),
-            ],
-            builder: (_, popover, _) => titleButton(popover.toggle),
+              onPress: c.busy ? null : () => c.selectScheme(schemeKey),
+              onSecondaryPress: menu.show,
+              child: Flexible(child: titleLabel),
+            ),
+          )
+        : _CardVariantTitle(
+            key: const ValueKey('xmjd-variant-title'),
+            label: titleLabel,
+            options: xmjdVariants,
+            selected: schemeKey,
+            optionKeyPrefix: 'xmjd-variant',
+            onSelect: c.busy ? null : c.selectScheme,
+            onSecondaryPress: menu.show,
           );
     final state =
         !c.prefersLibjd && !c.isDeploying && (deployFailed || needsDeploy)
@@ -2425,17 +2623,38 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
   }
 }
 
-class _ModelsSection extends StatelessWidget {
+class _ModelsSection extends StatefulWidget {
   const _ModelsSection({required this.controller, this.packageKeys = const {}});
   final AppController controller;
   final Set<String> packageKeys;
 
   @override
+  State<_ModelsSection> createState() => _ModelsSectionState();
+}
+
+class _ModelsSectionState extends State<_ModelsSection> {
+  static const _families = [
+    [AppController.wanxiangHansModelId, 'wanxiang-lts-zh-hant'],
+    ['metasequoia-25m', AppController.rerankerModelId],
+    ['zh-hans-t-essay-bgw', 'zh-hant-t-essay-bgw'],
+  ];
+  final _selection = <String, String>{};
+
+  String _title(GrammarModelItemDto model) =>
+      model.shortName.replaceFirst('水杉 ', '水杉·');
+
+  @override
   Widget build(BuildContext context) {
-    final c = controller;
-    final models = c.effectiveGrammarModels.where(
-      (model) => c.supportsGrammarModel(model.id),
-    );
+    final c = widget.controller;
+    final models = {
+      for (final model in c.effectiveGrammarModels)
+        if (c.supportsGrammarModel(model.id)) model.id: model,
+    };
+    final families = <String, List<GrammarModelItemDto>>{
+      for (final ids in _families)
+        ids.first: [for (final id in ids) ?models.remove(id)],
+      for (final model in models.values) model.id: [model],
+    };
     return Column(
       key: const ValueKey('addon-models'),
       mainAxisSize: MainAxisSize.min,
@@ -2446,14 +2665,14 @@ class _ModelsSection extends StatelessWidget {
           title: '语法模型',
           noun: '模型',
           actions: [
-            if (!c.prefersLibjd && packageKeys.isNotEmpty)
+            if (!c.prefersLibjd && widget.packageKeys.isNotEmpty)
               FPopoverMenu(
                 menuAnchor: Alignment.topRight,
                 childAnchor: Alignment.bottomRight,
                 menuBuilder: (_, popover, _) => [
                   FItemGroup(
                     children: [
-                      for (final key in packageKeys)
+                      for (final key in widget.packageKeys)
                         _schemaModelMenuItem(
                           context,
                           c,
@@ -2475,15 +2694,9 @@ class _ModelsSection extends StatelessWidget {
               ),
           ],
           children: [
-            for (final model in _libraryOrder(
-              models,
-              (model) => model.installed,
-              (model) => c.modelUsageCount(model.id),
-            ))
-              _ShelfCard(
-                key: ValueKey('shelf-model-${model.id}'),
-                child: _modelCard(context, c, model),
-              ),
+            for (final entry in families.entries)
+              if (entry.value.isNotEmpty)
+                _modelCard(context, c, entry.key, entry.value),
           ],
         ),
         if (c.wanxiangGrammarError case final error?) ...[
@@ -2497,8 +2710,12 @@ class _ModelsSection extends StatelessWidget {
   Widget _modelCard(
     BuildContext context,
     AppController c,
-    GrammarModelItemDto model,
+    String family,
+    List<GrammarModelItemDto> variants,
   ) {
+    final model =
+        variants.where((model) => model.id == _selection[family]).firstOrNull ??
+        variants.first;
     final id = model.id;
     final installed = model.installed;
     final isWanxiangHans = id == AppController.wanxiangHansModelId;
@@ -2511,98 +2728,117 @@ class _ModelsSection extends StatelessWidget {
       fontSize: 14,
       height: 1.5,
     );
-    return HairlineGridCell(
-      key: isWanxiangHans
-          ? const ValueKey('wanxiang-grammar')
-          : ValueKey('grammar-model-$id'),
-      padding: EdgeInsets.zero,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            spacing: 8,
-            children: [
-              _CardStamp(icon: RemixIcons.cpuLine),
-              Expanded(
-                child: Text(
-                  sizeText,
-                  textAlign: TextAlign.end,
-                  style: context.theme.typography.body.xs.copyWith(
-                    color: AppPalette.of(context).muted,
+    final title = Text(
+      _title(model),
+      semanticsLabel: model.name,
+      style: context.theme.typography.body.lg.copyWith(
+        fontSize: 17,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+    return _ShelfCard(
+      key: ValueKey('shelf-model-$id'),
+      child: HairlineGridCell(
+        key: isWanxiangHans
+            ? const ValueKey('wanxiang-grammar')
+            : ValueKey('grammar-model-$id'),
+        padding: EdgeInsets.zero,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              spacing: 8,
+              children: [
+                _CardStamp(icon: RemixIcons.cpuLine),
+                Expanded(
+                  child: Text(
+                    sizeText,
+                    textAlign: TextAlign.end,
+                    style: context.theme.typography.body.xs.copyWith(
+                      color: AppPalette.of(context).muted,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            model.shortName,
-            semanticsLabel: model.name,
-            style: context.theme.typography.body.lg.copyWith(
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
+              ],
             ),
-          ),
-          const SizedBox(height: 6),
-          Flexible(
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: Text(model.description, style: descriptionStyle),
-            ),
-          ),
-          const SizedBox(height: 16),
-          ActionRow(
-            keepPairTogether: true,
-            children: [
-              if (managing)
-                ActionButton(
-                  canCancel
-                      ? (pct > 0
-                            ? '${AppStrings.cancel} $pct%'
-                            : AppStrings.cancel)
-                      : (pct > 0
-                            ? '${AppStrings.deploying} $pct%'
-                            : AppStrings.deploying),
-                  icon: canCancel ? RemixIcons.closeLine : null,
-                  compact: true,
-                  loading: !canCancel,
-                  onPress: canCancel ? c.cancelWanxiangGrammarDownload : null,
-                )
-              else
-                ActionButton(
-                  installed ? AppStrings.uninstall : AppStrings.download,
-                  icon: installed
-                      ? RemixIcons.deleteBin6Line
-                      : RemixIcons.download2Line,
-                  iconOnly: c.isMobile,
-                  onPress: c.canManageGrammarModel(model)
-                      ? () => c.manageGrammarModel(id, !installed)
-                      : null,
+            const SizedBox(height: 12),
+            if (variants.length == 1)
+              title
+            else
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: _CardVariantTitle(
+                  key: ValueKey('model-variant-title-$family'),
+                  label: title,
+                  options: {
+                    for (final variant in variants) variant.id: _title(variant),
+                  },
+                  selected: id,
+                  optionKeyPrefix: 'model-variant',
+                  onSelect: (id) => setState(() => _selection[family] = id),
                 ),
-              FPopoverMenu(
-                menuAnchor: Alignment.topRight,
-                childAnchor: Alignment.bottomRight,
-                menuBuilder: (_, popover, _) => [
-                  FItemGroup(
-                    children: [
-                      FItem(
-                        title: const Text('仓库地址'),
-                        prefix: const Icon(RemixIcons.externalLinkLine),
-                        onPress: () {
-                          popover.hide();
-                          c.open(model.repoUrl);
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-                builder: (_, popover, _) =>
-                    _SchemeMoreButton(onPress: popover.toggle),
               ),
-            ],
-          ),
-        ],
+            const SizedBox(height: 6),
+            Flexible(
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: Text(model.description, style: descriptionStyle),
+              ),
+            ),
+            const SizedBox(height: 16),
+            ActionRow(
+              keepPairTogether: true,
+              children: [
+                if (managing)
+                  ActionButton(
+                    canCancel
+                        ? (pct > 0
+                              ? '${AppStrings.cancel} $pct%'
+                              : AppStrings.cancel)
+                        : (pct > 0
+                              ? '${AppStrings.deploying} $pct%'
+                              : AppStrings.deploying),
+                    icon: canCancel ? RemixIcons.closeLine : null,
+                    compact: true,
+                    loading: !canCancel,
+                    onPress: canCancel ? c.cancelWanxiangGrammarDownload : null,
+                  )
+                else
+                  ActionButton(
+                    installed ? AppStrings.uninstall : AppStrings.download,
+                    icon: installed
+                        ? RemixIcons.deleteBin6Line
+                        : RemixIcons.download2Line,
+                    iconOnly: c.isMobile,
+                    onPress: c.canManageGrammarModel(model)
+                        ? () => c.manageGrammarModel(id, !installed)
+                        : null,
+                  ),
+                FPopoverMenu(
+                  menuAnchor: Alignment.topRight,
+                  childAnchor: Alignment.bottomRight,
+                  menuBuilder: (_, popover, _) => [
+                    FItemGroup(
+                      children: [
+                        FItem(
+                          title: const Text('仓库地址'),
+                          prefix: const Icon(RemixIcons.externalLinkLine),
+                          onPress: () {
+                            popover.hide();
+                            c.open(model.repoUrl);
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                  builder: (_, popover, _) =>
+                      _SchemeMoreButton(onPress: popover.toggle),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2626,6 +2862,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
     Widget? extra,
   }) {
     final isEnglish = packageKey == 'easy_en';
+    final isWanxiang = packageKey == 'wanxiang';
     final currentPackage = c.local?.installedScheme;
     final isolatedPackage = c.isolatedPackages
         .where((package) => package.packageKey == packageKey)
@@ -2708,14 +2945,20 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                 : palette.muted,
           )
         : null;
+    final variantLabel = AppStrings.wanxiangVariants[c.selectedWanxiangVariant];
+    final displayTitle = isWanxiang && variantLabel != null
+        ? '$title·$variantLabel'
+        : title;
     final titleText = Text(
-      title,
-      maxLines: 1,
+      displayTitle,
+      maxLines: isWanxiang ? 2 : 1,
       overflow: TextOverflow.ellipsis,
-      strutStyle: !mobile
+      strutStyle: !mobile && !isWanxiang
           ? StrutStyle.fromTextStyle(titleStyle, forceStrutHeight: true)
           : null,
-      style: !mobile && title.length > 10
+      style: isWanxiang && !mobile
+          ? titleStyle.copyWith(fontSize: 17)
+          : !mobile && displayTitle.length > 10
           ? titleStyle.copyWith(fontSize: 18)
           : titleStyle,
     );
@@ -2771,7 +3014,19 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
               heading: Row(
                 spacing: 6,
                 children: [
-                  Flexible(child: name),
+                  Flexible(
+                    child: isWanxiang
+                        ? _CardVariantTitle(
+                            key: const ValueKey('wanxiang-variant-title'),
+                            label: name,
+                            options: AppStrings.wanxiangVariants,
+                            selected: c.selectedWanxiangVariant,
+                            optionKeyPrefix: 'wanxiang-variant',
+                            onSelect: c.busy ? null : c.selectWanxiangVariant,
+                            onSecondaryPress: menu.show,
+                          )
+                        : name,
+                  ),
                   if (!mobile) ?cardState,
                 ],
               ),
@@ -2829,63 +3084,6 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                   menuBuilder: (_, popover, _) => [
                     FItemGroup(
                       children: [
-                        if (packageKey == 'wanxiang')
-                          FSubmenuItem(
-                            key: const ValueKey('wanxiang-variant-submenu'),
-                            title: const Text('版本切换'),
-                            prefix: const Icon(RemixIcons.stackLine),
-                            suffix: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              spacing: 4,
-                              children: [
-                                Text(
-                                  AppStrings.wanxiangVariants[c
-                                          .selectedWanxiangVariant] ??
-                                      c.selectedWanxiangVariant,
-                                  style: context.theme.typography.body.xs
-                                      .copyWith(
-                                        color: context
-                                            .theme
-                                            .colors
-                                            .mutedForeground,
-                                      ),
-                                ),
-                                const Icon(RemixIcons.arrowRightSLine, size: 14),
-                              ],
-                            ),
-                            enabled: !c.busy,
-                            submenuMaxHeight: 320,
-                            submenu: [
-                              FItemGroup(
-                                enabled: !c.busy,
-                                children: [
-                                  for (final entry
-                                      in AppStrings.wanxiangVariants.entries)
-                                    FItem(
-                                      key: ValueKey(
-                                        'wanxiang-variant-${entry.key}',
-                                      ),
-                                      title: Text(entry.value),
-                                      semanticsChecked:
-                                          c.selectedWanxiangVariant ==
-                                          entry.key,
-                                      suffix:
-                                          c.selectedWanxiangVariant == entry.key
-                                          ? const Icon(RemixIcons.checkLine)
-                                          : null,
-                                      onPress: c.busy
-                                          ? null
-                                          : () {
-                                              popover.hide();
-                                              c.selectWanxiangVariant(
-                                                entry.key,
-                                              );
-                                            },
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ),
                         if (installed && packageKey == 'wanxiang')
                           FItem(
                             title: const Text('重新下载完整方案'),

@@ -14,7 +14,6 @@ abstract final class AppStrings {
   static const library = '词库与设置';
   static const selectSchemas = '选择方案';
   static const about = '关于';
-  static const website = '网站';
   static const localSchemeTitle = '本地方案';
   static const addonTitle = '附加功能';
   static const schemesSectionTitle = '方案';

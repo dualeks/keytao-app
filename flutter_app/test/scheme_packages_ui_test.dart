@@ -693,6 +693,10 @@ void main() {
           slot.latestVersion = latest;
         }
         await _pumpLibraryPage(tester, c);
+        final all = find.byKey(const ValueKey('scheme-tag-all'));
+        await tester.ensureVisible(all);
+        await tester.tap(all);
+        await tester.pumpAndSettle();
         final addonCards = find.byWidgetPredicate(
           (widget) => const [
             ValueKey('addon-easy-en'),
@@ -787,22 +791,14 @@ void main() {
             ),
           ),
         );
-        // Wanxiang variant switcher is nested inside its overflow menu and disabled while busy.
-        final variants = find.descendant(
-          of: find.byKey(const ValueKey('addon-wanxiang')),
-          matching: find.byIcon(RemixIcons.moreLine),
-        );
-        await Scrollable.ensureVisible(tester.element(variants), alignment: .5);
-        await tester.pumpAndSettle();
-        await tester.tap(variants.hitTestable());
-        await tester.pumpAndSettle();
+        final variants = find.byKey(const ValueKey('wanxiang-variant-title'));
         expect(
           tester
-              .widget<FSubmenuItem>(
-                find.byKey(const ValueKey('wanxiang-variant-submenu')),
+              .widget<FButton>(
+                find.descendant(of: variants, matching: find.byType(FButton)),
               )
-              .enabled,
-          isFalse,
+              .onPress,
+          isNull,
         );
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
@@ -827,11 +823,26 @@ void main() {
     for (final slot in c.rimeAddons.values) {
       slot.status = installed;
     }
+    await _pumpInputPage(tester, c);
+    final variants = find.byKey(const ValueKey('wanxiang-variant-title'));
+    await tester.ensureVisible(variants);
+    await tester.tap(variants);
+    await tester.pumpAndSettle();
+    final base = find.byKey(const ValueKey('wanxiang-variant-base'));
+    expect(tester.widget<FItem>(base).semanticsChecked, isTrue);
+    await tester.tap(find.byKey(const ValueKey('wanxiang-variant-flypy')));
+    await tester.pumpAndSettle();
+    expect(find.text('万象拼音·小鹤'), findsOneWidget);
+    c.selectWanxiangVariant('base');
     for (final busy in [false, true]) {
       c.busy = busy;
       await _pumpInputPage(tester, c);
       for (final (key, title, url) in const [
-        ('addon-wanxiang', '万象拼音', 'https://github.com/amzxyz/rime-wanxiang'),
+        (
+          'addon-wanxiang',
+          '万象拼音·基础版',
+          'https://github.com/amzxyz/rime-wanxiang',
+        ),
         ('addon-rime-mint', '薄荷拼音', 'https://github.com/Mintimate/oh-my-rime'),
         ('addon-rime-frost', '白霜拼音', 'https://github.com/gaboolic/rime-frost'),
         (
@@ -900,7 +911,7 @@ void main() {
         final title = key == 'local-custom'
             ? 'Custom scheme'
             : key.startsWith('xmjd')
-            ? schemes['xmjd']!
+            ? (key == 'xmjd' ? '星猫键道·顶功' : '星猫键道·非顶')
             : schemeDisplayName(key);
         await tester.tap(
           find.text(title),
@@ -1939,6 +1950,93 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  testWidgets('scheme tags filter and order shelf cards by drag', (tester) async {
+    final c = _PackageController()
+      ..installedPackages = const [
+        InstalledPackageDto(
+          schemeKey: 'local-rime-wubi86',
+          source: 'git',
+          git: GitSchemeConfigDto(
+            repoUrl: 'https://github.com/rime/rime-wubi',
+            mode: 'branch',
+          ),
+          active: false,
+          hasPackageZip: true,
+        ),
+      ];
+    addTearDown(c.dispose);
+    _size(tester, const Size(1200, 1000));
+    await _pumpInputPage(tester, c);
+    Finder card(String key) => find.byKey(ValueKey('shelf-scheme-$key'));
+    Finder tag(String key) => find.byKey(ValueKey('scheme-tag-$key'));
+    final wubi = card('local-rime-wubi86');
+    final wanxiang = card('wanxiang');
+    final keytao = card('keytao');
+    expect(c.schemeLibraryTags, SchemeLibraryTag.recommended);
+    expect(tag('mine'), findsNothing);
+    expect(wubi, findsNothing);
+    await tester.ensureVisible(tag('all'));
+    await tester.tap(tag('all'));
+    await tester.pumpAndSettle();
+    expect(wubi, findsOneWidget);
+    await tester.tap(tag('recommended'));
+    await tester.pumpAndSettle();
+    expect(c.schemeLibraryTags, SchemeLibraryTag.recommended);
+    expect(wubi, findsNothing);
+    await tester.tap(tag('wubi'));
+    await tester.pumpAndSettle();
+    expect(wubi, findsOneWidget);
+    expect(
+      tester.getTopLeft(keytao).dx,
+      lessThan(tester.getTopLeft(wanxiang).dx),
+    );
+    final origin = tester.getCenter(tag('pinyin'));
+    final target = tester.getCenter(tag('jiandao'));
+    final drag = await tester.startGesture(origin, kind: PointerDeviceKind.mouse);
+    await drag.moveBy(const Offset(-12, 0));
+    await tester.pump();
+    await drag.moveTo(target);
+    await tester.pump();
+    await drag.up();
+    await drag.removePointer();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(wanxiang).dx,
+      lessThan(tester.getTopLeft(keytao).dx),
+    );
+    const importedKey = 'local-custom';
+    c.installedPackages = [
+      ...c.installedPackages,
+      const InstalledPackageDto(
+        schemeKey: importedKey,
+        source: 'local',
+        active: false,
+        hasPackageZip: true,
+      ),
+    ];
+    c.rebuild();
+    await tester.pumpAndSettle();
+    expect(tag('mine'), findsOneWidget);
+    expect(
+      tester.getTopLeft(tag('mine')).dx,
+      lessThan(tester.getTopLeft(tag('jiandao')).dx),
+    );
+    expect(
+      tester.getTopLeft(card(importedKey)).dx,
+      lessThan(tester.getTopLeft(keytao).dx),
+    );
+    await tester.tap(tag('mine'));
+    await tester.pumpAndSettle();
+    expect(card(importedKey), findsNothing);
+    c.installedPackages = c.installedPackages
+        .where((package) => package.schemeKey != importedKey)
+        .toList();
+    c.rebuild();
+    await tester.pumpAndSettle();
+    expect(tag('mine'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   for (final platform in [BridgePlatform.macOs, BridgePlatform.android]) {
     testWidgets(
       '${platform.name} workspace shelves scroll independently and list each installed scheme once',
@@ -1955,7 +2053,7 @@ void main() {
             InstalledPackageDto(
               schemeKey: 'local-git',
               active: false,
-              source: 'local',
+              source: 'git',
               displayName: 'Git demo',
               hasPackageZip: true,
               git: GitSchemeConfigDto(
@@ -1972,9 +2070,30 @@ void main() {
             enabledPackages: const [],
           );
         c.rimeAddons['rime_mint']!.status = c.addon;
+        c.grammarModels = GrammarModelsOverviewDto(
+          available: true,
+          models: [
+            ...c.effectiveGrammarModels,
+            GrammarModelItemDto(
+              id: 'metasequoia-25m',
+              name: '水杉 25M',
+              shortName: '水杉 25M',
+              description: '',
+              repoUrl: '',
+              installed: false,
+              version: '',
+              size: BigInt.zero,
+            ),
+          ],
+          packageModels: const {},
+        );
         addTearDown(c.dispose);
         _size(tester, const Size(390, 844));
         await _pumpInputPage(tester, c);
+        final all = find.byKey(const ValueKey('scheme-tag-all'));
+        await tester.ensureVisible(all);
+        await tester.tap(all);
+        await tester.pumpAndSettle();
         final schemeShelf = find.byKey(const ValueKey('scheme-shelf'));
         final modelShelf = find.byKey(const ValueKey('model-shelf'));
         double left(String key) =>
@@ -1991,50 +2110,21 @@ void main() {
             reason: '$first should precede $second',
           );
         }
-        expectSchemeBefore('keytao', 'local-custom');
+        expectSchemeBefore('local-custom', 'keytao');
         expectSchemeBefore('local-git', 'txjx');
-        expectSchemeBefore('rime_mint', 'txjx');
-        final models = c.effectiveGrammarModels;
-        final installed = models.last;
-        c.grammarModels = GrammarModelsOverviewDto(
-          available: true,
-          models: [
-            ...models.take(models.length - 1),
-            GrammarModelItemDto(
-              id: installed.id,
-              name: installed.name,
-              shortName: installed.shortName,
-              description: installed.description,
-              repoUrl: installed.repoUrl,
-              installed: true,
-              version: '1',
-              size: installed.size,
-            ),
-          ],
-          packageModels: const {},
-        );
-        c.rebuild();
-        await tester.pumpAndSettle();
+        expectSchemeBefore('txjx', 'rime_mint');
         expect(
-          left('shelf-model-${installed.id}'),
-          lessThan(left('shelf-model-${models.first.id}')),
+          left('shelf-model-wanxiang-lts-zh-hans'),
+          lessThan(left('shelf-model-metasequoia-25m')),
         );
-        c.grammarModels = null;
-        c.rebuild();
-        await tester.pumpAndSettle();
         expect(
-          left('shelf-model-${models.first.id}'),
-          lessThan(left('shelf-model-${installed.id}')),
+          left('shelf-model-metasequoia-25m'),
+          lessThan(left('shelf-model-zh-hans-t-essay-bgw')),
         );
         c.usage['local-git'] = 5;
-        c.usage[installed.id] = 4;
         c.rebuild();
         await tester.pumpAndSettle();
-        expectSchemeBefore('local-git', 'keytao');
-        expect(
-          left('shelf-model-${installed.id}'),
-          lessThan(left('shelf-model-${models.first.id}')),
-        );
+        expectSchemeBefore('local-git', 'local-custom');
         for (final key in [
           ...schemes.keys,
           'local-custom',
@@ -2081,13 +2171,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(modelsScroll.offset, greaterThan(0));
         expect(schemesScroll.offset, previousOffset);
-        final add = find.byKey(const ValueKey('add-scheme-button'));
-        expect(
-          tester.getCenter(add).dx,
-          lessThan(
-            tester.getCenter(find.byKey(const ValueKey('scheme-previous'))).dx,
-          ),
-        );
         await _openAddSchemes(tester);
         expect(find.byKey(const ValueKey('add-local-scheme')), findsOneWidget);
         expect(find.byKey(const ValueKey('add-custom-scheme')), findsOneWidget);
@@ -2282,8 +2365,8 @@ void main() {
     expect(find.text('20261104'), findsOneWidget);
     expect(find.text('20261103'), findsNothing);
     expect(find.text('非顶'), findsNothing);
-    await tester.ensureVisible(find.text('星猫键道'));
-    await tester.tap(find.text('星猫键道'));
+    await tester.ensureVisible(find.text('星猫键道·顶功'));
+    await tester.tap(find.text('星猫键道·顶功'));
     await tester.pumpAndSettle();
     expect(find.text('顶功'), findsOneWidget);
     await tester.tap(find.text('非顶'));

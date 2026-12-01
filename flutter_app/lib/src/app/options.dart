@@ -43,6 +43,22 @@ const recommendedSchemes = {
     url: 'https://github.com/rime/rime-double-pinyin',
   ),
 };
+
+enum SchemeLibraryTag {
+  mine('我的'),
+  jiandao('键道'),
+  pinyin('拼音'),
+  wubi('五笔'),
+  flypy('小鹤'),
+  builtin('内置');
+
+  const SchemeLibraryTag(this.label);
+
+  final String label;
+
+  static const recommended = {mine, jiandao, pinyin};
+}
+
 // 星猫键道在同一个 release 里发两个包：顶功版 xmjd6.zip、非顶版 feiding-xmjd6.zip。
 // 选中「星猫键道」后再列一次具体文件；键名直接作为后端 scheme 参数，值即 asset 名。
 const xmjdVariantSchemes = {
@@ -113,10 +129,7 @@ const logLevels = {
   RuntimeLogLevelDto.info: 'info',
   RuntimeLogLevelDto.verbose: 'verbose',
 };
-const keytaoWebsiteOrigins = [
-  'https://keytao.rea.ink',
-  'https://keytao.vercel.app',
-];
+const keytaoWordPlatformUrl = 'https://keytao.rea.ink';
 const candidateFontMin = 10.0;
 const candidateFontMax = 36.0;
 const candidateFontDivisions = 26;
@@ -131,7 +144,6 @@ enum AppPage {
   skin('skin', AppStrings.skin),
   library('library', AppStrings.library),
   about('about', AppStrings.about),
-  website('website', AppStrings.website),
   settings('settings', '输入设置');
 
   const AppPage(this.id, this.title);

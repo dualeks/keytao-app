@@ -27,11 +27,6 @@ const _licenses = [
   ),
   ('Flutter', 'BSD-3-Clause', ['assets/licenses/flutter-LICENSE.txt']),
   ('OpenCC', 'Apache-2.0', ['assets/licenses/opencc-LICENSE.txt']),
-  (
-    'webview_core',
-    'Apache-2.0',
-    ['third_party/webview_core/NOTICE', 'third_party/webview_core/LICENSE'],
-  ),
 ];
 
 const _librimeLicenses = [
@@ -378,7 +373,7 @@ class AboutPage extends StatelessWidget {
                               : const Icon(RemixIcons.refreshLine, size: 16),
                           child: Text(checkUpdateLabel),
                         ),
-                        _repositoryButton('KeyTao', repositoryUrl),
+                        _repositoryButton('KeyTao App', repositoryUrl),
                       ],
                     ),
                   ),
@@ -444,6 +439,17 @@ class AboutPage extends StatelessWidget {
                   ),
                   ValueRow(AppStrings.platform, c.aboutValues['平台']!),
                   SettingRow(
+                    '键道加词平台',
+                    keepInline: true,
+                    child: ActionButton(
+                      '打开',
+                      key: const ValueKey('about-word-platform'),
+                      icon: RemixIcons.externalLinkLine,
+                      tooltip: keytaoWordPlatformUrl,
+                      onPress: () => c.open(keytaoWordPlatformUrl),
+                    ),
+                  ),
+                  SettingRow(
                     chinese ? '问题反馈' : 'Feedback',
                     description: chinese
                         ? '提交使用问题或改进建议。'
@@ -455,6 +461,29 @@ class AboutPage extends StatelessWidget {
                       onPress: () => c.open('$repositoryUrl/issues'),
                     ),
                   ),
+                ],
+              ),
+            ),
+            HairlineGridCell(
+              child: Section(
+                title: 'xkinput 的其他项目',
+                icon: RemixIcons.githubFill,
+                children: [
+                  for (final name in const [
+                    'KeyTao',
+                    'keytao-app',
+                    'keytao-next',
+                    'keytao-bot',
+                  ])
+                    SettingRow(
+                      name,
+                      keepInline: true,
+                      child: _repositoryButton(
+                        name,
+                        'https://github.com/xkinput/$name',
+                        icon: RemixIcons.githubFill,
+                      ),
+                    ),
                 ],
               ),
             ),

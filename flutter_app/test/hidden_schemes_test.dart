@@ -233,6 +233,8 @@ void main() {
     final c = _VisibilityController(BridgePlatform.android);
     controller = c;
     await _pumpLibrary(tester, c);
+    await tester.tap(find.byKey(const ValueKey('scheme-tag-all')));
+    await tester.pumpAndSettle();
     final grid = find.byKey(const ValueKey('scheme-shelf'));
     expect(
       find.descendant(
@@ -340,8 +342,13 @@ void main() {
       controller = c;
       await tester.runAsync(() async {
         await _pumpLibrary(tester, c);
-        expect(await c.listBundledSchemes(), hasLength(1));
+        final bundled = tester.widget<FutureBuilder<List<BundledSchemeChoice>>>(
+          find.byType(FutureBuilder<List<BundledSchemeChoice>>),
+        );
+        expect(await bundled.future, hasLength(1));
       });
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('scheme-tag-all')));
       await tester.pumpAndSettle();
 
       Finder card(String key) => find.byKey(ValueKey('shelf-scheme-$key'));

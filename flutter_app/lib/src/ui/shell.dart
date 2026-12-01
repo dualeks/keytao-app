@@ -20,7 +20,6 @@ import 'progress.dart';
 import 'remix_icons.dart';
 import 'skin_page.dart';
 import 'theme.dart';
-import 'website_page.dart';
 import 'widgets.dart';
 
 const _mobileChromeTopExtent = 8.0;
@@ -41,7 +40,6 @@ extension PageIcon on AppPage {
     AppPage.skin => RemixIcons.paletteLine,
     AppPage.library => RemixIcons.bookShelfLine,
     AppPage.about => RemixIcons.informationLine,
-    AppPage.website => RemixIcons.globalLine,
   };
 }
 
@@ -268,7 +266,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           final availableHeight = constraints.maxHeight - keyboardInset;
           final hideHeaderForKeyboard =
               keyboardInset > 0 && availableHeight < 160;
-          final website = c.activePage == AppPage.website;
           final reduceMotion = MediaQuery.disableAnimationsOf(context);
           Widget heading(AppPage page) => Text(
             page.heading,
@@ -284,7 +281,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             activePage: c.activePage,
             animate: !reduceMotion,
             touchOnly: c.isMobile,
-            nativeWebsiteOverlay: c.isLinux,
             onSelect: select,
             children: {
               AppPage.input: InputPage(controller: c),
@@ -292,19 +288,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 AppPage.skin: SkinPage(controller: c),
                 AppPage.library: LibraryPage(controller: c),
                 AppPage.settings: InputSettingsPage(controller: c),
-                AppPage.about: AboutPage(controller: c),
-                if (!c.websiteHidden)
-                  AppPage.website: WebsitePage(
-                    controller: c,
-                    active: c.activePage == AppPage.website,
-                    title: heading(AppPage.website),
-                    account: wide ? null : _AccountButton(controller: c),
-                    mobileToolbarVisible: !hideHeaderForKeyboard,
-                    mobileToolbarFraction: _mobileChrome,
-                    onScrollOffset: c.isMobile
-                        ? (offset) => _mobileScrolled(AppPage.website, offset)
-                        : null,
-                  ),
+                if (!c.isMobile) AppPage.about: AboutPage(controller: c),
               },
             },
             onScrollOffset: c.isMobile ? _mobileScrolled : null,
@@ -336,7 +320,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   : null,
             ),
             childPad: false,
-            header: wide || hideHeaderForKeyboard || website
+            header: wide || hideHeaderForKeyboard
                 ? null
                 : SafeArea(
                     bottom: false,
@@ -435,7 +419,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       Expanded(
                         child: Column(
                           children: [
-                            if (!website) header,
+                            header,
                             Expanded(child: deck),
                           ],
                         ),
@@ -456,7 +440,6 @@ class _PageDeck extends StatefulWidget {
     required this.activePage,
     required this.animate,
     required this.touchOnly,
-    required this.nativeWebsiteOverlay,
     required this.onSelect,
     required this.children,
     required this.onScrollOffset,
@@ -465,7 +448,6 @@ class _PageDeck extends StatefulWidget {
   final AppPage activePage;
   final bool animate;
   final bool touchOnly;
-  final bool nativeWebsiteOverlay;
   final ValueChanged<AppPage> onSelect;
   final Map<AppPage, Widget> children;
   final void Function(AppPage, double)? onScrollOffset;
@@ -499,16 +481,9 @@ class _PageDeckState extends State<_PageDeck>
   void didUpdateWidget(covariant _PageDeck oldWidget) {
     super.didUpdateWidget(oldWidget);
     final switching = widget.activePage != oldWidget.activePage;
-    // The GTK WebView is an independent overlay. Keep it in its final bounds.
-    final switchingNativeWebsite =
-        switching &&
-        widget.nativeWebsiteOverlay &&
-        (oldWidget.activePage == AppPage.website ||
-            widget.activePage == AppPage.website);
     final targetRemoved =
         _incoming != null && !widget.children.containsKey(_incoming);
     if (targetRemoved ||
-        switchingNativeWebsite ||
         (!widget.animate && (switching || _outgoing != null))) {
       _dragOwner = null;
       _outgoing = null;

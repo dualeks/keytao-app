@@ -87,7 +87,7 @@ rpmbuild -bb --target "$RPM_ARCH" \
 cp "$OUTPUT/rpmbuild/RPMS/$RPM_ARCH/key-tao-$RPM_VERSION-1.$RPM_ARCH.rpm" \
   "$OUTPUT/bundle/rpm/keytao-app-$VERSION-linux-$ASSET_ARCH.rpm"
 
-# Use Debian's symbol dependencies so the system WebKit can choose its own libraries.
+# Resolve package dependencies from the bundled ELF binaries.
 mkdir "$ROOT/DEBIAN" "$OUTPUT/debian"
 printf 'Source: key-tao\n' > "$OUTPUT/debian/control"
 printf 'librime 1 key-tao\n' > "$OUTPUT/debian/shlibs.local"
