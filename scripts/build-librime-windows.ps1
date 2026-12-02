@@ -476,6 +476,17 @@ if ($Arch -eq "arm64" -and $cmakeText -notmatch 'OUTPUT_NAME\s+"rime-arm64"') {
     Set-Content -LiteralPath $sourceCmake -Encoding UTF8 -NoNewline -Value $cmakeText
 }
 
+$buildConfig = Join-Path $sourceDir "src\rime\build_config.h.in"
+$buildConfigText = Get-Content -LiteralPath $buildConfig -Raw
+if ($buildConfigText -cnotmatch '(?m)^#include <rime_api\.h>\r?$') {
+    $guardLine = '(?m)^(#define RIME_BUILD_CONFIG_H_)(\r?\n)'
+    if ($buildConfigText -cnotmatch $guardLine) {
+        throw "Unable to patch the librime build configuration in $buildConfig."
+    }
+    $buildConfigText = $buildConfigText -creplace $guardLine, '$1$2#include <rime_api.h>$2'
+    Set-Content -LiteralPath $buildConfig -Encoding UTF8 -NoNewline -Value $buildConfigText
+}
+
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $buildDir, $distDir
 New-Item -ItemType Directory -Force -Path $depsPrefix, $distDir | Out-Null
 
