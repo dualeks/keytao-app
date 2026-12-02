@@ -176,6 +176,8 @@ abstract final class AppStrings {
   static const chooseAccentColor = '选择主题色';
   static const theme = '主题';
   static const openTheme = '打开主题配置';
+  static const ibusThemeUnsupported = 'IBus 主题不支持修改';
+  static const ibusUnsupported = '不支持 IBus';
   static const gestures = '手势与时序';
   static const layout = '布局';
   static const longPressDelay = '长按延迟';

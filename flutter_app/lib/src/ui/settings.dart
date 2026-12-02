@@ -400,7 +400,18 @@ class _SettingsCardState extends State<SettingsCard> {
             : null,
       ),
       _candidatePageSize(),
-      _candidatePanelMaxWidth(),
+      if (c.usesIbusSystemPanel)
+        SettingRow(
+          AppStrings.candidatePanelMaxWidth,
+          child: Text(
+            AppStrings.ibusUnsupported,
+            style: context.theme.typography.body.sm.copyWith(
+              color: AppPalette.of(context).muted,
+            ),
+          ),
+        )
+      else
+        _candidatePanelMaxWidth(),
       if (c.showsEmbeddedComposition)
         _separated(
           SwitchSetting(
@@ -429,7 +440,7 @@ class _SettingsCardState extends State<SettingsCard> {
         ? c.isAndroid && !c.storageReady
               ? null
               : _preview(context, keyboard: true)
-        : s != null && !s.hideCandidatePanel
+        : !c.usesIbusSystemPanel && s != null && !s.hideCandidatePanel
         ? _preview(context)
         : null;
     if (widget.hero case final hero?) {
@@ -571,7 +582,9 @@ class _SettingsCardState extends State<SettingsCard> {
     final c = controller;
     final settings = c.uiSettings;
     final isMacOs = c.info.platform == BridgePlatform.macOs;
-    final showPanel = c.isMobile || settings?.hideCandidatePanel == false;
+    final showPanel =
+        !c.usesIbusSystemPanel &&
+        (c.isMobile || settings?.hideCandidatePanel == false);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -618,7 +631,11 @@ class _SettingsCardState extends State<SettingsCard> {
           children: [
             if (c.isMobile) _keyboardLibrary(context),
             if (c.isMobile) _mobileKeyboardControls(),
-            if (settings == null) ...[
+            if (c.usesIbusSystemPanel)
+              const HairlineGridCell(
+                child: StatusMessage(AppStrings.ibusThemeUnsupported),
+              )
+            else if (settings == null) ...[
               if (!isMacOs) _candidateSettings(),
             ] else ...[
               _settingsCell('配色', [

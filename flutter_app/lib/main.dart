@@ -31,6 +31,7 @@ Future<void> main(List<String> args) async {
     info: BridgeInfo(platform: platform, appVersion: appVersion, userRoot: ''),
     initializeBridge: () => initializeBridge(platform),
     launchArgs: args,
+    xdgCurrentDesktop: Platform.environment['XDG_CURRENT_DESKTOP'],
   );
   runApp(KeyTaoApp(controller: controller));
   // Paint the workspace before initializing native libraries or touching package files.

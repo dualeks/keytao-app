@@ -451,6 +451,7 @@ fn main() {
         let desktop = std::env::var("XDG_CURRENT_DESKTOP")
             .unwrap_or_default()
             .to_lowercase();
+        // Keep in sync with ibusSystemPanelDesktop in flutter_app/lib/src/app/controller.dart.
         let is_gnome = desktop
             .split(':')
             .any(|s| matches!(s, "gnome" | "unity" | "budgie" | "pantheon" | "x-cinnamon"));

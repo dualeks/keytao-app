@@ -19,7 +19,9 @@ class SkinPage extends StatelessWidget {
     spacing: 0,
     children: [
       SettingsCard.skin(controller: controller),
-      if (!controller.isMobile && controller.uiSettings?.themePath != null)
+      if (!controller.isMobile &&
+          !controller.usesIbusSystemPanel &&
+          controller.uiSettings?.themePath != null)
         HairlineGridCell(
           key: const ValueKey('skin-theme-path'),
           child: ValueRow(

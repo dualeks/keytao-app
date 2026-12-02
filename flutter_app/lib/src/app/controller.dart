@@ -29,6 +29,16 @@ import 'options.dart'
         xmjdVariantSchemes;
 import 'strings.dart';
 
+// Keep in sync with is_gnome in crates/keytao-linux-ime/src/main.rs.
+// ponytail: Desktop-name heuristic. An IBus session without a panel or with
+// KEYTAO_IME_FORCE_OVERLAY can draw KeyTao themes. Upgrade when the IME publishes
+// its panel mode.
+bool ibusSystemPanelDesktop(String? xdgCurrentDesktop) {
+  const desktops = {'gnome', 'unity', 'budgie', 'pantheon', 'x-cinnamon'};
+  final desktop = (xdgCurrentDesktop ?? '').toLowerCase();
+  return desktop.split(':').any(desktops.contains);
+}
+
 enum OperationKind {
   install,
   migrate,
@@ -209,6 +219,7 @@ class AppController extends ChangeNotifier {
     required this._info,
     this._initializeBridge,
     this.launchArgs = const [],
+    this.xdgCurrentDesktop,
     this.quickAddWindow = false,
     this.android = const AndroidHost(),
     this.pickDesktopDirectory = getDirectoryPath,
@@ -221,6 +232,7 @@ class AppController extends ChangeNotifier {
   Future<BridgeInfo> Function()? _initializeBridge;
   bool get bridgeReady => _initializeBridge == null && startupError == null;
   final List<String> launchArgs;
+  final String? xdgCurrentDesktop;
   bool _startupInFlight = false;
   bool _androidStartupMigrationPending = false;
   bool? initialOnboardingCompleted;
@@ -289,6 +301,8 @@ class AppController extends ChangeNotifier {
   bool get isAndroid => info.platform == BridgePlatform.android;
   bool get isWindows => info.platform == BridgePlatform.windows;
   bool get isLinux => info.platform == BridgePlatform.linux;
+  bool get usesIbusSystemPanel =>
+      isLinux && ibusSystemPanelDesktop(xdgCurrentDesktop);
   bool get isIos => info.platform == BridgePlatform.ios;
   bool get isMobile => isAndroid || isIos;
   bool get hasOnboarding => isMobile || info.platform == BridgePlatform.macOs;
