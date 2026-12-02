@@ -573,8 +573,6 @@ class _SettingsCardState extends State<SettingsCard> {
               _candidateSettings(),
             if (c.isMobile) ..._mobile(context),
             ...widget.inputCells,
-            if (c.imeUiError case final error?)
-              HairlineGridCell(child: ErrorMessage(error)),
           ],
         ),
       ],
@@ -679,8 +677,6 @@ class _SettingsCardState extends State<SettingsCard> {
                 ]),
               ],
             ],
-            if (c.imeUiError case final error?)
-              HairlineGridCell(child: ErrorMessage(error)),
           ],
         ),
       ],
@@ -1593,8 +1589,8 @@ class AccountCard extends StatelessWidget {
                 ],
               ),
             if (c.schemeSyncBusy) const FProgress(),
-            if (c.schemeSyncError case final error?) ErrorMessage(error),
           ],
+          if (c.schemeSyncError case final error?) ErrorMessage(error),
         ],
       ),
     );

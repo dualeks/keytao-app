@@ -725,6 +725,40 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                 ),
             ],
           ),
+          if (result.hasError && result.connectionState == ConnectionState.done)
+            ActionRow(
+              children: [
+                ErrorMessage(errorText(result.error!)),
+                ActionButton(
+                  '重试加载内置方案',
+                  key: const ValueKey('retry-bundled-schemes'),
+                  icon: RemixIcons.refreshLine,
+                  onPress: () => setState(_resetBundled),
+                ),
+              ],
+            ),
+          if (c.installError != null ||
+              c.packageError != null ||
+              _bundleError != null ||
+              (c.canCancelDownload && !c.isManagingLibjd))
+            Padding(
+              key: const ValueKey('scheme-library-status'),
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
+                children: [
+                  for (final error in {
+                    c.installError,
+                    c.packageError,
+                    _bundleError,
+                  }.nonNulls)
+                    ErrorMessage(error),
+                  if (c.canCancelDownload && !c.isManagingLibjd)
+                    ActionButton(AppStrings.cancel, onPress: c.cancelDownload),
+                ],
+              ),
+            ),
           if (c.showModelLibrary) ...[
             const SizedBox(height: 22),
             _ModelsSection(
@@ -743,41 +777,6 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                       .toSet(),
             ),
           ],
-          if (result.hasError && result.connectionState == ConnectionState.done)
-            ActionRow(
-              children: [
-                ErrorMessage(errorText(result.error!)),
-                ActionButton(
-                  '重试加载内置方案',
-                  key: const ValueKey('retry-bundled-schemes'),
-                  icon: RemixIcons.refreshLine,
-                  onPress: () => setState(_resetBundled),
-                ),
-              ],
-            ),
-          if (_bundleError case final error?) ErrorMessage(error),
-          if (c.installError != null ||
-              c.schemeSyncError != null ||
-              c.packageError != null ||
-              (c.canCancelDownload && !c.isManagingLibjd))
-            Padding(
-              key: const ValueKey('scheme-library-status'),
-              padding: const EdgeInsets.only(top: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 8,
-                children: [
-                  for (final error in {
-                    c.installError,
-                    c.schemeSyncError,
-                    c.packageError,
-                  }.nonNulls)
-                    ErrorMessage(error),
-                  if (c.canCancelDownload && !c.isManagingLibjd)
-                    ActionButton(AppStrings.cancel, onPress: c.cancelDownload),
-                ],
-              ),
-            ),
         ],
       ),
     );
