@@ -18,6 +18,7 @@ import 'system_font_picker.dart';
 import 'theme.dart';
 import 'theme_background_preview.dart';
 import 'theme_library.dart';
+import 'theme_reveal.dart';
 import 'widgets.dart';
 
 Future<void> showThemeEditorDialog(
@@ -1188,15 +1189,23 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
             UiColorSchemeDto.dark: '深色',
           },
           _enabled
-              ? (value) =>
-                    _perform(() => _controller.setThemeEditorColorScheme(value))
+              ? (value) => ThemeReveal.run(
+                  context,
+                  () => _perform(
+                    () => _controller.setThemeEditorColorScheme(value),
+                  ),
+                )
               : null,
         ),
         trailing: _reset(
           '外观',
           _enabled
-              ? () =>
-                    _perform(() => _controller.setThemeEditorColorScheme(null))
+              ? () => ThemeReveal.run(
+                  context,
+                  () => _perform(
+                    () => _controller.setThemeEditorColorScheme(null),
+                  ),
+                )
               : null,
         ),
       ),

@@ -18,6 +18,7 @@ import 'theme.dart';
 import 'theme_background_preview.dart';
 import 'theme_editor.dart';
 import 'theme_library.dart';
+import 'theme_reveal.dart';
 import 'widgets.dart';
 
 Future<bool?> showCloudPackageTransfer(
@@ -645,7 +646,10 @@ class _SettingsCardState extends State<SettingsCard> {
                   value: settings.colorScheme,
                   options: colorSchemes,
                   onChanged: c.canSaveTheme
-                      ? (value) => _savePreview(colorScheme: value)
+                      ? (value) => ThemeReveal.run(
+                          context,
+                          () => _savePreview(colorScheme: value),
+                        )
                       : null,
                 ),
               ]),
