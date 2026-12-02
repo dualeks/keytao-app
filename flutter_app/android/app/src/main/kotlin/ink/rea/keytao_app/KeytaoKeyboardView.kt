@@ -577,6 +577,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private var recentEmojis: List<String> = loadRecentEmojis()
     private var visibleRecentEmojis: List<String> = recentEmojis
     private var emojiHistoryLearningAllowed = true
+    private val emojiSearchFieldCommand = KeyCommand.panel("emojiSearchField")
     private var emojiSearchQuery: String? = null
     private var emojiSearchResults: List<String> = emptyList()
     private var emojiSearchOrigin: KeyboardNavigationState? = null
@@ -1465,6 +1466,10 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             append(expandedCandidateRects.size).append('|')
             append(clipboardDeleteRects.size).append('|')
             append(toolbarRects.size).append('|')
+            if (emojiSearchQuery != null) {
+                append(emojiSearchQuery).append('|')
+                append(state.preedit).append('|')
+            }
             append(candidateScrollX.roundToInt()).append('|')
             append(clipboardClearConfirmationPending).append('|')
             append(candidateExpandRect != null).append('|')
@@ -4009,34 +4014,35 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         canvas.clipRect(viewport)
         toolbarRects.forEach { toolbar -> drawToolbarChip(canvas, toolbar.copy(rect = toolbar.drawingRect)) }
         canvas.restore()
-        drawKeytaoLogo(canvas, barHeight, leftPadding, toolbarLogoSize)
+        if (emojiSearchQuery == null) drawKeytaoLogo(canvas, barHeight, leftPadding, toolbarLogoSize)
     }
 
     private fun toolbarLayout(barHeight: Float, leftPadding: Float): List<ToolbarRect> {
         val actions = toolbarActions()
-        val preferredWidths = actions.map(::toolbarChipWidth)
+        val searching = emojiSearchQuery != null
+        val preferredWidths = actions.map { if (it.command == emojiSearchFieldCommand) 0f else toolbarChipWidth(it) }
         val availableWidth = (width - leftPadding * 2f).coerceAtLeast(0f)
         val gapCount = (actions.size - 1).coerceAtLeast(0)
-        val preferredTotal = preferredWidths.sum() +
-            dp(6f) * gapCount + dp(8f) + dp(30f)
+        val preferredChips = preferredWidths.sum() + dp(6f) * gapCount
+        val preferredTotal = if (searching) preferredChips else preferredChips + dp(8f) + dp(30f)
         val compression = (availableWidth / preferredTotal).coerceIn(0.85f, 1f)
-        val logoSize = max(dp(18f), dp(30f) * compression)
+        val logoSize = if (searching) 0f else max(dp(18f), dp(30f) * compression)
         toolbarLogoSize = logoSize
-        val logoGap = max(dp(2f), dp(8f) * compression)
+        val logoGap = if (searching) 0f else max(dp(2f), dp(8f) * compression)
         val gap = max(dp(2f), dp(6f) * compression)
         val maxRight = (width - leftPadding - logoSize - logoGap).coerceAtLeast(leftPadding)
         val rects = mutableListOf<ToolbarRect>()
         val chipHeight = minOf(dp(34f), barHeight - dp(12f))
         val chipWidths = preferredWidths.map { it * compression }
         toolbarViewportWidth = maxRight - leftPadding
-        toolbarContentWidth = chipWidths.sum() + gap * gapCount
+        toolbarContentWidth = if (searching) toolbarViewportWidth else chipWidths.sum() + gap * gapCount
         coerceToolbarScroll()
         var x = leftPadding - toolbarScrollX
         val top = (barHeight - chipHeight) / 2f
         val viewport = RectF(leftPadding, 0f, maxRight, barHeight)
 
         for ((index, action) in actions.withIndex()) {
-            val chipWidth = chipWidths[index]
+            val chipWidth = if (action.command == emojiSearchFieldCommand) (maxRight - x).coerceAtLeast(0f) else chipWidths[index]
             val rect = RectF(x, top, x + chipWidth, top + chipHeight)
             val toolbarRect = ToolbarRect(
                 label = action.label,
@@ -4235,7 +4241,13 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             } else {
                 textPaint.textSize = sp(labelSizeSp)
                 textPaint.color = color
-                canvas.drawText(item.label, item.rect.centerX(), item.rect.centerY() + textBaselineOffset(textPaint), textPaint)
+                val label = if (item.command == emojiSearchFieldCommand) {
+                    val textWidth = (item.rect.width() - dp(16f)).coerceAtLeast(0f)
+                    TextUtils.ellipsize(item.label, textPaint, textWidth, TextUtils.TruncateAt.END).toString()
+                } else {
+                    item.label
+                }
+                canvas.drawText(label, item.rect.centerX(), item.rect.centerY() + textBaselineOffset(textPaint), textPaint)
             }
         } else {
             textPaint.textSize = sp(labelSizeSp)
@@ -5126,16 +5138,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             rows = listOf(persistentNumberRow()) + rows
         }
         val query = emojiSearchQuery ?: return rows
-        val preedit = state.preedit.takeIf(String::isNotEmpty)?.let { " [$it]" }.orEmpty()
-        val searchRows = listOf(
-            listOf(
-                KeySpec(label = "搜索：$query$preedit", value = "", weight = 5f, action = KeyCommand.panel("emojiSearchField")),
-                KeySpec(label = "取消", value = "", action = KeyCommand.panel("emojiSearchCancel")),
-            ),
-            emojiSearchResults.map { KeySpec(label = it, value = it, action = KeyCommand.panel("emojiSearchResult:$it")) }
-                .ifEmpty { listOf(KeySpec(label = if (query.isBlank()) "输入关键词" else "无匹配表情", value = "", action = KeyCommand.panel("emojiSearchField"))) },
-        )
-        return searchRows + rows
+        val results = emojiSearchResults.map { KeySpec(label = it, value = it, action = KeyCommand.panel("emojiSearchResult:$it")) }
+            .ifEmpty { listOf(KeySpec(label = if (query.isBlank()) "输入关键词" else "无匹配表情", value = "", action = emojiSearchFieldCommand)) }
+        return listOf(results) + rows
     }
 
     private fun persistentNumberRow(): List<KeySpec> {
@@ -5425,9 +5430,15 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private fun toolbarActions(): List<ToolbarAction> {
-        if (emojiSearchQuery != null) return listOf(
-            ToolbarAction("返回", KeyCommand.panel("emojiSearchCancel")), languageToggleAction(),
-        )
+        val query = emojiSearchQuery
+        if (query != null) {
+            val preedit = state.preedit.takeIf(String::isNotEmpty)?.let { " [$it]" }.orEmpty()
+            return listOf(
+                ToolbarAction("返回", KeyCommand.panel("emojiSearchCancel")),
+                languageToggleAction(),
+                ToolbarAction("搜索：$query$preedit", emojiSearchFieldCommand),
+            )
+        }
         val base = baseToolbarActions()
         val byId = base.groupBy(ToolbarAction::id)
         val orderedIds = config.visibleToolbarActionIds(
