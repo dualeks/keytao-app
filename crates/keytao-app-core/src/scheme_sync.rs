@@ -140,6 +140,20 @@ fn sanitize_settings(input: &Value) -> Value {
             .collect();
         output["hidden_schemes"] = json!(hidden);
     }
+    for key in ["tags", "order"] {
+        if let Some(values) = input["scheme_library"][key].as_array() {
+            let mut seen = BTreeSet::new();
+            let tags: Vec<_> = values
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|tag| {
+                    ["mine", "jiandao", "pinyin", "wubi", "flypy", "builtin"].contains(tag)
+                        && seen.insert(*tag)
+                })
+                .collect();
+            output["scheme_library"][key] = json!(tags);
+        }
+    }
     for (key, choices) in [
         ("download_source", &["github", "gitee"][..]),
         (
@@ -299,6 +313,7 @@ fn sanitize_profile_settings(input: &Value) -> Value {
     let mut settings = sanitize_settings(input);
     if let Some(settings) = settings.as_object_mut() {
         settings.remove("custom_git_schemes");
+        settings.remove("scheme_library");
     }
     settings
 }
@@ -385,8 +400,10 @@ pub async fn apply_profile_at(
     let profile = checked_profile(profile)?;
     core.update_state(|state| {
         let mut settings = profile.settings.clone();
-        if let Some(custom_git_schemes) = state.scheme_sync_settings.get("custom_git_schemes") {
-            settings["custom_git_schemes"] = custom_git_schemes.clone();
+        for key in ["custom_git_schemes", "scheme_library"] {
+            if let Some(local) = state.scheme_sync_settings.get(key) {
+                settings[key] = local.clone();
+            }
         }
         state.scheme_sync_settings = settings;
     })?;

@@ -2328,7 +2328,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun drawCandidateExpandButton(canvas: Canvas, rect: RectF) {
         drawToolbarSurface(canvas, rect, candidateExpandPressed)
-        val color = (if (candidateExpandPressed) theme.keySelectedForeground else theme.keyForeground).toArgb()
+        val color = theme.toolbar.themeColor(if (candidateExpandPressed) "selectedForeground" else "foreground").toArgb()
         val glyph = if (candidatePanelExpanded) "\uea78" else "\uea4e"
         drawRemixIcon(canvas, glyph, rect.centerX(), rect.centerY(), minOf(dp(20f), rect.width(), rect.height()), color)
     }
@@ -3348,12 +3348,10 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             rect.centerY() + controlHeight / 2f,
         )
         drawSettingsLabel(canvas, item.label, rect, controlRect.left)
-        paint.style = Paint.Style.FILL
-        paint.color = if (item.selected) theme.candidateSelectedForeground.toArgb() else theme.candidateBorderColor.toArgb()
-        canvas.drawRoundRect(controlRect, controlHeight / 2f, controlHeight / 2f, paint)
+        drawToolbarSurface(canvas, controlRect, pressed = false, active = false, selected = item.selected)
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.textSize = sp(SettingsPanelLayout.secondaryTextSizeSp)
-        textPaint.color = if (item.selected) theme.candidateSelectedBackground.toArgb() else theme.commentColor.toArgb()
+        textPaint.color = theme.toolbar.themeColor(if (item.selected) "selectedForeground" else "foreground").toArgb()
         val state = TextUtils.ellipsize(item.text, textPaint, controlWidth, TextUtils.TruncateAt.END).toString()
         canvas.drawText(state, controlRect.centerX(), controlRect.centerY() + textBaselineOffset(textPaint), textPaint)
     }
@@ -3368,10 +3366,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             rect.right,
             rect.centerY() + controlHeight / 2f,
         )
+        val radius = min(dp(theme.toolbar.getDouble("buttonCornerRadius").toFloat()), controlHeight / 2f)
         drawSettingsLabel(canvas, item.label, rect, controlRect.left)
-        paint.style = Paint.Style.FILL
-        paint.color = theme.keyBackground.toArgb()
-        canvas.drawRoundRect(controlRect, controlHeight / 4f, controlHeight / 4f, paint)
+        drawToolbarSurface(canvas, controlRect, pressed = false, active = false, selected = false)
         item.swatches.forEachIndexed { index, value ->
             val segmentRect = RectF(
                 controlRect.left + segmentWidth * index,
@@ -3381,12 +3378,13 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             )
             val selected = schemeLabel(value) == item.text
             if (selected) {
-                paint.color = theme.candidateSelectedForeground.toArgb()
-                canvas.drawRoundRect(segmentRect, controlHeight / 4f, controlHeight / 4f, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = theme.toolbar.themeColor("selectedBackground").toArgb()
+                canvas.drawRoundRect(segmentRect, radius, radius, paint)
             }
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.textSize = sp(SettingsPanelLayout.secondaryTextSizeSp)
-            textPaint.color = if (selected) theme.candidateSelectedBackground.toArgb() else theme.commentColor.toArgb()
+            textPaint.color = theme.toolbar.themeColor(if (selected) "selectedForeground" else "foreground").toArgb()
             canvas.drawText(
                 schemeLabel(value),
                 segmentRect.centerX(),
@@ -3394,16 +3392,6 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 textPaint,
             )
         }
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(SettingsPanelLayout.sliderThumbBorderWidthDp)
-        paint.color = theme.key.borderColor.toArgb()
-        val inset = paint.strokeWidth / 2f
-        canvas.drawRoundRect(
-            RectF(controlRect.left + inset, controlRect.top + inset, controlRect.right - inset, controlRect.bottom - inset),
-            controlHeight / 4f,
-            controlHeight / 4f,
-            paint,
-        )
     }
 
     private fun drawSettingsSlider(canvas: Canvas, item: CandidateDrawItem, rect: RectF) {
@@ -3425,7 +3413,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         ).coerceAtLeast(0f)
         textPaint.textSize = sp(SettingsPanelLayout.labelTextSizeSp)
         textPaint.textAlign = Paint.Align.LEFT
-        textPaint.color = theme.keyForeground.toArgb()
+        textPaint.color = theme.candidateForeground.toArgb()
         val label = TextUtils.ellipsize(item.label, textPaint, labelMaxWidth, TextUtils.TruncateAt.END).toString()
         canvas.drawText(label, trackLeft, rect.top + dp(SettingsPanelLayout.sliderTextBaselineDp), textPaint)
         textPaint.textAlign = Paint.Align.RIGHT
@@ -3609,21 +3597,10 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun drawColorPickerChip(canvas: Canvas, rect: RectF, label: String, accentFilled: Boolean) {
         val pressed = pressedExpandedCandidate?.rect == rect
-        drawSurfaceShadow(canvas, rect)
-        paint.style = Paint.Style.FILL
-        paint.color = when {
-            accentFilled -> theme.accentColor.toArgb()
-            pressed -> theme.candidateSelectedBackground.toArgb()
-            else -> theme.keyBackground.toArgb()
-        }
-        canvas.drawRoundRect(rect, dp(candidateCornerRadiusDp()), dp(candidateCornerRadiusDp()), paint)
+        drawToolbarSurface(canvas, rect, pressed = pressed, active = false, selected = accentFilled)
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.textSize = sp(SettingsPanelLayout.footerTextSizeSp)
-        textPaint.color = when {
-            accentFilled -> theme.candidateSelectedForeground.toArgb()
-            pressed -> theme.candidateSelectedForeground.toArgb()
-            else -> theme.keyForeground.toArgb()
-        }
+        textPaint.color = theme.toolbar.themeColor(if (accentFilled || pressed) "selectedForeground" else "foreground").toArgb()
         canvas.drawText(label, rect.centerX(), rect.centerY() + textBaselineOffset(textPaint), textPaint)
     }
 
@@ -3660,7 +3637,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private fun drawSettingsLabel(canvas: Canvas, label: String, rect: RectF, controlLeft: Float) {
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.textSize = sp(SettingsPanelLayout.labelTextSizeSp)
-        textPaint.color = theme.keyForeground.toArgb()
+        textPaint.color = theme.candidateForeground.toArgb()
         val maxWidth = min(
             rect.width() * SettingsPanelLayout.labelMaxWidthFraction,
             controlLeft - dp(SettingsPanelLayout.controlGapDp) - rect.left,
@@ -3670,13 +3647,10 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private fun drawSettingsFooterChip(canvas: Canvas, item: CandidateDrawItem, rect: RectF, pressed: Boolean) {
-        drawSurfaceShadow(canvas, rect)
-        paint.style = Paint.Style.FILL
-        paint.color = if (pressed) theme.candidateSelectedBackground.toArgb() else theme.keyBackground.toArgb()
-        canvas.drawRoundRect(rect, dp(candidateCornerRadiusDp()), dp(candidateCornerRadiusDp()), paint)
+        drawToolbarSurface(canvas, rect, pressed = pressed, active = false, selected = false)
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.textSize = sp(SettingsPanelLayout.footerTextSizeSp)
-        textPaint.color = if (pressed) theme.candidateSelectedForeground.toArgb() else theme.keyForeground.toArgb()
+        textPaint.color = theme.toolbar.themeColor(if (pressed) "selectedForeground" else "foreground").toArgb()
         val maxWidth = (rect.width() - dp(SettingsPanelLayout.footerHorizontalPaddingDp) * 2f).coerceAtLeast(0f)
         val label = TextUtils.ellipsize(item.label, textPaint, maxWidth, TextUtils.TruncateAt.END).toString()
         canvas.drawText(label, rect.centerX(), rect.centerY() + textBaselineOffset(textPaint), textPaint)
@@ -3792,12 +3766,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             )
             textRight = badgeRect.left - dp(6f)
             paint.style = Paint.Style.FILL
-            val accent = theme.candidateSelectedForeground.toArgb()
-            paint.color = (accent and 0x00FFFFFF) or (0x24 shl 24)
+            val badgeInk = (if (item.selected) theme.candidateSelectedForeground else theme.candidateForeground).toArgb()
+            paint.color = (badgeInk and 0x00FFFFFF) or (0x24 shl 24)
             canvas.drawRoundRect(badgeRect, dp(5f), dp(5f), paint)
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.textSize = sp(10f)
-            textPaint.color = accent
+            textPaint.color = badgeInk
             canvas.drawText(badgeText, badgeRect.centerX(), badgeRect.centerY() + textBaselineOffset(textPaint), textPaint)
         }
         val maxWidth = (textRight - textLeft).coerceAtLeast(0f)
@@ -4259,11 +4233,13 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             val secondaryX = primaryX + primaryWidth / 2f + dp(5f) + secondaryWidth / 2f
 
             textPaint.textSize = sp(labelSizeSp)
-            textPaint.color = theme.toolbar.themeColor(if (pressed || item.selected) "selectedForeground" else "foreground").toArgb()
+            val primaryColor = theme.toolbar.themeColor(if (pressed || item.selected) "selectedForeground" else "foreground").toArgb()
+            textPaint.color = primaryColor
             canvas.drawText(item.label, primaryX, item.rect.centerY() + textBaselineOffset(textPaint), textPaint)
 
             textPaint.textSize = sp(commentSizeSp)
-            textPaint.color = (if (pressed) theme.toolbar.themeColor("selectedForeground") else theme.key.hintForeground).toArgb()
+            val secondaryAlpha = ((Color.alpha(primaryColor) * (if (pressed || item.selected) 0.85f else 0.68f)).roundToInt()).coerceIn(0, 255)
+            textPaint.color = (primaryColor and 0x00FFFFFF) or (secondaryAlpha shl 24)
             canvas.drawText(secondary, secondaryX, item.rect.centerY() + textBaselineOffset(textPaint), textPaint)
         }
     }
@@ -4278,8 +4254,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         drawSurfaceShadow(canvas, rect)
         val accented = active || selected
         val background = when {
-            pressed && accented -> theme.toolbar.themeColor("pressedBackground")
-            pressed -> theme.keyPressedBackground
+            pressed -> theme.toolbar.themeColor("pressedBackground")
             selected -> theme.toolbar.themeColor("selectedBackground")
             active -> theme.toolbar.themeColor("activeBackground")
             else -> theme.toolbar.themeColor("buttonBackground")

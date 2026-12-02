@@ -9242,6 +9242,7 @@ impl SseDecode for crate::api::types::ThemeSummaryDto {
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_builtIn = <bool>::sse_decode(deserializer);
+        let mut var_category = <String>::sse_decode(deserializer);
         let mut var_current = <bool>::sse_decode(deserializer);
         let mut var_light = <crate::api::types::ThemePreviewColorsDto>::sse_decode(deserializer);
         let mut var_dark = <crate::api::types::ThemePreviewColorsDto>::sse_decode(deserializer);
@@ -9249,6 +9250,7 @@ impl SseDecode for crate::api::types::ThemeSummaryDto {
             id: var_id,
             name: var_name,
             built_in: var_builtIn,
+            category: var_category,
             current: var_current,
             light: var_light,
             dark: var_dark,
@@ -11633,6 +11635,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::ThemeSummaryDto {
             self.id.into_into_dart().into_dart(),
             self.name.into_into_dart().into_dart(),
             self.built_in.into_into_dart().into_dart(),
+            self.category.into_into_dart().into_dart(),
             self.current.into_into_dart().into_dart(),
             self.light.into_into_dart().into_dart(),
             self.dark.into_into_dart().into_dart(),
@@ -13650,6 +13653,7 @@ impl SseEncode for crate::api::types::ThemeSummaryDto {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.name, serializer);
         <bool>::sse_encode(self.built_in, serializer);
+        <String>::sse_encode(self.category, serializer);
         <bool>::sse_encode(self.current, serializer);
         <crate::api::types::ThemePreviewColorsDto>::sse_encode(self.light, serializer);
         <crate::api::types::ThemePreviewColorsDto>::sse_encode(self.dark, serializer);

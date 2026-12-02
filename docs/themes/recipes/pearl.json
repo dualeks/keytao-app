@@ -121,11 +121,11 @@
             "pressedForeground": "#FFF4F8"
           },
           "enter": {
-            "background": "#80506FEE",
+            "background": "#774666F2",
             "foreground": "#FFF4F8",
             "hintForeground": "#51384D",
             "borderColor": "#B295B0C0",
-            "pressedBackground": "#80506FED",
+            "pressedBackground": "#633754F5",
             "pressedForeground": "#FFF4F8"
           }
         },
@@ -135,7 +135,7 @@
             "foreground": "#48263F",
             "hintForeground": "#51384D",
             "borderColor": "#B295B0C0",
-            "pressedBackground": "#80506FED",
+            "pressedBackground": "#774666F2",
             "pressedForeground": "#FFF4F8"
           },
           "accentPunctuation": {
@@ -143,7 +143,7 @@
             "foreground": "#48263F",
             "hintForeground": "#51384D",
             "borderColor": "#B295B0C0",
-            "pressedBackground": "#80506FED",
+            "pressedBackground": "#774666F2",
             "pressedForeground": "#FFF4F8"
           }
         },
@@ -152,7 +152,8 @@
           "foreground": "#48263F",
           "buttonBackground": "#FAF0F7AE",
           "activeBackground": "#E5D1E2D5",
-          "selectedBackground": "#80506FE8",
+          "selectedBackground": "#774666F2",
+          "pressedBackground": "#633754F5",
           "selectedForeground": "#FFF4F8"
         }
       }

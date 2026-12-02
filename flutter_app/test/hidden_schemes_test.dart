@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:keytao/src/app/builtin_schemes.dart';
 import 'package:keytao/src/app/controller.dart';
+import 'package:keytao/src/app/options.dart' show SchemeLibraryTag;
 import 'package:keytao/src/app/strings.dart';
 import 'package:keytao/src/rust/api/core.dart' show AddonStatusDto;
 import 'package:keytao/src/rust/api/types.dart';
@@ -99,12 +101,16 @@ void main() {
   late _VisibilityCore api;
   late AppController controller;
 
-  AppController createController() => AppController(
-    info: const BridgeInfo(
-      platform: BridgePlatform.macOs,
+  AppController createController({
+    BridgePlatform platform = BridgePlatform.macOs,
+    Future<BridgeInfo> Function()? initializeBridge,
+  }) => AppController(
+    info: BridgeInfo(
+      platform: platform,
       appVersion: 'test',
       userRoot: '/local/rime',
     ),
+    initializeBridge: initializeBridge,
   );
 
   setUp(() {
@@ -117,6 +123,60 @@ void main() {
     controller.dispose();
     RustLib.dispose();
   });
+
+  testWidgets('scheme library restores the all filter after restart', (
+    tester,
+  ) async {
+    await controller.loadSchemeSyncState();
+    await _pumpLibrary(tester, controller);
+    await tester.tap(find.byKey(const ValueKey('scheme-tag-all')));
+    await tester.pumpAndSettle();
+    expect(controller.schemeLibraryTags, SchemeLibraryTag.values.toSet());
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    controller = createController();
+    await controller.loadSchemeSyncState();
+    expect(controller.schemeLibraryTags, SchemeLibraryTag.values.toSet());
+  });
+
+  for (final platform in [
+    BridgePlatform.macOs,
+    BridgePlatform.ios,
+    BridgePlatform.android,
+  ]) {
+    testWidgets(
+      'scheme library restores filters during startup on ${platform.name}',
+      (tester) async {
+        final tags = SchemeLibraryTag.values;
+        final order = tags.reversed.toList();
+        final saved = {
+          'tags': tags.map((tag) => tag.name).toList(),
+          'order': order.map((tag) => tag.name).toList(),
+        };
+        api.settings = {'scheme_library': saved};
+        final gate = Completer<BridgeInfo>();
+        controller.dispose();
+        controller = createController(
+          platform: platform,
+          initializeBridge: () => gate.future,
+        );
+        await _pumpLibrary(tester, controller);
+        final startup = controller.retryStartup();
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('scheme-tag-wubi')));
+        await tester.pump();
+        gate.complete(controller.info);
+        await tester.pumpAndSettle();
+        await startup;
+
+        expect(controller.schemeLibraryTags, tags.toSet());
+        expect(controller.schemeLibraryTagOrder, order);
+        await controller.loadSchemeSyncState();
+        expect(api.settings['scheme_library'], saved);
+      },
+    );
+  }
 
   test(
     'hidden schemes persist and can be restored after controller restart',

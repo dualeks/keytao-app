@@ -37,6 +37,7 @@ const _themes = [
     id: 'keytao',
     name: '键道',
     builtIn: true,
+    category: 'solid',
     current: true,
     light: ThemePreviewColorsDto(
       background: '#FFFFFF',

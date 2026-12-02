@@ -932,6 +932,40 @@ class AppController extends ChangeNotifier {
   String scheme = 'keytao';
   final schemeLibraryTagOrder = SchemeLibraryTag.values.toList();
   final schemeLibraryTags = {...SchemeLibraryTag.recommended};
+  bool _schemeLibraryModified = false;
+  bool _schemeSettingsLoaded = false;
+
+  Future<void> saveSchemeLibraryPreferences() async {
+    _schemeLibraryModified = true;
+    _changed();
+    if (_applyingCloudProfile) await _operationFinished?.future;
+    if (_schemeSettingsLoaded) {
+      await _persistSchemeSettings(schedule: false);
+    } else if (bridgeReady) {
+      await loadSchemeSyncState();
+    }
+  }
+
+  void _restoreSchemeLibraryPreferences(Map<String, dynamic> schemeSettings) {
+    if (_schemeLibraryModified) return;
+    final settings = schemeSettings['scheme_library'];
+    if (settings is! Map) return;
+    if (settings['tags'] case final List tags) {
+      schemeLibraryTags
+        ..clear()
+        ..addAll(SchemeLibraryTag.values.where((tag) => tags.contains(tag.name)));
+    }
+    if (settings['order'] case final List order) {
+      final byName = SchemeLibraryTag.values.asNameMap();
+      schemeLibraryTagOrder
+        ..clear()
+        ..addAll({
+          for (final name in order) ?byName[name],
+          ...SchemeLibraryTag.values,
+        });
+    }
+  }
+
   String source = defaultDownloadSource;
   ReleaseInfoDto? latestRelease;
   SchemeReleaseDto? schemeRelease;
@@ -2684,6 +2718,20 @@ class AppController extends ChangeNotifier {
     try {
       if (_initializeBridge case final initialize?) {
         final configured = await initialize();
+        if (_disposed) return;
+        try {
+          final state =
+              jsonDecode(await core.getSchemeSyncState()) as Map<String, dynamic>;
+          if (_disposed) return;
+          // Taps before this read used the default filters.
+          _schemeLibraryModified = false;
+          _restoreSchemeLibraryPreferences(
+            state['settings'] as Map<String, dynamic>? ?? const {},
+          );
+          _changed();
+        } catch (failure) {
+          debugPrint('Scheme library restore failed: ${errorText(failure)}');
+        }
         if (_disposed) return;
         _info = configured;
         _initializeBridge = null;
@@ -4557,7 +4605,11 @@ class AppController extends ChangeNotifier {
   Future<void> loadSchemeSyncState() async {
     try {
       _readSchemeSyncState(await core.getSchemeSyncState());
-      if (_rememberInstalledGitSchemes()) {
+      final saveLibraryPreferences =
+          !_schemeSettingsLoaded && _schemeLibraryModified;
+      _schemeSettingsLoaded = true;
+      _restoreSchemeLibraryPreferences(_schemeSettings);
+      if (_rememberInstalledGitSchemes() || saveLibraryPreferences) {
         await _persistSchemeSettings(schedule: false);
       }
       _changed();
@@ -4572,6 +4624,11 @@ class AppController extends ChangeNotifier {
     final ui = uiSettings;
     return {
       ..._schemeSettings,
+      if (_schemeSettingsLoaded)
+        'scheme_library': {
+          'tags': schemeLibraryTags.map((tag) => tag.name).toList(),
+          'order': schemeLibraryTagOrder.map((tag) => tag.name).toList(),
+        },
       'download_source': source,
       'selected_scheme': scheme,
       if (input != null)

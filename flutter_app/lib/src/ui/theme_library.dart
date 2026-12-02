@@ -12,6 +12,16 @@ import 'remix_icons.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
+enum _ThemeCategory {
+  solid('solid', '纯色'),
+  image('image', '图片'),
+  diy('diy', 'DIY');
+
+  const _ThemeCategory(this.id, this.label);
+  final String id;
+  final String label;
+}
+
 class ThemeLibrarySection extends StatefulWidget {
   const ThemeLibrarySection({
     super.key,
@@ -30,6 +40,8 @@ class ThemeLibrarySection extends StatefulWidget {
 class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
   List<ThemeSummaryDto> _themes = [];
   List<ThemeSummaryDto> _hiddenThemes = [];
+  _ThemeCategory? _selectedCategory;
+  String? _lastCurrentId;
   late int _revision;
   ImeUiSettingsDto? _settings;
   bool _storageReady = false;
@@ -49,6 +61,15 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
   bool get _canSave => _enabled && _controller.canSaveTheme;
   ThemeSummaryDto? get _current =>
       _themes.where((theme) => theme.current).firstOrNull;
+
+  _ThemeCategory _categoryOf(ThemeSummaryDto theme) => switch (theme.category) {
+    'solid' => _ThemeCategory.solid,
+    'image' => _ThemeCategory.image,
+    'diy' => _ThemeCategory.diy,
+    _ => theme.builtIn ? _ThemeCategory.solid : _ThemeCategory.diy,
+  };
+
+  _ThemeCategory get _activeCategory => _selectedCategory ?? _ThemeCategory.solid;
 
   @override
   void initState() {
@@ -98,13 +119,22 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
       final themes = await core.getThemeLibrary();
       final hidden = _controller.hiddenThemePresets();
       if (mounted) {
+        final visible = themes
+            .where((theme) => theme.current || !hidden.contains(theme.id))
+            .toList();
+        final current = visible.where((theme) => theme.current).firstOrNull;
         setState(() {
-          _themes = themes
-              .where((theme) => theme.current || !hidden.contains(theme.id))
-              .toList();
+          _themes = visible;
           _hiddenThemes = themes
               .where((theme) => hidden.contains(theme.id))
               .toList();
+          if (_selectedCategory == null ||
+              (current != null && current.id != _lastCurrentId)) {
+            _selectedCategory = current != null
+                ? _categoryOf(current)
+                : _ThemeCategory.solid;
+          }
+          _lastCurrentId = current?.id;
         });
       }
     } catch (failure) {
@@ -156,7 +186,7 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
       () => core.duplicateTheme(id: theme.id),
       libraryChanged: true,
     );
-    if (mounted) _notice('已复制 ${theme.name}');
+    if (mounted) _notice('已复制 ${theme.name}（已加入 DIY）');
   });
 
   Future<void> _rename(ThemeSummaryDto theme) => _perform(() async {
@@ -350,6 +380,7 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
       refresh: true,
     );
     if (!mounted) return;
+    setState(() => _selectedCategory = _ThemeCategory.diy);
     final status = switch (result.disposition) {
       'alreadyInstalled' => '已安装，内容相同，已跳过',
       'copied' => '已另存为副本',
@@ -465,7 +496,119 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
             ],
           ),
       if (_loading || _working) const FProgress(),
-      if (widget.quickSwitch && _themes.isNotEmpty)
+      if (_themes.isNotEmpty) _categoryBar(context),
+      ..._buildThemeGrid(context),
+      if (_message case final message?)
+        Semantics(liveRegion: true, child: Text(message)),
+      if (_error case final error?) ErrorMessage(error),
+    ],
+  );
+
+  Widget _categoryBar(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final accent = ChromeAccent.of(context);
+    final activeCategory = _activeCategory;
+    return Container(
+      key: const ValueKey('theme-category-bar'),
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: palette.controlSurface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: palette.hairline),
+      ),
+      child: Row(
+        spacing: 3,
+        children: [
+          for (final category in _ThemeCategory.values)
+            Expanded(
+              child: _categoryTab(
+                context,
+                category: category,
+                count: _themes
+                    .where((theme) => _categoryOf(theme) == category)
+                    .length,
+                selected: activeCategory == category,
+                palette: palette,
+                accent: accent,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _categoryTab(
+    BuildContext context, {
+    required _ThemeCategory category,
+    required int count,
+    required bool selected,
+    required AppPalette palette,
+    required Color accent,
+  }) {
+    final textColor = selected
+        ? ChromeAccent.readableOn(accent, palette.surface)
+        : palette.muted;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '${category.label}主题（$count）',
+      child: FTappable(
+        key: ValueKey('theme-category-${category.id}'),
+        onPress: () => setState(() => _selectedCategory = category),
+        child: AnimatedContainer(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
+          constraints: const BoxConstraints(minHeight: 32),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            color: selected ? palette.surface : Colors.transparent,
+            borderRadius: BorderRadius.circular(7),
+            border: selected
+                ? Border.all(color: Color.lerp(palette.hairline, accent, .40)!)
+                : Border.all(color: Colors.transparent),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: 4,
+            children: [
+              Text(
+                category.label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: textColor,
+                ),
+              ),
+              Text(
+                '$count',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: selected
+                      ? textColor.withValues(alpha: .72)
+                      : palette.unselected,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildThemeGrid(BuildContext context) {
+    if (_themes.isEmpty) return const [];
+    final activeCategory = _activeCategory;
+    final visible = _themes
+        .where((theme) => _categoryOf(theme) == activeCategory)
+        .toList();
+    if (visible.isEmpty) {
+      return [_emptyCategoryState(context, activeCategory)];
+    }
+    if (widget.quickSwitch) {
+      return [
         LayoutBuilder(
           builder: (context, constraints) {
             const gap = 6.0;
@@ -476,7 +619,7 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
                 : maxChipWidth;
             final columns = ((availableWidth + gap) / (minChipWidth + gap))
                 .floor()
-                .clamp(1, _themes.length);
+                .clamp(1, visible.length);
             final width = ((availableWidth + gap) / columns - gap)
                 .floorToDouble()
                 .clamp(0.0, maxChipWidth);
@@ -484,37 +627,94 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
               spacing: gap,
               runSpacing: gap,
               children: [
-                for (final theme in _themes)
+                for (final theme in visible)
                   SizedBox(width: width, child: _card(context, theme)),
               ],
             );
           },
-        )
-      else if (_themes.isNotEmpty)
-        SizedBox(
-          height: 136,
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Wrap(
-              direction: Axis.vertical,
+        ),
+      ];
+    }
+    return [
+      SizedBox(
+        height: 136,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Wrap(
+            direction: Axis.vertical,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final theme in visible)
+                SizedBox(
+                  width: 172,
+                  height: 64,
+                  child: _card(context, theme),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ];
+  }
+
+  Widget _emptyCategoryState(BuildContext context, _ThemeCategory category) {
+    final palette = AppPalette.of(context);
+    final isDiy = category == _ThemeCategory.diy;
+    final current = _current;
+    return Container(
+      key: ValueKey('theme-category-empty-${category.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: palette.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 8,
+        children: [
+          Text(
+            isDiy ? '还没有 DIY 主题' : '暂无${category.label}主题',
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: palette.ink,
+            ),
+          ),
+          Text(
+            isDiy
+                ? '复制任意主题或编辑配色后会自动保存为你的 DIY 主题，也可以通过分享串或文件导入。'
+                : '被移出的内置主题可以从右上角「恢复内置主题」找回。',
+            style: TextStyle(fontSize: 12, color: palette.muted),
+          ),
+          if (isDiy && (current != null || widget.onEdit != null))
+            Wrap(
               spacing: 8,
-              runSpacing: 8,
+              runSpacing: 6,
               children: [
-                for (final theme in _themes)
-                  SizedBox(
-                    width: 172,
-                    height: 64,
-                    child: _card(context, theme),
+                if (current != null)
+                  FButton(
+                    variant: FButtonVariant.outline,
+                    size: FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: _canSave ? () => _duplicate(current) : null,
+                    child: const Text('复制当前主题'),
+                  ),
+                if (widget.onEdit case final onEdit?)
+                  FButton(
+                    variant: FButtonVariant.primary,
+                    size: FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: onEdit,
+                    child: const Text('去编辑主题'),
                   ),
               ],
             ),
-          ),
-        ),
-      if (_message case final message?)
-        Semantics(liveRegion: true, child: Text(message)),
-      if (_error case final error?) ErrorMessage(error),
-    ],
-  );
+        ],
+      ),
+    );
+  }
 
   Widget _action(String label, IconData icon, VoidCallback? onPress) =>
       FTooltip(
@@ -534,14 +734,19 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
 
   Widget _card(BuildContext context, ThemeSummaryDto theme) {
     final palette = AppPalette.of(context);
+    final accent = ChromeAccent.of(context);
+    final cardColor = theme.current
+        ? Color.alphaBlend(accent.withValues(alpha: .07), palette.surface)
+        : palette.surface;
     return Container(
       constraints: const BoxConstraints(minHeight: 48),
       decoration: BoxDecoration(
-        color: palette.surface,
+        color: cardColor,
         border: Border.all(
-          color: theme.current ? ChromeAccent.of(context) : palette.hairline,
+          color: theme.current ? accent : palette.hairline,
+          width: theme.current ? 1.4 : 1,
         ),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(9),
       ),
       child: Row(
         children: [
@@ -558,13 +763,13 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 3,
+                    spacing: 4,
                     children: [
                       Row(
                         spacing: 4,
                         children: [
-                          Expanded(child: _colors(theme.light, '浅色')),
-                          Expanded(child: _colors(theme.dark, '深色')),
+                          Expanded(child: _colors(context, theme.light, '浅色')),
+                          Expanded(child: _colors(context, theme.dark, '深色')),
                         ],
                       ),
                       Row(
@@ -573,7 +778,13 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
                           Expanded(
                             child: Text(
                               theme.name,
-                              style: const TextStyle(fontSize: 12),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: theme.current
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: palette.ink,
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -582,7 +793,7 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
                             Icon(
                               RemixIcons.checkLine,
                               size: 13,
-                              color: ChromeAccent.of(context),
+                              color: ChromeAccent.readableOn(accent, cardColor),
                               semanticLabel: '当前主题',
                             ),
                         ],
@@ -641,38 +852,55 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
     );
   }
 
-  Widget _colors(ThemePreviewColorsDto colors, String label) => Semantics(
-    label: '$label预览',
-    child: Container(
-      height: 16,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: _color(colors.background),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        spacing: 4,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(
-              color: _color(colors.accent),
-              shape: BoxShape.circle,
+  Widget _colors(
+    BuildContext context,
+    ThemePreviewColorsDto colors,
+    String label,
+  ) {
+    final palette = AppPalette.of(context);
+    final rawBg = _color(colors.background);
+    final swatchBg = Color.alphaBlend(
+      rawBg,
+      label == '深色' ? const Color(0xFF14161A) : const Color(0xFFFFFFFF),
+    );
+    return Semantics(
+      label: '$label预览',
+      child: Container(
+        height: 17,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: swatchBg,
+          border: Border.all(color: palette.hairline, width: 0.8),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          spacing: 4,
+          children: [
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                color: _color(colors.accent),
+                shape: BoxShape.circle,
+              ),
             ),
-          ),
-          Text(
-            '字',
-            style: TextStyle(color: _color(colors.foreground), fontSize: 10),
-          ),
-        ],
+            Text(
+              '字',
+              style: TextStyle(color: _color(colors.foreground), fontSize: 10),
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Color _color(String rgba) {
-    final value = int.parse(rgba.substring(1), radix: 16);
+    final hex = rgba.startsWith('#') ? rgba.substring(1) : rgba;
+    final value = int.parse(hex, radix: 16);
+    if (hex.length <= 6) {
+      return Color(0xFF000000 | value);
+    }
     return Color(((value & 0xff) << 24) | (value >> 8));
   }
 }

@@ -3196,7 +3196,8 @@ final class KeyTaoIOSKeyboardView: UIView {
         if keyGlassBackdrop?.isHidden != false {
             let color = (showsFunctionPage ? theme.mobile.keyboard.pageBackground : theme.mobile.candidateBar.expandedBackground).uiColor
             let showsBackdrop = showsFunctionPage && candidateBackdrop?.isHidden == false
-            let opacity: CGFloat = showsBackdrop ? 0.38 : (showsFunctionPage && keyboardBackgroundImage != nil ? 0.66 : 1)
+            let hasWallpaper = keyboardBackgroundImage != nil
+            let opacity: CGFloat = showsBackdrop ? 0.38 : (showsFunctionPage && hasWallpaper ? 0.66 : 1)
             color.withAlphaComponent(color.cgColor.alpha * opacity).setFill()
             UIBezierPath(rect: panelRect).fill()
         }
@@ -3960,12 +3961,13 @@ final class KeyTaoIOSKeyboardView: UIView {
                 height: badgeHeight
             )
             textRight = badgeRect.minX - 6
-            theme.mobile.candidateBar.selectedForeground.uiColor.withAlphaComponent(0.14).setFill()
+            let badgeInk = (item.selected ? theme.mobile.candidateBar.selectedForeground : theme.mobile.candidateBar.foreground).uiColor
+            badgeInk.withAlphaComponent(0.14).setFill()
             UIBezierPath(roundedRect: badgeRect, cornerRadius: 5).fill()
             drawText(
                 badgeText,
                 in: badgeRect,
-                color: theme.mobile.candidateBar.selectedForeground.uiColor,
+                color: badgeInk,
                 size: 10,
                 weight: theme.font.weight,
                 alignment: .center
@@ -3995,16 +3997,17 @@ final class KeyTaoIOSKeyboardView: UIView {
         drawTruncatedText(
             item.text,
             in: CGRect(x: textLeft, y: rect.midY, width: textWidth, height: 19),
-            color: theme.mobile.candidateBar.commentColor.uiColor,
+            color: (item.selected ? theme.mobile.candidateBar.selectedCommentColor : theme.mobile.candidateBar.commentColor).uiColor,
             size: candidateSecondarySize(),
             alignment: .left
         )
-        (item.selected ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.keyboard.key.borderColor.uiColor).setFill()
+        let unselectedPillBg = theme.mobile.candidateBar.foreground.uiColor.withAlphaComponent(0.12)
+        (item.selected ? theme.mobile.candidateBar.selectedForeground.uiColor : unselectedPillBg).setFill()
         UIBezierPath(roundedRect: statusRect, cornerRadius: 11).fill()
         drawText(
             item.statusLabel ?? (item.selected ? "ON" : "OFF"),
             in: statusRect,
-            color: item.selected ? theme.mobile.candidateBar.selectedBackground.uiColor : theme.mobile.candidateBar.commentColor.uiColor,
+            color: item.selected ? theme.mobile.candidateBar.selectedBackground.uiColor : theme.mobile.candidateBar.foreground.uiColor.withAlphaComponent(0.78),
             size: 10,
             weight: theme.font.weight,
             alignment: .center
@@ -4029,7 +4032,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         drawTruncatedText(
             caption,
             in: captionRect,
-            color: theme.mobile.candidateBar.commentColor.uiColor,
+            color: (selected ? theme.mobile.candidateBar.selectedCommentColor : theme.mobile.candidateBar.commentColor).uiColor,
             size: candidateCommentSize(),
             alignment: .center
         )
@@ -4240,7 +4243,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         let toolbar = theme.mobile.keyboard.toolbar
         let accent = active || selected
         let background = pressed
-            ? (accent ? toolbar.pressedBackground : theme.mobile.keyboard.key.pressedBackground)
+            ? toolbar.pressedBackground
             : toolbarButtonBackground(active: active, selected: selected)
         let glass = keyGlassGroup?.isHidden == false
         if !glass {
@@ -4294,7 +4297,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         let x1 = rect.midX - fittedTotal / 2
         let x2 = x1 + fittedPrimaryWidth + gap
         let primaryColor = (pressed ? theme.mobile.keyboard.toolbar.selectedForeground : theme.mobile.keyboard.toolbar.foreground).uiColor
-        let secondaryColor = (pressed ? theme.mobile.keyboard.toolbar.selectedForeground : theme.mobile.keyboard.key.hintForeground).uiColor
+        let secondaryColor = primaryColor.withAlphaComponent(pressed ? 0.85 : 0.68)
         primary.draw(at: CGPoint(x: x1, y: y1), withAttributes: [.font: primaryFont, .foregroundColor: primaryColor])
         secondary.draw(at: CGPoint(x: x2, y: y2), withAttributes: [.font: secondaryFont, .foregroundColor: secondaryColor])
     }

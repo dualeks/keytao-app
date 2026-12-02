@@ -76,6 +76,7 @@ class _ThemePresetApi implements RustLibApi {
         id: id,
         name: name,
         builtIn: true,
+        category: 'solid',
         current: id == current,
         light: const ThemePreviewColorsDto(
           background: '#FFFFFFFF',

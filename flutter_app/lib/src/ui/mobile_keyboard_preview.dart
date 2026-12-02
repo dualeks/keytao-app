@@ -1540,7 +1540,8 @@ class MobileKeyboardPreview extends StatelessWidget {
                                           textScaler: TextScaler.noScaling,
                                           style: textStyle(
                                             12,
-                                            _color(baseKey, 'hintForeground'),
+                                            _color(toolbar, 'foreground')
+                                                .withValues(alpha: 0.68),
                                             _weight(baseKey['fontWeight']),
                                           ),
                                         ),

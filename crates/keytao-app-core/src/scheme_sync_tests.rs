@@ -96,6 +96,43 @@ fn appearance_sync_round_trip_preserves_overrides_and_explicit_defaults() {
     }
 }
 
+#[tokio::test]
+async fn scheme_library_preferences_survive_restart_and_cloud_restore() {
+    let (dir, core) = fixture();
+    let saved = set_preferences(
+        &core,
+        None,
+        None,
+        None,
+        Some(json!({"scheme_library": {
+            "tags": [],
+            "order": ["pinyin", "mine", "pinyin", "unknown", 1, "wubi"],
+        }})),
+    )
+    .unwrap();
+    let expected = json!({"tags": [], "order": ["pinyin", "mine", "wubi"]});
+    assert_eq!(saved["settings"]["scheme_library"], expected);
+
+    let env = core.env().clone();
+    drop(core);
+    let restarted = Core::new(env, Arc::new(Sink)).unwrap();
+    assert_eq!(sync_state(&restarted)["settings"]["scheme_library"], expected);
+    assert!(export_profile(&restarted).unwrap()["settings"].get("scheme_library").is_none());
+
+    apply_profile_at(
+        &restarted,
+        json!({
+            "version": 1, "active_scheme": null, "packages": [],
+            "settings": {"scheme_library": {"tags": ["builtin"]}},
+        }),
+        dir.path(),
+        "http://127.0.0.1:1",
+    )
+    .await
+    .unwrap();
+    assert_eq!(sync_state(&restarted)["settings"]["scheme_library"], expected);
+}
+
 #[test]
 fn clipboard_sync_preserves_explicit_values_and_clamps_limits() {
     let settings = json!({"android": {
