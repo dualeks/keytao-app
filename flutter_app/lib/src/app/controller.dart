@@ -932,6 +932,40 @@ class AppController extends ChangeNotifier {
   String scheme = 'keytao';
   final schemeLibraryTagOrder = SchemeLibraryTag.values.toList();
   final schemeLibraryTags = {...SchemeLibraryTag.recommended};
+  bool _schemeLibraryModified = false;
+  bool _schemeSettingsLoaded = false;
+
+  Future<void> saveSchemeLibraryPreferences() async {
+    _schemeLibraryModified = true;
+    _changed();
+    if (_applyingCloudProfile) await _operationFinished?.future;
+    if (_schemeSettingsLoaded) {
+      await _persistSchemeSettings(schedule: false);
+    } else if (bridgeReady) {
+      await loadSchemeSyncState();
+    }
+  }
+
+  void _restoreSchemeLibraryPreferences() {
+    if (_schemeLibraryModified) return;
+    final settings = _schemeSettings['scheme_library'];
+    if (settings is! Map) return;
+    if (settings['tags'] case final List tags) {
+      schemeLibraryTags
+        ..clear()
+        ..addAll(SchemeLibraryTag.values.where((tag) => tags.contains(tag.name)));
+    }
+    if (settings['order'] case final List order) {
+      final byName = SchemeLibraryTag.values.asNameMap();
+      schemeLibraryTagOrder
+        ..clear()
+        ..addAll({
+          for (final name in order) ?byName[name],
+          ...SchemeLibraryTag.values,
+        });
+    }
+  }
+
   String source = defaultDownloadSource;
   ReleaseInfoDto? latestRelease;
   SchemeReleaseDto? schemeRelease;
@@ -4557,7 +4591,11 @@ class AppController extends ChangeNotifier {
   Future<void> loadSchemeSyncState() async {
     try {
       _readSchemeSyncState(await core.getSchemeSyncState());
-      if (_rememberInstalledGitSchemes()) {
+      final saveLibraryPreferences =
+          !_schemeSettingsLoaded && _schemeLibraryModified;
+      _schemeSettingsLoaded = true;
+      _restoreSchemeLibraryPreferences();
+      if (_rememberInstalledGitSchemes() || saveLibraryPreferences) {
         await _persistSchemeSettings(schedule: false);
       }
       _changed();
@@ -4572,6 +4610,11 @@ class AppController extends ChangeNotifier {
     final ui = uiSettings;
     return {
       ..._schemeSettings,
+      if (_schemeSettingsLoaded)
+        'scheme_library': {
+          'tags': schemeLibraryTags.map((tag) => tag.name).toList(),
+          'order': schemeLibraryTagOrder.map((tag) => tag.name).toList(),
+        },
       'download_source': source,
       'selected_scheme': scheme,
       if (input != null)

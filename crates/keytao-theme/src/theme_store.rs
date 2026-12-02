@@ -71,6 +71,7 @@ pub struct ThemeSummary {
     pub id: String,
     pub name: String,
     pub built_in: bool,
+    pub category: String,
     pub current: bool,
     pub light: ThemePreviewColors,
     pub dark: ThemePreviewColors,
@@ -213,6 +214,16 @@ fn installed_sources(theme_path: &Path) -> Result<Vec<ThemeSource>, String> {
     Ok(sources)
 }
 
+fn rgba_from_json(value: &Value) -> Option<crate::RgbaColor> {
+    let map = value.as_object()?;
+    Some(crate::RgbaColor {
+        red: map.get("red")?.as_u64()?.min(255) as u8,
+        green: map.get("green")?.as_u64()?.min(255) as u8,
+        blue: map.get("blue")?.as_u64()?.min(255) as u8,
+        alpha: map.get("alpha")?.as_u64()?.min(255) as u8,
+    })
+}
+
 fn preview_colors(source: &ThemeSource, scheme: EffectiveColorScheme) -> ThemePreviewColors {
     let resolved = resolve_theme_source(source, scheme);
     let hex = |color: crate::RgbaColor| {
@@ -221,14 +232,88 @@ fn preview_colors(source: &ThemeSource, scheme: EffectiveColorScheme) -> ThemePr
             color.red, color.green, color.blue, color.alpha
         )
     };
+    let luminance = |c: crate::RgbaColor| {
+        let ch = |v: u8| {
+            let s = v as f32 / 255.0;
+            if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * ch(c.red) + 0.7152 * ch(c.green) + 0.0722 * ch(c.blue)
+    };
+    let mut background = resolved.panel.background;
+    let mut foreground = resolved.candidate.foreground;
+    let backdrop = if scheme == EffectiveColorScheme::Dark {
+        crate::RgbaColor { red: 20, green: 22, blue: 26, alpha: 255 }
+    } else {
+        crate::RgbaColor { red: 255, green: 255, blue: 255, alpha: 255 }
+    };
+    let composite = |fg: crate::RgbaColor, bg: crate::RgbaColor| -> crate::RgbaColor {
+        let a = fg.alpha as f32 / 255.0;
+        let inv = 1.0 - a;
+        crate::RgbaColor {
+            red: (fg.red as f32 * a + bg.red as f32 * inv).round().clamp(0.0, 255.0) as u8,
+            green: (fg.green as f32 * a + bg.green as f32 * inv).round().clamp(0.0, 255.0) as u8,
+            blue: (fg.blue as f32 * a + bg.blue as f32 * inv).round().clamp(0.0, 255.0) as u8,
+            alpha: 255,
+        }
+    };
+    // When a light theme uses a dark desktop glass panel (e.g. liquid-glass),
+    // show its light UI surface and foreground in the light swatch preview.
+    if scheme == EffectiveColorScheme::Light
+        && luminance(composite(background, backdrop)) < 0.35
+        && resolved
+            .ui
+            .background_color
+            .is_some_and(|bg| luminance(bg) >= 0.5)
+    {
+        background = resolved.ui.background_color.unwrap();
+        if let Some(fg) = resolved
+            .mobile
+            .pointer("/candidateBar/foreground")
+            .and_then(rgba_from_json)
+        {
+            foreground = fg;
+        }
+    } else if background.alpha < 220 {
+        // Semi-transparent glass / wallpaper panels should stay true to their
+        // theme hue rather than turning washed-out over an opposite-polarity card.
+        background = resolved
+            .ui
+            .background_color
+            .filter(|bg| bg.alpha >= 220)
+            .unwrap_or_else(|| composite(background, backdrop));
+    } else if background.alpha < 255 {
+        background = composite(background, backdrop);
+    }
     ThemePreviewColors {
-        background: hex(resolved.panel.background),
-        foreground: hex(resolved.candidate.foreground),
+        background: hex(background),
+        foreground: hex(foreground),
         accent: hex(resolved
             .ui
             .accent_color
             .unwrap_or(resolved.candidate.selected_border_color)),
     }
+}
+
+fn theme_category(source: &ThemeSource, built_in: bool) -> &'static str {
+    if !built_in {
+        return "diy";
+    }
+    let has_image = [EffectiveColorScheme::Light, EffectiveColorScheme::Dark]
+        .into_iter()
+        .any(|scheme| {
+            let resolved = resolve_theme_source(source, scheme);
+            resolved
+                .panel
+                .background_image
+                .as_deref()
+                .is_some_and(|id| !id.is_empty())
+                || resolved
+                    .mobile
+                    .pointer("/keyboard/backgroundImage")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !id.is_empty())
+        });
+    if has_image { "image" } else { "solid" }
 }
 
 /// List embedded presets and validated installed source files.
@@ -243,10 +328,12 @@ pub fn list_themes(theme_path: &Path) -> Result<Vec<ThemeSummary>, String> {
     installed_sources(theme_path)?
         .into_iter()
         .map(|source| {
+            let built_in = is_built_in(source.id());
             Ok(ThemeSummary {
                 id: source.id().into(),
                 name: source.name().into(),
-                built_in: is_built_in(source.id()),
+                built_in,
+                category: theme_category(&source, built_in).into(),
                 current: source.id() == current,
                 light: preview_colors(&source, EffectiveColorScheme::Light),
                 dark: preview_colors(&source, EffectiveColorScheme::Dark),
@@ -2709,6 +2796,100 @@ mod tests {
             assert!(list_themes(&dir.theme()).unwrap().iter().any(|preset| {
                 preset.id == id && preset.built_in && preset.current
             }));
+        }
+    }
+
+    #[test]
+    fn library_categories_and_mobile_contrast_cover_all_built_in_themes() {
+        let dir = TempDir::new();
+        let copy_id = duplicate_theme(&dir.theme(), "keytao.art-ink").unwrap();
+        let listed = list_themes(&dir.theme()).unwrap();
+        let solid_count = listed.iter().filter(|t| t.category == "solid").count();
+        let image_count = listed.iter().filter(|t| t.category == "image").count();
+        let diy_count = listed.iter().filter(|t| t.category == "diy").count();
+        assert_eq!(solid_count, 13);
+        assert_eq!(image_count, 7);
+        assert_eq!(diy_count, 1);
+        assert_eq!(
+            listed.iter().find(|t| t.id == "keytao.art-ink").unwrap().category,
+            "image"
+        );
+        assert_eq!(
+            listed.iter().find(|t| t.id == "keytao.default").unwrap().category,
+            "solid"
+        );
+        assert_eq!(
+            listed.iter().find(|t| t.id == copy_id).unwrap().category,
+            "diy"
+        );
+
+        let rgba = |v: &Value| -> crate::RgbaColor { rgba_from_json(v).unwrap() };
+        let over = |fg: crate::RgbaColor, bg: crate::RgbaColor| -> crate::RgbaColor {
+            let a = fg.alpha as f32 / 255.0;
+            let inv = 1.0 - a;
+            crate::RgbaColor {
+                red: (fg.red as f32 * a + bg.red as f32 * inv).round().clamp(0.0, 255.0) as u8,
+                green: (fg.green as f32 * a + bg.green as f32 * inv).round().clamp(0.0, 255.0) as u8,
+                blue: (fg.blue as f32 * a + bg.blue as f32 * inv).round().clamp(0.0, 255.0) as u8,
+                alpha: 255,
+            }
+        };
+
+        for &(id, yaml) in BUILT_IN_THEMES {
+            let source = parse_built_in_theme(id, yaml);
+            for scheme in [EffectiveColorScheme::Light, EffectiveColorScheme::Dark] {
+                let theme = resolve_theme_source(&source, scheme);
+                let base = if scheme == EffectiveColorScheme::Dark {
+                    crate::RgbaColor { red: 17, green: 18, blue: 20, alpha: 255 }
+                } else {
+                    crate::RgbaColor { red: 255, green: 255, blue: 255, alpha: 255 }
+                };
+                let kb = &theme.mobile["keyboard"];
+                let tb = &kb["toolbar"];
+                let cb = &theme.mobile["candidateBar"];
+                let kb_bg = over(rgba(&kb["background"]), base);
+                let tb_bg = over(rgba(&tb["background"]), kb_bg);
+                let key_bg = over(rgba(&kb["key"]["background"]), kb_bg);
+                let key_fg = over(rgba(&kb["key"]["foreground"]), key_bg);
+                let acc_bg = over(rgba(&kb["keyClasses"]["accent"]["background"]), kb_bg);
+                let acc_fg = over(
+                    kb["keyClasses"]["accent"]
+                        .get("foreground")
+                        .map(rgba)
+                        .unwrap_or_else(|| rgba(&kb["key"]["foreground"])),
+                    acc_bg,
+                );
+                let tb_btn = over(rgba(&tb["buttonBackground"]), tb_bg);
+                let tb_act = over(rgba(&tb["activeBackground"]), tb_bg);
+                let tb_sel = over(rgba(&tb["selectedBackground"]), tb_bg);
+                let tb_prs = over(rgba(&tb["pressedBackground"]), tb_bg);
+                let tb_fg = over(rgba(&tb["foreground"]), tb_btn);
+                let tb_sfg = over(rgba(&tb["selectedForeground"]), tb_sel);
+                let cb_bg = over(rgba(&cb["background"]), kb_bg);
+                let cb_item = over(rgba(&cb["itemBackground"]), cb_bg);
+                let cb_sel = over(rgba(&cb["selectedBackground"]), cb_bg);
+                let cb_exp = over(rgba(&cb["expandedBackground"]), base);
+                let cb_fg = over(rgba(&cb["foreground"]), cb_item);
+                let cb_sfg = over(rgba(&cb["selectedForeground"]), cb_sel);
+
+                for (name, bg, fg) in [
+                    ("key.fg/bg", key_bg, key_fg),
+                    ("accent.fg/bg", acc_bg, acc_fg),
+                    ("toolbar.fg/btn", tb_btn, tb_fg),
+                    ("toolbar.fg/act", tb_act, tb_fg),
+                    ("toolbar.sfg/sel", tb_sel, tb_sfg),
+                    ("toolbar.sfg/prs", tb_prs, tb_sfg),
+                    ("candidate.fg/item", cb_item, cb_fg),
+                    ("candidate.sfg/sel", cb_sel, cb_sfg),
+                    ("candidate.fg/exp", cb_exp, cb_fg),
+                ] {
+                    let ratio = crate::contrast_ratio(bg, fg);
+                    assert!(
+                        ratio >= 4.5,
+                        "{id} {scheme:?} {name} contrast {ratio:.2} < 4.5 (bg={bg:?}, fg={fg:?})"
+                    );
+                }
+            }
         }
     }
 

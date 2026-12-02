@@ -41,7 +41,16 @@ light:
         pressedBackground: "#A4C2F6D4"
         pressedForeground: "#11254D"
         borderColor: "#FFFFFFC7"
-      toolbar: {foreground: "#18263D", selectedForeground: "#11254D"}
+      toolbar:
+        foreground: "#18263D"
+        selectedForeground: "#11254D"
+        buttonBackground: "#F7FBFF94"
+        activeBackground: "#DCE8FC9E"
+        selectedBackground: "#CADBFAC2"
+        pressedBackground: "#B1CCFAD4"
+      keyClasses:
+        accent: {background: "#B7CCF48F", foreground: "#17263F"}
+        accentPunctuation: {background: "#B7CCF48F", foreground: "#17263F"}
       keyStates:
         selected: {background: "#CADBFA90", foreground: "#11254D"}
       keyTypes:
@@ -88,4 +97,11 @@ dark:
       keyTypes:
         function: {background: "#4A5D8187"}
         enter: {background: "#537AB7BA", foreground: "#F5F8FF"}
+      toolbar:
+        foreground: "#F2F6FF"
+        selectedForeground: "#FFFFFF"
+        buttonBackground: "#3D4F718F"
+        activeBackground: "#4A5D8196"
+        selectedBackground: "#385680C4"
+        pressedBackground: "#496DA0D4"
     candidateBar: {background: "#20293ADF", itemBackground: "#FFFFFF00", selectedBackground: "#38568096", expandedBackground: "#252F41"}

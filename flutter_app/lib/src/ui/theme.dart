@@ -82,72 +82,172 @@ class AppPalette {
       rgba['green'] as int,
       rgba['blue'] as int,
     );
-    final base = brightness == Brightness.dark ? dark : light;
-    final panel = skin['panel'];
-    final candidate = skin['candidate'];
-    final keyboard = skin['mobile']['keyboard'];
-    final key = keyboard['key'];
-    final background = Color.alphaBlend(
-      color(mobile ? keyboard['background'] : panel['background']),
-      base.ground,
-    );
-    final accent = Color.alphaBlend(
-      color(skin['ui']['accentColor'] ?? candidate['selectedLabelColor']),
-      background,
-    );
-    final ground = Color.lerp(background, accent, .04)!;
-    final inkFallback = ChromeAccent.foreground(ground);
-    Color layer(Color overlay, double strength) {
-      final mixed = Color.lerp(
-        ground,
-        Color.alphaBlend(overlay, ground),
-        strength,
-      )!;
-      return ChromeAccent._contrast(inkFallback, mixed) >= 4.5 ? mixed : ground;
+    Color ensureContrast(
+      Color candidate,
+      List<Color> backgrounds,
+      double minContrast,
+      Color toward,
+    ) {
+      bool passes(Color value) => backgrounds.every(
+        (bg) => ChromeAccent._contrast(value, bg) >= minContrast,
+      );
+      if (passes(candidate)) return candidate;
+      for (var step = 1; step <= 20; step++) {
+        final mixed = Color.lerp(candidate, toward, step / 20)!;
+        if (passes(mixed)) return mixed;
+      }
+      return toward;
     }
 
-    final surface = layer(
-      Color.alphaBlend(
-        color(mobile ? key['background'] : candidate['background']),
-        base.surface,
+    final darkMode = brightness == Brightness.dark;
+    final base = darkMode ? dark : light;
+    final ui = skin['ui'] as Map<String, dynamic>? ?? const {};
+    final panel = skin['panel'] as Map<String, dynamic>;
+    final candidate = skin['candidate'] as Map<String, dynamic>;
+    final keyboard = skin['mobile']['keyboard'] as Map<String, dynamic>;
+    final toolbar = keyboard['toolbar'] as Map<String, dynamic>?;
+
+    final rawAccent = ui['accentColor'] != null
+        ? color(ui['accentColor'])
+        : color(candidate['selectedLabelColor']);
+
+    final rawBg = ui['backgroundColor'] != null
+        ? Color.alphaBlend(color(ui['backgroundColor']), base.ground)
+        : Color.alphaBlend(
+            color(mobile ? keyboard['background'] : panel['background']),
+            base.ground,
+          );
+    final rawLum = rawBg.computeLuminance();
+    final polarityMatches = darkMode ? rawLum <= 0.22 : rawLum >= 0.45;
+    var ground = polarityMatches
+        ? rawBg
+        : Color.lerp(base.ground, rawBg, darkMode ? .12 : .08)!;
+
+    if (darkMode) {
+      if (ground.computeLuminance() > 0.055) {
+        ground = Color.lerp(ground, const Color(0xFF0E1014), .32)!;
+      }
+    } else {
+      final hsl = HSLColor.fromColor(ground);
+      if (hsl.saturation > 0.55) {
+        ground = hsl.withSaturation(0.42).toColor();
+      }
+      if (ground.computeLuminance() > 0.90) {
+        final tint = Color.lerp(const Color(0xFF1A1D24), rawAccent, .22)!;
+        ground = Color.lerp(ground, tint, .048)!;
+      }
+    }
+
+    final accentBase = Color.alphaBlend(rawAccent, ground);
+    Color surface;
+    if (darkMode) {
+      surface = Color.lerp(ground, Colors.white, .078)!;
+      surface = Color.lerp(surface, accentBase, .025)!;
+    } else {
+      surface = Color.lerp(ground, Colors.white, .66)!;
+      if (surface.computeLuminance() < ground.computeLuminance() + 0.045) {
+        surface = Color.lerp(ground, Colors.white, .85)!;
+      }
+    }
+
+    Color controlSurface;
+    if (darkMode) {
+      controlSurface = Color.lerp(surface, Colors.white, .065)!;
+      controlSurface = Color.lerp(controlSurface, accentBase, .035)!;
+    } else {
+      final anchor = Color.lerp(const Color(0xFF1C2029), accentBase, .28)!;
+      controlSurface = Color.lerp(ground, anchor, .065)!;
+    }
+
+    final surfaces = [ground, surface, controlSurface];
+    final accent = ensureContrast(
+      accentBase,
+      [ground, surface],
+      3.0,
+      darkMode ? const Color(0xFFF3F6FF) : const Color(0xFF171920),
+    );
+
+    final rawInk = Color.alphaBlend(
+      color(
+        mobile && toolbar != null && toolbar['foreground'] != null
+            ? toolbar['foreground']
+            : candidate['foreground'],
       ),
-      .55,
+      surface,
     );
-    final control = layer(color(candidate['selectedBackground']), .55);
-    Color readable(Color text) {
-      final opaque = Color.alphaBlend(text, ground);
-      return [
-            ground,
-            surface,
-            control,
-          ].every((bg) => ChromeAccent._contrast(opaque, bg) >= 4.5)
-          ? opaque
-          : inkFallback;
+    final inkPolarityOk = darkMode
+        ? rawInk.computeLuminance() > 0.35
+        : rawInk.computeLuminance() < 0.35;
+    final inkFallback = darkMode
+        ? const Color(0xFFF2F3F6)
+        : const Color(0xFF171920);
+    final ink = ensureContrast(
+      inkPolarityOk ? rawInk : inkFallback,
+      surfaces,
+      7.2,
+      darkMode ? const Color(0xFFF5F6FA) : const Color(0xFF121418),
+    );
+
+    Color secondaryInk(dynamic rawRgba, double lerpFallback, double minContrast) {
+      final sample = Color.alphaBlend(color(rawRgba), surface);
+      final sampleLum = sample.computeLuminance();
+      final polarityOk = darkMode ? sampleLum > 0.16 : sampleLum < 0.62;
+      final distinct = (sampleLum - ink.computeLuminance()).abs() >= 0.04;
+      final seed = polarityOk && distinct
+          ? sample
+          : Color.lerp(ink, surface, lerpFallback)!;
+      return ensureContrast(seed, surfaces, minContrast, ink);
     }
 
-    final muted = readable(
-      color(mobile ? key['hintForeground'] : candidate['commentColor']),
+    final muted = secondaryInk(
+      candidate['commentColor'],
+      darkMode ? .34 : .36,
+      4.6,
     );
+    final mutedSecondary = secondaryInk(
+      candidate['labelColor'],
+      darkMode ? .42 : .42,
+      4.5,
+    );
+    final unselected = ensureContrast(
+      Color.lerp(ink, surface, darkMode ? .50 : .48)!,
+      [ground, surface],
+      3.4,
+      ink,
+    );
+
+    final hairline = darkMode
+        ? Color.lerp(surface, Color.lerp(Colors.white, accent, .20)!, .14)!
+        : Color.lerp(ground, Color.lerp(ink, accent, .22)!, .15)!;
+
+    final success = ensureContrast(
+      base.success,
+      [ground, surface],
+      4.5,
+      darkMode ? const Color(0xFF9DE8BA) : const Color(0xFF115E32),
+    );
+    final error = ensureContrast(
+      base.error,
+      [ground, surface],
+      4.5,
+      darkMode ? const Color(0xFFFFB2A3) : const Color(0xFF8C2618),
+    );
+
     return (
       accent: accent,
       palette: AppPalette._(
         ground: ground,
         surface: surface,
-        controlSurface: control,
-        hairline: Color.alphaBlend(
-          color(mobile ? key['borderColor'] : panel['borderColor']),
-          ground,
-        ),
-        ink: readable(
-          color(mobile ? key['foreground'] : candidate['foreground']),
-        ),
+        controlSurface: controlSurface,
+        hairline: hairline,
+        ink: ink,
         muted: muted,
-        mutedSecondary: readable(color(candidate['labelColor'])),
-        unselected: muted,
-        success: readable(base.success),
+        mutedSecondary: mutedSecondary,
+        unselected: unselected,
+        success: success,
         successBackground: base.successBackground,
         successForeground: base.successForeground,
-        error: readable(base.error),
+        error: error,
       ),
     );
   }
@@ -476,6 +576,7 @@ class KeyTaoTheme extends StatelessWidget {
         : touch
         ? variant['mobile']['keyboard']
         : variant['panel'];
+    final cardBackgroundImageId = skinBackground?['backgroundImage'] as String?;
     final themed = _platformTheme(
       palette,
       primary: primary,
@@ -485,7 +586,7 @@ class KeyTaoTheme extends StatelessWidget {
     return ChromeAccent(
       color: primary,
       palette: palette,
-      skinBackgroundImageId: skinBackground?['backgroundImage'] as String?,
+      skinBackgroundImageId: cardBackgroundImageId,
       child: MaterialApp(
         title: 'KeyTao',
         debugShowCheckedModeBanner: false,

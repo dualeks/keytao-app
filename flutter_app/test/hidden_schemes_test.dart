@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:keytao/src/app/builtin_schemes.dart';
 import 'package:keytao/src/app/controller.dart';
+import 'package:keytao/src/app/options.dart' show SchemeLibraryTag;
 import 'package:keytao/src/app/strings.dart';
 import 'package:keytao/src/rust/api/core.dart' show AddonStatusDto;
 import 'package:keytao/src/rust/api/types.dart';
@@ -116,6 +117,22 @@ void main() {
   tearDown(() {
     controller.dispose();
     RustLib.dispose();
+  });
+
+  testWidgets('scheme library restores the all filter after restart', (
+    tester,
+  ) async {
+    await controller.loadSchemeSyncState();
+    await _pumpLibrary(tester, controller);
+    await tester.tap(find.byKey(const ValueKey('scheme-tag-all')));
+    await tester.pumpAndSettle();
+    expect(controller.schemeLibraryTags, SchemeLibraryTag.values.toSet());
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    controller = createController();
+    await controller.loadSchemeSyncState();
+    expect(controller.schemeLibraryTags, SchemeLibraryTag.values.toSet());
   });
 
   test(

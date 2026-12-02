@@ -8786,15 +8786,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ThemeSummaryDto dco_decode_theme_summary_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return ThemeSummaryDto(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
       builtIn: dco_decode_bool(arr[2]),
-      current: dco_decode_bool(arr[3]),
-      light: dco_decode_theme_preview_colors_dto(arr[4]),
-      dark: dco_decode_theme_preview_colors_dto(arr[5]),
+      category: dco_decode_String(arr[3]),
+      current: dco_decode_bool(arr[4]),
+      light: dco_decode_theme_preview_colors_dto(arr[5]),
+      dark: dco_decode_theme_preview_colors_dto(arr[6]),
     );
   }
 
@@ -11399,6 +11400,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_id = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
     var var_builtIn = sse_decode_bool(deserializer);
+    var var_category = sse_decode_String(deserializer);
     var var_current = sse_decode_bool(deserializer);
     var var_light = sse_decode_theme_preview_colors_dto(deserializer);
     var var_dark = sse_decode_theme_preview_colors_dto(deserializer);
@@ -11406,6 +11408,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       id: var_id,
       name: var_name,
       builtIn: var_builtIn,
+      category: var_category,
       current: var_current,
       light: var_light,
       dark: var_dark,
@@ -13726,6 +13729,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.name, serializer);
     sse_encode_bool(self.builtIn, serializer);
+    sse_encode_String(self.category, serializer);
     sse_encode_bool(self.current, serializer);
     sse_encode_theme_preview_colors_dto(self.light, serializer);
     sse_encode_theme_preview_colors_dto(self.dark, serializer);

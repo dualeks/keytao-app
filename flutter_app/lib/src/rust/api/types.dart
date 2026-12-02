@@ -1873,6 +1873,7 @@ class ThemeSummaryDto {
   final String id;
   final String name;
   final bool builtIn;
+  final String category;
   final bool current;
   final ThemePreviewColorsDto light;
   final ThemePreviewColorsDto dark;
@@ -1881,6 +1882,7 @@ class ThemeSummaryDto {
     required this.id,
     required this.name,
     required this.builtIn,
+    required this.category,
     required this.current,
     required this.light,
     required this.dark,
@@ -1891,6 +1893,7 @@ class ThemeSummaryDto {
       id.hashCode ^
       name.hashCode ^
       builtIn.hashCode ^
+      category.hashCode ^
       current.hashCode ^
       light.hashCode ^
       dark.hashCode;
@@ -1903,6 +1906,7 @@ class ThemeSummaryDto {
           id == other.id &&
           name == other.name &&
           builtIn == other.builtIn &&
+          category == other.category &&
           current == other.current &&
           light == other.light &&
           dark == other.dark;

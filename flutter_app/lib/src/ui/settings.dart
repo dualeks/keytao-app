@@ -452,10 +452,9 @@ class _SettingsCardState extends State<SettingsCard> {
         borderRadius: radius,
       );
       final accent = ChromeAccent.of(context);
-      final background = themeBackgroundImage(
-        c.info.userRoot,
-        ChromeAccent.backgroundImageIdOf(context),
-      );
+      final darkCard = Theme.of(context).brightness == Brightness.dark;
+      final backgroundImageId = ChromeAccent.backgroundImageIdOf(context);
+      final background = themeBackgroundImage(c.info.userRoot, backgroundImageId);
       DecoratedBox schemeCard(Widget child) => DecoratedBox(
         key: const ValueKey('workbench-current-card'),
         decoration: panel.copyWith(
@@ -467,7 +466,7 @@ class _SettingsCardState extends State<SettingsCard> {
             end: Alignment.bottomRight,
             colors: [
               palette.surface,
-              Color.lerp(palette.controlSurface, accent, .12)!,
+              Color.lerp(palette.controlSurface, accent, .10)!,
             ],
           ),
         ),
@@ -482,15 +481,21 @@ class _SettingsCardState extends State<SettingsCard> {
                         borderRadius: radius,
                         child: ShaderMask(
                           blendMode: BlendMode.dstIn,
-                          shaderCallback: (bounds) => const LinearGradient(
+                          shaderCallback: (bounds) => LinearGradient(
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
-                            colors: [
-                              Colors.transparent,
-                              Color(0x55FFFFFF),
-                              Color(0xBFFFFFFF),
-                            ],
-                            stops: [.33, .58, .90],
+                            colors: darkCard
+                                ? const [
+                                    Colors.transparent,
+                                    Color(0x30FFFFFF),
+                                    Color(0x68FFFFFF),
+                                  ]
+                                : const [
+                                    Colors.transparent,
+                                    Color(0x45FFFFFF),
+                                    Color(0x90FFFFFF),
+                                  ],
+                            stops: const [.35, .62, .92],
                           ).createShader(bounds),
                           child: Image(
                             image: background,

@@ -451,6 +451,8 @@ pub struct ThemeSummaryDto {
     pub id: String,
     pub name: String,
     pub built_in: bool,
+    #[serde(default)]
+    pub category: String,
     pub current: bool,
     pub light: ThemePreviewColorsDto,
     pub dark: ThemePreviewColorsDto,

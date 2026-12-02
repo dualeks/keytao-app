@@ -279,7 +279,8 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
   void _moveTag(SchemeLibraryTag tag, SchemeLibraryTag target) {
     final order = widget.controller.schemeLibraryTagOrder;
     final index = order.indexOf(target);
-    setState(() => order.insert(index, order.removeAt(order.indexOf(tag))));
+    order.insert(index, order.removeAt(order.indexOf(tag)));
+    unawaited(widget.controller.saveSchemeLibraryPreferences());
   }
 
   Widget _filterTags(BuildContext context, List<SchemeLibraryTag> order) {
@@ -304,9 +305,10 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
           success: checked,
           icon: checked ? RemixIcons.checkLine : RemixIcons.draggable,
           tooltip: c.isMobile ? null : '拖动排序',
-          onPress: () => setState(() {
+          onPress: () {
             if (!selected.remove(tag)) selected.add(tag);
-          }),
+            unawaited(c.saveSchemeLibraryPreferences());
+          },
         ),
       );
       final feedback = InheritedTheme.captureAll(
@@ -370,11 +372,12 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
           },
           onValueChanged: (value) {
             if (value == null) return;
-            setState(() => selected
+            selected
               ..clear()
               ..addAll(value
                   ? SchemeLibraryTag.values
-                  : SchemeLibraryTag.recommended));
+                  : SchemeLibraryTag.recommended);
+            unawaited(c.saveSchemeLibraryPreferences());
           },
         ),
         for (final tag in order) tagButton(tag),

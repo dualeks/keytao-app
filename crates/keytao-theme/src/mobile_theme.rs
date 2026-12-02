@@ -41,15 +41,48 @@ fn resolve_mobile_theme_for_platform(
         .ui
         .accent_color
         .unwrap_or(pc.candidate.selected_label_color);
+    let base_backdrop = if is_dark {
+        RgbaColor {
+            red: 17,
+            green: 18,
+            blue: 20,
+            alpha: 255,
+        }
+    } else {
+        RgbaColor {
+            red: 255,
+            green: 255,
+            blue: 255,
+            alpha: 255,
+        }
+    };
     let keyboard_background = with_alpha(
         mix_color(pc.panel.background, accent, 0.07),
         pc.panel.background.alpha,
     );
+    let override_keyboard_bg = overrides
+        .pointer("/keyboard/background")
+        .and_then(|value| value.as_str().and_then(parse_color).or_else(|| rgba_value(value)));
+    let polarity_flipped = override_keyboard_bg.is_some_and(|bg| {
+        let ov_light = relative_luminance(composite_over(bg, base_backdrop)) >= 0.45;
+        let pc_light = relative_luminance(composite_over(pc.panel.background, base_backdrop)) >= 0.45;
+        ov_light != pc_light
+    });
+    let surface_base = if polarity_flipped {
+        override_keyboard_bg.unwrap()
+    } else {
+        pc.panel.background
+    };
+    let surface_keyboard_background = if polarity_flipped {
+        override_keyboard_bg.unwrap()
+    } else {
+        keyboard_background
+    };
     let accent_surface = |amount: f32| {
         if ios {
             // UIKit kept both blends unrounded until the final resolved color.
             with_alpha(
-                mix_color(pc.panel.background, accent, 0.07 + 0.93 * amount),
+                mix_color(surface_base, accent, 0.07 + 0.93 * amount),
                 (255.0_f32
                     * if is_dark {
                         (0.66 + 0.36 * amount).min(0.82)
@@ -60,8 +93,8 @@ fn resolve_mobile_theme_for_platform(
             )
         } else {
             with_alpha(
-                mix_color(keyboard_background, accent, amount),
-                pc.panel.background.alpha,
+                mix_color(surface_keyboard_background, accent, amount),
+                surface_base.alpha,
             )
         }
     };
@@ -260,8 +293,188 @@ fn resolve_mobile_theme_for_platform(
         &overrides["keyboard"]["keyStates"]["shiftOn"],
     );
     mobile["keyboard"]["keyStates"]["shiftOn"] = Value::Object(shift_on);
+    ensure_derived_mobile_contrast(&mut mobile, &overrides, pc, accent, base_backdrop);
     sanitize_numbers(&mut mobile);
     mobile
+}
+
+fn rgba_value(value: &Value) -> Option<RgbaColor> {
+    let object = value.as_object()?;
+    Some(RgbaColor {
+        red: object.get("red")?.as_u64()?.min(255) as u8,
+        green: object.get("green")?.as_u64()?.min(255) as u8,
+        blue: object.get("blue")?.as_u64()?.min(255) as u8,
+        alpha: object.get("alpha")?.as_u64()?.min(255) as u8,
+    })
+}
+
+fn composite_over(fg: RgbaColor, bg: RgbaColor) -> RgbaColor {
+    let a = fg.alpha as f32 / 255.0;
+    let inv = 1.0 - a;
+    RgbaColor {
+        red: (fg.red as f32 * a + bg.red as f32 * inv).round().clamp(0.0, 255.0) as u8,
+        green: (fg.green as f32 * a + bg.green as f32 * inv).round().clamp(0.0, 255.0) as u8,
+        blue: (fg.blue as f32 * a + bg.blue as f32 * inv).round().clamp(0.0, 255.0) as u8,
+        alpha: 255,
+    }
+}
+
+fn relative_luminance(c: RgbaColor) -> f32 {
+    fn channel(v: u8) -> f32 {
+        let s = v as f32 / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * channel(c.red) + 0.7152 * channel(c.green) + 0.0722 * channel(c.blue)
+}
+
+fn contrast_ratio(a: RgbaColor, b: RgbaColor) -> f32 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn best_readable_foreground(bg: RgbaColor) -> RgbaColor {
+    let dark_ink = RgbaColor {
+        red: 20,
+        green: 22,
+        blue: 26,
+        alpha: 255,
+    };
+    let light_ink = RgbaColor {
+        red: 255,
+        green: 255,
+        blue: 255,
+        alpha: 255,
+    };
+    if contrast_ratio(light_ink, bg) >= contrast_ratio(dark_ink, bg) {
+        light_ink
+    } else {
+        dark_ink
+    }
+}
+
+/// Guard derived (non-overridden) accent key and toolbar colors against contrast
+/// collapse when PC candidate selection polarity differs from soft mobile tints.
+fn ensure_derived_mobile_contrast(
+    mobile: &mut Value,
+    overrides: &Value,
+    pc: &ResolvedImeTheme,
+    accent: RgbaColor,
+    base_backdrop: RgbaColor,
+) {
+    let Some(kb_bg_raw) = rgba_value(&mobile["keyboard"]["background"]) else {
+        return;
+    };
+    let kb_bg = composite_over(kb_bg_raw, base_backdrop);
+
+    // 1. Accent key class foreground (only when neither key foreground nor accent foreground was overridden).
+    if overrides.pointer("/keyboard/keyClasses/accent/foreground").is_none()
+        && overrides.pointer("/keyboard/key/foreground").is_none()
+    {
+        if let (Some(acc_bg_raw), Some(acc_fg_raw)) = (
+            rgba_value(&mobile["keyboard"]["keyClasses"]["accent"]["background"]),
+            rgba_value(&mobile["keyboard"]["keyClasses"]["accent"]["foreground"]),
+        ) {
+            let acc_bg = composite_over(acc_bg_raw, kb_bg);
+            let acc_fg = composite_over(acc_fg_raw, acc_bg);
+            if contrast_ratio(acc_fg, acc_bg) < 4.5 {
+                let key_fg = rgba_value(&mobile["keyboard"]["key"]["foreground"])
+                    .map(|c| composite_over(c, acc_bg));
+                let replacement = key_fg
+                    .filter(|c| contrast_ratio(*c, acc_bg) >= 4.5)
+                    .unwrap_or_else(|| best_readable_foreground(acc_bg));
+                mobile["keyboard"]["keyClasses"]["accent"]["foreground"] = color(replacement);
+            }
+        }
+    }
+
+    let tb_bg = rgba_value(&mobile["keyboard"]["toolbar"]["background"])
+        .map(|c| composite_over(c, kb_bg))
+        .unwrap_or(kb_bg);
+
+    // 2. Toolbar selectedBackground / selectedForeground.
+    if let (Some(sel_bg_raw), Some(sel_fg_raw)) = (
+        rgba_value(&mobile["keyboard"]["toolbar"]["selectedBackground"]),
+        rgba_value(&mobile["keyboard"]["toolbar"]["selectedForeground"]),
+    ) {
+        let sel_bg = composite_over(sel_bg_raw, tb_bg);
+        let sel_fg = composite_over(sel_fg_raw, sel_bg);
+        if contrast_ratio(sel_fg, sel_bg) < 4.5 {
+            let mut fixed = false;
+            if overrides.pointer("/keyboard/toolbar/selectedBackground").is_none() {
+                let candidate_sel_bg = composite_over(pc.candidate.selected_background, tb_bg);
+                if contrast_ratio(composite_over(sel_fg_raw, candidate_sel_bg), candidate_sel_bg) >= 4.5 {
+                    mobile["keyboard"]["toolbar"]["selectedBackground"] =
+                        color(pc.candidate.selected_background);
+                    fixed = true;
+                }
+            }
+            if !fixed && overrides.pointer("/keyboard/toolbar/selectedForeground").is_none() {
+                let tb_fg = rgba_value(&mobile["keyboard"]["toolbar"]["foreground"])
+                    .map(|c| composite_over(c, sel_bg));
+                let replacement = tb_fg
+                    .filter(|c| contrast_ratio(*c, sel_bg) >= 4.5)
+                    .unwrap_or_else(|| best_readable_foreground(sel_bg));
+                mobile["keyboard"]["toolbar"]["selectedForeground"] = color(replacement);
+            }
+        }
+    }
+
+    // 3. Toolbar activeBackground.
+    if overrides.pointer("/keyboard/toolbar/activeBackground").is_none() {
+        if let (Some(act_bg_raw), Some(tb_fg_raw)) = (
+            rgba_value(&mobile["keyboard"]["toolbar"]["activeBackground"]),
+            rgba_value(&mobile["keyboard"]["toolbar"]["foreground"]),
+        ) {
+            let act_bg = composite_over(act_bg_raw, tb_bg);
+            let tb_fg = composite_over(tb_fg_raw, act_bg);
+            if contrast_ratio(tb_fg, act_bg) < 4.5 {
+                let alpha = rgba_value(&mobile["keyboard"]["toolbar"]["buttonBackground"])
+                    .map(|c| c.alpha.max(200))
+                    .unwrap_or(230);
+                let soft = with_alpha(mix_color(tb_bg, accent, 0.14), alpha);
+                let eff = composite_over(soft, tb_bg);
+                if contrast_ratio(composite_over(tb_fg_raw, eff), eff) >= 4.5 {
+                    mobile["keyboard"]["toolbar"]["activeBackground"] = color(soft);
+                } else {
+                    mobile["keyboard"]["toolbar"]["activeBackground"] =
+                        mobile["keyboard"]["toolbar"]["buttonBackground"].clone();
+                }
+            }
+        }
+    }
+
+    // 4. Toolbar pressedBackground (renders with selectedForeground on all platforms).
+    if overrides.pointer("/keyboard/toolbar/pressedBackground").is_none() {
+        if let (Some(prs_bg_raw), Some(sel_fg_raw), Some(sel_bg_raw)) = (
+            rgba_value(&mobile["keyboard"]["toolbar"]["pressedBackground"]),
+            rgba_value(&mobile["keyboard"]["toolbar"]["selectedForeground"]),
+            rgba_value(&mobile["keyboard"]["toolbar"]["selectedBackground"]),
+        ) {
+            let prs_bg = composite_over(prs_bg_raw, tb_bg);
+            if contrast_ratio(composite_over(sel_fg_raw, prs_bg), prs_bg) < 4.5 {
+                let black = RgbaColor { red: 0, green: 0, blue: 0, alpha: 255 };
+                let white = RgbaColor { red: 255, green: 255, blue: 255, alpha: 255 };
+                let darkened = with_alpha(mix_color(sel_bg_raw, black, 0.14), sel_bg_raw.alpha);
+                let lightened = with_alpha(mix_color(sel_bg_raw, white, 0.14), sel_bg_raw.alpha);
+                let eff_dark = composite_over(darkened, tb_bg);
+                let eff_light = composite_over(lightened, tb_bg);
+                let chosen = if contrast_ratio(composite_over(sel_fg_raw, eff_dark), eff_dark) >= 4.5 {
+                    darkened
+                } else if contrast_ratio(composite_over(sel_fg_raw, eff_light), eff_light) >= 4.5 {
+                    lightened
+                } else {
+                    sel_bg_raw
+                };
+                mobile["keyboard"]["toolbar"]["pressedBackground"] = color(chosen);
+            }
+        }
+    }
 }
 
 /// Resolve `key -> keyTypes -> keyClasses -> keyStates` for the current mode.
