@@ -1011,6 +1011,192 @@ fn local_reimport_replaces_sources_and_preserves_runtime_user_files() {
     assert_eq!(metadata["origin"], path.canonicalize().unwrap().to_str().unwrap());
 }
 
+fn reimport_backups(root: &Path, key: &str) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = fs::read_dir(root.join("migrations")) else {
+        return Vec::new();
+    };
+    entries
+        .map(|entry| entry.unwrap())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&format!("removed-{key}-"))
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+#[test]
+fn reimport_generation_same_source_replaces_shipped_overrides() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let core = open_core(root);
+    let source = source(root, "source");
+    fs::create_dir(source.join("lua")).unwrap();
+    fs::write(source.join("lua/example.lua"), "return 'source'\n").unwrap();
+    let key = import_local_scheme(&core, &source, "Example", None).unwrap();
+    let runtime = materialize_wanxiang_custom(&core, root, &key);
+    let schema = "example.schema.yaml";
+    let lua = "lua/example.lua";
+    let schema_edit = b"schema: {schema_id: example, name: Edited}\n";
+    let lua_edit = b"return 'edited'\n";
+    fs::write(runtime.join(schema), schema_edit).unwrap();
+    materialize_wanxiang_custom(&core, root, &key);
+    fs::write(runtime.join(lua), lua_edit).unwrap();
+    fs::write(
+        runtime.join("example.custom.yaml"),
+        b"patch: {kept: true}\n",
+    )
+    .unwrap();
+    let version = core.state().installed_packages[&key].version.clone();
+
+    assert_eq!(
+        import_local_scheme(&core, &source, "Example", Some(&key)).unwrap(),
+        key
+    );
+    assert_eq!(core.state().installed_packages[&key].version, version);
+    materialize_wanxiang_custom(&core, root, &key);
+    assert_eq!(
+        fs::read(runtime.join(schema)).unwrap(),
+        fs::read(source.join(schema)).unwrap()
+    );
+    assert_eq!(
+        fs::read(runtime.join(lua)).unwrap(),
+        fs::read(source.join(lua)).unwrap()
+    );
+    assert_eq!(
+        fs::read(runtime.join("example.custom.yaml")).unwrap(),
+        b"patch: {kept: true}\n"
+    );
+    let backups = reimport_backups(root, &key);
+    assert_eq!(backups.len(), 1);
+    assert_eq!(fs::read(backups[0].join(schema)).unwrap(), schema_edit);
+    assert_eq!(fs::read(backups[0].join(lua)).unwrap(), lua_edit);
+    assert!(!backups[0].join("example.custom.yaml").exists());
+}
+
+#[test]
+fn reimport_generation_plain_redeploy_preserves_edits() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let core = open_core(root);
+    let source = source(root, "source");
+    let key = import_local_scheme(&core, &source, "Example", None).unwrap();
+    let runtime = materialize_wanxiang_custom(&core, root, &key);
+    let schema = runtime.join("example.schema.yaml");
+    let edit = b"schema: {schema_id: example, name: Edited}\n";
+    fs::write(&schema, edit).unwrap();
+
+    materialize_wanxiang_custom(&core, root, &key);
+    assert_eq!(fs::read(schema).unwrap(), edit);
+    assert!(reimport_backups(root, &key).is_empty());
+}
+
+#[test]
+fn reimport_generation_preserves_shipped_user_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let core = open_core(root);
+    let source = source(root, "source");
+    let shipped = [
+        (
+            "default.custom.yaml",
+            "patch: {fixture: source}\n",
+            "patch: {fixture: edited}\n",
+        ),
+        (
+            "example.user.dict.yaml",
+            "name: example.user\n...\n旧\ta\n",
+            "name: example.user\n...\n新\ta\n",
+        ),
+        ("custom_phrase.txt", "旧\ta\n", "新\ta\n"),
+    ];
+    for (path, original, _) in shipped {
+        fs::write(source.join(path), original).unwrap();
+    }
+    let key = import_local_scheme(&core, &source, "Example", None).unwrap();
+    let source_files = stored_files(&core, &key);
+    let runtime = materialize_wanxiang_custom(&core, root, &key);
+    for (path, _, edited) in shipped {
+        assert!(source_files.contains_key(path), "{path}");
+        fs::write(runtime.join(path), edited).unwrap();
+    }
+    materialize_wanxiang_custom(&core, root, &key);
+    let expected: Vec<_> = shipped
+        .iter()
+        .map(|(path, _, _)| fs::read(runtime.join(path)).unwrap())
+        .collect();
+    assert!(String::from_utf8_lossy(&expected[0]).contains("fixture: edited"));
+
+    import_local_scheme(&core, &source, "Example", Some(&key)).unwrap();
+    materialize_wanxiang_custom(&core, root, &key);
+    for ((path, _, _), expected) in shipped.into_iter().zip(expected) {
+        assert_eq!(fs::read(runtime.join(path)).unwrap(), expected, "{path}");
+    }
+    assert!(reimport_backups(root, &key).is_empty());
+}
+
+#[test]
+fn reimport_generation_keeps_app_rewritten_windows_lua_and_managed_custom() {
+    use crate::scheme_host::tests::AddonHost;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let host = AddonHost::for_platform(root, Platform::Windows);
+    let source = source(root, "source");
+    let schema = "example.schema.yaml";
+    fs::write(
+        source.join(schema),
+        "schema: {schema_id: example, name: Example}\nengine:\n  translators:\n    - lua_translator@sample\n",
+    )
+    .unwrap();
+    fs::create_dir(source.join("lua")).unwrap();
+    fs::write(source.join("rime.lua"), "sample = require('sample')\n").unwrap();
+    fs::write(source.join("lua/sample.lua"), "return function() end\n").unwrap();
+    let custom = "example.custom.yaml";
+    fs::write(source.join(custom), "patch: {fixture: source}\n").unwrap();
+    crate::ime_settings::set_candidate_page_size(&host.root, Some(7)).unwrap();
+    let key = import_local_scheme(&host.core, &source, "Example", None).unwrap();
+    let runtime = materialize_wanxiang_custom(&host.core, &host.root, &key);
+    let rewritten = [schema, custom, "rime.lua"].map(|path| {
+        let bytes = fs::read(runtime.join(path)).unwrap();
+        if path != "rime.lua" {
+            assert_ne!(bytes, fs::read(source.join(path)).unwrap(), "{path}");
+        }
+        bytes
+    });
+
+    import_local_scheme(&host.core, &source, "Example", Some(&key)).unwrap();
+    materialize_wanxiang_custom(&host.core, &host.root, &key);
+    for (path, expected) in [schema, custom, "rime.lua"].into_iter().zip(rewritten) {
+        assert_eq!(fs::read(runtime.join(path)).unwrap(), expected, "{path}");
+    }
+    assert!(reimport_backups(&host.root, &key).is_empty());
+}
+
+#[test]
+fn reimport_generation_legacy_store_preserves_edits() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let core = open_core(root);
+    let source = source(root, "source");
+    let key = import_local_scheme(&core, &source, "Example", None).unwrap();
+    let metadata = PackageStore::new(&core).metadata_path(&key);
+    let mut stored: serde_json::Value =
+        serde_json::from_slice(&fs::read(&metadata).unwrap()).unwrap();
+    stored.as_object_mut().unwrap().remove("import_id");
+    fs::write(metadata, serde_json::to_vec(&stored).unwrap()).unwrap();
+    let runtime = materialize_wanxiang_custom(&core, root, &key);
+    let schema = runtime.join("example.schema.yaml");
+    let edit = b"schema: {schema_id: example, name: Edited}\n";
+    fs::write(&schema, edit).unwrap();
+
+    materialize_wanxiang_custom(&core, root, &key);
+    assert_eq!(fs::read(schema).unwrap(), edit);
+    assert!(reimport_backups(root, &key).is_empty());
+}
+
 fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
     let mut writer = zip::ZipWriter::new(fs::File::create(path).unwrap());
     let options = zip::write::SimpleFileOptions::default();

@@ -36,6 +36,8 @@ pub(crate) struct StoredPackage {
     pub(crate) installed_at: u64,
     pub(crate) files: Vec<PackageFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) import_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) variant: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) grammar: Option<serde_json::Value>,
@@ -47,7 +49,31 @@ pub(crate) struct StoredPackage {
     pub(crate) meta: PackageMeta,
 }
 
-struct PackageStage(PathBuf);
+tokio::task_local! {
+    pub(crate) static REPAIR_SOURCE_KEY: String;
+}
+
+pub(crate) fn source_import_id(
+    key: &str,
+    previous: Option<&StoredPackage>,
+) -> Result<Option<String>, CoreError> {
+    if REPAIR_SOURCE_KEY
+        .try_with(|repair| repair == key)
+        .unwrap_or(false)
+    {
+        return Ok(previous.and_then(|stored| stored.import_id.clone()));
+    }
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|error| CoreError::Other(error.to_string()))?;
+    Ok(Some(format!("{:032x}", u128::from_be_bytes(bytes))))
+}
+
+enum ArchiveImportId {
+    NewSource,
+    Keep(Option<String>),
+}
+
+pub(crate) struct PackageStage(pub(crate) PathBuf);
 
 impl Drop for PackageStage {
     fn drop(&mut self) {
@@ -266,7 +292,7 @@ impl<'a> PackageStore<'a> {
         })
     }
 
-    fn stage(&self) -> Result<PackageStage, CoreError> {
+    pub(crate) fn stage(&self) -> Result<PackageStage, CoreError> {
         let root = self.staging_root()?;
         let temporary =
             tempfile::tempdir_in(&root).map_err(|error| context("创建临时目录", &root, error))?;
@@ -458,7 +484,31 @@ impl<'a> PackageStore<'a> {
         meta: &PackageMeta,
         origin: Option<&str>,
     ) -> Result<(), CoreError> {
-        self.write_archive_with(reader, meta, origin, false, package_fs::rename)
+        self.write_archive_with(
+            reader,
+            meta,
+            origin,
+            false,
+            ArchiveImportId::NewSource,
+            package_fs::rename,
+        )
+    }
+
+    pub(crate) fn write_archive_with_import_id(
+        &self,
+        reader: impl Read + Seek,
+        meta: &PackageMeta,
+        origin: Option<&str>,
+        import_id: Option<String>,
+    ) -> Result<(), CoreError> {
+        self.write_archive_with(
+            reader,
+            meta,
+            origin,
+            false,
+            ArchiveImportId::Keep(import_id),
+            package_fs::rename,
+        )
     }
 
     pub(crate) fn write_downloaded_archive(
@@ -467,7 +517,14 @@ impl<'a> PackageStore<'a> {
         meta: &PackageMeta,
         origin: Option<&str>,
     ) -> Result<(), CoreError> {
-        self.write_archive_with(reader, meta, origin, true, package_fs::rename)
+        self.write_archive_with(
+            reader,
+            meta,
+            origin,
+            true,
+            ArchiveImportId::NewSource,
+            package_fs::rename,
+        )
     }
 
     fn write_archive_with(
@@ -476,6 +533,7 @@ impl<'a> PackageStore<'a> {
         meta: &PackageMeta,
         origin: Option<&str>,
         downloaded: bool,
+        import_id: ArchiveImportId,
         rename_new: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
     ) -> Result<(), CoreError> {
         let destination = self.checked_package_path(&meta.scheme_key)?;
@@ -565,6 +623,12 @@ impl<'a> PackageStore<'a> {
         }
         let stored = StoredPackage {
             key: meta.scheme_key.clone(),
+            import_id: match import_id {
+                ArchiveImportId::NewSource => {
+                    source_import_id(&meta.scheme_key, previous.as_ref())?
+                }
+                ArchiveImportId::Keep(import_id) => import_id,
+            },
             origin: origin.map(str::to_owned).or_else(|| previous.and_then(|stored| stored.origin)),
             installed_at: meta.installed_at_unix,
             files,
@@ -598,7 +662,7 @@ impl<'a> PackageStore<'a> {
         publish_directory(&destination, &stage.0, rename_new)
     }
 
-    fn recover_old(&self, key: &str) -> Result<(), CoreError> {
+    pub(crate) fn recover_old(&self, key: &str) -> Result<(), CoreError> {
         let destination = self.checked_package_path(key)?;
         let old = destination.with_file_name(format!(".old-{key}"));
         if !old
@@ -850,10 +914,11 @@ impl<'a> PackageStore<'a> {
                         {
                             return Ok(());
                         }
-                        self.write_archive(
+                        self.write_archive_with_import_id(
                             fs::File::open(&zip_path)
                                 .map_err(|error| context("打开文件", &zip_path, error))?,
                             &meta,
+                            None,
                             None,
                         )?;
                     }
@@ -1088,7 +1153,7 @@ pub(crate) fn publish_directory_then(
     Ok(())
 }
 
-fn sync_directory(path: &Path) -> std::io::Result<()> {
+pub(crate) fn sync_directory(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     fs::File::open(path)
         .and_then(|directory| directory.sync_all())
@@ -1098,7 +1163,7 @@ fn sync_directory(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn sync_package_directories(path: &Path) -> std::io::Result<()> {
+pub(crate) fn sync_package_directories(path: &Path) -> std::io::Result<()> {
     for entry in fs::read_dir(path).map_err(|error| context("读取目录", path, error))? {
         let entry = entry.map_err(|error| context("读取目录项", path, error))?;
         if entry
@@ -1246,7 +1311,7 @@ mod tests {
         let bytes = archive(&[("example.schema.yaml", b"abc")]);
         let meta = metadata("local-example", &bytes);
         store
-            .write_archive(Cursor::new(&bytes), &meta, Some("/import/example"))
+            .write_archive_with_import_id(Cursor::new(&bytes), &meta, Some("/import/example"), None)
             .unwrap();
         assert_eq!(store.root(), directory.path().join("scheme-packages"));
         assert_eq!(
@@ -1309,6 +1374,8 @@ mod tests {
         fs::write(store.active_manifest_path(), b"preserved activation").unwrap();
         store.migrate().unwrap();
         let before = store.read_metadata_bytes("keytao").unwrap();
+        let migrated: serde_json::Value = serde_json::from_slice(&before).unwrap();
+        assert!(migrated.get("import_id").is_none());
         assert!(store.root().join(".layout-v2").is_file());
         for key in ["keytao", "local-example"] {
             assert_eq!(store.read_files(key).unwrap().0.len(), 2);
@@ -1535,6 +1602,7 @@ mod tests {
             &metadata("keytao", &new),
             None,
             false,
+            ArchiveImportId::NewSource,
             |source, destination| {
                 assert!(source.join("package.json").is_file());
                 assert!(!destination.exists());
