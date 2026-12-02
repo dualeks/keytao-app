@@ -3089,6 +3089,18 @@ pub(crate) mod tests {
         }
     }
 
+    fn mobile_key_colors(
+        mobile: &Value,
+        keyboard_bg: crate::RgbaColor,
+        spec: Value,
+    ) -> (crate::RgbaColor, crate::RgbaColor) {
+        let key: crate::mobile_layout::MobileKey = serde_json::from_value(spec).unwrap();
+        let style = crate::mobile_theme::resolve_mobile_key_style(mobile, &key, false, false, false);
+        let bg = over(rgba(&style["background"]), keyboard_bg);
+        let fg = over(rgba(&style["foreground"]), bg);
+        (bg, fg)
+    }
+
     pub(crate) fn assert_mobile_contrast(
         id: &str,
         scheme: EffectiveColorScheme,
@@ -3100,21 +3112,10 @@ pub(crate) mod tests {
             crate::RgbaColor { red: 255, green: 255, blue: 255, alpha: 255 }
         };
         let kb = &mobile["keyboard"];
-        let key = &kb["key"];
         let tb = &kb["toolbar"];
         let cb = &mobile["candidateBar"];
         let kb_bg = over(rgba(&kb["background"]), base);
         let tb_bg = over(rgba(&tb["background"]), kb_bg);
-        let key_bg = over(rgba(&key["background"]), kb_bg);
-        let key_fg = over(rgba(&key["foreground"]), key_bg);
-        let acc_bg = over(rgba(&kb["keyClasses"]["accent"]["background"]), kb_bg);
-        let acc_fg = over(
-            kb["keyClasses"]["accent"]
-                .get("foreground")
-                .map(rgba)
-                .unwrap_or_else(|| rgba(&key["foreground"])),
-            acc_bg,
-        );
         let tb_btn = over(rgba(&tb["buttonBackground"]), tb_bg);
         let tb_act = over(rgba(&tb["activeBackground"]), tb_bg);
         let tb_sel = over(rgba(&tb["selectedBackground"]), tb_bg);
@@ -3128,33 +3129,47 @@ pub(crate) mod tests {
         let cb_fg = over(rgba(&cb["foreground"]), cb_item);
         let cb_sfg = over(rgba(&cb["selectedForeground"]), cb_sel);
 
+        let key_colors = |spec| mobile_key_colors(mobile, kb_bg, spec);
         let pairs = [
-            ("key.fg/bg", key_bg, key_fg),
-            ("accent.fg/bg", acc_bg, acc_fg),
-            ("toolbar.fg/btn", tb_btn, tb_fg),
-            ("toolbar.fg/act", tb_act, tb_fg),
-            ("toolbar.sfg/sel", tb_sel, tb_sfg),
-            ("toolbar.sfg/prs", tb_prs, tb_sfg),
-            ("candidate.fg/item", cb_item, cb_fg),
-            ("candidate.sfg/sel", cb_sel, cb_sfg),
-            ("candidate.fg/exp", cb_exp, cb_fg),
+            ("key.fg/bg", key_colors(json!({"label": "a"}))),
+            (
+                "accent.fg/bg",
+                key_colors(json!({"label": "a", "style": "accent"})),
+            ),
+            ("toolbar.fg/btn", (tb_btn, tb_fg)),
+            ("toolbar.fg/act", (tb_act, tb_fg)),
+            ("toolbar.sfg/sel", (tb_sel, tb_sfg)),
+            ("toolbar.sfg/prs", (tb_prs, tb_sfg)),
+            ("candidate.fg/item", (cb_item, cb_fg)),
+            ("candidate.sfg/sel", (cb_sel, cb_sfg)),
+            ("candidate.fg/exp", (cb_exp, cb_fg)),
+            (
+                "keyTypes.function",
+                key_colors(json!({"label": "mode", "action": {"type": "mode"}})),
+            ),
+            (
+                "keyTypes.enter",
+                key_colors(json!({"label": "enter", "action": {"type": "enter"}})),
+            ),
+            (
+                "keyTypes.space",
+                key_colors(json!({"label": "space", "action": {"type": "space"}})),
+            ),
+            (
+                "keyTypes.backspace",
+                key_colors(json!({"label": "backspace", "action": {"type": "backspace"}})),
+            ),
+            (
+                "keyTypes.shift",
+                key_colors(json!({"label": "shift", "action": {"type": "shift"}})),
+            ),
+            (
+                "keyClasses.accentPunctuation",
+                key_colors(json!({"label": "."})),
+            ),
         ];
-        let styles = [
-            ("keyTypes", "function"),
-            ("keyTypes", "enter"),
-            ("keyTypes", "space"),
-            ("keyTypes", "backspace"),
-            ("keyTypes", "shift"),
-            ("keyClasses", "accentPunctuation"),
-        ];
-        let style_pairs = styles.into_iter().map(|(group, name)| {
-            let style = &kb[group][name];
-            let bg = over(rgba(style.get("background").unwrap_or(&key["background"])), kb_bg);
-            let fg = over(rgba(style.get("foreground").unwrap_or(&key["foreground"])), bg);
-            (format!("{group}.{name}"), bg, fg)
-        });
-        let mut lowest = (String::new(), f64::INFINITY);
-        for (name, bg, fg) in pairs.into_iter().map(|(name, bg, fg)| (name.into(), bg, fg)).chain(style_pairs) {
+        let mut lowest = ("", f64::INFINITY);
+        for (name, (bg, fg)) in pairs {
             let ratio = crate::contrast_ratio(bg, fg);
             assert!(
                 ratio >= 4.5,
@@ -3164,7 +3179,23 @@ pub(crate) mod tests {
                 lowest = (name, ratio);
             }
         }
-        lowest
+        (lowest.0.into(), lowest.1)
+    }
+
+    #[test]
+    #[should_panic(expected = "keyTypes.space contrast 1.00 < 4.5")]
+    fn mobile_contrast_rejects_white_space_with_inherited_function_foreground() {
+        let yaml = built_in_yaml("keytao.qinghua").unwrap();
+        let mut source = parse_built_in_theme("keytao.qinghua", yaml).value;
+        let id = "test.inherited-space";
+        source["meta"]["id"] = json!(id);
+        let key_types = &mut source["light"]["mobile"]["keyboard"]["keyTypes"];
+        key_types["function"] = json!({"background": "#1F4E9C", "foreground": "#FFFFFF"});
+        key_types["space"] = json!({"background": "#FFFFFF"});
+        let scheme = EffectiveColorScheme::Light;
+        let theme = resolve_theme_source(&parse_source_value(source).unwrap(), scheme);
+
+        assert_mobile_contrast(id, scheme, &theme.mobile);
     }
 
     #[test]
@@ -3239,13 +3270,20 @@ pub(crate) mod tests {
             })
             .unwrap();
             let kb_bg = over(rgba(&kb["background"]), base);
-            for (name, key) in [
-                ("function", &kb["keyTypes"]["function"]),
-                ("accentPunctuation", &kb["keyClasses"]["accentPunctuation"]),
+            for (name, key, spec) in [
+                (
+                    "function",
+                    &kb["keyTypes"]["function"],
+                    json!({"label": "mode", "action": {"type": "mode"}}),
+                ),
+                (
+                    "accentPunctuation",
+                    &kb["keyClasses"]["accentPunctuation"],
+                    json!({"label": "."}),
+                ),
             ] {
                 assert!(key.get("foreground").is_none(), "{name} must inherit foreground");
-                let bg = over(rgba(&key["background"]), kb_bg);
-                let fg = over(rgba(&kb["key"]["foreground"]), bg);
+                let (bg, fg) = mobile_key_colors(&theme.mobile, kb_bg, spec);
                 let ratio = crate::contrast_ratio(bg, fg);
                 assert!(
                     ratio >= 4.5,
