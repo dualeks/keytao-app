@@ -40,6 +40,15 @@ const BUILT_IN_THEMES: &[(&str, &str)] = &[
     ("keytao.frosted-glass", include_str!("../presets/frosted-glass.yaml")),
     ("keytao.liquid-glass", include_str!("../presets/liquid-glass.yaml")),
     ("keytao.cinnabar", include_str!("../presets/cinnabar.yaml")),
+    ("keytao.qinghua", include_str!("../presets/qinghua.yaml")),
+    ("keytao.mojin", include_str!("../presets/mojin.yaml")),
+    ("keytao.sakura-plum", include_str!("../presets/sakura-plum.yaml")),
+    ("keytao.handheld", include_str!("../presets/handheld.yaml")),
+    ("keytao.terminal", include_str!("../presets/terminal.yaml")),
+    ("keytao.high-contrast", include_str!("../presets/high-contrast.yaml")),
+    ("keytao.neon", include_str!("../presets/neon.yaml")),
+    ("keytao.sunset", include_str!("../presets/sunset.yaml")),
+    ("keytao.dunhuang", include_str!("../presets/dunhuang.yaml")),
     ("keytao.art-ink", include_str!("../../../docs/themes/recipes/ink.json")),
     ("keytao.art-tide", include_str!("../../../docs/themes/recipes/tide.json")),
     ("keytao.art-dune", include_str!("../../../docs/themes/recipes/dune.json")),
@@ -2838,7 +2847,7 @@ mod tests {
         let solid_count = listed.iter().filter(|t| t.category == "solid").count();
         let image_count = listed.iter().filter(|t| t.category == "image").count();
         let diy_count = listed.iter().filter(|t| t.category == "diy").count();
-        assert_eq!(solid_count, 13);
+        assert_eq!(solid_count, 22);
         assert_eq!(image_count, 7);
         assert_eq!(diy_count, 1);
         assert_eq!(
@@ -2866,6 +2875,7 @@ mod tests {
             }
         };
 
+        let mut key_style_failures = Vec::new();
         for &(id, yaml) in BUILT_IN_THEMES {
             let source = parse_built_in_theme(id, yaml);
             for scheme in [EffectiveColorScheme::Light, EffectiveColorScheme::Dark] {
@@ -2876,18 +2886,19 @@ mod tests {
                     crate::RgbaColor { red: 255, green: 255, blue: 255, alpha: 255 }
                 };
                 let kb = &theme.mobile["keyboard"];
+                let key = &kb["key"];
                 let tb = &kb["toolbar"];
                 let cb = &theme.mobile["candidateBar"];
                 let kb_bg = over(rgba(&kb["background"]), base);
                 let tb_bg = over(rgba(&tb["background"]), kb_bg);
-                let key_bg = over(rgba(&kb["key"]["background"]), kb_bg);
-                let key_fg = over(rgba(&kb["key"]["foreground"]), key_bg);
+                let key_bg = over(rgba(&key["background"]), kb_bg);
+                let key_fg = over(rgba(&key["foreground"]), key_bg);
                 let acc_bg = over(rgba(&kb["keyClasses"]["accent"]["background"]), kb_bg);
                 let acc_fg = over(
                     kb["keyClasses"]["accent"]
                         .get("foreground")
                         .map(rgba)
-                        .unwrap_or_else(|| rgba(&kb["key"]["foreground"])),
+                        .unwrap_or_else(|| rgba(&key["foreground"])),
                     acc_bg,
                 );
                 let tb_btn = over(rgba(&tb["buttonBackground"]), tb_bg);
@@ -2920,8 +2931,38 @@ mod tests {
                         "{id} {scheme:?} {name} contrast {ratio:.2} < 4.5 (bg={bg:?}, fg={fg:?})"
                     );
                 }
+
+                for (group, name) in [
+                    ("keyTypes", "function"),
+                    ("keyTypes", "enter"),
+                    ("keyTypes", "space"),
+                    ("keyTypes", "backspace"),
+                    ("keyTypes", "shift"),
+                    ("keyClasses", "accentPunctuation"),
+                ] {
+                    let style = &kb[group][name];
+                    let bg = over(
+                        rgba(style.get("background").unwrap_or(&key["background"])),
+                        kb_bg,
+                    );
+                    let fg = over(
+                        rgba(style.get("foreground").unwrap_or(&key["foreground"])),
+                        bg,
+                    );
+                    let ratio = crate::contrast_ratio(bg, fg);
+                    if ratio < 4.5 {
+                        key_style_failures.push(format!(
+                            "{id} {scheme:?} {group}.{name} contrast {ratio:.2} < 4.5 (bg={bg:?}, fg={fg:?})"
+                        ));
+                    }
+                }
             }
         }
+        assert!(
+            key_style_failures.is_empty(),
+            "{}",
+            key_style_failures.join("\n")
+        );
 
         for (scheme, source_overrides) in [
             (
