@@ -257,6 +257,13 @@ where
     Ok(updates)
 }
 
+fn preferred_download_source(core: &Core) -> String {
+    core.state().scheme_sync_settings["download_source"]
+        .as_str()
+        .unwrap_or("gitee")
+        .to_owned()
+}
+
 pub async fn check_scheme_updates(
     core: &Core,
     only: Option<&str>,
@@ -264,10 +271,7 @@ pub async fn check_scheme_updates(
     check_scheme_updates_with(core, only, |scheme_key| async move {
         if scheme_key == "keytao" {
             let release = crate::scheme::fetch_latest_release_with(core, only.is_none()).await?;
-            let source = core.state().scheme_sync_settings["download_source"]
-                .as_str()
-                .unwrap_or("gitee")
-                .to_owned();
+            let source = preferred_download_source(core);
             Ok(keytao_package(core, &release, &source)
                 .map(|(version, _)| version)
                 .unwrap_or_default())
@@ -1198,10 +1202,12 @@ async fn repair_package_with_mode(
                 };
                 return res.map_err(CoreError::Other);
             }
-            match download_scheme_package(core, &key, "github", root).await {
+            let source = preferred_download_source(core);
+            match download_scheme_package(core, &key, &source, root).await {
                 Ok(()) => Ok(()),
                 Err(first_err) if key == "keytao" => {
-                    download_scheme_package(core, &key, "gitee", root)
+                    let fallback = if source == "github" { "gitee" } else { "github" };
+                    download_scheme_package(core, &key, fallback, root)
                         .await
                         .map_err(|_| first_err)
                 }
