@@ -1147,6 +1147,7 @@ fn prepare_runtime(
         &mut owned,
         &mut generated,
         &user,
+        &bundled_files,
     )?;
     if !key.starts_with("builtin/") && (!user.is_empty() || !generated.is_empty()) {
         add_bundled_dependencies(
@@ -1213,7 +1214,8 @@ fn prepare_runtime(
                     .map(|source| source.read().map(Cow::into_owned))
                     .transpose()
             };
-            let custom = source(&custom_file)?.unwrap_or_default();
+            let (custom, _) = managed_custom::custom_base(&custom_file, source)?;
+            let custom = custom.unwrap_or_default();
             if let Some((patched, tables)) = crate::dictionary_editor::project(
                 &runtime,
                 id,
@@ -1955,6 +1957,7 @@ fn regenerate_custom(
     owned: &mut RuntimeFiles,
     generated: &mut Files,
     user: &Files,
+    bundled: &RuntimeFiles,
 ) -> Result<(), CoreError> {
     let staging = tempfile::Builder::new()
         .prefix(".keytao-materialize-")
@@ -1984,20 +1987,54 @@ fn regenerate_custom(
         fs::create_dir_all(destination.parent().unwrap())?;
         fs::write(destination, bytes)?;
     }
+    for id in schemas {
+        let relative = format!("{id}.custom.yaml");
+        let template = format!("custom/{relative}");
+        if !owned.contains_key(&template)
+            && !user.contains_key(&template)
+            && !generated.contains_key(&template)
+            && !bundled.contains_key(&template)
+        {
+            continue;
+        }
+        for path in [relative, template] {
+            if let Some(bytes) = generated.get(&path) {
+                let destination = safe(stage, &path)?;
+                fs::create_dir_all(destination.parent().unwrap())?;
+                fs::write(destination, bytes)?;
+            } else if !owned.contains_key(&path)
+                && !user.contains_key(&path)
+                && let Some(source) = bundled.get(&path)
+            {
+                let destination = safe(stage, &path)?;
+                fs::create_dir_all(destination.parent().unwrap())?;
+                source.copy_to(&mut fs::File::create(destination)?)?;
+            }
+        }
+    }
     if let Some(page_size) = page_size {
         fs::write(
             stage.join(keytao_core::english_mode::SETTINGS_FILE),
             serde_json::to_vec(&serde_json::json!({ "candidatePageSize": page_size }))?,
         )?;
     }
-    managed_custom::regenerate_with_options(stage, &active, Some(&shipped), crate::scheme::is_local_scheme_key(key), choices)
-        .map_err(CoreError::Other)?;
+    managed_custom::regenerate_with_options(
+        stage,
+        &active,
+        Some(&shipped),
+        crate::scheme::is_local_scheme_key(key),
+        choices,
+    )
+    .map_err(CoreError::Other)?;
     {
         for (id, model) in &choices.rerankers {
-            if id == EASY_EN_ADDON_ID { continue; }
+            if id == EASY_EN_ADDON_ID {
+                continue;
+            }
             let relative = format!("{id}.custom.yaml");
-            let path = safe(stage, &relative)?;
-            let content = String::from_utf8(read_optional(&path)?.unwrap_or_default())
+            let (base, _) =
+                managed_custom::custom_base(&relative, |path| read_optional(&safe(stage, path)?))?;
+            let content = String::from_utf8(base.unwrap_or_default())
                 .map_err(|error| CoreError::Other(error.to_string()))?;
             let schema_path = safe(stage, &format!("{id}.schema.yaml"))?;
             let schema = crate::upload_bundle::read_rime_yaml(&fs::read(schema_path)?)

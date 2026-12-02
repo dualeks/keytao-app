@@ -777,6 +777,200 @@ end
     }
 }
 
+const WANXIANG_CUSTOM: &str = "wanxiang_pro.custom.yaml";
+const WANXIANG_TEMPLATE_PATH: &str = "custom/wanxiang_pro.custom.yaml";
+const WANXIANG_TEMPLATE: &str = include_str!("testdata/wanxiang_pro.custom.yaml");
+
+fn wanxiang_custom_source(root: &Path, grammar: bool, template: bool) -> std::path::PathBuf {
+    let source = root.join("wanxiang-source");
+    fs::create_dir_all(source.join("custom")).unwrap();
+    let mut schema = String::from(concat!(
+        "schema: {schema_id: wanxiang_pro, name: Wanxiang Pro}\n",
+        "engine:\n",
+        "  processors: [speller, selector, express_editor]\n",
+        "  segmentors: [abc_segmentor, fallback_segmentor]\n",
+        "  translators: [table_translator]\n",
+        "  filters: [uniquifier]\n",
+        "speller: {alphabet: ab}\n",
+        "translator: {dictionary: wanxiang_pro, enable_user_dict: false}\n",
+    ));
+    if grammar {
+        schema.push_str("grammar:\n  language: wanxiang-lts-zh-hans\n");
+    }
+    fs::write(source.join("wanxiang_pro.schema.yaml"), schema).unwrap();
+    fs::write(
+        source.join("wanxiang_pro.dict.yaml"),
+        "---\nname: wanxiang_pro\nversion: '1'\n...\n词\tb\n",
+    )
+    .unwrap();
+    fs::write(
+        source.join("wanxiang_algebra.yaml"),
+        concat!(
+            "pro:\n",
+            "  自然码: {__append: ['derive/^a$/ab/']}\n",
+            "  直接辅助: {__append: []}\n",
+            "  小鹤双拼: {__append: []}\n",
+            "26jian: {__append: []}\n",
+        ),
+    )
+    .unwrap();
+    if template {
+        fs::write(source.join(WANXIANG_TEMPLATE_PATH), WANXIANG_TEMPLATE).unwrap();
+    }
+    source
+}
+
+fn assert_wanxiang_managed_custom(content: &str, base: &str) {
+    assert_eq!(content.matches("# keytao-generated begin v1 ").count(), 1);
+    assert_eq!(content.matches("# keytao-generated end v1").count(), 1);
+    assert_eq!(crate::managed_custom::strip(content).unwrap(), base);
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "ios"))]
+#[tokio::test]
+async fn wanxiang_custom_template_seeds_managed_root_after_deploy() {
+    use crate::scheme_host::{SchemeHost, tests::AddonHost};
+
+    if crate::run_librime_test_in_child(
+        "packages::local_import::tests::wanxiang_custom_template_seeds_managed_root_after_deploy",
+    ) {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let host = AddonHost::new(root);
+    host.write_bundled_keytao();
+    let source = wanxiang_custom_source(root, true, true);
+    crate::ime_settings::set_candidate_page_size(root, Some(7)).unwrap();
+    let key = import_local_scheme(&host.core, &source, "Wanxiang", None).unwrap();
+    host.switch_package(&key).await.unwrap();
+    let runtime = keytao_core::RuntimeDirs::isolated_user_data_dir(root, &key).unwrap();
+    let content = fs::read_to_string(runtime.join(WANXIANG_CUSTOM)).unwrap();
+    assert!(content.contains("wanxiang_algebra:/pro/自然码"));
+    assert_wanxiang_managed_custom(&content, WANXIANG_TEMPLATE);
+    let parsed: serde_yaml::Value = serde_yaml::from_str(&content).unwrap();
+    assert!(parsed["patch"]["speller/algebra"].is_mapping());
+    let built: serde_yaml::Value =
+        serde_yaml::from_slice(&fs::read(runtime.join("build/wanxiang_pro.schema.yaml")).unwrap())
+            .unwrap();
+    assert_eq!(
+        built["speller"]["algebra"][0].as_str(),
+        Some("derive/^a$/ab/")
+    );
+}
+
+fn materialize_wanxiang_custom(core: &Core, root: &Path, key: &str) -> std::path::PathBuf {
+    crate::runtime_materialize::materialize_installed_package(
+        core,
+        root,
+        &root.join("shared"),
+        key,
+    )
+    .unwrap();
+    keytao_core::RuntimeDirs::isolated_user_data_dir(root, key).unwrap()
+}
+
+#[test]
+fn wanxiang_custom_template_preserves_lua_edit_after_rematerialize() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let core = open_core(root);
+    let source = wanxiang_custom_source(root, false, true);
+    crate::ime_settings::set_candidate_page_size(root, Some(7)).unwrap();
+    let key = import_local_scheme(&core, &source, "Wanxiang", None).unwrap();
+    let runtime = materialize_wanxiang_custom(&core, root, &key);
+    let custom = runtime.join(WANXIANG_CUSTOM);
+    let lua_edit = |content: &str| {
+        content.replace(
+            "wanxiang_algebra:/pro/自然码",
+            "wanxiang_algebra:/pro/小鹤双拼",
+        )
+    };
+    fs::write(&custom, lua_edit(&fs::read_to_string(&custom).unwrap())).unwrap();
+
+    materialize_wanxiang_custom(&core, root, &key);
+    let content = fs::read_to_string(custom).unwrap();
+    assert!(content.contains("wanxiang_algebra:/pro/小鹤双拼"));
+    assert_wanxiang_managed_custom(&content, &lua_edit(WANXIANG_TEMPLATE));
+}
+
+#[test]
+fn wanxiang_custom_template_heals_tracked_managed_only_root() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let core = open_core(root);
+    let source = wanxiang_custom_source(root, false, false);
+    fs::write(
+        root.join(keytao_core::english_mode::SETTINGS_FILE),
+        r#"{"candidatePageSize": 7}"#,
+    )
+    .unwrap();
+    let key = import_local_scheme(&core, &source, "Wanxiang", None).unwrap();
+    let runtime = materialize_wanxiang_custom(&core, root, &key);
+    let custom = runtime.join(WANXIANG_CUSTOM);
+    assert_wanxiang_managed_custom(&fs::read_to_string(&custom).unwrap(), "");
+
+    fs::write(source.join(WANXIANG_TEMPLATE_PATH), WANXIANG_TEMPLATE).unwrap();
+    assert_eq!(
+        import_local_scheme(&core, &source, "Wanxiang", Some(&key)).unwrap(),
+        key
+    );
+    materialize_wanxiang_custom(&core, root, &key);
+    assert_wanxiang_managed_custom(&fs::read_to_string(custom).unwrap(), WANXIANG_TEMPLATE);
+}
+
+#[test]
+fn wanxiang_custom_template_stays_nested_without_a_managed_patch() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let core = open_core(root);
+    let source = wanxiang_custom_source(root, false, true);
+    let key = import_local_scheme(&core, &source, "Wanxiang", None).unwrap();
+    let runtime = materialize_wanxiang_custom(&core, root, &key);
+    assert!(!runtime.join(WANXIANG_CUSTOM).exists());
+    assert_eq!(
+        fs::read_to_string(runtime.join(WANXIANG_TEMPLATE_PATH)).unwrap(),
+        WANXIANG_TEMPLATE
+    );
+}
+
+#[test]
+fn wanxiang_custom_template_yields_to_shipped_root() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let core = open_core(root);
+    let source = wanxiang_custom_source(root, false, true);
+    let shipped = "# Package root\npatch: {fixture: root}\n";
+    fs::write(source.join(WANXIANG_CUSTOM), shipped).unwrap();
+    crate::ime_settings::set_candidate_page_size(root, Some(7)).unwrap();
+    let key = import_local_scheme(&core, &source, "Wanxiang", None).unwrap();
+    let runtime = materialize_wanxiang_custom(&core, root, &key);
+    let content = fs::read_to_string(runtime.join(WANXIANG_CUSTOM)).unwrap();
+    assert!(!content.contains("wanxiang_algebra:/pro/自然码"));
+    assert_wanxiang_managed_custom(&content, shipped);
+}
+
+#[test]
+fn wanxiang_custom_template_seeds_dictionary_editor_projection() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let core = open_core(root);
+    let source = wanxiang_custom_source(root, false, true);
+    let key = import_local_scheme(&core, &source, "Wanxiang", None).unwrap();
+    let runtime = materialize_wanxiang_custom(&core, root, &key);
+    assert!(!runtime.join(WANXIANG_CUSTOM).exists());
+    let editor = runtime
+        .join(crate::dictionary_editor::DIRECTORY)
+        .join("wanxiang_pro");
+    fs::create_dir_all(&editor).unwrap();
+    fs::write(editor.join("remove.txt"), "词\tb\n").unwrap();
+
+    materialize_wanxiang_custom(&core, root, &key);
+    let content = fs::read_to_string(runtime.join(WANXIANG_CUSTOM)).unwrap();
+    assert!(content.contains("keytao_editor_main_wanxiang_pro"));
+    assert_wanxiang_managed_custom(&content, WANXIANG_TEMPLATE);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn local_reimport_replaces_sources_and_preserves_runtime_user_files() {
