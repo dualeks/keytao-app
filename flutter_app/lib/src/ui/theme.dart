@@ -107,8 +107,9 @@ class AppPalette {
     final keyboard = skin['mobile']['keyboard'] as Map<String, dynamic>;
     final toolbar = keyboard['toolbar'] as Map<String, dynamic>?;
 
-    final rawAccent = ui['accentColor'] != null
-        ? color(ui['accentColor'])
+    final skinAccent = ui['accentColor'];
+    final rawAccent = skinAccent != null
+        ? color(skinAccent)
         : color(candidate['selectedLabelColor']);
 
     final rawBg = ui['backgroundColor'] != null
@@ -160,12 +161,14 @@ class AppPalette {
     }
 
     final surfaces = [ground, surface, controlSurface];
-    final accent = ensureContrast(
-      accentBase,
-      [ground, surface],
-      3.0,
-      darkMode ? const Color(0xFFF3F6FF) : const Color(0xFF171920),
-    );
+    final accent = skinAccent != null
+        ? rawAccent
+        : ensureContrast(
+            accentBase,
+            [ground, surface],
+            3.0,
+            darkMode ? const Color(0xFFF3F6FF) : const Color(0xFF171920),
+          );
 
     final rawInk = Color.alphaBlend(
       color(

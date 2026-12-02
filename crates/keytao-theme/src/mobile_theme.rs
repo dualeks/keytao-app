@@ -63,22 +63,13 @@ fn resolve_mobile_theme_for_platform(
     let override_keyboard_bg = overrides
         .pointer("/keyboard/background")
         .and_then(|value| value.as_str().and_then(parse_color).or_else(|| rgba_value(value)));
-    let polarity_flipped = override_keyboard_bg.is_some_and(|bg| {
+    let flipped_background = override_keyboard_bg.filter(|&bg| {
         let ov_light = relative_luminance(composite_over(bg, base_backdrop)) >= 0.45;
         let pc_light = relative_luminance(composite_over(pc.panel.background, base_backdrop)) >= 0.45;
         ov_light != pc_light
     });
-    let surface_base = if polarity_flipped {
-        override_keyboard_bg.unwrap()
-    } else {
-        pc.panel.background
-    };
-    let surface_keyboard_background = if polarity_flipped {
-        override_keyboard_bg.unwrap()
-    } else {
-        keyboard_background
-    };
-    let accent_surface = |amount: f32| {
+    let accent_surface = |amount: f32, background: Option<RgbaColor>| {
+        let surface_base = background.unwrap_or(pc.panel.background);
         if ios {
             // UIKit kept both blends unrounded until the final resolved color.
             with_alpha(
@@ -93,12 +84,12 @@ fn resolve_mobile_theme_for_platform(
             )
         } else {
             with_alpha(
-                mix_color(surface_keyboard_background, accent, amount),
+                mix_color(background.unwrap_or(keyboard_background), accent, amount),
                 surface_base.alpha,
             )
         }
     };
-    let soft_background = accent_surface(0.22);
+    let soft_background = accent_surface(0.22, flipped_background);
     let mut soft_key = json!({
         "background": color(soft_background),
         "pressedBackground": color(with_alpha(
@@ -182,9 +173,18 @@ fn resolve_mobile_theme_for_platform(
     mobile["keyboard"]["toolbar"]["foreground"] = color(pc.candidate.foreground);
     mobile["keyboard"]["toolbar"]["selectedForeground"] = color(pc.candidate.selected_foreground);
     for (field, value) in [
-        ("activeBackground", color(accent_surface(0.13))),
-        ("selectedBackground", color(accent_surface(0.18))),
-        ("pressedBackground", color(accent_surface(0.24))),
+        (
+            "activeBackground",
+            color(accent_surface(0.13, flipped_background)),
+        ),
+        (
+            "selectedBackground",
+            color(accent_surface(0.18, flipped_background)),
+        ),
+        (
+            "pressedBackground",
+            color(accent_surface(0.24, flipped_background)),
+        ),
         (
             "activeBorderColor",
             color(with_alpha(accent, if is_dark { 107 } else { 153 })),
@@ -293,7 +293,14 @@ fn resolve_mobile_theme_for_platform(
         &overrides["keyboard"]["keyStates"]["shiftOn"],
     );
     mobile["keyboard"]["keyStates"]["shiftOn"] = Value::Object(shift_on);
-    ensure_derived_mobile_contrast(&mut mobile, &overrides, pc, accent, base_backdrop);
+    ensure_derived_mobile_contrast(
+        &mut mobile,
+        &overrides,
+        pc,
+        accent,
+        base_backdrop,
+        flipped_background.map(|_| accent_surface(0.22, None)),
+    );
     sanitize_numbers(&mut mobile);
     mobile
 }
@@ -366,11 +373,43 @@ fn ensure_derived_mobile_contrast(
     pc: &ResolvedImeTheme,
     accent: RgbaColor,
     base_backdrop: RgbaColor,
+    unflipped_soft_background: Option<RgbaColor>,
 ) {
     let Some(kb_bg_raw) = rgba_value(&mobile["keyboard"]["background"]) else {
         return;
     };
     let kb_bg = composite_over(kb_bg_raw, base_backdrop);
+
+    // Preserve inherited foregrounds when a flipped soft surface loses contrast.
+    if let (Some(fallback), Some(fg)) = (
+        unflipped_soft_background,
+        rgba_value(&mobile["keyboard"]["key"]["foreground"]),
+    ) {
+        let readable = |bg| {
+            let bg = composite_over(bg, kb_bg);
+            contrast_ratio(composite_over(fg, bg), bg) >= 4.5
+        };
+        for (group, name) in [("keyTypes", "function"), ("keyClasses", "accentPunctuation")] {
+            let source = &overrides["keyboard"][group][name];
+            if source.get("background").is_some() || source.get("foreground").is_some() {
+                continue;
+            }
+            let style = &mut mobile["keyboard"][group][name];
+            if rgba_value(&style["background"]).is_some_and(|bg| !readable(bg)) {
+                let replacement = [
+                    fallback,
+                    with_alpha(fallback, 255),
+                    parse_color("#FFFFFF").unwrap(),
+                    parse_color("#000000").unwrap(),
+                ]
+                .into_iter()
+                .find(|&bg| readable(bg));
+                if let Some(bg) = replacement {
+                    style["background"] = color(bg);
+                }
+            }
+        }
+    }
 
     // 1. Accent key class foreground (only when neither key foreground nor accent foreground was overridden).
     if overrides.pointer("/keyboard/keyClasses/accent/foreground").is_none()

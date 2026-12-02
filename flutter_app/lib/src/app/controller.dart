@@ -946,9 +946,9 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void _restoreSchemeLibraryPreferences() {
+  void _restoreSchemeLibraryPreferences(Map<String, dynamic> schemeSettings) {
     if (_schemeLibraryModified) return;
-    final settings = _schemeSettings['scheme_library'];
+    final settings = schemeSettings['scheme_library'];
     if (settings is! Map) return;
     if (settings['tags'] case final List tags) {
       schemeLibraryTags
@@ -2718,6 +2718,20 @@ class AppController extends ChangeNotifier {
     try {
       if (_initializeBridge case final initialize?) {
         final configured = await initialize();
+        if (_disposed) return;
+        try {
+          final state =
+              jsonDecode(await core.getSchemeSyncState()) as Map<String, dynamic>;
+          if (_disposed) return;
+          // Taps before this read used the default filters.
+          _schemeLibraryModified = false;
+          _restoreSchemeLibraryPreferences(
+            state['settings'] as Map<String, dynamic>? ?? const {},
+          );
+          _changed();
+        } catch (failure) {
+          debugPrint('Scheme library restore failed: ${errorText(failure)}');
+        }
         if (_disposed) return;
         _info = configured;
         _initializeBridge = null;
@@ -4594,7 +4608,7 @@ class AppController extends ChangeNotifier {
       final saveLibraryPreferences =
           !_schemeSettingsLoaded && _schemeLibraryModified;
       _schemeSettingsLoaded = true;
-      _restoreSchemeLibraryPreferences();
+      _restoreSchemeLibraryPreferences(_schemeSettings);
       if (_rememberInstalledGitSchemes() || saveLibraryPreferences) {
         await _persistSchemeSettings(schedule: false);
       }

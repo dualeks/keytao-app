@@ -2891,6 +2891,58 @@ mod tests {
                 }
             }
         }
+
+        for (scheme, source_overrides) in [
+            (
+                EffectiveColorScheme::Light,
+                json!({
+                    "meta": {"appearance": "light"},
+                    "mobile": {"keyboard": {"background": "#202020"}}
+                }),
+            ),
+            (
+                EffectiveColorScheme::Dark,
+                json!({
+                    "meta": {"appearance": "dark"},
+                    "mobile": {"keyboard": {"background": "#F0F0F0"}}
+                }),
+            ),
+            (
+                EffectiveColorScheme::Light,
+                json!({
+                    "light": {"mobile": {"keyboard": {"background": "#1A1A1ACC"}}}
+                }),
+            ),
+        ] {
+            let mut source = json!({
+                "version": 3,
+                "meta": {"id": "my.flip", "name": "Flipped keyboard"},
+                "common": {"accentColor": "#3264D0"},
+            });
+            merge(&mut source, &source_overrides);
+            let theme = resolve_theme_source(&parse_source_value(source).unwrap(), scheme);
+            let kb = &theme.mobile["keyboard"];
+            let base = crate::parse_color(if scheme == EffectiveColorScheme::Dark {
+                "#111214"
+            } else {
+                "#FFFFFF"
+            })
+            .unwrap();
+            let kb_bg = over(rgba(&kb["background"]), base);
+            for (name, key) in [
+                ("function", &kb["keyTypes"]["function"]),
+                ("accentPunctuation", &kb["keyClasses"]["accentPunctuation"]),
+            ] {
+                assert!(key.get("foreground").is_none(), "{name} must inherit foreground");
+                let bg = over(rgba(&key["background"]), kb_bg);
+                let fg = over(rgba(&kb["key"]["foreground"]), bg);
+                let ratio = crate::contrast_ratio(bg, fg);
+                assert!(
+                    ratio >= 4.5,
+                    "{source_overrides} {name} contrast {ratio:.2} < 4.5"
+                );
+            }
+        }
     }
 
     #[test]

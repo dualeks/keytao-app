@@ -279,7 +279,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
   void _moveTag(SchemeLibraryTag tag, SchemeLibraryTag target) {
     final order = widget.controller.schemeLibraryTagOrder;
     final index = order.indexOf(target);
-    order.insert(index, order.removeAt(order.indexOf(tag)));
+    setState(() => order.insert(index, order.removeAt(order.indexOf(tag))));
     unawaited(widget.controller.saveSchemeLibraryPreferences());
   }
 
@@ -306,7 +306,9 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
           icon: checked ? RemixIcons.checkLine : RemixIcons.draggable,
           tooltip: c.isMobile ? null : '拖动排序',
           onPress: () {
-            if (!selected.remove(tag)) selected.add(tag);
+            setState(() {
+              if (!selected.remove(tag)) selected.add(tag);
+            });
             unawaited(c.saveSchemeLibraryPreferences());
           },
         ),
@@ -372,11 +374,13 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
           },
           onValueChanged: (value) {
             if (value == null) return;
-            selected
-              ..clear()
-              ..addAll(value
-                  ? SchemeLibraryTag.values
-                  : SchemeLibraryTag.recommended);
+            setState(() {
+              selected
+                ..clear()
+                ..addAll(
+                  value ? SchemeLibraryTag.values : SchemeLibraryTag.recommended,
+                );
+            });
             unawaited(c.saveSchemeLibraryPreferences());
           },
         ),
