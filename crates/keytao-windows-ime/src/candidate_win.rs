@@ -31,6 +31,10 @@ use windows::{
     core::{w, Result},
     Win32::{
         Foundation::{COLORREF, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
+        Graphics::Dwm::{
+            DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_NONE,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+        },
         Graphics::Gdi::{
             ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush,
             GetDC, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, AC_SRC_ALPHA,
@@ -40,7 +44,7 @@ use windows::{
         System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
         System::LibraryLoader::GetModuleHandleW,
         UI::Accessibility::NotifyWinEvent,
-        UI::Controls::WM_MOUSELEAVE,
+        UI::Controls::{MARGINS, WM_MOUSELEAVE},
         UI::HiDpi::{GetDpiForSystem, GetDpiForWindow},
         UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
         UI::Shell::{FrameworkInputPane, IFrameworkInputPane},
@@ -54,8 +58,9 @@ use windows::{
             SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE,
             SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, TPM_NONOTIFY, TPM_RETURNCMD,
             TPM_RIGHTBUTTON, ULW_ALPHA, WM_APP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-            WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+            WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+            WS_POPUP,
         },
     },
 };
@@ -75,6 +80,7 @@ const LAYOUT_REPOSITION_TIMER_ID: usize = 3;
 const DEPLOYMENT_HINT_TIMER_ID: usize = 4;
 const DEFERRED_KEY_TIMER_ID: usize = 5;
 const PENDING_IME_UI_MESSAGE: u32 = WM_APP + 0x4B;
+const CLEAR_HOST_BACKDROP_MESSAGE: u32 = WM_APP + 0x4C;
 const INPUT_PANE_VISIBLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const INPUT_PANE_HIDDEN_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const CARET_RETRY_DELAYS_MS: [u32; 5] = [16, 32, 64, 128, 256];
@@ -243,6 +249,17 @@ fn click_target<'a>(hwnd: HWND) -> Option<&'a ClickTarget> {
     Some(unsafe { &*(raw as *const ClickTarget) })
 }
 
+unsafe fn clear_host_backdrop(hwnd: HWND) {
+    let backdrop = DWMSBT_NONE;
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_SYSTEMBACKDROP_TYPE,
+        std::ptr::from_ref(&backdrop).cast(),
+        std::mem::size_of_val(&backdrop) as u32,
+    );
+    let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS::default());
+}
+
 unsafe extern "system" fn wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -255,6 +272,16 @@ unsafe extern "system" fn wnd_proc(
 
 unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
+        WM_SETTINGCHANGE => {
+            // Hosts like NanaZip subclass every window on their UI thread and apply Mica
+            // and an extended frame, painting an opaque rectangle behind the layered panel.
+            // Post the reset so it runs after the host reapplies the frame on return.
+            let _ = PostMessageW(hwnd, CLEAR_HOST_BACKDROP_MESSAGE, WPARAM(0), LPARAM(0));
+        }
+        CLEAR_HOST_BACKDROP_MESSAGE => {
+            clear_host_backdrop(hwnd);
+            return LRESULT(0);
+        }
         PENDING_IME_UI_MESSAGE => {
             if let Some(state) = click_target(hwnd).and_then(|target| target.state.upgrade()) {
                 crate::key_event_sink::flush_deferred_keys(&state);
@@ -794,7 +821,7 @@ impl CandidateWindow {
             hinstance,
             None,
         )?;
-
+        clear_host_backdrop(hwnd);
         Ok(hwnd)
     }
 
