@@ -16,7 +16,7 @@ impl Tray for KeytaoTray {
         vec![
             MenuItem::Standard(ksni::menu::StandardItem {
                 label: "Configure KeyTao...".into(),
-                icon_data: include_bytes!("../icons/settings-3-line.png").to_vec(),
+                icon_data: include_bytes!("../icons/settings.png").to_vec(),
                 activate: Box::new(|_| {
                     // Spawn the keytao-app UI
                     Command::new("keytao-app").spawn().ok();
@@ -26,7 +26,7 @@ impl Tray for KeytaoTray {
             MenuItem::Separator,
             MenuItem::Standard(ksni::menu::StandardItem {
                 label: "Quit".into(),
-                icon_data: include_bytes!("../icons/logout-box-r-line.png").to_vec(),
+                icon_data: include_bytes!("../icons/logout.png").to_vec(),
                 activate: Box::new(|_| {
                     std::process::exit(0);
                 }),
