@@ -1187,7 +1187,7 @@ void main() {
     await tester.pumpAndSettle();
     for (final busy in [true, false, true, false]) {
       c.busy = busy;
-      c.schemeSyncError = busy ? '上传失败' : null;
+      c.installError = busy ? '上传失败' : null;
       c.rebuild();
       await tester.pumpAndSettle();
       expect(position.pixels, closeTo(60, 0.01));

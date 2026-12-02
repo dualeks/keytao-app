@@ -3,11 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:keytao/src/app/controller.dart';
 import 'package:keytao/src/app/options.dart';
+import 'package:keytao/src/rust/api/core.dart' show WanxiangGrammarStatusDto;
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
 import 'package:keytao/src/ui/input_page.dart';
 import 'package:keytao/src/ui/remix_icons.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
+import 'package:keytao/src/ui/settings.dart' show AccountCard;
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
 
@@ -95,6 +97,36 @@ void main() {
   });
 
   tearDown(() => RustLib.dispose());
+
+  testWidgets('input page shows install errors above grammar models', (
+    tester,
+  ) async {
+    final c = _StatusController()
+      ..wanxiangGrammar = WanxiangGrammarStatusDto(
+        available: true,
+        installed: false,
+        version: '',
+        size: BigInt.zero,
+        enabledPackages: const [],
+      )
+      ..installError = _installFailure
+      ..schemeSyncError = _saveFailure;
+    addTearDown(c.dispose);
+    await _pumpPage(tester, c);
+
+    expect(
+      tester.getTopLeft(find.text(_installFailure)).dy,
+      lessThan(tester.getTopLeft(find.text('语法模型')).dy),
+    );
+    expect(
+      find.descendant(
+        of: find.byType(SchemeLibrarySections),
+        matching: find.text(_saveFailure),
+      ),
+      findsNothing,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('macOS library can cancel a scheme download while busy', (
     tester,
@@ -216,23 +248,33 @@ void main() {
       await tester.pumpAndSettle();
       expect(api.settingsWrites, 1);
       expect(c.schemeSyncError, _saveFailure);
-      expect(find.text(_saveFailure), findsOneWidget);
       expect(
         find.descendant(
-          of: find.byKey(const ValueKey('scheme-library-status')),
+          of: find.byType(SchemeLibrarySections),
           matching: find.text(_saveFailure),
         ),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.widgetWithText(ActionButton, AppStrings.cancel),
         findsNothing,
       );
 
-      c.update(() => c.schemeSyncError = null);
+      expect(c.accountUser, isNull);
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: c.info.platform,
+          home: FScaffold(child: AccountCard(controller: c)),
+        ),
+      );
       await tester.pumpAndSettle();
-      expect(find.text(_saveFailure), findsNothing);
-      expect(find.byKey(const ValueKey('scheme-library-status')), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(AccountCard),
+          matching: find.text(_saveFailure),
+        ),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -252,33 +294,20 @@ void main() {
         ..operation = OperationKind.install
         ..installingSchemeKey = 'txjx'
         ..installProgress = _download
-        ..installError = _installFailure
-        ..schemeSyncError = _saveFailure;
+        ..installError = _installFailure;
       addTearDown(c.dispose);
       await _pumpPage(tester, c);
 
-      expect(
-        find.byKey(const ValueKey('scheme-library-status')),
-        findsOneWidget,
-      );
-      expect(find.text(_saveFailure), findsOneWidget);
+      final status = find.byKey(const ValueKey('scheme-library-status'));
+      expect(status, findsOneWidget);
       expect(find.text(_installFailure), findsOneWidget);
       expect(
-        find.descendant(
-          of: find.byType(SchemeLibrarySections),
-          matching: find.text(_saveFailure),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: find.byType(SchemeLibrarySections),
-          matching: find.text(_installFailure),
-        ),
+        find.descendant(of: status, matching: find.text(_installFailure)),
         findsOneWidget,
       );
       final cancel = find.widgetWithText(ActionButton, AppStrings.cancel);
       expect(cancel, findsOneWidget);
+      expect(find.descendant(of: status, matching: cancel), findsOneWidget);
       expect(tester.widget<ActionButton>(cancel).onPress, isNotNull);
       await tester.ensureVisible(cancel);
       await tester.pumpAndSettle();

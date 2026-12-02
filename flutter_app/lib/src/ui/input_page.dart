@@ -1099,6 +1099,7 @@ class WindowsImeCard extends StatelessWidget {
           ],
         ),
         if (c.windowsImeError case final error?) ErrorMessage(error),
+        if (c.imeUiError case final error?) ErrorMessage(error),
       ],
     );
   }
