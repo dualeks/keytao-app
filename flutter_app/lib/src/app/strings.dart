@@ -58,6 +58,8 @@ abstract final class AppStrings {
   static const mobileKeyboard = '移动端键盘';
   static const openDirectory = '打开目录';
   static const wanxiang = '万象拼音';
+  static const wanxiangUpdateTitle = '更新万象拼音';
+  static const wanxiangUpdateMessage = '更新后方案将切换到上游完整版，旧版学习记录不会保留。';
   static const wanxiangGrammar = '语法模型';
   static const grammarModelMenu = '语法模型';
   static const grammarModelOff = '关闭';

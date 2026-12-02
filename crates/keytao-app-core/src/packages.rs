@@ -1,4 +1,4 @@
-use crate::package_store::PackageStore;
+use crate::package_store::{PackageStore, REPAIR_SOURCE_KEY};
 use crate::{Core, CoreError};
 use keytao_core::{engine_choice::PackageEngine, runtime_log::AppOperation};
 use serde::{Deserialize, Serialize};
@@ -376,16 +376,19 @@ pub(crate) fn store_cloud_archive(
     zip_bytes: &[u8],
     user_root: &Path,
 ) -> Result<String, CoreError> {
-    store_cloud_archive_reader(
-        core,
-        scheme_key,
-        version,
-        source,
-        display_name,
-        std::io::Cursor::new(zip_bytes),
-        user_root,
-        None,
-    )
+    // Cloud fixtures seed stored sources without simulating an explicit import.
+    REPAIR_SOURCE_KEY.sync_scope(scheme_key.to_owned(), || {
+        store_cloud_archive_reader(
+            core,
+            scheme_key,
+            version,
+            source,
+            display_name,
+            std::io::Cursor::new(zip_bytes),
+            user_root,
+            None,
+        )
+    })
 }
 
 pub(crate) fn store_cloud_archive_reader(
@@ -615,7 +618,7 @@ pub async fn remove_scheme_package(
     Ok(Vec::new())
 }
 
-fn unique_migration_dir(root: &Path, prefix: &str) -> Result<PathBuf, String> {
+pub(crate) fn unique_migration_dir(root: &Path, prefix: &str) -> Result<PathBuf, String> {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -1228,7 +1231,7 @@ pub(crate) async fn repair_package_for_redeploy_with(
             CoreError::Other(format!("用户方案 {key} 缺少导入包，请重新导入"))
         })?;
         if meta.git.is_some() {
-            download_fresh(core, root, key.to_owned()).await?;
+            repair_git_source(core, key, download_fresh).await?;
         } else {
             store.read_files(key).map_err(|error| {
                 CoreError::Other(format!("用户方案 {key} 无法读取导入包，请重新导入：{error}"))
@@ -1244,7 +1247,9 @@ pub(crate) async fn repair_package_for_redeploy_with(
         return Err(CoreError::Other(format!("不支持自动修复方案包：{key}")));
     }
     if matches!(mode, RepairMode::SourceOnly) {
-        download_fresh(core, root, key.to_owned()).await?;
+        REPAIR_SOURCE_KEY
+            .scope(key.to_owned(), download_fresh(core, root, key.to_owned()))
+            .await?;
         return Ok(None);
     }
 
@@ -1265,7 +1270,12 @@ pub(crate) async fn repair_package_for_redeploy_with(
         Core::new_with_download_cancel(env, core.sink.clone(), core.download_cancel.clone())?;
     let staged_root = stage.path().join("user");
     fs::create_dir(&staged_root)?;
-    download_fresh(&staged_core, &staged_root, key.to_owned()).await?;
+    REPAIR_SOURCE_KEY
+        .scope(
+            key.to_owned(),
+            download_fresh(&staged_core, &staged_root, key.to_owned()),
+        )
+        .await?;
 
     let backup_root = keytao_core::isolated_deploy::with_isolated_package_lock(root, || {
         let _store_guard = core
@@ -1433,6 +1443,82 @@ pub(crate) async fn repair_package_for_redeploy_with(
             None
         }
     }))
+}
+
+async fn repair_git_source(
+    core: &Core,
+    key: &str,
+    download_fresh: impl AsyncFnOnce(&Core, &Path, String) -> Result<(), CoreError>,
+) -> Result<(), CoreError> {
+    let store = PackageStore::new(core);
+    let (previous, installed) = {
+        let _guard = core
+            .pending_package
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        store.recover_old(key)?;
+        let installed = core
+            .state()
+            .installed_packages
+            .remove(key)
+            .ok_or_else(|| CoreError::Other("本地方案不存在".into()))?;
+        (store.read_metadata_bytes(key)?, installed)
+    };
+    let stage = store.stage()?;
+    let staged_root = stage.0.join("user");
+    fs::create_dir(&staged_root)?;
+    let mut env = core.env().clone();
+    env.data_dir = stage.0.join("data");
+    env.cache_dir = stage.0.join("cache");
+    let staged_core =
+        Core::new_with_download_cancel(env, core.sink.clone(), core.download_cancel.clone())?;
+    // Keep Git's final source write in the task that holds the repair policy.
+    let staged_core = std::sync::Arc::try_unwrap(staged_core)
+        .map_err(|_| CoreError::Other("无法隔离 Git 方案修复".into()))?;
+    let staged_store = PackageStore::new(&staged_core);
+    let staged_metadata = staged_store.checked_metadata_path(key)?;
+    fs::create_dir_all(staged_metadata.parent().unwrap())?;
+    fs::write(staged_metadata, &previous)?;
+    staged_core.update_state(|state| {
+        state.installed_packages.insert(key.into(), installed);
+    })?;
+    REPAIR_SOURCE_KEY
+        .scope(
+            key.to_owned(),
+            download_fresh(&staged_core, &staged_root, key.to_owned()),
+        )
+        .await?;
+    let fresh = staged_store.checked_package_path(key)?;
+    PackageStore::file_inventory_at(&fresh, key, false)?;
+    let installed = staged_core
+        .state()
+        .installed_packages
+        .remove(key)
+        .ok_or_else(|| CoreError::Other("重新下载后缺少 Git 方案包".into()))?;
+    let _guard = core
+        .pending_package
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if store.read_metadata_bytes(key)? != previous {
+        return Err(CoreError::Other("修复期间本地方案已更新".into()));
+    }
+    let destination = store.checked_package_path(key)?;
+    store.recover_old(key)?;
+    crate::libjd::preserve_imported_dictionary(&core.env().data_dir, key)?;
+    crate::package_store::publish_directory_then(
+        &destination,
+        &fresh,
+        crate::package_fs::rename,
+        || {
+            core.update_state(|state| {
+                state.installed_packages.insert(key.into(), installed);
+                state.scheme_cloud_ids.remove(key);
+                if state.active_scheme.as_deref() == Some(key) {
+                    state.last_deploy = None;
+                }
+            })
+        },
+    )
 }
 
 pub(crate) fn with_uninstall_lock(

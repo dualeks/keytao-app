@@ -2,6 +2,7 @@ use crate::{
     Core, CoreError,
     package_store::{PackageFile, PackageStore, StoredPackage},
     packages::{safe_path, sha256_reader},
+    runtime_materialize::{self, backup_source_overrides, commit_converted_source},
 };
 use keytao_core::{RuntimeDirs, libjd::MAX_DICTIONARY_TEXT_BYTES};
 use serde_yaml::Value;
@@ -138,10 +139,30 @@ pub(crate) fn convert(
         .collect();
     let runtime = RuntimeDirs::isolated_user_data_dir(root, package)
         .ok_or_else(|| CoreError::Other("Rime 方案目录无效".into()))?;
+    safe_path(root, &format!("runtime/{package}")).map_err(CoreError::Other)?;
+    if meta.import_id.is_some() {
+        fs::create_dir_all(&runtime)?;
+    }
     let _runtime_guard = runtime
         .is_dir()
-        .then(|| crate::runtime_materialize::lock_runtime(&runtime, true))
+        .then(|| runtime_materialize::lock_runtime(&runtime, true))
         .transpose()?;
+    let manifest = runtime_materialize::current_manifest(&runtime, package)?;
+    let resets = backup_source_overrides(
+        root,
+        &runtime,
+        package,
+        files.keys(),
+        meta.import_id.as_deref(),
+        &manifest,
+    )?;
+    let runtime_input = |relative: &str| {
+        if resets.contains_key(relative) {
+            Ok(files.get(relative).cloned())
+        } else {
+            runtime_source(&runtime, relative)
+        }
+    };
     let mut configs = Vec::new();
     let mut config_bytes = 0;
     for (name, source) in files.iter().filter(|(path, _)| {
@@ -182,6 +203,7 @@ pub(crate) fn convert(
     let name = config["schema"]["name"].as_str().unwrap_or(&schema.name);
     let shared = crate::deploy::deploy_shared_data_dir(core, root);
     let compiled = RuntimeDirs::for_package_in_store(root, &shared, &core.env().data_dir, package)
+        .filter(|_| resets.is_empty())
         .filter(|dirs| keytao_core::isolated_deploy::rime_package_build_ready(root, dirs))
         .and_then(|dirs| {
             dirs.staging_dir
@@ -200,20 +222,24 @@ pub(crate) fn convert(
     {
         Some(dictionary) => dictionary.to_owned(),
         None => {
-            let live = runtime_source(&runtime, &filename)?.map(|s| s.config()).transpose()?;
-            let custom = runtime_source(&runtime, &format!("{id}.custom.yaml"))?
+            let live = runtime_input(&filename)?.map(|s| s.config()).transpose()?;
+            let custom = runtime_input(&format!("{id}.custom.yaml"))?
                 .map(|s| s.config()).transpose()?.unwrap_or_default();
             crate::dictionary_editor::schema_dictionary(
                 live.as_deref().unwrap_or(bytes),
                 std::str::from_utf8(&custom).map_err(|e| CoreError::Other(e.to_string()))?,
-                |relative| runtime_source(&runtime, relative)?.or_else(|| files.get(relative).cloned())
-                    .ok_or_else(|| CoreError::Other(format!("缺少 Rime 配置：{relative}")))?.config(),
-            )?.1
+                |relative| {
+                    runtime_input(relative)?
+                        .or_else(|| files.get(relative).cloned())
+                        .ok_or_else(|| CoreError::Other(format!("缺少 Rime 配置：{relative}")))?
+                        .config()
+                },
+            )?
+            .1
         }
     };
 
-    let manifest = crate::runtime_materialize::current_manifest(&runtime, package)?;
-    let dictionaries = collect_tables(&dictionary, &files, &runtime, root, &manifest)?;
+    let dictionaries = collect_tables(&dictionary, &files, &runtime, root, &manifest, &resets)?;
     let removals: BTreeSet<(String, String)> =
         if matches!(id.as_str(), "keytao" | "keytao-dz" | "keytao-bj" | "keytao-yjl") {
             crate::user_words::read_user_word_removals(root)?
@@ -254,6 +280,21 @@ pub(crate) fn convert(
         return Err(CoreError::Unsupported(format!(
             "{name} 没有可导入的词条，ime-jd 支持 1 至 6 位小写字母编码及前置分号",
         )));
+    }
+    if let Some(generation) = meta.import_id
+        && manifest.source_generation.as_deref() != Some(generation.as_str())
+    {
+        commit_converted_source(
+            &runtime,
+            package,
+            manifest,
+            generation,
+            &resets,
+            |relative| {
+                let source = &files[relative];
+                (&source.path, source.manifest.unwrap())
+            },
+        )?;
     }
     Ok(converted)
 }
@@ -322,6 +363,7 @@ fn collect_tables<'a>(
     runtime: &Path,
     control_root: &Path,
     manifest: &crate::runtime_materialize::Manifest,
+    resets: &BTreeMap<String, String>,
 ) -> Result<Vec<Table<'a>>, CoreError> {
     let mut all = Vec::new();
     let mut completed = BTreeSet::new();
@@ -344,7 +386,11 @@ fn collect_tables<'a>(
         crate::packages::validate_relative(&relative).map_err(CoreError::Other)?;
         let stored = files.get(&relative);
         let is_user = name.ends_with(".user");
-        let mut live = runtime_source(runtime, &relative)?;
+        let mut live = if resets.contains_key(&relative) {
+            None
+        } else {
+            runtime_source(runtime, &relative)?
+        };
         // A materialized copy may predate a package upgrade.
         let tracked = manifest.fingerprint(&relative);
         let modified = manifest.manually_edited(&relative) || match (&live, tracked) {
@@ -681,6 +727,120 @@ mod tests {
     }
 
     #[test]
+    fn converted_package_materializes_for_dictionary_browsing() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let core = core(root);
+        let archive = packages::archive_from_files(&[
+            (
+                "keytao.schema.yaml".into(),
+                b"schema: {schema_id: keytao}\ntranslator: {dictionary: fixture}\n".to_vec(),
+            ),
+            (
+                "fixture.dict.yaml".into(),
+                "name: fixture\n...\n词\ta\n".as_bytes().to_vec(),
+            ),
+        ])
+        .unwrap();
+        packages::store_cloud_archive_reader(
+            &core,
+            "keytao",
+            Some("v1"),
+            "official",
+            None,
+            std::io::Cursor::new(&archive),
+            root,
+            None,
+        )
+        .unwrap();
+
+        let converted = convert(&core, root, "keytao", None, |_, _| {}).unwrap();
+        assert_eq!(converted.text, "词\ta\n".as_bytes());
+        let runtime = root.join("runtime/keytao");
+        assert!(
+            runtime_materialize::current_manifest(&runtime, "keytao")
+                .unwrap()
+                .source_generation
+                .is_some()
+        );
+
+        crate::dictionary_editor::ensure_runtime(&core, root, "keytao").unwrap();
+        let page =
+            crate::dictionary_editor::browse(root, "keytao", "keytao", "", false, 0, 10).unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.rows[0].word, "词");
+    }
+
+    #[test]
+    fn reimport_generation_converts_source_dictionary_and_backs_up_edit() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let core = core(root);
+        let dictionary = "fixture.dict.yaml";
+        let original = "name: fixture\n...\n旧\ta\n";
+        let edit = "name: fixture\n...\n新\tb\n";
+        let archive = packages::archive_from_files(&[
+            (
+                "keytao.schema.yaml".into(),
+                b"schema: {schema_id: keytao}\ntranslator: {dictionary: fixture}\n".to_vec(),
+            ),
+            (dictionary.into(), original.as_bytes().to_vec()),
+        ])
+        .unwrap();
+        let import = || {
+            packages::store_cloud_archive_reader(
+                &core,
+                "keytao",
+                Some("v1"),
+                "official",
+                None,
+                std::io::Cursor::new(&archive),
+                root,
+                None,
+            )
+            .unwrap()
+        };
+        import();
+        crate::dictionary_editor::ensure_runtime(&core, root, "keytao").unwrap();
+        let runtime = root.join("runtime/keytao");
+        fs::write(runtime.join(dictionary), edit).unwrap();
+        assert_eq!(
+            convert(&core, root, "keytao", None, |_, _| {})
+                .unwrap()
+                .text,
+            "新\tb\n".as_bytes()
+        );
+
+        import();
+        let converted = convert(&core, root, "keytao", None, |_, _| {}).unwrap();
+        assert_eq!(converted.text, "旧\ta\n".as_bytes());
+        assert_eq!(
+            fs::read_to_string(runtime.join(dictionary)).unwrap(),
+            original
+        );
+        let backup = fs::read_dir(root.join("migrations"))
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("removed-keytao-")
+            })
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(backup.path().join(dictionary)).unwrap(),
+            edit
+        );
+        assert_eq!(
+            convert(&core, root, "keytao", None, |_, _| {})
+                .unwrap()
+                .text,
+            converted.text
+        );
+    }
+
+    #[test]
     fn converts_an_unmaterialized_addon_from_the_addon_store() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -736,7 +896,15 @@ mod tests {
             )
             .unwrap();
             assert!(
-                collect_tables("main", &BTreeMap::new(), root, root, &Default::default()).is_err()
+                collect_tables(
+                    "main",
+                    &BTreeMap::new(),
+                    root,
+                    root,
+                    &Default::default(),
+                    &BTreeMap::new()
+                )
+                .is_err()
             );
         }
     }

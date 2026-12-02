@@ -5,9 +5,74 @@ use std::{
 };
 
 use serde_yaml::Value;
+use sha2::{Digest, Sha256};
 
 const BEGIN: &str = "# keytao-generated begin v1 ";
 const END: &str = "# keytao-generated end v1";
+const TEMPLATE_SEED: &str = "# keytao-generated template sha256 ";
+
+pub(crate) fn custom_base<T, E>(
+    relative: &str,
+    mut read: impl FnMut(&str) -> Result<Option<T>, E>,
+) -> Result<(Option<T>, bool), E> {
+    if let Some(root) = read(relative)? {
+        return Ok((Some(root), false));
+    }
+    let template = read(&format!("custom/{relative}"))?;
+    let seeded = template.is_some();
+    Ok((template, seeded))
+}
+
+fn read_optional_custom(root: &Path, relative: &str) -> Result<Option<Vec<u8>>, String> {
+    let path = crate::packages::safe_path(root, relative)?;
+    match fs::read(path) {
+        Ok(content) => Ok(Some(content)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn managed_body_offset(content: &str) -> Option<usize> {
+    let (start, _) = content
+        .match_indices(BEGIN)
+        .find(|(start, _)| *start == 0 || content[..*start].ends_with('\n'))?;
+    Some(start + content[start..].find('\n')? + 1)
+}
+
+fn seed_digest(content: &str) -> Option<&str> {
+    content[managed_body_offset(content)?..]
+        .lines()
+        .next()?
+        .strip_prefix(TEMPLATE_SEED)
+}
+
+pub(crate) fn is_unedited_template_seed(content: &str) -> Result<bool, String> {
+    if let Some(digest) = seed_digest(content) {
+        return Ok(digest == format!("{:x}", Sha256::digest(strip(content)?)));
+    }
+    Ok(false)
+}
+
+fn insert_seed_digest(content: &mut String, offset: usize, digest: &str) {
+    let newline = if content[..offset].ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    content.insert_str(offset, &format!("{TEMPLATE_SEED}{digest}{newline}"));
+}
+
+pub(crate) fn finish_template_seed(mut content: String) -> Result<String, String> {
+    let Some(offset) = managed_body_offset(&content) else {
+        return Ok(String::new());
+    };
+    if seed_digest(&content).is_none() {
+        let digest = format!("{:x}", Sha256::digest(strip(&content)?));
+        // Record the source so removing the last patch can preserve identical shipped roots.
+        insert_seed_digest(&mut content, offset, &digest);
+    }
+    Ok(content)
+}
 
 pub(crate) fn active_schema_ids_from_default(root: &Path) -> Result<BTreeSet<String>, String> {
     for relative in ["default.custom.yaml", "default-custom.yaml", "default.yaml"] {
@@ -175,6 +240,18 @@ pub(crate) fn write_custom(
     previous: &str,
     updated: &str,
 ) -> Result<bool, String> {
+    let mut with_seed;
+    let updated = if let Some(digest) = seed_digest(previous)
+        && let Some(offset) = managed_body_offset(updated)
+        && seed_digest(updated).is_none()
+        && is_unedited_template_seed(previous)?
+    {
+        with_seed = updated.to_owned();
+        insert_seed_digest(&mut with_seed, offset, digest);
+        &with_seed
+    } else {
+        updated
+    };
     if previous == updated {
         return Ok(false);
     }
@@ -217,7 +294,12 @@ pub(crate) fn strip_file(root: &Path, relative: &str) -> Result<bool, String> {
         return Ok(false);
     }
     let content = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
-    write_custom(root, relative, content, &strip(content)?)
+    let updated = if is_unedited_template_seed(content)? {
+        String::new()
+    } else {
+        strip(content)?
+    };
+    write_custom(root, relative, content, &updated)
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -241,6 +323,55 @@ pub(crate) fn regenerate_with_options(
             changed |= strip_file(root, &path)?;
         }
     }
+    let mut seeds = Vec::new();
+    let has_templates = fs::symlink_metadata(root.join("custom")).is_ok_and(|meta| meta.is_dir());
+    for id in schemas {
+        let relative = format!("{id}.custom.yaml");
+        let Ok(root_path) = crate::packages::safe_path(root, &relative) else {
+            continue;
+        };
+        if root_path.is_dir() {
+            continue;
+        }
+        let (base, seeded) = custom_base(&relative, |path| {
+            if path == relative || has_templates {
+                read_optional_custom(root, path)
+            } else {
+                Ok(None)
+            }
+        })?;
+        if let Some(base) = base {
+            if seeded {
+                let base = std::str::from_utf8(&base).map_err(|error| error.to_string())?;
+                write_custom(root, &relative, "", base)?;
+                seeds.push((relative, true));
+            } else if let Ok(base) = std::str::from_utf8(&base)
+                && is_unedited_template_seed(base)?
+            {
+                seeds.push((relative, false));
+            }
+        }
+    }
+    let regenerated = regenerate_patches(root, schemas, addon_defaults, imported_package, choices);
+    for (relative, seeded) in seeds {
+        if let Some(content) = read_optional_custom(root, &relative)? {
+            let content = String::from_utf8(content).map_err(|error| error.to_string())?;
+            let updated = finish_template_seed(content.clone())?;
+            let written = write_custom(root, &relative, &content, &updated)?;
+            changed |= written && !seeded;
+        }
+    }
+    Ok(changed | regenerated?)
+}
+
+fn regenerate_patches(
+    root: &Path,
+    schemas: &BTreeSet<String>,
+    addon_defaults: Option<&BTreeMap<String, String>>,
+    imported_package: bool,
+    choices: &crate::runtime_materialize::ModelChoices,
+) -> Result<bool, String> {
+    let mut changed = false;
     changed |= crate::remove_filter::ensure_for_schemas(root, schemas)?;
     changed |= crate::grammar_hint::ensure_grammar_model_for_schemas(
         root,
@@ -667,6 +798,38 @@ fn render(original: &str, contributions: &BTreeMap<String, String>) -> Result<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wanxiang_custom_template_is_published_only_with_managed_stage_patch() {
+        let directory = tempfile::tempdir().unwrap();
+        let stage = directory.path();
+        let schemas = BTreeSet::from(["wanxiang_pro".to_owned()]);
+        let template = include_str!("testdata/wanxiang_pro.custom.yaml");
+        let custom = stage.join("wanxiang_pro.custom.yaml");
+        fs::create_dir(stage.join("custom")).unwrap();
+        fs::write(stage.join("custom/wanxiang_pro.custom.yaml"), template).unwrap();
+        fs::write(stage.join("wanxiang_pro.schema.yaml"), "schema: {}\n").unwrap();
+
+        assert!(!regenerate(stage, &schemas).unwrap());
+        assert!(!custom.exists());
+
+        crate::ime_settings::set_candidate_page_size(stage, Some(7)).unwrap();
+        assert!(regenerate(stage, &schemas).unwrap());
+        let content = fs::read_to_string(&custom).unwrap();
+        assert_eq!(content.matches(BEGIN).count(), 1);
+        assert_eq!(strip(&content).unwrap(), template);
+
+        crate::ime_settings::set_candidate_page_size(stage, None).unwrap();
+        assert!(regenerate(stage, &schemas).unwrap());
+        assert!(!custom.exists());
+
+        fs::write(&custom, template).unwrap();
+        crate::ime_settings::set_candidate_page_size(stage, Some(7)).unwrap();
+        assert!(regenerate(stage, &schemas).unwrap());
+        crate::ime_settings::set_candidate_page_size(stage, None).unwrap();
+        assert!(regenerate(stage, &schemas).unwrap());
+        assert_eq!(fs::read_to_string(custom).unwrap(), template);
+    }
 
     #[test]
     fn shared_section_restores_package_bytes_after_independent_setting_changes() {

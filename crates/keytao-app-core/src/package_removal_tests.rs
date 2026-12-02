@@ -415,6 +415,73 @@ async fn removing_local_scheme_restores_edits_only_for_its_original_import() {
 }
 
 #[tokio::test]
+async fn reimport_generation_after_uninstall_restores_source_and_backs_up_edit() {
+    assert_reinstall_resets_shipped_edit(false).await;
+}
+
+#[tokio::test]
+async fn reimport_generation_after_pending_uninstall_restores_source_and_backs_up_edit() {
+    assert_reinstall_resets_shipped_edit(true).await;
+}
+
+async fn assert_reinstall_resets_shipped_edit(deferred: bool) {
+    let (_directory, host) = fixture();
+    let root = &host.root;
+    let source = root.join("local-source");
+    let schema = "example.schema.yaml";
+    let original = b"schema: {schema_id: example, name: Original}\n";
+    let edit = b"schema: {schema_id: example, name: Edited}\n";
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join(schema), original).unwrap();
+    let import = || import_local_scheme(&host.core, &source, "Example", None).unwrap();
+    let key = import();
+    materialize(&host, &key);
+    let runtime = root.join("runtime").join(&key);
+    fs::write(runtime.join(schema), edit).unwrap();
+
+    if deferred {
+        with_uninstall_lock(root, &key, false, || {
+            uninstall_runtime_with(
+                &host.core,
+                root,
+                &key,
+                || {
+                    PackageStore::new(&host.core)
+                        .remove(&key)
+                        .map_err(|error| error.to_string())
+                },
+                true,
+                |_, _| Err(std::io::Error::from_raw_os_error(32)),
+            )
+        })
+        .unwrap();
+        assert!(pending_uninstall_backup(root, &key).unwrap().is_some());
+        assert_eq!(fs::read(runtime.join(schema)).unwrap(), edit);
+    } else {
+        remove_scheme_package(&host.core, &key, &host)
+            .await
+            .unwrap();
+        assert!(!runtime.exists());
+    }
+    assert_eq!(import(), key);
+    materialize(&host, &key);
+    assert_eq!(fs::read(runtime.join(schema)).unwrap(), original);
+    assert!(pending_uninstall_backup(root, &key).unwrap().is_none());
+    let backups: Vec<_> = fs::read_dir(root.join("migrations"))
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&format!("removed-{key}-"))
+        })
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(fs::read(backups[0].path().join(schema)).unwrap(), edit);
+}
+
+#[tokio::test]
 async fn mobile_picker_reinstalls_restore_edits_across_temporary_directories() {
     for (platform, zip) in [(crate::Platform::Android, false), (crate::Platform::Ios, true)] {
         let directory = tempfile::tempdir().unwrap();
@@ -733,6 +800,33 @@ async fn repair_removes_only_stale_staging_directories() {
 async fn automatic_cloud_repair_leaves_active_runtime_in_place() {
     let (_directory, host) = fixture();
     let learned = host.root.join("runtime/keytao/keytao.userdb/words");
+    let archive = archive_from_files(&[(
+        "keytao.schema.yaml".into(),
+        b"schema: {schema_id: keytao}\n".to_vec(),
+    )])
+    .unwrap();
+    store_cloud_archive_reader(
+        &host.core,
+        "keytao",
+        Some("v1"),
+        "official",
+        None,
+        std::io::Cursor::new(&archive),
+        &host.root,
+        None,
+    )
+    .unwrap();
+    materialize(&host, "keytao");
+    let schema = host.root.join("runtime/keytao/keytao.schema.yaml");
+    let edit = b"schema: {schema_id: keytao, name: User edit}\n";
+    fs::write(&schema, edit).unwrap();
+    let store = PackageStore::new(&host.core);
+    let generation = || {
+        serde_json::from_slice::<serde_json::Value>(&store.read_metadata_bytes("keytao").unwrap())
+            .unwrap()["import_id"]
+            .clone()
+    };
+    let previous_generation = generation();
     let backup = repair_package_for_redeploy_with(
         &host.core,
         &host.root,
@@ -745,7 +839,16 @@ async fn automatic_cloud_repair_leaves_active_runtime_in_place() {
                 "keytao.schema.yaml".into(),
                 b"schema: {schema_id: keytao, name: Updated}\n".to_vec(),
             )])?;
-            store_cloud_archive(core, &key, Some("v2"), "official", None, &archive, root)?;
+            store_cloud_archive_reader(
+                core,
+                &key,
+                Some("v2"),
+                "official",
+                None,
+                std::io::Cursor::new(&archive),
+                root,
+                None,
+            )?;
             Ok(())
         },
     )
@@ -756,6 +859,9 @@ async fn automatic_cloud_repair_leaves_active_runtime_in_place() {
     assert_eq!(fs::read(&learned).unwrap(), b"learned content");
     let (_, meta) = PackageStore::new(&host.core).read_files("keytao").unwrap();
     assert_eq!(meta.version.as_deref(), Some("v2"));
+    assert_eq!(generation(), previous_generation);
+    materialize(&host, "keytao");
+    assert_eq!(fs::read(&schema).unwrap(), edit);
 }
 
 #[tokio::test]
@@ -790,6 +896,17 @@ async fn local_git_repair_preserves_live_runtime_on_download_success_and_failure
         )
         .unwrap();
         let runtime = host.root.join("runtime").join(&key);
+        materialize(&host, &key);
+        let runtime_schema = runtime.join("fixture.schema.yaml");
+        let edit = b"schema: {schema_id: fixture, name: User edit}\n";
+        fs::write(&runtime_schema, edit).unwrap();
+        let store = PackageStore::new(&host.core);
+        let generation = || {
+            serde_json::from_slice::<serde_json::Value>(&store.read_metadata_bytes(&key).unwrap())
+                .unwrap()["import_id"]
+                .clone()
+        };
+        let previous_generation = generation();
         let projected = host.root.join("scheme-packages/local").join(&key);
         let existing = [
             (runtime.join("build/default.yaml"), "last good build"),
@@ -836,6 +953,9 @@ async fn local_git_repair_preserves_live_runtime_on_download_success_and_failure
         }
         let (_, meta) = PackageStore::new(&host.core).read_files(&key).unwrap();
         assert_eq!(meta.version.as_deref(), Some(if download_succeeds { "v2" } else { "v1" }));
+        assert_eq!(generation(), previous_generation);
+        materialize(&host, &key);
+        assert_eq!(fs::read(&runtime_schema).unwrap(), edit);
     }
 }
 

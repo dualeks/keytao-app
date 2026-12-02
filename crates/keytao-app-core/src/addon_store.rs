@@ -1,7 +1,7 @@
 use crate::{
     Core, CoreError,
     package_activation::{Activation, OwnedFile},
-    package_store::{PackageFile, PackageStore, StoredPackage},
+    package_store::{PackageFile, PackageStore, StoredPackage, source_import_id},
     packages::{PackageMeta, safe_path, sha256_reader},
 };
 use keytao_core::RuntimeDirs;
@@ -217,7 +217,7 @@ impl AddonStore {
 
     pub(crate) fn commit(&self, official_files: &Path, manifest: &[u8]) -> Result<(), String> {
         let _guard = operation();
-        self.commit_inner(official_files, manifest, &[], false)
+        self.commit_inner(official_files, manifest, &[], false, true)
             .map_err(|e| e.to_string())
     }
 
@@ -248,7 +248,7 @@ impl AddonStore {
                 }
             }
         }
-        self.commit_inner(official_files, manifest, &[], true)
+        self.commit_inner(official_files, manifest, &[], true, true)
             .map_err(|error| error.to_string())?;
         Ok(rollback)
     }
@@ -278,6 +278,7 @@ impl AddonStore {
         manifest: &[u8],
         modified: &[String],
         isolated: bool,
+        explicit_import: bool,
     ) -> Result<(), CoreError> {
         let mut value: serde_json::Value = serde_json::from_slice(manifest)?;
         let manifest_files = parse_manifest(&value, &self.id).map_err(CoreError::Other)?;
@@ -406,21 +407,34 @@ impl AddonStore {
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|e| CoreError::Other(e.to_string()))?
             .as_secs();
+        let previous = match fs::read(self.destination.join("package.json")) {
+            Ok(bytes) => Some(serde_json::from_slice::<StoredPackage>(&bytes)?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
         let stored = StoredPackage {
             key: self.id.clone(),
+            import_id: if explicit_import {
+                source_import_id(&self.id, previous.as_ref())?
+            } else {
+                previous
+                    .as_ref()
+                    .and_then(|stored| stored.import_id.clone())
+            },
             origin: value["source"].as_str().map(str::to_owned),
             installed_at: timestamp,
             files,
             variant: value["variant"].as_str().map(str::to_owned),
             grammar: value.get("grammar").cloned().filter(|v| !v.is_null()),
             addon_manifest: Some(value.clone()),
-            selected_schemas: match fs::read(self.destination.join("package.json")) {
-                Ok(bytes) => serde_json::from_slice::<StoredPackage>(&bytes)?.selected_schemas
-                    .map(|_| self.schema_selection(&files_root).map(|(_, selected)| selected))
-                    .transpose().map_err(CoreError::Other)?,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error.into()),
-            },
+            selected_schemas: previous
+                .and_then(|stored| stored.selected_schemas)
+                .map(|_| {
+                    self.schema_selection(&files_root)
+                        .map(|(_, selected)| selected)
+                })
+                .transpose()
+                .map_err(CoreError::Other)?,
             meta: PackageMeta {
                 scheme_key: self.id.clone(),
                 engine: Default::default(),
@@ -817,7 +831,12 @@ pub(crate) fn migrate_snow_package(core: &Core) -> Result<(), CoreError> {
                 .collect::<Result<_, CoreError>>()?,
             zip_sha256: sha256_reader(bytes.as_slice())?,
         };
-        store.write_archive(std::io::Cursor::new(bytes), &meta, stored.origin.as_deref())?;
+        store.write_archive_with_import_id(
+            std::io::Cursor::new(bytes),
+            &meta,
+            stored.origin.as_deref(),
+            stored.import_id,
+        )?;
         if let Some(selected) = stored.selected_schemas.as_ref() {
             crate::package_schemas::set_package_schemas(core, key, selected)?;
         }
@@ -1034,7 +1053,7 @@ fn migrate_legacy(core: &Core, root: &Path) -> Result<(), CoreError> {
                     crate::wanxiang::FLYPY_CUSTOM.as_bytes(),
                 )?;
             }
-            addon.commit_inner(stage.path(), &bytes, &modified, false)?;
+            addon.commit_inner(stage.path(), &bytes, &modified, false, false)?;
             if let Some(active) = addon.activation().map_err(CoreError::Other)? {
                 claimed.extend(
                     active
@@ -1053,3 +1072,154 @@ fn migrate_legacy(core: &Core, root: &Path) -> Result<(), CoreError> {
 #[cfg(test)]
 #[path = "addon_store_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod reimport_generation_tests {
+    use super::*;
+    use crate::scheme_host::tests::AddonHost;
+    use keytao_core::RuntimeDirs;
+
+    fn commit(store: &AddonStore, source: &Path, files: &[(&str, &[u8])]) -> tempfile::TempDir {
+        fs::create_dir_all(source).unwrap();
+        let entries: Vec<_> = files
+            .iter()
+            .map(|(path, bytes)| {
+                fs::write(source.join(path), bytes).unwrap();
+                serde_json::json!({
+                    "path": path, "sha256": sha256_reader(*bytes).unwrap(), "size": bytes.len(),
+                })
+            })
+            .collect();
+        let manifest = serde_json::json!({
+            "format": 1, "version": "fixture", "source": "fixture", "archive_sha256": "a".repeat(64),
+            "includes_grammar": false, "files": entries,
+        });
+        store
+            .commit_isolated(source, &serde_json::to_vec(&manifest).unwrap())
+            .unwrap()
+    }
+
+    #[test]
+    fn reimport_generation_snow_migration_keeps_the_store_generation() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let host = AddonHost::new(root);
+        let key = crate::rime_snow::SCHEMA_ID;
+        let store = AddonStore::new(&host.core, root, key).unwrap();
+        drop(commit(
+            &store,
+            &root.join("source"),
+            &[(
+                "snow_jiandao.schema.yaml",
+                b"schema: {schema_id: snow_jiandao}\n",
+            )],
+        ));
+        let path = store.destination.join("package.json");
+        let mut stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        stored["import_id"] = "snow-fixture-generation".into();
+        fs::write(path, serde_json::to_vec(&stored).unwrap()).unwrap();
+
+        migrate_snow_package(&host.core).unwrap();
+        let bytes = PackageStore::new(&host.core)
+            .read_metadata_bytes(key)
+            .unwrap();
+        let migrated: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(migrated["import_id"], stored["import_id"]);
+    }
+
+    #[test]
+    #[cfg(not(target_os = "ios"))]
+    fn reimport_generation_addon_rollback_preserves_edits_in_backup_after_commit() {
+        if crate::run_librime_test_in_child(
+            "addon_store::reimport_generation_tests::reimport_generation_addon_rollback_preserves_edits_in_backup_after_commit",
+        ) {
+            return;
+        }
+        use crate::runtime_materialize::{materialize_installed_package, prepare_deploy_targets};
+        use keytao_core::{ReloadStamp, isolated_deploy::deploy_packages};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let host = AddonHost::new(root);
+        host.write_bundled_keytao();
+        let bundled = crate::deploy::deploy_shared_data_dir(&host.core, root);
+        let source = root.join("source");
+        let key = crate::rime_ice::SCHEMA_ID;
+        let store = AddonStore::new(&host.core, root, key).unwrap();
+        let schema = "rime_ice.schema.yaml";
+        let dictionary = (
+            "rime_ice.dict.yaml",
+            "---\nname: rime_ice\nversion: '1'\n...\n词\tci\n".as_bytes(),
+        );
+        let original = concat!(
+            "schema: {schema_id: rime_ice, name: Original}\n",
+            "engine: {translators: [table_translator]}\n",
+            "translator: {dictionary: rime_ice, enable_user_dict: false}\n",
+        );
+        let updated = original.replace("Original", "Updated");
+        let edited = original.replace("Original", "Edited");
+        let install = |schema_bytes: &str| {
+            commit(
+                &store,
+                &source,
+                &[(schema, schema_bytes.as_bytes()), dictionary],
+            )
+        };
+        drop(install(original));
+        materialize_installed_package(&host.core, root, &bundled, key).unwrap();
+        let runtime = RuntimeDirs::isolated_user_data_dir(root, key).unwrap();
+        let metadata = store.destination.join("package.json");
+        let old_metadata = fs::read(&metadata).unwrap();
+        let deploy = || {
+            let (targets, _stages) =
+                prepare_deploy_targets(&host.core, root, &bundled, Some(key)).unwrap();
+            deploy_packages(
+                root,
+                &bundled,
+                Some(&host.core.env().data_dir),
+                &targets,
+                |_| {},
+            )
+            .unwrap();
+        };
+        let backups = || {
+            fs::read_dir(root.join("migrations"))
+                .into_iter()
+                .flatten()
+                .map(|entry| entry.unwrap())
+                .filter(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("removed-rime_ice-")
+                })
+                .map(|entry| entry.path())
+                .collect::<Vec<_>>()
+        };
+
+        let rollback = install(&updated);
+        deploy();
+        store.rollback_isolated(rollback).unwrap();
+        deploy();
+        assert!(backups().is_empty());
+        assert_eq!(fs::read(&metadata).unwrap(), old_metadata);
+        assert_eq!(fs::read_to_string(runtime.join(schema)).unwrap(), original);
+
+        fs::write(runtime.join(schema), &edited).unwrap();
+        let rollback = install(&updated);
+        deploy();
+        let obstruction = ReloadStamp::path(root);
+        fs::create_dir(&obstruction).unwrap();
+        assert!(ReloadStamp::write_package(root, key).is_err());
+        fs::remove_dir(obstruction).unwrap();
+        assert_eq!(fs::read_to_string(runtime.join(schema)).unwrap(), updated);
+        store.rollback_isolated(rollback).unwrap();
+        deploy();
+        assert_eq!(fs::read(&metadata).unwrap(), old_metadata);
+        assert_eq!(fs::read_to_string(runtime.join(schema)).unwrap(), original);
+        let backups = backups();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read_to_string(backups[0].join(schema)).unwrap(), edited);
+    }
+}

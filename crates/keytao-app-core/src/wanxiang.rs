@@ -186,6 +186,13 @@ struct Manifest {
     files: Vec<InstalledFile>,
 }
 
+impl Manifest {
+    fn is_upstream(&self) -> bool {
+        // The portable installer has never recorded upstream's default.yaml.
+        self.files.iter().any(|file| file.path == UPSTREAM_DEFAULT)
+    }
+}
+
 pub fn status_at(root: &Path) -> Status {
     let manifest = read_manifest(root).ok().flatten();
     status_from_manifest(root, manifest)
@@ -211,7 +218,7 @@ fn status_from_manifest(root: &Path, manifest: Option<Manifest>) -> Status {
 fn files_installed(root: &Path, manifest: Option<&Manifest>) -> bool {
     manifest.is_some_and(|manifest| {
         let exists = |name: &str| safe_target(root, name).is_ok_and(|path| path.is_file());
-        let primary_exists = if manifest.files.iter().any(|file| file.path == UPSTREAM_DEFAULT) {
+        let primary_exists = if manifest.is_upstream() {
             variant_source(&manifest.variant).is_ok_and(|source| {
                 exists(&format!("{source}.schema.yaml"))
                     && exists(&format!("{source}.dict.yaml"))
@@ -258,8 +265,7 @@ fn parse_manifest(bytes: &[u8], isolated: bool) -> Result<Manifest, String> {
         return Err("万象语法模型安装记录无效".into());
     }
     let mut seen = BTreeSet::new();
-    // The portable installer has never recorded upstream's default.yaml.
-    let upstream = manifest.files.iter().any(|file| file.path == UPSTREAM_DEFAULT);
+    let upstream = manifest.is_upstream();
     if upstream && !isolated {
         return Err("完整万象方案需要独立方案目录".into());
     }
@@ -1813,12 +1819,41 @@ fn extract_upstream(
         if !installable(&file.path) {
             return Err(format!("万象发布包包含不支持的文件：{}", file.path));
         }
-        if file.path.contains('/') || !file.path.ends_with(".schema.yaml") {
+        let schema = !file.path.contains('/') && file.path.ends_with(".schema.yaml");
+        let flypy_default = variant == "flypy"
+            && file
+                .path
+                .strip_suffix(".schema.yaml")
+                .or_else(|| {
+                    file.path
+                        .strip_prefix("custom/")?
+                        .strip_suffix(".custom.yaml")
+                })
+                .is_some_and(|name| {
+                    matches!(
+                        name,
+                        "wanxiang_pro"
+                            | "wanxiang_mixedcode"
+                            | "wanxiang_reverse"
+                            | "wanxiang_abbrev"
+                            | "wanxiang_phrase"
+                    )
+                });
+        if !schema && !flypy_default {
             continue;
         }
         let path = safe_target(stage, &file.path)?;
         let text = fs::read_to_string(&path).map_err(|error| error.to_string())?;
-        let ready = grammar_schema(&text, false);
+        let ready = if schema {
+            let schema = grammar_schema(&text, false);
+            if flypy_default {
+                flypy_shuangpin_defaults(&schema)
+            } else {
+                schema
+            }
+        } else {
+            flypy_shuangpin_defaults(&text)
+        };
         if ready != text {
             fs::write(&path, ready).map_err(|error| error.to_string())?;
             (file.sha256, file.size) = fingerprint(&path)?;
@@ -1838,6 +1873,64 @@ fn extract_upstream(
         ),
     )?;
     Ok(files)
+}
+
+fn flypy_shuangpin_defaults(text: &str) -> String {
+    const PREFIX: &str = "wanxiang_algebra:/";
+    // Keep these names in sync with schema_map in set_input_types.lua.
+    const SCHEMA_NAMES: [&str; 16] = [
+        "小鹤双拼",
+        "微软双拼",
+        "自然码",
+        "搜狗双拼",
+        "智能ABC",
+        "紫光双拼",
+        "拼音加加",
+        "国标双拼",
+        "乱序17",
+        "蓝天双拼",
+        "自然龙",
+        "汉心龙",
+        "全拼",
+        "首道双拼",
+        "大牛双拼",
+        "万象双拼",
+    ];
+    let mut updated = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let (content, comment) = line
+            .match_indices('#')
+            .find(|&(index, _)| {
+                index == 0 || matches!(line.as_bytes()[index - 1], b'\t'..=b'\r' | b' ')
+            })
+            .map_or((line, ""), |(index, _)| line.split_at(index));
+        let mut rest = content;
+        while let Some((before, after)) = rest.split_once(PREFIX) {
+            updated.push_str(before);
+            updated.push_str(PREFIX);
+            rest = after;
+            let Some((section, name)) = after.split_once('/') else {
+                break;
+            };
+            let end = name
+                .find(|c: char| matches!(c, '\t'..='\r' | ' ' | '#'))
+                .unwrap_or(name.len());
+            if section.is_empty() || end == 0 {
+                continue;
+            }
+            updated.push_str(&after[..section.len() + 1]);
+            let name = &name[..end];
+            updated.push_str(if SCHEMA_NAMES.contains(&name) {
+                "小鹤双拼"
+            } else {
+                name
+            });
+            rest = &after[section.len() + 1 + end..];
+        }
+        updated.push_str(rest);
+        updated.push_str(comment);
+    }
+    updated
 }
 
 pub(crate) fn with_flypy_custom_patch(schema: &str) -> Option<String> {
@@ -2238,7 +2331,14 @@ pub fn wanxiang_status(core: &Core, root: &Path) -> Result<Status, CoreError> {
             deployed: installed && crate::addon_store::isolated_ready(core, root, SCHEMA_ID),
             version: manifest
                 .as_ref()
-                .map_or_else(String::new, |manifest| manifest.version.clone()),
+                .filter(|manifest| manifest.is_upstream())
+                .map_or_else(String::new, |manifest| {
+                    if installed && manifest.version.is_empty() {
+                        "unknown".into()
+                    } else {
+                        manifest.version.clone()
+                    }
+                }),
             variant: manifest.map_or_else(default_variant, |manifest| manifest.variant),
         });
     }

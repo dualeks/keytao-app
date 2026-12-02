@@ -2,7 +2,7 @@ use crate::{
     Core, CoreError,
     addon::EASY_EN_ADDON_ID,
     managed_custom,
-    package_store::{PackageStore, StoredPackage},
+    package_store::{PackageFile, PackageStore, StoredPackage},
     packages::{safe_path, sha256_reader},
 };
 use keytao_core::{
@@ -25,6 +25,7 @@ use std::{
 };
 
 const MANIFEST: &str = RuntimeDirs::MANIFEST_FILE;
+const CONVERTED_MANIFEST: &str = ".keytao-materialize-converted.json";
 const PENDING: &str = ".keytao-runtime.pending.json";
 const COPY_STAGE: &str = ".keytao-materialize-copy";
 const DEFAULT_CUSTOM: [&str; 2] = ["default.custom.yaml", "default-custom.yaml"];
@@ -238,7 +239,7 @@ impl RuntimeFile {
 fn verified_sources(
     stored: StoredPackage,
     paths: Vec<PathBuf>,
-) -> Result<(RuntimeFiles, Option<Vec<String>>), CoreError> {
+) -> Result<(RuntimeFiles, Option<Vec<String>>, Option<String>), CoreError> {
     let files = stored.files.into_iter().zip(paths).map(|(file, path)| {
         PackageStore::verify_file(&path, &file)?;
         Ok((file.path, RuntimeFile::Disk {
@@ -247,7 +248,7 @@ fn verified_sources(
             sha256: file.sha256,
         }))
     }).collect::<Result<_, CoreError>>()?;
-    Ok((files, stored.selected_schemas))
+    Ok((files, stored.selected_schemas, stored.import_id))
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -256,6 +257,8 @@ pub(crate) struct Manifest {
     pub(crate) owned: BTreeMap<String, String>,
     pub(crate) generated: BTreeMap<String, String>,
     pub(crate) user_owned: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source_generation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     user_default: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -500,7 +503,7 @@ fn prepare_targets(
             return Ok(None);
         }
         english
-            .get_or_init(|| load_addon(EASY_EN_ADDON_ID).map(|(files, _)| files))
+            .get_or_init(|| load_addon(EASY_EN_ADDON_ID).map(|(files, _, _)| files))
             .as_ref()
             .map(Some)
             .map_err(|error| CoreError::Other(error.to_string()))
@@ -552,13 +555,13 @@ fn prepare_targets(
         .map(|key| {
             let name = package_name(core, &key);
             let result: Result<Option<String>, CoreError> = (|| {
-                let (files, selection) = if key.starts_with("builtin/") {
+                let (files, selection, source_generation) = if key.starts_with("builtin/") {
                     let mut files = RuntimeFiles::new();
                     walk_files(bundled, "", private_path, &mut |source, name| {
                         files.insert(name.to_owned(), RuntimeFile::disk(source)?);
                         Ok(())
                     })?;
-                    (files, None)
+                    (files, None, None)
                 } else if installed.contains(&key) {
                     let _guard = core.pending_package.lock()
                         .unwrap_or_else(|error| error.into_inner());
@@ -607,6 +610,7 @@ fn prepare_targets(
                     &key,
                     files,
                     selection.as_deref(),
+                    source_generation,
                     overlay_for(&key)?,
                     stage,
                     core.env().platform == crate::Platform::Windows,
@@ -934,12 +938,142 @@ pub(crate) fn lock_runtime(runtime: &Path, wait: bool) -> Result<fs::File, CoreE
     Ok(crate::package_fs::file_lease(&runtime.join(".keytao-materialize.lock"), wait)?)
 }
 
+pub(crate) fn backup_source_overrides<'a>(
+    root: &Path,
+    runtime: &Path,
+    key: &str,
+    sources: impl Iterator<Item = &'a String>,
+    source_generation: Option<&str>,
+    previous: &Manifest,
+) -> Result<BTreeMap<String, String>, CoreError> {
+    let mut resets = BTreeMap::new();
+    if source_generation.is_none() || source_generation == previous.source_generation.as_deref() {
+        return Ok(resets);
+    }
+    let mut backup = None;
+    for relative in sources {
+        let name = relative.rsplit('/').next().unwrap().to_ascii_lowercase();
+        if !materialized_path(relative)
+            || crate::packages::excluded_from_manifest(relative)
+            || relative.split('/').any(|part| {
+                part.eq_ignore_ascii_case("sync") || part.to_ascii_lowercase().contains(".userdb")
+            })
+            || name.starts_with("custom_phrase")
+            || name.ends_with(".user.dict.yaml")
+            || name.ends_with("_user.txt")
+            || matches!(
+                name.as_str(),
+                "user_dict.txt" | "user.yaml" | "default.custom.yaml" | "default-custom.yaml"
+            )
+        {
+            continue;
+        }
+        let path = safe(runtime, relative)?;
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() => metadata,
+            Ok(_) => continue,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if crate::package_fs::is_link(&metadata) {
+            continue;
+        }
+        let digest = sha256_reader(fs::File::open(&path)?)?;
+        if !previous.manually_edited(relative) && previous.fingerprint(relative) == Some(&digest) {
+            continue;
+        }
+        let backup = match &backup {
+            Some(backup) => backup,
+            None => backup.insert(
+                crate::packages::unique_migration_dir(root, &format!("removed-{key}"))
+                    .map_err(CoreError::Other)?,
+            ),
+        };
+        let destination = safe(backup, relative)?;
+        fs::create_dir_all(destination.parent().unwrap())?;
+        let mut copy = fs::File::create_new(&destination)?;
+        io::copy(&mut fs::File::open(path)?, &mut copy)?;
+        copy.sync_all()?;
+        let digest = sha256_reader(fs::File::open(&destination)?)?;
+        keytao_core::rt_log!(
+            keytao_core::runtime_log::Level::Info,
+            "app",
+            "runtime_source_override_backed_up",
+            package = key,
+            path = relative.as_str(),
+            backup = destination.display().to_string()
+        );
+        resets.insert(relative.clone(), digest);
+    }
+    if let Some(backup) = backup {
+        crate::package_store::sync_package_directories(&backup)?;
+        crate::package_store::sync_directory(backup.parent().unwrap())?;
+        crate::package_store::sync_directory(root)?;
+    }
+    Ok(resets)
+}
+
+pub(crate) fn commit_converted_source<'a>(
+    runtime: &Path,
+    key: &str,
+    mut manifest: Manifest,
+    generation: String,
+    resets: &BTreeMap<String, String>,
+    source: impl Fn(&str) -> (&'a Path, &'a PackageFile),
+) -> Result<(), CoreError> {
+    let stage = if resets.is_empty() {
+        None
+    } else {
+        Some(tempfile::tempdir_in(runtime)?)
+    };
+    if let Some(stage) = &stage {
+        for relative in resets.keys() {
+            let (path, file) = source(relative);
+            RuntimeFile::Disk {
+                path: path.to_owned(),
+                size: file.size,
+                sha256: file.sha256.clone(),
+            }
+            .write_staged(&stage.path().join(relative))?;
+            manifest.owned.insert(relative.clone(), file.sha256.clone());
+            manifest.generated.remove(relative);
+            manifest.user_owned.remove(relative);
+            manifest.runtime_overrides.remove(relative);
+        }
+        for (relative, digest) in resets {
+            let path = safe(runtime, relative)?;
+            if optional_sha256(&path)?.as_ref() != Some(digest) {
+                return Err(CoreError::Other(format!(
+                    "Modified runtime file: {relative}"
+                )));
+            }
+            crate::package_fs::rename(&stage.path().join(relative), &path)?;
+        }
+    }
+    manifest.package = key.to_owned();
+    manifest.source_generation = Some(generation);
+    let materialized_manifest = safe(runtime, MANIFEST)?;
+    // Dictionary editing uses the Rime manifest as its readiness marker.
+    let manifest_path = if materialized_manifest.try_exists()? {
+        materialized_manifest
+    } else {
+        safe(runtime, CONVERTED_MANIFEST)?
+    };
+    write_file(&manifest_path, &serde_json::to_vec(&manifest)?)?;
+    let pending = safe(runtime, PENDING)?;
+    if pending.try_exists()? {
+        fs::remove_file(pending)?;
+    }
+    Ok(())
+}
+
 fn prepare_runtime(
     control_root: &Path,
     bundled: &Path,
     key: &str,
     sources: RuntimeFiles,
     selection: Option<&[String]>,
+    source_generation: Option<String>,
     overlay: Option<&RuntimeFiles>,
     stage: bool,
     windows_lua: bool,
@@ -955,6 +1089,14 @@ fn prepare_runtime(
         Err(error) => return Err(error.into()),
     }
     let previous = current_manifest(&runtime, key)?;
+    let resets = backup_source_overrides(
+        control_root,
+        &runtime,
+        key,
+        sources.keys(),
+        source_generation.as_deref(),
+        &previous,
+    )?;
 
     let mut selected = selected_schemas(key, &sources, selection)?;
     let mut choices = choices_for(control_root, key, &selected)?;
@@ -1034,6 +1176,10 @@ fn prepare_runtime(
     let mut runtime_overrides = previous.runtime_overrides.clone();
     let mut disk_hashes = BTreeMap::new();
     walk_files(&runtime, "", private_path, &mut |path, relative| {
+        if resets.contains_key(relative) {
+            runtime_overrides.remove(relative);
+            return Ok(());
+        }
         let tracked = previous.fingerprint(relative);
         let preserve = preserves_runtime_data(Path::new(relative));
         let is_account_user_file = relative == crate::account::USER_DICTIONARY
@@ -1147,6 +1293,7 @@ fn prepare_runtime(
         &mut owned,
         &mut generated,
         &user,
+        &bundled_files,
     )?;
     if !key.starts_with("builtin/") && (!user.is_empty() || !generated.is_empty()) {
         add_bundled_dependencies(
@@ -1213,7 +1360,8 @@ fn prepare_runtime(
                     .map(|source| source.read().map(Cow::into_owned))
                     .transpose()
             };
-            let custom = source(&custom_file)?.unwrap_or_default();
+            let (custom, _) = managed_custom::custom_base(&custom_file, source)?;
+            let custom = custom.unwrap_or_default();
             if let Some((patched, tables)) = crate::dictionary_editor::project(
                 &runtime,
                 id,
@@ -1266,6 +1414,8 @@ fn prepare_runtime(
         bundled_files,
         user,
         runtime_overrides,
+        source_generation,
+        &resets,
         &disk_hashes,
         stage,
     )?;
@@ -1955,6 +2105,7 @@ fn regenerate_custom(
     owned: &mut RuntimeFiles,
     generated: &mut Files,
     user: &Files,
+    bundled: &RuntimeFiles,
 ) -> Result<(), CoreError> {
     let staging = tempfile::Builder::new()
         .prefix(".keytao-materialize-")
@@ -1984,20 +2135,54 @@ fn regenerate_custom(
         fs::create_dir_all(destination.parent().unwrap())?;
         fs::write(destination, bytes)?;
     }
+    for id in schemas {
+        let relative = format!("{id}.custom.yaml");
+        let template = format!("custom/{relative}");
+        if !owned.contains_key(&template)
+            && !user.contains_key(&template)
+            && !generated.contains_key(&template)
+            && !bundled.contains_key(&template)
+        {
+            continue;
+        }
+        for path in [relative, template] {
+            if let Some(bytes) = generated.get(&path) {
+                let destination = safe(stage, &path)?;
+                fs::create_dir_all(destination.parent().unwrap())?;
+                fs::write(destination, bytes)?;
+            } else if !owned.contains_key(&path)
+                && !user.contains_key(&path)
+                && let Some(source) = bundled.get(&path)
+            {
+                let destination = safe(stage, &path)?;
+                fs::create_dir_all(destination.parent().unwrap())?;
+                source.copy_to(&mut fs::File::create(destination)?)?;
+            }
+        }
+    }
     if let Some(page_size) = page_size {
         fs::write(
             stage.join(keytao_core::english_mode::SETTINGS_FILE),
             serde_json::to_vec(&serde_json::json!({ "candidatePageSize": page_size }))?,
         )?;
     }
-    managed_custom::regenerate_with_options(stage, &active, Some(&shipped), crate::scheme::is_local_scheme_key(key), choices)
-        .map_err(CoreError::Other)?;
+    managed_custom::regenerate_with_options(
+        stage,
+        &active,
+        Some(&shipped),
+        crate::scheme::is_local_scheme_key(key),
+        choices,
+    )
+    .map_err(CoreError::Other)?;
     {
         for (id, model) in &choices.rerankers {
-            if id == EASY_EN_ADDON_ID { continue; }
+            if id == EASY_EN_ADDON_ID {
+                continue;
+            }
             let relative = format!("{id}.custom.yaml");
-            let path = safe(stage, &relative)?;
-            let content = String::from_utf8(read_optional(&path)?.unwrap_or_default())
+            let (base, _) =
+                managed_custom::custom_base(&relative, |path| read_optional(&safe(stage, path)?))?;
+            let content = String::from_utf8(base.unwrap_or_default())
                 .map_err(|error| CoreError::Other(error.to_string()))?;
             let schema_path = safe(stage, &format!("{id}.schema.yaml"))?;
             let schema = crate::upload_bundle::read_rime_yaml(&fs::read(schema_path)?)
@@ -2046,6 +2231,8 @@ fn write_runtime(
     mut generated: RuntimeFiles,
     user: Files,
     runtime_overrides: BTreeSet<String>,
+    source_generation: Option<String>,
+    resets: &BTreeMap<String, String>,
     disk_hashes: &BTreeMap<String, String>,
     stage: bool,
 ) -> Result<Option<tempfile::TempDir>, CoreError> {
@@ -2085,6 +2272,7 @@ fn write_runtime(
     };
     let mut manifest = Manifest {
         package: key.into(),
+        source_generation,
         owned: fingerprint(&owned)?,
         generated: fingerprint(&generated)?,
         user_owned: fingerprint(&user)?,
@@ -2104,7 +2292,7 @@ fn write_runtime(
     for (relative, source) in files {
         let path = safe(runtime, &relative)?;
         let target_sha256 = manifest.fingerprint(&relative).cloned();
-        let existing_sha256 = match disk_hashes.get(&relative) {
+        let existing_sha256 = match resets.get(&relative).or_else(|| disk_hashes.get(&relative)) {
             Some(digest) => Some(digest.clone()),
             None => optional_sha256(&path)?,
         };
@@ -2113,6 +2301,7 @@ fn write_runtime(
                 continue;
             }
             if !is_local
+                && !resets.contains_key(&relative)
                 && !manifest.user_owned.contains_key(&relative)
                 && previous.fingerprint(&relative) != Some(&digest)
             {
@@ -2212,6 +2401,18 @@ fn write_runtime(
         write_file(&pending_path, &serde_json::to_vec(&patch)?)?;
     }
     for (path, staged) in staged_writes {
+        let relative = path
+            .strip_prefix(runtime)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if let Some(digest) = resets.get(&relative)
+            && optional_sha256(&path)?.as_ref() != Some(digest)
+        {
+            return Err(CoreError::Other(format!(
+                "Modified runtime file: {relative}"
+            )));
+        }
         fs::create_dir_all(path.parent().unwrap())?;
         fs::rename(staged, path)?;
     }
@@ -2290,7 +2491,11 @@ pub(crate) fn current_manifest(runtime: &Path, key: &str) -> Result<Manifest, Co
         }
         return Ok(previous);
     }
-    let previous: Manifest = read(MANIFEST)?
+    let bytes = match read(MANIFEST)? {
+        Some(bytes) => Some(bytes),
+        None => read(CONVERTED_MANIFEST)?,
+    };
+    let previous: Manifest = bytes
         .map(|bytes| serde_json::from_slice(&bytes))
         .transpose()?
         .unwrap_or_default();
@@ -2336,6 +2541,7 @@ mod tests {
             key,
             runtime_files(sources),
             selection,
+            None,
             overlay.as_ref(),
             false,
             cfg!(windows),
@@ -2528,7 +2734,15 @@ mod tests {
         sources.remove("lua/TJ/stats.txt");
 
         let stage = prepare_runtime(
-            root, &bundled, key, runtime_files(sources.clone()), None, None, true, false,
+            root,
+            &bundled,
+            key,
+            runtime_files(sources.clone()),
+            None,
+            None,
+            None,
+            true,
+            false,
         )
         .unwrap()
         .unwrap();
@@ -2566,6 +2780,81 @@ mod tests {
             b"learned words"
         );
         assert!(runtime.join("images/.nomedia").is_file());
+    }
+
+    #[test]
+    #[cfg(not(target_os = "ios"))]
+    fn reimport_generation_failed_staged_apply_preserves_the_edit_until_retry() {
+        if crate::run_librime_test_in_child(
+            "runtime_materialize::tests::reimport_generation_failed_staged_apply_preserves_the_edit_until_retry",
+        ) {
+            return;
+        }
+        use crate::scheme_host::tests::AddonHost;
+        use keytao_core::{DeployStep, isolated_deploy::deploy_packages};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let host = AddonHost::new(root);
+        let source = root.join("source");
+        smoke_fixture::write(&source).unwrap();
+        let key =
+            crate::packages::import_local_scheme(&host.core, &source, "Example", None).unwrap();
+        materialize_installed_package(&host.core, root, &source, &key).unwrap();
+        let runtime = root.join("runtime").join(&key);
+        let schema = format!("{}.schema.yaml", smoke_fixture::SCHEMA_ID);
+        let original = fs::read_to_string(source.join(&schema)).unwrap();
+        let edited = format!("{original}\n# user edit\n");
+        fs::write(runtime.join(&schema), &edited).unwrap();
+        let manifest = runtime.join(MANIFEST);
+        let old_manifest = fs::read(&manifest).unwrap();
+        crate::packages::import_local_scheme(&host.core, &source, "Example", Some(&key)).unwrap();
+        let (targets, stages) =
+            prepare_deploy_targets(&host.core, root, &source, Some(&key)).unwrap();
+        let staged = stages[0].path().join(MANIFEST);
+        let mut failed = false;
+        let data = Some(host.core.env().data_dir.as_path());
+        let error = deploy_packages(root, &source, data, &targets, |event| {
+            if event.step == DeployStep::Compile && !failed {
+                fs::remove_file(&staged).unwrap();
+                failed = true;
+            }
+        })
+        .unwrap_err();
+        assert!(failed);
+        assert!(error.contains("write package input"), "{error}");
+        assert_eq!(fs::read_to_string(runtime.join(&schema)).unwrap(), edited);
+        assert_eq!(fs::read(&manifest).unwrap(), old_manifest);
+        let migration = fs::read_dir(root.join("migrations"))
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(&format!("removed-{key}-"))
+            })
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(migration.path().join(&schema)).unwrap(),
+            edited
+        );
+
+        let (targets, _stages) =
+            prepare_deploy_targets(&host.core, root, &source, Some(&key)).unwrap();
+        deploy_packages(root, &source, data, &targets, |_| {}).unwrap();
+        assert_eq!(fs::read_to_string(runtime.join(schema)).unwrap(), original);
+        let stored: serde_json::Value = serde_json::from_slice(
+            &PackageStore::new(&host.core)
+                .read_metadata_bytes(&key)
+                .unwrap(),
+        )
+        .unwrap();
+        let new: serde_json::Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
+        let old: serde_json::Value = serde_json::from_slice(&old_manifest).unwrap();
+        assert!(new["source_generation"].is_string());
+        assert_ne!(old["source_generation"], new["source_generation"]);
+        assert_eq!(stored["import_id"], new["source_generation"]);
     }
 
     #[test]
@@ -3098,6 +3387,7 @@ mod tests {
             &bundled,
             "keytao",
             runtime_files(sources.clone()),
+            None,
             None,
             None,
             true,

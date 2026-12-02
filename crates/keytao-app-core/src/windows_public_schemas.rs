@@ -1515,19 +1515,30 @@ fn merge_public_files(
             .keys()
             .filter(|path| path.components().count() == 1)
             .filter_map(|path| path.to_str()?.strip_suffix(".schema.yaml"))
-            .map(|id| PathBuf::from(format!("{id}.custom.yaml")))
+            .map(|id| format!("{id}.custom.yaml"))
             .collect::<Vec<_>>();
-        for path in custom_paths {
+        for relative in custom_paths {
+            let path = Path::new(&relative);
             let result = (|| -> Result<(), String> {
-                let content = files
-                    .get(&path)
+                let (base, seeded) = crate::managed_custom::custom_base(&relative, |name| {
+                    Ok::<_, String>(files.get(Path::new(name)))
+                })?;
+                let content = base
                     .map(|bytes| std::str::from_utf8(bytes))
                     .transpose()
                     .map_err(|error| error.to_string())?
                     .unwrap_or("");
+                let seeded = seeded || crate::managed_custom::is_unedited_template_seed(content)?;
                 let patched = crate::candidate_page_size::patch_candidate_page_size(content, size)?;
-                if patched != content {
-                    files.insert(path.clone(), patched.into_bytes());
+                let patched = if seeded {
+                    crate::managed_custom::finish_template_seed(patched)?
+                } else {
+                    patched
+                };
+                if seeded && patched.is_empty() {
+                    files.remove(path);
+                } else if patched != content {
+                    files.insert(path.to_path_buf(), patched.into_bytes());
                 }
                 Ok(())
             })();
@@ -1747,6 +1758,35 @@ fn grant_appcontainer_read(_root: &Path, _recursive: bool) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wanxiang_custom_template_tracks_public_candidate_page_size() {
+        let template = include_str!("testdata/wanxiang_pro.custom.yaml");
+        let custom = Path::new("wanxiang_pro.custom.yaml");
+        let settings = Path::new(keytao_core::english_mode::SETTINGS_FILE);
+        let mut files = BTreeMap::from([
+            (
+                "wanxiang_pro.schema.yaml".into(),
+                b"schema: {schema_id: wanxiang_pro}\n".to_vec(),
+            ),
+            (
+                "custom/wanxiang_pro.custom.yaml".into(),
+                template.as_bytes().to_vec(),
+            ),
+        ]);
+
+        merge_public_files(&mut files, &[(settings.into(), b"{}".to_vec())]).unwrap();
+        assert!(!files.contains_key(custom));
+        merge_public_files(
+            &mut files,
+            &[(settings.into(), br#"{"candidatePageSize": 7}"#.to_vec())],
+        )
+        .unwrap();
+        let content = std::str::from_utf8(&files[custom]).unwrap();
+        assert_eq!(crate::managed_custom::strip(content).unwrap(), template);
+        merge_public_files(&mut files, &[(settings.into(), b"{}".to_vec())]).unwrap();
+        assert!(!files.contains_key(custom));
+    }
 
     #[test]
     fn compiled_public_generation_must_match_the_active_package() {

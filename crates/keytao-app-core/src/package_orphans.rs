@@ -820,6 +820,7 @@ mod tests {
 
     #[test]
     fn startup_prunes_orphan_runtime_outputs_and_reports_only_proven_package_files() {
+        let _serial = crate::wanxiang::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let (temp, core, root) = setup();
         let runtime = root.join("runtime");
         fs::create_dir(&runtime).unwrap();
@@ -1036,6 +1037,7 @@ mod tests {
     }
     #[test]
     fn excludes_keytao_settings_logs_and_lua_entry_from_report_and_trash() {
+        let _serial = crate::wanxiang::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let (temp, core, root) = setup();
         crate::package_migration::start_app(&core, &root).unwrap();
         assert!(RuntimeDirs::migration_complete(&root));

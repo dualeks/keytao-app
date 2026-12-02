@@ -884,6 +884,7 @@ mod tests {
 
     #[test]
     fn backs_up_legacy_schemes_to_migrations_version_and_clears_packages() {
+        let _serial = crate::wanxiang::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let data_dir = temp.path().join("app-data");
         let root = temp.path().join("rime");
@@ -968,6 +969,7 @@ mod tests {
 
     #[test]
     fn fresh_directory_does_not_create_migration_backup_or_notice() {
+        let _serial = crate::wanxiang::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let core = fixture(&temp.path().join("data"), "1.2.15");
         let root = temp.path().join("rime");
@@ -1013,6 +1015,7 @@ mod tests {
 
     #[test]
     fn older_migration_marker_triggers_backup_to_current_version_directory() {
+        let _serial = crate::wanxiang::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let core = fixture(&temp.path().join("data"), "2.0.0");
         let root = temp.path().join("rime");
@@ -1033,6 +1036,7 @@ mod tests {
 
     #[test]
     fn legacy_migration_keeps_dictionary_edits_and_learning_in_their_package() {
+        let _serial = crate::wanxiang::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let core = fixture(&temp.path().join("data"), "2.0.0");
         let root = temp.path().join("rime");
@@ -1178,6 +1182,7 @@ mod tests {
 
     #[test]
     fn migration_retries_after_archiving_the_last_flat_file() {
+        let _serial = crate::wanxiang::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path().join("data");
         let core = fixture(&data, "2.0.0");
@@ -1207,6 +1212,7 @@ mod tests {
 
     #[test]
     fn flat_files_with_multiple_package_owners_are_only_archived() {
+        let _serial = crate::wanxiang::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let core = fixture(&temp.path().join("data"), "2.0.0");
         let root = temp.path().join("rime");
@@ -1273,6 +1279,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn previous_backup_links_are_not_overwritten_or_followed() {
+        let _serial = crate::wanxiang::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let core = fixture(&temp.path().join("data"), "2.0.0");
         let root = temp.path().join("rime");
