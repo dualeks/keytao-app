@@ -872,6 +872,7 @@ mod tests {
     #[cfg(all(not(target_os = "ios"), any(target_os = "macos", target_os = "linux")))]
     #[tokio::test]
     async fn schema_model_migration_and_switching_compile_each_child_independently() {
+        let _serial = crate::wanxiang::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         use crate::scheme_host::tests::AddonHost;
         use std::sync::atomic::Ordering;
 
@@ -1124,6 +1125,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[ignore = "Requires a bundled ime_lm plugin and the official model release"]
     async fn reranker_release_download_enable_disable_and_uninstall() {
+        let _serial = crate::wanxiang::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         use crate::scheme_host::tests::AddonHost;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -1203,6 +1205,7 @@ mod tests {
     #[tokio::test]
     #[cfg(not(target_os = "ios"))]
     async fn switching_between_multiple_grammar_models_updates_runtime_cleanly() {
+        let _serial = crate::wanxiang::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         use crate::scheme_host::tests::AddonHost;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -1286,6 +1289,7 @@ mod tests {
     #[tokio::test]
     #[cfg(not(target_os = "ios"))]
     async fn failed_uninstall_keeps_selected_package_and_shared_model_for_retry() {
+        let _serial = crate::wanxiang::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         use crate::scheme_host::tests::AddonHost;
         use std::sync::atomic::Ordering;
         let temp = tempfile::tempdir().unwrap();
