@@ -1,0 +1,152 @@
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
+import 'package:keytao/src/rust/api/types.dart';
+import 'package:keytao/src/ui/candidate_panel_preview.dart';
+import 'package:keytao/src/ui/theme.dart';
+
+import 'view_fixture.dart';
+
+void main() {
+  final surface = find.byKey(const ValueKey('mobile-keyboard-preview'));
+  final platform = TargetPlatformVariant.only(TargetPlatform.android);
+  late Map<String, dynamic> theme;
+  late ScrollController pageScroll;
+
+  Future<void> pumpPreview(
+    WidgetTester tester, {
+    double? width,
+    String previewKey = 'preview',
+    String candidatePrefix = '候选词',
+    bool showCandidates = true,
+  }) async {
+    final preview = CandidatePanelPreview(
+      key: ValueKey(previewKey),
+      theme: theme,
+      keyboard: true,
+      showPreedit: false,
+      showKeyboardCandidates: showCandidates,
+      candidates: [
+        for (var index = 0; index < 8; index++)
+          (text: '$candidatePrefix $index', comment: 'comment $index'),
+      ],
+      onEditField: (_) {},
+    );
+    await tester.pumpWidget(
+      KeyTaoTheme(
+        platform: BridgePlatform.android,
+        home: FScaffold(
+          childPad: false,
+          child: SingleChildScrollView(
+            key: const PageStorageKey('page'),
+            controller: pageScroll,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (width == null)
+                  preview
+                else
+                  Align(
+                    alignment: Alignment.topLeft,
+                    child: SizedBox(width: width, child: preview),
+                  ),
+                const SizedBox(height: 2000),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  void configureScreen(WidgetTester tester) {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    pageScroll = ScrollController();
+    addTearDown(pageScroll.dispose);
+    final controller = ViewController(BridgePlatform.android);
+    addTearDown(controller.dispose);
+    theme = controller.resolveCandidatePanelPreview(
+      colorScheme: UiColorSchemeDto.light,
+      accentColor: '#3B73D9',
+      fontSize: 20,
+      systemDark: false,
+    );
+  }
+
+  testWidgets('phone keyboard keeps its natural ratio in both slots', (
+    tester,
+  ) async {
+    configureScreen(tester);
+    for (final slotWidth in [390.0, 300.0]) {
+      await pumpPreview(tester, width: slotWidth == 390 ? null : slotWidth);
+      final size = tester.getSize(surface);
+      final rect = tester.getRect(surface);
+      final reason = '$slotWidth px slot';
+      expect(size.width, 390, reason: reason);
+      expect(
+        rect.width / rect.height,
+        closeTo(size.width / size.height, 0.01),
+        reason: reason,
+      );
+      expect(rect.width, closeTo(slotWidth, 0.5), reason: reason);
+    }
+  }, variant: platform);
+
+  testWidgets('phone preview starts candidates at the leading inset', (
+    tester,
+  ) async {
+    configureScreen(tester);
+    final bar = find.byKey(const ValueKey('mobile-candidate-bar-preview'));
+    final chip = find.byKey(const ValueKey('mobile-candidate-preview-item-0'));
+    double inset() {
+      final barBox = tester.renderObject<RenderBox>(bar);
+      final chipBox = tester.renderObject<RenderBox>(chip);
+      return barBox.globalToLocal(chipBox.localToGlobal(Offset.zero)).dx;
+    }
+
+    await pumpPreview(tester);
+    final initialInset = inset();
+    await tester.drag(bar, const Offset(-200, 0));
+    await tester.pumpAndSettle();
+    final draggedInset = inset();
+
+    pageScroll.jumpTo(300);
+    await tester.pumpAndSettle();
+    await pumpPreview(tester, previewKey: 'remounted');
+    final remountedInset = inset();
+    await pumpPreview(tester, previewKey: 'remounted', candidatePrefix: '新候选词');
+    final updatedInset = inset();
+
+    pageScroll.jumpTo(0);
+    await pumpPreview(tester, previewKey: 'toolbar', showCandidates: false);
+    pageScroll.jumpTo(300);
+    await tester.pumpAndSettle();
+    await pumpPreview(
+      tester,
+      previewKey: 'toolbar-remounted',
+      showCandidates: false,
+    );
+    final toolbarPositions = tester
+        .stateList<ScrollableState>(
+          find.descendant(of: surface, matching: find.byType(Scrollable)),
+        )
+        .where(
+          (state) =>
+              axisDirectionToAxis(state.axisDirection) == Axis.horizontal,
+        )
+        .map((state) => state.position.pixels)
+        .toList();
+    expect(pageScroll.offset, 300);
+    expect(
+      [initialInset, draggedInset, remountedInset, updatedInset],
+      everyElement(closeTo(8, 0.01)),
+      reason: 'initial, dragged, remounted, and updated leading insets',
+    );
+    expect(toolbarPositions, isNotEmpty);
+    expect(toolbarPositions, everyElement(0));
+  }, variant: platform);
+}

@@ -563,7 +563,10 @@ class _SettingsCardState extends State<SettingsCard> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (c.info.platform != BridgePlatform.macOs && preview != null) preview,
+        if (!c.isMobile &&
+            c.info.platform != BridgePlatform.macOs &&
+            preview != null)
+          preview,
         HairlineGridSection(
           children: [
             if (!c.isMobile && c.info.platform != BridgePlatform.macOs)

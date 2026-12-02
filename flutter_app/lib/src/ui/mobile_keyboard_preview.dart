@@ -237,8 +237,14 @@ class MobileKeyboardPreview extends StatelessWidget {
     _ => FontWeight.w400,
   };
 
+  // Inner scrollables must not share the host page's PageStorageKey slot.
+  static final _noPageStorage = PageStorageBucket();
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      PageStorage(bucket: _noPageStorage, child: _build(context));
+
+  Widget _build(BuildContext context) {
     final mobile = theme['mobile'] as Map<String, dynamic>;
     final keyboard = mobile['keyboard'] as Map<String, dynamic>;
     final candidateBar = mobile['candidateBar'] as Map<String, dynamic>;
@@ -1361,8 +1367,10 @@ class MobileKeyboardPreview extends StatelessWidget {
                     spacing: 6,
                     children: [
                       Expanded(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
+                        child: UnconstrainedBox(
+                          alignment: AlignmentDirectional.centerStart,
+                          constrainedAxis: Axis.vertical,
+                          clipBehavior: Clip.hardEdge,
                           child: Row(
                             spacing: 6,
                             children: [
@@ -1380,6 +1388,9 @@ class MobileKeyboardPreview extends StatelessWidget {
                                           )
                                         : null,
                                     child: Container(
+                                      key: ValueKey(
+                                        'mobile-candidate-preview-item-$index',
+                                      ),
                                       height: candidateHeight,
                                       padding: EdgeInsets.symmetric(
                                         horizontal: _metric(
@@ -1615,31 +1626,22 @@ class MobileKeyboardPreview extends StatelessWidget {
       'mobile.keyboard.background',
       '键盘背景',
     );
-    Widget content = mobilePreview
-        ? Align(
-            alignment: Alignment.topCenter,
-            heightFactor: 1,
-            child: SizedBox(
-              height: height,
-              child: FittedBox(fit: BoxFit.fill, child: keyboardSurface),
-            ),
-          )
-        : AspectRatio(
-            aspectRatio: width / visibleHeight,
-            child: FittedBox(
-              fit: BoxFit.contain,
-              child: showFull
-                  ? keyboardSurface
-                  : ClipRect(
-                      key: const ValueKey('mobile-keyboard-preview-viewport'),
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        heightFactor: visibleHeight / height,
-                        child: keyboardSurface,
-                      ),
-                    ),
-            ),
-          );
+    Widget content = AspectRatio(
+      aspectRatio: width / visibleHeight,
+      child: FittedBox(
+        fit: BoxFit.contain,
+        child: showFull
+            ? keyboardSurface
+            : ClipRect(
+                key: const ValueKey('mobile-keyboard-preview-viewport'),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  heightFactor: visibleHeight / height,
+                  child: keyboardSurface,
+                ),
+              ),
+      ),
+    );
     if (!showFull) {
       content = ShaderMask(
         blendMode: BlendMode.dstIn,
