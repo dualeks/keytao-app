@@ -1575,11 +1575,16 @@ class AppController extends ChangeNotifier {
       addon?.installed == true &&
       (addon!.version.isEmpty ||
           (addonLatestVersion != null && addonLatestVersion != addon!.version));
+  bool get _wanxiangIsLegacy =>
+      wanxiang?.installed == true && wanxiang!.version.isEmpty;
+  bool get wanxiangUpdateNeedsConfirmation =>
+      _wanxiangIsLegacy && installedWanxiangVariant != 'base';
   bool get wanxiangHasUpdate =>
-      wanxiang?.installed == true &&
-      wanxiangLatestVersion != null &&
-      _normalizedVersion(wanxiangLatestVersion!) !=
-          _normalizedVersion(wanxiang!.version);
+      _wanxiangIsLegacy ||
+      (wanxiang?.installed == true &&
+          wanxiangLatestVersion != null &&
+          _normalizedVersion(wanxiangLatestVersion!) !=
+              _normalizedVersion(wanxiang!.version));
   bool get showAddonInstall =>
       addon?.installed != true || addon?.deployed != true || addonHasUpdate;
   bool get showWanxiangInstall =>

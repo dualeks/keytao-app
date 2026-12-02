@@ -3224,6 +3224,32 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
     );
   }
 
+  Future<void> installWanxiang() async {
+    if (c.wanxiangUpdateNeedsConfirmation) {
+      final confirmed = await showFDialog<bool>(
+        context: context,
+        builder: (dialogContext, _, animation) => AppDialog(
+          title: AppStrings.wanxiangUpdateTitle,
+          animation: animation,
+          actions: [
+            ActionButton(
+              AppStrings.cancel,
+              onPress: () => Navigator.pop(dialogContext, false),
+            ),
+            ActionButton(
+              AppStrings.update,
+              primary: true,
+              onPress: () => Navigator.pop(dialogContext, true),
+            ),
+          ],
+          child: const Text(AppStrings.wanxiangUpdateMessage),
+        ),
+      );
+      if (confirmed != true) return;
+    }
+    await c.manageWanxiang(true);
+  }
+
   return {
     'easy_en': addon(
       key: 'addon-easy-en',
@@ -3248,7 +3274,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
       label: c.wanxiangButtonLabel,
       tooltip: c.wanxiangTooltip,
       showInstall: c.showWanxiangInstall,
-      install: c.canInstallWanxiang ? () => c.manageWanxiang(true) : null,
+      install: c.canInstallWanxiang ? installWanxiang : null,
       installed: c.wanxiang?.installed == true,
       uninstall: c.canUninstallWanxiang ? () => c.manageWanxiang(false) : null,
       active: c.isManagingWanxiang,
