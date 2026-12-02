@@ -113,6 +113,16 @@ fn ime_ui_settings_from_paths(
         .ui
         .accent_color
         .unwrap_or(theme.candidate.selected_label_color);
+    let accent_color_override = theme
+        .ui
+        .accent_color
+        .filter(|_| {
+            !matches!(
+                keytao_theme::theme_store::current_theme_source_path(&theme_path),
+                Ok(Some(path)) if path.file_stem().is_some_and(|id| id == keytao_theme::material_you::SYSTEM_THEME_ID)
+            )
+        })
+        .map(color_to_hex);
     Ok(ImeUiSettings {
         color_scheme: theme.ui.color_scheme,
         effective_color_scheme: theme.ui.effective_color_scheme,
@@ -123,7 +133,7 @@ fn ime_ui_settings_from_paths(
         candidate_panel_max_width: theme.ui.candidate_panel_max_width,
         effective_embedded_composition: theme.ui.effective_embedded_composition(),
         accent_color: color_to_hex(accent_color),
-        accent_color_override: theme.ui.accent_color.map(color_to_hex),
+        accent_color_override,
         font_size: theme.font.size,
         corner_radius: theme.ui.corner_radius,
         background_color: theme
@@ -1921,6 +1931,34 @@ mod tests {
                 accent.as_ref().map(|value| format!("{value}FF")).as_deref()
             );
         }
+    }
+
+    #[test]
+    fn system_palette_accent_is_displayed_without_an_override() {
+        use keytao_theme::{material_you::SYSTEM_THEME_ID, theme_store};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theme.yaml");
+        std::fs::write(&path, "ui:\n  colorScheme: light\n").unwrap();
+        let palette = r##"{
+            "accent1_0": "#FFFFFF", "accent1_100": "#D9E2FF", "accent1_200": "#B0C6FF",
+            "accent1_300": "#94AAE4", "accent1_600": "#475D92", "accent1_700": "#2F4578",
+            "accent1_800": "#152E60", "accent2_100": "#DCE2F9", "accent2_700": "#404659",
+            "neutral1_10": "#FEFBFF", "neutral1_50": "#F1F0F7", "neutral1_100": "#E2E2E9",
+            "neutral1_700": "#45464C", "neutral1_800": "#2F3036", "neutral1_900": "#1A1B20",
+            "neutral2_200": "#C5C6D0", "neutral2_700": "#44464F"
+        }"##;
+        assert!(theme_store::set_system_palette(&path, Some(palette)).unwrap());
+        theme_store::apply_theme(&path, SYSTEM_THEME_ID).unwrap();
+
+        let settings = ime_ui_settings_from_paths(path.clone(), None, String::new()).unwrap();
+        assert_eq!(settings.accent_color, "#475D92");
+        assert_eq!(settings.accent_color_override, None);
+
+        let copy_id = theme_store::duplicate_theme(&path, SYSTEM_THEME_ID).unwrap();
+        theme_store::apply_theme(&path, &copy_id).unwrap();
+        let settings = ime_ui_settings_from_paths(path, None, String::new()).unwrap();
+        assert_eq!(settings.accent_color_override.as_deref(), Some("#475D92"));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! All paths are explicit: these APIs never select or access a real IME directory.
 
 use crate::{
+    material_you::{material_you_source, normalize_palette, MAX_PALETTE_BYTES, SYSTEM_THEME_ID},
     share::{
         canonical_source_json, decode_theme_share, encode_theme_share, export_theme_source_json,
         resolve_import_conflict, ThemeImportDisposition, ThemeImportResolution,
@@ -17,7 +18,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::{
     fs,
-    io::Write,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
 };
@@ -28,6 +29,7 @@ pub const CURRENT_THEME_ID: &str = "my.current";
 pub const DEFAULT_THEME_ID: &str = "keytao.default";
 const BUILT_IN_THEMES: &[(&str, &str)] = &[
     (DEFAULT_THEME_ID, r#"{"version":3,"meta":{"id":"keytao.default","name":"默认","appearance":"both"}}"#),
+    (SYSTEM_THEME_ID, r#"{"version":3,"meta":{"id":"keytao.material-you","name":"Material You","appearance":"both"}}"#),
     ("keytao.windows11", include_str!("../presets/windows11.yaml")),
     ("keytao.calm", include_str!("../presets/calm.yaml")),
     ("keytao.minimal", include_str!("../presets/minimal.yaml")),
@@ -161,8 +163,53 @@ fn check_store_path(theme_path: &Path, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn system_palette_path(theme_path: &Path) -> PathBuf {
+    source_path(theme_path, SYSTEM_THEME_ID).with_file_name(".system-palette.json")
+}
+
+fn read_system_palette(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let read = || {
+        if !fs::metadata(path)?.is_file() {
+            return Err(io::Error::other("expected a regular file"));
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(path)?
+            .take(MAX_PALETTE_BYTES as u64)
+            .read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    match read() {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("Read system palette {}: {error}", path.display())),
+    }
+}
+
+fn system_source(theme_path: &Path) -> Option<ThemeSource> {
+    let path = system_palette_path(theme_path);
+    let read = || {
+        check_store_path(theme_path, &path)?;
+        read_system_palette(&path)?
+            .map(|bytes| {
+                let json = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
+                material_you_source(json)
+            })
+            .transpose()
+    };
+    match read() {
+        Ok(source) => source,
+        Err(error) => {
+            eprintln!("Warning: invalid system palette: {error}");
+            None
+        }
+    }
+}
+
 fn read_source(theme_path: &Path, id: &str) -> Result<ThemeSource, String> {
     crate::source::validate_theme_id(id)?;
+    if id == SYSTEM_THEME_ID {
+        return system_source(theme_path).ok_or("System palette unavailable".into());
+    }
     if let Some(yaml) = built_in_yaml(id) {
         return Ok(parse_built_in_theme(id, yaml));
     }
@@ -194,7 +241,13 @@ fn installed_sources(theme_path: &Path) -> Result<Vec<ThemeSource>, String> {
         .to_owned();
     check_store_path(theme_path, &directory)?;
     let mut sources: Vec<_> = BUILT_IN_THEMES.iter()
-        .map(|(id, yaml)| parse_built_in_theme(id, yaml))
+        .filter_map(|&(id, yaml)| {
+            if id == SYSTEM_THEME_ID {
+                system_source(theme_path)
+            } else {
+                Some(parse_built_in_theme(id, yaml))
+            }
+        })
         .collect();
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
@@ -368,14 +421,19 @@ pub fn apply_theme(theme_path: &Path, id: &str) -> Result<(), String> {
 }
 
 fn save_library_source(theme_path: &Path, source: &ThemeSource) -> Result<(), String> {
-    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let content = canonical_source_json(source)?;
     let path = source_path(theme_path, source.id());
     check_store_path(theme_path, &path)?;
+    // JSON is valid YAML and keeps every accepted canonical source within 64 KiB.
+    write_store_file_atomic(&path, &content)
+}
+
+fn write_store_file_atomic(path: &Path, content: &str) -> Result<(), String> {
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     fs::create_dir_all(path.parent().unwrap()).map_err(|error| error.to_string())?;
     let temporary = path.with_file_name(format!(
         ".{}.{}.{}.tmp",
-        source.id(),
+        path.file_stem().unwrap_or_default().to_string_lossy(),
         std::process::id(),
         SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
@@ -389,16 +447,15 @@ fn save_library_source(theme_path: &Path, source: &ThemeSource) -> Result<(), St
                 temporary.display()
             )
         })?;
-    // JSON is valid YAML and keeps every accepted canonical source within 64 KiB.
     let result = (|| {
         file.write_all(content.as_bytes())?;
         file.sync_all()?;
-        fs::rename(&temporary, &path)
+        fs::rename(&temporary, path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }
-    result.map_err(|error| format!("Write theme source {}: {error}", path.display()))
+    result.map_err(|error| format!("Write theme store file {}: {error}", path.display()))
 }
 
 /// Duplicate into the editable namespace without changing the active theme.
@@ -860,6 +917,10 @@ fn migrate_theme_from_base(theme_path: &Path, base: &Value) -> Result<bool, Stri
 /// A conflicting compiled file is left intact for `resolve_manual_theme_edits`.
 pub fn refresh_current_theme(theme_path: &Path) -> Result<bool, String> {
     let _lock = lock_store();
+    refresh_current_theme_unlocked(theme_path)
+}
+
+fn refresh_current_theme_unlocked(theme_path: &Path) -> Result<bool, String> {
     check_store_path(theme_path, theme_path)?;
     if read_base_document(theme_path)?.1 {
         return Ok(false);
@@ -868,7 +929,15 @@ pub fn refresh_current_theme(theme_path: &Path) -> Result<bool, String> {
     if migrate_theme_from_base(theme_path, &base)? {
         return Ok(true);
     }
-    let source = read_current_theme_source(theme_path)?.ok_or("Missing current theme source")?;
+    let source = if base.get("themeId").and_then(Value::as_str) == Some(SYSTEM_THEME_ID) {
+        let Some(source) = system_source(theme_path) else {
+            write_compiled(theme_path, &built_in_theme(), &base)?;
+            return Ok(true);
+        };
+        source
+    } else {
+        read_current_theme_source(theme_path)?.ok_or("Missing current theme source")?
+    };
     let base = read_base(theme_path)?;
     let yaml = value_yaml(&base)?;
     if compiled_theme_has_manual_edits(&source, &yaml)? {
@@ -880,6 +949,39 @@ pub fn refresh_current_theme(theme_path: &Path) -> Result<bool, String> {
         return Ok(false);
     }
     crate::write_theme_yaml_atomic(theme_path, &compiled)?;
+    Ok(true)
+}
+
+/// Store the Android system palette and refresh the compiled theme when selected.
+pub fn set_system_palette(theme_path: &Path, palette: Option<&str>) -> Result<bool, String> {
+    let _lock = lock_store();
+    check_store_path(theme_path, theme_path)?;
+    let path = system_palette_path(theme_path);
+    check_store_path(theme_path, &path)?;
+    let canonical = palette.map(normalize_palette).transpose()?;
+    if let Some(canonical) = &canonical {
+        if read_system_palette(&path)?.as_deref() == Some(canonical.as_bytes()) {
+            return Ok(false);
+        }
+    } else if !path
+        .try_exists()
+        .map_err(|error| format!("Inspect system palette {}: {error}", path.display()))?
+    {
+        return Ok(false);
+    }
+    let active = read_base(theme_path)?.get("themeId").and_then(Value::as_str) == Some(SYSTEM_THEME_ID);
+    if let Some(canonical) = canonical {
+        write_store_file_atomic(&path, &canonical)?;
+    } else {
+        match fs::remove_file(&path) {
+            Ok(()) => (),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(format!("Remove system palette {}: {error}", path.display())),
+        }
+    }
+    if active {
+        refresh_current_theme_unlocked(theme_path)?;
+    }
     Ok(true)
 }
 
@@ -1572,8 +1674,9 @@ fn set_optional(root: &mut Value, path: &[&str], value: Option<Value>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::material_you::tests::SDK_PALETTE;
 
     struct TempDir(PathBuf);
     impl TempDir {
@@ -1595,6 +1698,131 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn write_system_palette_fixture(dir: &TempDir) -> PathBuf {
+        let sidecar = dir.0.join("themes/.system-palette.json");
+        fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+        fs::write(&sidecar, SDK_PALETTE).unwrap();
+        sidecar
+    }
+
+    #[test]
+    fn system_palette_listed_after_sidecar() {
+        let dir = TempDir::new();
+        let theme = dir.theme();
+        assert!(list_themes(&theme)
+            .unwrap()
+            .iter()
+            .all(|entry| entry.id != SYSTEM_THEME_ID));
+        assert!(apply_theme(&theme, SYSTEM_THEME_ID).is_err());
+
+        write_system_palette_fixture(&dir);
+        let listed = list_themes(&theme).unwrap();
+        let entry = &listed[1];
+        assert_eq!(entry.id, SYSTEM_THEME_ID);
+        assert!(entry.built_in);
+        assert_eq!(entry.category, "solid");
+        assert_eq!(entry.light.accent, "#475D92FF");
+    }
+
+    #[test]
+    fn system_palette_refresh_falls_back_without_sidecar() {
+        let dir = TempDir::new();
+        let theme = dir.theme();
+        let sidecar = write_system_palette_fixture(&dir);
+        let source = material_you_source(SDK_PALETTE).unwrap();
+        let base = json!({"ui": {"colorScheme": "dark"}});
+        write_compiled(&theme, &source, &base).unwrap();
+        assert!(!refresh_current_theme(&theme).unwrap());
+        assert_eq!(read_base(&theme).unwrap()["themeId"], SYSTEM_THEME_ID);
+
+        fs::remove_file(&sidecar).unwrap();
+        assert!(refresh_current_theme(&theme).unwrap());
+        let stored = read_base(&theme).unwrap();
+        assert_eq!(stored["themeId"], DEFAULT_THEME_ID);
+        assert_eq!(stored["ui"]["colorScheme"], "dark");
+    }
+
+    #[test]
+    fn system_palette_write_is_canonical_and_leaves_inactive_theme_intact() {
+        let dir = TempDir::new();
+        let theme = dir.theme();
+        apply_theme(&theme, DEFAULT_THEME_ID).unwrap();
+        let original = fs::read(&theme).unwrap();
+        let sidecar = dir.0.join("themes/.system-palette.json");
+
+        assert!(set_system_palette(&theme, Some(SDK_PALETTE)).unwrap());
+        let written = fs::read_to_string(&sidecar).unwrap();
+        assert_eq!(written, serde_json::from_str::<Value>(SDK_PALETTE).unwrap().to_string());
+        assert!(list_themes(&theme).unwrap().iter().any(|entry| entry.id == SYSTEM_THEME_ID));
+        let modified = fs::metadata(&sidecar).unwrap().modified().unwrap();
+        assert!(!set_system_palette(&theme, Some(&SDK_PALETTE.to_ascii_lowercase())).unwrap());
+        assert_eq!(fs::metadata(&sidecar).unwrap().modified().unwrap(), modified);
+        assert!(set_system_palette(&theme, Some("{}")).is_err());
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), written);
+
+        let changed = SDK_PALETTE.replace("#475D92", "#385278");
+        assert!(set_system_palette(&theme, Some(&changed)).unwrap());
+        assert_eq!(fs::read(&theme).unwrap(), original);
+    }
+
+    #[test]
+    fn system_palette_changes_recompile_active_theme_and_removal_resets_it() {
+        let dir = TempDir::new();
+        let theme = dir.theme();
+        let sidecar = dir.0.join("themes/.system-palette.json");
+        assert!(set_system_palette(&theme, Some(SDK_PALETTE)).unwrap());
+        apply_theme(&theme, SYSTEM_THEME_ID).unwrap();
+        assert_eq!(read_base(&theme).unwrap()["resolvedUi"]["light"]["accentColor"], "#475D92FF");
+
+        let changed = SDK_PALETTE.replace("#475D92", "#385278");
+        assert!(set_system_palette(&theme, Some(&changed)).unwrap());
+        let stored = read_base(&theme).unwrap();
+        assert_eq!(stored["themeId"], SYSTEM_THEME_ID);
+        assert_eq!(stored["resolvedUi"]["light"]["accentColor"], "#385278FF");
+        assert!(!refresh_current_theme(&theme).unwrap());
+
+        assert!(set_system_palette(&theme, None).unwrap());
+        assert!(!sidecar.exists());
+        assert_eq!(read_base(&theme).unwrap()["themeId"], DEFAULT_THEME_ID);
+        assert!(!set_system_palette(&theme, None).unwrap());
+    }
+
+    #[test]
+    fn system_palette_corrupt_sidecar_is_hidden_and_refresh_falls_back() {
+        let dir = TempDir::new();
+        let theme = dir.theme();
+        let sidecar = write_system_palette_fixture(&dir);
+        apply_theme(&theme, SYSTEM_THEME_ID).unwrap();
+        fs::write(sidecar, "{}").unwrap();
+
+        assert!(list_themes(&theme)
+            .unwrap()
+            .iter()
+            .all(|entry| entry.id != SYSTEM_THEME_ID));
+        assert!(apply_theme(&theme, SYSTEM_THEME_ID).is_err());
+        assert!(duplicate_theme(&theme, SYSTEM_THEME_ID).is_err());
+        assert!(get_theme_editor(&theme, crate::editor::EditorPlatform::Android).is_err());
+        assert!(refresh_current_theme(&theme).unwrap());
+        assert_eq!(read_base(&theme).unwrap()["themeId"], DEFAULT_THEME_ID);
+    }
+
+    #[test]
+    fn system_palette_duplicate_keeps_generated_colors_after_palette_removal() {
+        let dir = TempDir::new();
+        let theme = dir.theme();
+        assert!(set_system_palette(&theme, Some(SDK_PALETTE)).unwrap());
+        let copy_id = duplicate_theme(&theme, SYSTEM_THEME_ID).unwrap();
+        assert!(copy_id.starts_with("my."));
+        assert!(set_system_palette(&theme, None).unwrap());
+
+        let listed = list_themes(&theme).unwrap();
+        let copy = listed.iter().find(|entry| entry.id == copy_id).unwrap();
+        assert!(!copy.built_in);
+        assert_eq!(copy.category, "diy");
+        assert_eq!(copy.light.accent, "#475D92FF");
+        assert_eq!(copy.dark.accent, "#B0C6FFFF");
     }
 
     #[test]
@@ -2814,6 +3042,9 @@ mod tests {
     fn embedded_presets_apply_and_keep_their_ids_on_restart() {
         let dir = TempDir::new();
         for &(id, yaml) in &BUILT_IN_THEMES[1..] {
+            if id == SYSTEM_THEME_ID {
+                continue;
+            }
             let preset = parse_built_in_theme(id, yaml);
             assert!(preset.report.dropped.is_empty(), "{id}");
             assert!(preset.report.clamped.is_empty(), "{id}");
@@ -2837,6 +3068,103 @@ mod tests {
                 preset.id == id && preset.built_in && preset.current
             }));
         }
+    }
+
+    pub(crate) fn assert_solid_theme(source: &ThemeSource) {
+        assert_eq!(theme_category(source, true), "solid");
+    }
+
+    fn rgba(value: &Value) -> crate::RgbaColor {
+        rgba_from_json(value).unwrap()
+    }
+
+    fn over(fg: crate::RgbaColor, bg: crate::RgbaColor) -> crate::RgbaColor {
+        let a = fg.alpha as f32 / 255.0;
+        let inv = 1.0 - a;
+        crate::RgbaColor {
+            red: (fg.red as f32 * a + bg.red as f32 * inv).round().clamp(0.0, 255.0) as u8,
+            green: (fg.green as f32 * a + bg.green as f32 * inv).round().clamp(0.0, 255.0) as u8,
+            blue: (fg.blue as f32 * a + bg.blue as f32 * inv).round().clamp(0.0, 255.0) as u8,
+            alpha: 255,
+        }
+    }
+
+    pub(crate) fn assert_mobile_contrast(
+        id: &str,
+        scheme: EffectiveColorScheme,
+        mobile: &Value,
+    ) -> (String, f64) {
+        let base = if scheme == EffectiveColorScheme::Dark {
+            crate::RgbaColor { red: 17, green: 18, blue: 20, alpha: 255 }
+        } else {
+            crate::RgbaColor { red: 255, green: 255, blue: 255, alpha: 255 }
+        };
+        let kb = &mobile["keyboard"];
+        let key = &kb["key"];
+        let tb = &kb["toolbar"];
+        let cb = &mobile["candidateBar"];
+        let kb_bg = over(rgba(&kb["background"]), base);
+        let tb_bg = over(rgba(&tb["background"]), kb_bg);
+        let key_bg = over(rgba(&key["background"]), kb_bg);
+        let key_fg = over(rgba(&key["foreground"]), key_bg);
+        let acc_bg = over(rgba(&kb["keyClasses"]["accent"]["background"]), kb_bg);
+        let acc_fg = over(
+            kb["keyClasses"]["accent"]
+                .get("foreground")
+                .map(rgba)
+                .unwrap_or_else(|| rgba(&key["foreground"])),
+            acc_bg,
+        );
+        let tb_btn = over(rgba(&tb["buttonBackground"]), tb_bg);
+        let tb_act = over(rgba(&tb["activeBackground"]), tb_bg);
+        let tb_sel = over(rgba(&tb["selectedBackground"]), tb_bg);
+        let tb_prs = over(rgba(&tb["pressedBackground"]), tb_bg);
+        let tb_fg = over(rgba(&tb["foreground"]), tb_btn);
+        let tb_sfg = over(rgba(&tb["selectedForeground"]), tb_sel);
+        let cb_bg = over(rgba(&cb["background"]), kb_bg);
+        let cb_item = over(rgba(&cb["itemBackground"]), cb_bg);
+        let cb_sel = over(rgba(&cb["selectedBackground"]), cb_bg);
+        let cb_exp = over(rgba(&cb["expandedBackground"]), base);
+        let cb_fg = over(rgba(&cb["foreground"]), cb_item);
+        let cb_sfg = over(rgba(&cb["selectedForeground"]), cb_sel);
+
+        let pairs = [
+            ("key.fg/bg", key_bg, key_fg),
+            ("accent.fg/bg", acc_bg, acc_fg),
+            ("toolbar.fg/btn", tb_btn, tb_fg),
+            ("toolbar.fg/act", tb_act, tb_fg),
+            ("toolbar.sfg/sel", tb_sel, tb_sfg),
+            ("toolbar.sfg/prs", tb_prs, tb_sfg),
+            ("candidate.fg/item", cb_item, cb_fg),
+            ("candidate.sfg/sel", cb_sel, cb_sfg),
+            ("candidate.fg/exp", cb_exp, cb_fg),
+        ];
+        let styles = [
+            ("keyTypes", "function"),
+            ("keyTypes", "enter"),
+            ("keyTypes", "space"),
+            ("keyTypes", "backspace"),
+            ("keyTypes", "shift"),
+            ("keyClasses", "accentPunctuation"),
+        ];
+        let style_pairs = styles.into_iter().map(|(group, name)| {
+            let style = &kb[group][name];
+            let bg = over(rgba(style.get("background").unwrap_or(&key["background"])), kb_bg);
+            let fg = over(rgba(style.get("foreground").unwrap_or(&key["foreground"])), bg);
+            (format!("{group}.{name}"), bg, fg)
+        });
+        let mut lowest = (String::new(), f64::INFINITY);
+        for (name, bg, fg) in pairs.into_iter().map(|(name, bg, fg)| (name.into(), bg, fg)).chain(style_pairs) {
+            let ratio = crate::contrast_ratio(bg, fg);
+            assert!(
+                ratio >= 4.5,
+                "{id} {scheme:?} {name} contrast {ratio:.2} < 4.5 (bg={bg:?}, fg={fg:?})"
+            );
+            if ratio < lowest.1 {
+                lowest = (name, ratio);
+            }
+        }
+        lowest
     }
 
     #[test]
@@ -2863,106 +3191,16 @@ mod tests {
             "diy"
         );
 
-        let rgba = |v: &Value| -> crate::RgbaColor { rgba_from_json(v).unwrap() };
-        let over = |fg: crate::RgbaColor, bg: crate::RgbaColor| -> crate::RgbaColor {
-            let a = fg.alpha as f32 / 255.0;
-            let inv = 1.0 - a;
-            crate::RgbaColor {
-                red: (fg.red as f32 * a + bg.red as f32 * inv).round().clamp(0.0, 255.0) as u8,
-                green: (fg.green as f32 * a + bg.green as f32 * inv).round().clamp(0.0, 255.0) as u8,
-                blue: (fg.blue as f32 * a + bg.blue as f32 * inv).round().clamp(0.0, 255.0) as u8,
-                alpha: 255,
-            }
-        };
-
-        let mut key_style_failures = Vec::new();
         for &(id, yaml) in BUILT_IN_THEMES {
+            if id == SYSTEM_THEME_ID {
+                continue;
+            }
             let source = parse_built_in_theme(id, yaml);
             for scheme in [EffectiveColorScheme::Light, EffectiveColorScheme::Dark] {
                 let theme = resolve_theme_source(&source, scheme);
-                let base = if scheme == EffectiveColorScheme::Dark {
-                    crate::RgbaColor { red: 17, green: 18, blue: 20, alpha: 255 }
-                } else {
-                    crate::RgbaColor { red: 255, green: 255, blue: 255, alpha: 255 }
-                };
-                let kb = &theme.mobile["keyboard"];
-                let key = &kb["key"];
-                let tb = &kb["toolbar"];
-                let cb = &theme.mobile["candidateBar"];
-                let kb_bg = over(rgba(&kb["background"]), base);
-                let tb_bg = over(rgba(&tb["background"]), kb_bg);
-                let key_bg = over(rgba(&key["background"]), kb_bg);
-                let key_fg = over(rgba(&key["foreground"]), key_bg);
-                let acc_bg = over(rgba(&kb["keyClasses"]["accent"]["background"]), kb_bg);
-                let acc_fg = over(
-                    kb["keyClasses"]["accent"]
-                        .get("foreground")
-                        .map(rgba)
-                        .unwrap_or_else(|| rgba(&key["foreground"])),
-                    acc_bg,
-                );
-                let tb_btn = over(rgba(&tb["buttonBackground"]), tb_bg);
-                let tb_act = over(rgba(&tb["activeBackground"]), tb_bg);
-                let tb_sel = over(rgba(&tb["selectedBackground"]), tb_bg);
-                let tb_prs = over(rgba(&tb["pressedBackground"]), tb_bg);
-                let tb_fg = over(rgba(&tb["foreground"]), tb_btn);
-                let tb_sfg = over(rgba(&tb["selectedForeground"]), tb_sel);
-                let cb_bg = over(rgba(&cb["background"]), kb_bg);
-                let cb_item = over(rgba(&cb["itemBackground"]), cb_bg);
-                let cb_sel = over(rgba(&cb["selectedBackground"]), cb_bg);
-                let cb_exp = over(rgba(&cb["expandedBackground"]), base);
-                let cb_fg = over(rgba(&cb["foreground"]), cb_item);
-                let cb_sfg = over(rgba(&cb["selectedForeground"]), cb_sel);
-
-                for (name, bg, fg) in [
-                    ("key.fg/bg", key_bg, key_fg),
-                    ("accent.fg/bg", acc_bg, acc_fg),
-                    ("toolbar.fg/btn", tb_btn, tb_fg),
-                    ("toolbar.fg/act", tb_act, tb_fg),
-                    ("toolbar.sfg/sel", tb_sel, tb_sfg),
-                    ("toolbar.sfg/prs", tb_prs, tb_sfg),
-                    ("candidate.fg/item", cb_item, cb_fg),
-                    ("candidate.sfg/sel", cb_sel, cb_sfg),
-                    ("candidate.fg/exp", cb_exp, cb_fg),
-                ] {
-                    let ratio = crate::contrast_ratio(bg, fg);
-                    assert!(
-                        ratio >= 4.5,
-                        "{id} {scheme:?} {name} contrast {ratio:.2} < 4.5 (bg={bg:?}, fg={fg:?})"
-                    );
-                }
-
-                for (group, name) in [
-                    ("keyTypes", "function"),
-                    ("keyTypes", "enter"),
-                    ("keyTypes", "space"),
-                    ("keyTypes", "backspace"),
-                    ("keyTypes", "shift"),
-                    ("keyClasses", "accentPunctuation"),
-                ] {
-                    let style = &kb[group][name];
-                    let bg = over(
-                        rgba(style.get("background").unwrap_or(&key["background"])),
-                        kb_bg,
-                    );
-                    let fg = over(
-                        rgba(style.get("foreground").unwrap_or(&key["foreground"])),
-                        bg,
-                    );
-                    let ratio = crate::contrast_ratio(bg, fg);
-                    if ratio < 4.5 {
-                        key_style_failures.push(format!(
-                            "{id} {scheme:?} {group}.{name} contrast {ratio:.2} < 4.5 (bg={bg:?}, fg={fg:?})"
-                        ));
-                    }
-                }
+                assert_mobile_contrast(id, scheme, &theme.mobile);
             }
         }
-        assert!(
-            key_style_failures.is_empty(),
-            "{}",
-            key_style_failures.join("\n")
-        );
 
         for (scheme, source_overrides) in [
             (
@@ -3021,7 +3259,7 @@ mod tests {
     fn library_builtin_protection_and_fork_names_are_stable() {
         let dir = TempDir::new();
         let default = list_themes(&dir.theme()).unwrap();
-        assert_eq!(default.len(), BUILT_IN_THEMES.len());
+        assert_eq!(default.len(), BUILT_IN_THEMES.len() - 1);
         assert!(default[0].built_in && default[0].current);
         assert!(delete_theme(&dir.theme(), DEFAULT_THEME_ID).is_err());
         apply_theme(&dir.theme(), DEFAULT_THEME_ID).unwrap();
@@ -3156,7 +3394,7 @@ mod tests {
                 .len(),
             crate::source::MAX_THEME_SOURCE_BYTES
         );
-        assert_eq!(list_themes(&dir.theme()).unwrap().len(), BUILT_IN_THEMES.len() + 1);
+        assert_eq!(list_themes(&dir.theme()).unwrap().len(), BUILT_IN_THEMES.len());
         assert_eq!(
             export_theme(&dir.theme(), "my.boundary")
                 .unwrap()
@@ -3245,7 +3483,7 @@ mod tests {
             let bad_path = dir.0.join("themes").join(file);
             fs::write(&bad_path, &content).unwrap();
             let themes = list_themes(&dir.theme()).unwrap();
-            assert_eq!(themes.len(), BUILT_IN_THEMES.len() + 1);
+            assert_eq!(themes.len(), BUILT_IN_THEMES.len());
             assert!(themes.iter().any(|theme| theme.id == "my.good"));
             let incoming = import_source("my.new", json!({}));
             assert!(
