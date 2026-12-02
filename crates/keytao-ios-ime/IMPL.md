@@ -148,7 +148,7 @@ iOS 不走 Android JNI，而是复用 `keytao-core-ffi` per-session C ABI。
 这些 JSON 与 Android JNI state JSON 同形，包含：
 
 - 原始 `ImeState` 字段：`committed`、`preedit`、`cursor`、`selStart`、`selEnd`、`candidates`、`highlightedCandidateIndex`、`page`、`isLastPage`、`selectKeys`、`asciiMode`、`schemaName`。`allCandidates` 已从通用层删除，完整候选改用 `keytao_session_all_candidates_json` 按需拉取。
-- `cursor` / `selStart` / `selEnd` 的单位是 Unicode 标量偏移，Swift 侧用 `keytao_utf16_offset_from_chars` 换算成 UTF-16 再交给 UIKit。
+- `cursor` / `selStart` / `selEnd` 的单位是 Unicode 标量偏移；Swift 侧只用 `cursor`，按标量换算成 UTF-16 再交给 UIKit。
 - `KeyTaoImeState` 逐字段解码（缺字段回退到默认值），避免通用层加一个键就让整份 state 解析失败、键盘彻底失去状态。
 - `accepted`：本次按键是否被 librime 接受。
 - `candidatePanel`：由 `keytao-theme::ResolvedImeTheme::candidate_panel_model()` 生成。
@@ -161,7 +161,7 @@ iOS 不走 Android JNI，而是复用 `keytao-core-ffi` per-session C ABI。
 `UITextDocumentProxy` 自 iOS 13 起提供 `setMarkedText(_:selectedRange:)` 与 `unmarkText()`，这是 CJK 输入法在宿主输入框内展示未上屏编码的标准通道（宿主据此抑制自动更正、分组撤销）。当前应用顺序：
 
 1. FFI 返回 `committed` 非空时，先清掉 marked text，再 `textDocumentProxy.insertText(committed)`。
-2. `preedit` 非空时调 `setMarkedText(preedit, selectedRange:)`；选中段用 `selStart` / `selEnd`（换算成 UTF-16）表达，没有选中段时退化为 `cursor` 处的零长插入点。
+2. `preedit` 非空时调 `setMarkedText(preedit, selectedRange:)`；selectedRange 恒为 `cursor` 处零长插入点（UTF-16）；`selStart`/`selEnd` 是 librime 活动段而非光标，与 macOS/Android 一致。
 3. `preedit` 为空时清 marked text。
 4. `preedit` 和候选同时仍显示在键盘顶部候选栏，作为宿主 proxy 对 marked text 支持不佳时的降级显示。
 5. `preedit` 为空且无候选时，候选栏恢复为空闲 toolbar。

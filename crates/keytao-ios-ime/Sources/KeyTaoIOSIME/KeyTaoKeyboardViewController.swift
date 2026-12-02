@@ -2262,7 +2262,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             clearHostMarkedText()
             return
         }
-        let selected = markedTextSelectedRange(in: preedit)
+        let selected = keyTaoMarkedTextSelectedRange(preedit: preedit, cursor: currentState.cursor)
         markedTextOwnership.claim(documentIdentifier)
         withHostTextMutation {
             textDocumentProxy.setMarkedText(preedit, selectedRange: selected)
@@ -2283,19 +2283,6 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             guard inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return }
             textDocumentProxy.unmarkText()
         }
-    }
-
-    /// `ImeState` offsets are Unicode scalars (D8); UIKit wants UTF-16 units.
-    private func markedTextSelectedRange(in preedit: String) -> NSRange {
-        if currentState.selEnd > currentState.selStart {
-            let start = KeyTaoIOSEngine.utf16Offset(in: preedit, charOffset: currentState.selStart)
-            let end = KeyTaoIOSEngine.utf16Offset(in: preedit, charOffset: currentState.selEnd)
-            if end > start, end <= preedit.utf16.count {
-                return NSRange(location: start, length: end - start)
-            }
-        }
-        let caret = KeyTaoIOSEngine.utf16Offset(in: preedit, charOffset: currentState.cursor)
-        return NSRange(location: min(caret, preedit.utf16.count), length: 0)
     }
 
     /// `keytao_init` plus the librime session handshake are the only slow part
