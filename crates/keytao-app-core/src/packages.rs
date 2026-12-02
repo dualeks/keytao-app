@@ -1,5 +1,5 @@
 use crate::package_store::{PackageStore, REPAIR_SOURCE_KEY};
-use crate::{Core, CoreError};
+use crate::{Core, CoreError, ReleaseInfo};
 use keytao_core::{engine_choice::PackageEngine, runtime_log::AppOperation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -17,7 +17,7 @@ pub use local_import::{
     inspect_local_scheme,
 };
 #[path = "git_import.rs"]
-mod git_import;
+pub(crate) mod git_import;
 pub use git_import::{GitSchemeConfig, GitSchemeMode, import_git_scheme, sync_git_scheme};
 #[path = "package_logos.rs"]
 pub mod package_logos;
@@ -120,35 +120,31 @@ async fn latest_package_release(
         return Ok((release.version, release.download_url));
     }
     let release = crate::scheme::fetch_latest_release(core).await?;
-    let version = release
-        .version
-        .strip_prefix('v')
-        .unwrap_or(&release.version);
+    keytao_package(core, &release, source).ok_or_else(|| {
+        CoreError::Other("The latest scheme has no package for this platform".into())
+    })
+}
+
+fn keytao_package(core: &Core, release: &ReleaseInfo, source: &str) -> Option<(String, String)> {
     let sources = if source == "github" {
         [release.github.as_ref(), release.gitee.as_ref()]
     } else {
         [release.gitee.as_ref(), release.github.as_ref()]
     };
-    let url = sources
-        .into_iter()
-        .flatten()
-        .filter(|source| source.version.strip_prefix('v').unwrap_or(&source.version) == version)
-        .find_map(|source| {
-            let platform_url = match core.env().platform {
-                crate::Platform::Windows => source.download_urls.windows.clone(),
-                crate::Platform::MacOs => source.download_urls.macos.clone(),
-                crate::Platform::Linux => source.download_urls.linux.clone(),
-                crate::Platform::Android => source.download_urls.android.clone(),
-                crate::Platform::Ios => source.download_urls.ios.clone(),
-            };
-            platform_url
-                .filter(|url| !url.is_empty())
-                .or_else(|| source.download_url.clone().filter(|url| !url.is_empty()))
-        })
-        .ok_or_else(|| {
-            CoreError::Other("The latest scheme has no package for this platform".into())
-        })?;
-    Ok((release.version, url))
+    sources.into_iter().flatten().find_map(|source| {
+        let platform_url = match core.env().platform {
+            crate::Platform::Windows => &source.download_urls.windows,
+            crate::Platform::MacOs => &source.download_urls.macos,
+            crate::Platform::Linux => &source.download_urls.linux,
+            crate::Platform::Android => &source.download_urls.android,
+            crate::Platform::Ios => &source.download_urls.ios,
+        };
+        let url = platform_url
+            .as_ref()
+            .filter(|url| !url.is_empty())
+            .or_else(|| source.download_url.as_ref().filter(|url| !url.is_empty()))?;
+        Some((source.version.clone(), url.clone()))
+    })
 }
 
 /// Downloads into the package store without installing or changing the active scheme.
@@ -267,7 +263,14 @@ pub async fn check_scheme_updates(
 ) -> Result<Vec<SchemeUpdateInfo>, CoreError> {
     check_scheme_updates_with(core, only, |scheme_key| async move {
         if scheme_key == "keytao" {
-            Ok(crate::scheme::fetch_latest_release(core).await?.version)
+            let release = crate::scheme::fetch_latest_release_with(core, only.is_none()).await?;
+            let source = core.state().scheme_sync_settings["download_source"]
+                .as_str()
+                .unwrap_or("gitee")
+                .to_owned();
+            Ok(keytao_package(core, &release, &source)
+                .map(|(version, _)| version)
+                .unwrap_or_default())
         } else {
             Ok(crate::scheme::fetch_scheme_release(core, scheme_key)
                 .await?
@@ -1843,11 +1846,11 @@ end
 
     #[tokio::test]
     async fn latest_package_release_prefers_selected_source_and_falls_back() {
-        for (source, gitee_url, expected) in [
-            ("gitee", Some("gitee-android"), "gitee-android"),
-            ("gitee", None, "github-android"),
-            ("gitee", Some(""), "github-android"),
-            ("github", Some("gitee-android"), "github-android"),
+        for (source, gitee_url, expected_version, expected_url) in [
+            ("gitee", Some("gitee-android"), "2", "gitee-android"),
+            ("gitee", None, "v2", "github-android"),
+            ("gitee", Some(""), "v2", "github-android"),
+            ("github", Some("gitee-android"), "v2", "github-android"),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let core = open_core(dir.path());
@@ -1876,10 +1879,75 @@ end
                 latest_package_release(&core, "keytao", source)
                     .await
                     .unwrap(),
-                ("v2".into(), expected.into()),
+                (expected_version.into(), expected_url.into()),
                 "selected source: {source}, gitee Android asset: {gitee_url:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn single_keytao_check_rejects_stale_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new(
+            AppEnv {
+                data_dir: dir.path().join("state"),
+                cache_dir: dir.path().to_owned(),
+                resource_dir: dir.path().join("resources"),
+                app_version: "invalid\nuser-agent".into(),
+                platform: Platform::Android,
+            },
+            Arc::new(NullSink),
+        )
+        .unwrap();
+        let cache = serde_json::json!({
+            "cached_at": 0,
+            "release": {
+                "version": "v1", "name": "release", "published_at": "", "body": "",
+                "github": null,
+                "gitee": { "version": "v1", "download_url": "gitee-zip", "download_urls": {} }
+            }
+        });
+        fs::write(
+            core.env().cache_dir.join("release_cache.json"),
+            serde_json::to_vec(&cache).unwrap(),
+        )
+        .unwrap();
+
+        assert!(crate::scheme::build_client(&core).is_err());
+        assert!(check_scheme_updates(&core, Some("keytao")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn keytao_check_follows_download_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open_core(dir.path());
+        fs::create_dir_all(&core.env().cache_dir).unwrap();
+        let cache = serde_json::json!({
+            "cached_at": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
+            "release": {
+                "version": "v1", "name": "release", "published_at": "", "body": "",
+                "github": { "version": "v2", "download_url": "github-zip", "download_urls": {} },
+                "gitee": { "version": "v1", "download_url": "gitee-zip", "download_urls": {} }
+            }
+        });
+        fs::write(
+            core.env().cache_dir.join("release_cache.json"),
+            serde_json::to_vec(&cache).unwrap(),
+        )
+        .unwrap();
+
+        let updates = check_scheme_updates(&core, Some("keytao")).await.unwrap();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].latest_version, "v1");
+
+        core.update_state(|state| {
+            state.scheme_sync_settings["download_source"] = serde_json::json!("github");
+        })
+        .unwrap();
+        let updates = check_scheme_updates(&core, Some("keytao")).await.unwrap();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].latest_version, "v2");
     }
 
     #[tokio::test]

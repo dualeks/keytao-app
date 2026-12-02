@@ -1,11 +1,18 @@
 use crate::{
     Core, CoreError,
     http_client::{ClientProfile, cached_client},
+    packages::git_import::{ApiResult, fetch_api_json, pick_release_asset},
     scheme_types::*,
 };
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::PathBuf;
-const API_BASE: &str = "https://keytao.rea.ink";
+
+const KEYTAO_GITHUB_API: &str = "https://api.github.com/repos/xkinput/KeyTao/releases/latest";
+const KEYTAO_GITEE_API: &str = "https://gitee.com/api/v5/repos/xkinput/KeyTao/releases/latest";
+const KEYDO_RELEASES_API: &str =
+    "https://api.github.com/repos/pingshunhuangalex/rime-keydo/releases?per_page=10";
 
 #[derive(Serialize, Deserialize, Clone)]
 struct ReleaseCache {
@@ -41,38 +48,71 @@ pub(crate) fn build_client_with_redirects(
     })
 }
 
-fn parse_download_url(obj: &serde_json::Value) -> Option<String> {
-    obj["downloadUrl"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-}
-
-fn parse_download_urls(obj: &serde_json::Value) -> DownloadUrls {
-    let urls = &obj["downloadUrls"];
-    DownloadUrls {
-        macos: urls["macos"].as_str().map(|s| s.to_string()),
-        windows: urls["windows"].as_str().map(|s| s.to_string()),
-        linux: urls["linux"].as_str().map(|s| s.to_string()),
-        android: urls["android"].as_str().map(|s| s.to_string()),
-        ios: urls["ios"].as_str().map(|s| s.to_string()),
+async fn release_json(client: &reqwest::Client, url: &str, fallback: &str) -> Result<Value, String> {
+    match fetch_api_json(client, url)
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        ApiResult::Json(value) => Ok(value),
+        ApiResult::NotFound => Err(format!("{fallback}，HTTP {}", StatusCode::NOT_FOUND)),
+        ApiResult::RateLimited => Err(format!("{fallback}，HTTP {}", StatusCode::FORBIDDEN)),
     }
 }
 
-fn parse_platform_release(obj: &serde_json::Value) -> Option<PlatformRelease> {
-    let version = obj["version"].as_str().unwrap_or("").to_string();
-    if version.is_empty() {
-        return None;
+fn keytao_release_info(github: Option<&Value>, gitee: Option<&Value>) -> Option<ReleaseInfo> {
+    fn platform_release(json: &Value) -> Option<PlatformRelease> {
+        let tag = json["tag_name"].as_str()?.trim();
+        if tag.is_empty() {
+            return None;
+        }
+        let asset_name = format!("keytao-{tag}.zip");
+        if !json["assets"]
+            .as_array()?
+            .iter()
+            .any(|asset| asset["name"].as_str() == Some(asset_name.as_str()))
+        {
+            return None;
+        }
+        let (url, _) = pick_release_asset(json, Some(&asset_name), "KeyTao", None)?;
+        Some(PlatformRelease {
+            version: tag.to_owned(),
+            download_url: Some(url),
+            download_urls: DownloadUrls {
+                macos: None,
+                windows: None,
+                linux: None,
+                android: None,
+                ios: None,
+            },
+        })
     }
-    Some(PlatformRelease {
+
+    let metadata = github.or(gitee)?;
+    let github = github.and_then(platform_release);
+    let gitee = gitee.and_then(platform_release);
+    let version = gitee.as_ref().or(github.as_ref())?.version.clone();
+    Some(ReleaseInfo {
         version,
-        download_url: parse_download_url(obj),
-        download_urls: parse_download_urls(obj),
+        name: metadata["name"].as_str().unwrap_or_default().to_owned(),
+        published_at: metadata["published_at"]
+            .as_str()
+            .or_else(|| metadata["created_at"].as_str())
+            .unwrap_or_default()
+            .to_owned(),
+        body: metadata["body"].as_str().unwrap_or_default().to_owned(),
+        github,
+        gitee,
     })
 }
 
 pub async fn fetch_latest_release(core: &Core) -> Result<ReleaseInfo, CoreError> {
+    fetch_latest_release_with(core, true).await
+}
+
+pub(crate) async fn fetch_latest_release_with(
+    core: &Core,
+    allow_stale: bool,
+) -> Result<ReleaseInfo, CoreError> {
     let result: Result<_, String> = async {
         let t0 = std::time::Instant::now();
         tracing::info!("[fetch_latest_release] start");
@@ -99,55 +139,24 @@ pub async fn fetch_latest_release(core: &Core) -> Result<ReleaseInfo, CoreError>
             }
         }
 
-        let fetched: Result<serde_json::Value, String> = async {
+        let fetched = async {
             let client = build_client(core)?;
-            let url = format!("{API_BASE}/api/install/latest-release");
-
-            let response = client
-                .get(&url)
-                .timeout(std::time::Duration::from_secs(10))
-                .send()
-                .await
-                .map_err(|e| format!("网络请求失败: {e}"))?;
-
-            if !response.status().is_success() {
-                tracing::warn!(
-                    "[fetch_latest_release] HTTP {} after {}ms",
-                    response.status(),
-                    t0.elapsed().as_millis()
-                );
-                return Err(format!("获取版本信息失败，HTTP {}", response.status()));
-            }
-
-            response.json().await.map_err(|e| {
-                tracing::warn!(
-                    "[fetch_latest_release] body parse failed after {}ms: {e}",
-                    t0.elapsed().as_millis()
-                );
-                format!("解析响应失败: {e}")
+            let (github, gitee) = futures_util::future::join(
+                release_json(&client, KEYTAO_GITHUB_API, "获取版本信息失败"),
+                release_json(&client, KEYTAO_GITEE_API, "获取版本信息失败"),
+            )
+            .await;
+            keytao_release_info(github.as_ref().ok(), gitee.as_ref().ok()).ok_or_else(|| {
+                gitee.err()
+                    .or(github.err())
+                    .unwrap_or_else(|| "获取版本信息失败".into())
             })
         }
         .await;
-        let data = match fetched {
-            Ok(data) => data,
-            Err(error) => return cached.map(|cache| cache.release).ok_or(error),
-        };
-
-        let github = parse_platform_release(&data["github"]);
-        let gitee = parse_platform_release(&data["gitee"]);
-
-        let version = data["version"].as_str().unwrap_or("unknown").to_string();
-        let name = data["name"].as_str().unwrap_or("").to_string();
-        let published_at = data["publishedAt"].as_str().unwrap_or("").to_string();
-        let body = data["body"].as_str().unwrap_or("").to_string();
-
-        let info = ReleaseInfo {
-            version,
-            name,
-            published_at,
-            body,
-            github,
-            gitee,
+        let info = match fetched {
+            Ok(info) => info,
+            Err(error) if allow_stale => return cached.map(|cache| cache.release).ok_or(error),
+            Err(error) => return Err(error),
         };
 
         if let Some(path) = cache_path {
@@ -224,39 +233,62 @@ pub async fn fetch_scheme_release(
         if is_local_scheme_key(scheme) {
             return Err("本地方案请重新导入".into());
         }
-        if scheme == crate::rime_snow::SCHEMA_ID {
-            let package = crate::rime_snow::latest_package().await?;
-            return Ok(SchemeReleaseInfo {
-                scheme: scheme.into(),
-                source_type: Some("github".into()),
-                label: "冰雪键道".into(),
-                version: package.version.clone(),
-                name: package.version,
-                published_at: None,
-                download_url: package.download_url,
-                asset_name: "snow-pinyin.zip".into(),
-            });
-        }
-        let client = build_client(core)?;
-        let url = format!("{API_BASE}/api/practice/scheme-release?scheme={scheme}");
-        let response = client
-            .get(&url)
-            .timeout(std::time::Duration::from_secs(12))
-            .send()
-            .await
-            .map_err(|e| format!("获取方案版本失败: {e}"))?;
-
-        if !response.status().is_success() {
-            return Err(api_error_message(response, "获取方案版本失败").await);
-        }
-
-        response
-            .json::<SchemeReleaseInfo>()
-            .await
-            .map_err(|e| format!("解析方案版本失败: {e}"))
+        let (repo, asset) = match scheme {
+            "xmjd" => ("hugh7007/xmjd6-rere", "xmjd6.zip"),
+            "xmjd-feiding" => ("hugh7007/xmjd6-rere", "feiding-xmjd6.zip"),
+            "txjx" => ("wzxmer/rime-txjx", "txjx.zip"),
+            crate::rime_snow::SCHEMA_ID => (crate::rime_snow::REPO, "snow-pinyin.zip"),
+            "keydo" => return keydo_release(core).await,
+            _ => return Err("不支持的方案".into()),
+        };
+        let package = if scheme == crate::rime_snow::SCHEMA_ID {
+            crate::rime_snow::latest_package().await
+        } else {
+            crate::rime_frost::latest_release(repo, asset).await
+        }?;
+        Ok(SchemeReleaseInfo {
+            scheme: scheme.into(),
+            source_type: Some("github".into()),
+            label: scheme.into(),
+            version: package.version.clone(),
+            name: package.version,
+            published_at: None,
+            download_url: package.download_url,
+            asset_name: asset.into(),
+        })
     }
     .await;
     result.map_err(CoreError::Other)
+}
+
+fn keydo_asset(list: &Value) -> Option<(String, String)> {
+    let release = list.as_array()?.iter().find(|release| {
+        release["prerelease"].as_bool() == Some(true) && release["draft"].as_bool() != Some(true)
+    })?;
+    let (url, tag) = pick_release_asset(release, Some("*.zip"), "rime-keydo", None)?;
+    Some((url, tag?))
+}
+
+async fn keydo_release(core: &Core) -> Result<SchemeReleaseInfo, String> {
+    let client = build_client(core)?;
+    // ponytail: one REST call per check (prereleases are invisible to /releases/latest); add a 5-min cache if rate-limit warnings appear
+    let releases = release_json(&client, KEYDO_RELEASES_API, "获取方案版本失败").await?;
+    let (download_url, version) = keydo_asset(&releases).ok_or("获取方案版本失败")?;
+    let asset_name = download_url
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    Ok(SchemeReleaseInfo {
+        scheme: "keydo".into(),
+        source_type: Some("github".into()),
+        label: "keydo".into(),
+        version: version.clone(),
+        name: version,
+        published_at: None,
+        download_url,
+        asset_name,
+    })
 }
 
 pub fn check_local_schema(core: &Core, dir: Option<PathBuf>) -> Result<LocalSchemaInfo, CoreError> {
@@ -443,17 +475,95 @@ mod tests {
     }
 
     #[test]
-    fn parse_platform_release_reads_universal_download_url() {
-        let payload = serde_json::json!({
-            "version": "v1.3.35",
-            "downloadUrl": "https://github.com/xkinput/KeyTao/releases/download/v1.3.35/keytao-v1.3.35.zip",
-            "downloadUrls": {}
+    fn keytao_release_info_picks_universal_zip_and_skips_source_archives() {
+        let gitee = serde_json::json!({
+            "tag_name": " v1.4.2 ",
+            "name": "Gitee release",
+            "created_at": "2026-12-01",
+            "assets": [
+                { "name": "v1.4.2.zip", "browser_download_url": "source-zip" },
+                { "name": "v1.4.2.tar.gz", "browser_download_url": "source-tar" },
+                { "name": "keytao-v1.4.2.zip", "browser_download_url": "universal-zip" }
+            ]
         });
-        let release = parse_platform_release(&payload).unwrap();
-        assert_eq!(release.version, "v1.3.35");
+        let mut github = serde_json::json!({
+            "tag_name": "v1.4.2",
+            "name": "GitHub release",
+            "published_at": "2026-12-02",
+            "body": "Release notes",
+            "assets": [
+                { "name": "keytao-mac-v1.4.2.zip", "browser_download_url": "mac-zip" }
+            ]
+        });
+        let info = keytao_release_info(None, Some(&gitee)).unwrap();
+        assert_eq!(info.version, "v1.4.2");
+        assert_eq!(info.name, "Gitee release");
+        assert_eq!(info.published_at, "2026-12-01");
+        let release = info.gitee.unwrap();
+        assert_eq!(release.version, "v1.4.2");
+        assert_eq!(release.download_url.as_deref(), Some("universal-zip"));
+
+        let info = keytao_release_info(Some(&github), Some(&gitee)).unwrap();
+        assert!(info.github.is_none());
+        assert_eq!(info.name, "GitHub release");
+        assert_eq!(info.published_at, "2026-12-02");
+        assert_eq!(info.body, "Release notes");
+
+        let source_archives = serde_json::json!({
+            "tag_name": "v1.4.2",
+            "assets": &gitee["assets"].as_array().unwrap()[..2],
+        });
+        assert!(keytao_release_info(Some(&github), Some(&source_archives)).is_none());
+        github["assets"][0]["name"] = serde_json::json!("KeyTao-v1.4.2.zip");
+        assert!(keytao_release_info(Some(&github), None).is_none());
+    }
+
+    #[test]
+    fn keydo_asset_takes_first_prerelease_zip() {
+        let releases = serde_json::json!([
+            {
+                "tag_name": "draft", "prerelease": true, "draft": true,
+                "assets": [{ "name": "draft.zip", "browser_download_url": "draft-zip" }]
+            },
+            {
+                "tag_name": "v1", "prerelease": false,
+                "assets": [{ "name": "release.zip", "browser_download_url": "release-zip" }]
+            },
+            {
+                "tag_name": "nightly", "prerelease": true, "draft": false,
+                "assets": [
+                    { "name": "notes.txt", "browser_download_url": "notes" },
+                    { "name": "mac.zip", "browser_download_url": "mac-zip" },
+                    { "name": "win.zip", "browser_download_url": "win-zip" }
+                ]
+            }
+        ]);
         assert_eq!(
-            release.download_url.as_deref(),
-            Some("https://github.com/xkinput/KeyTao/releases/download/v1.3.35/keytao-v1.3.35.zip")
+            keydo_asset(&releases),
+            Some(("mac-zip".into(), "nightly".into()))
         );
+        assert_eq!(keydo_asset(&serde_json::json!([])), None);
+    }
+
+    #[tokio::test]
+    async fn scheme_release_rejects_unknown_without_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new(
+            crate::AppEnv {
+                data_dir: dir.path().join("state"),
+                cache_dir: dir.path().join("cache"),
+                resource_dir: dir.path().join("resources"),
+                app_version: "invalid\nuser-agent".into(),
+                platform: crate::Platform::MacOs,
+            },
+            std::sync::Arc::new(NullSink),
+        )
+        .unwrap();
+        for scheme in ["keytao", "foo"] {
+            assert!(matches!(
+                fetch_scheme_release(&core, scheme.into()).await,
+                Err(CoreError::Other(message)) if message == "不支持的方案"
+            ));
+        }
     }
 }

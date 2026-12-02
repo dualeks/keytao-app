@@ -8,7 +8,7 @@ use crate::{
 use std::fs;
 
 pub const SCHEMA_ID: &str = "snow_jiandao";
-const REPO: &str = "rimeinn/rime-snow-pinyin";
+pub(crate) const REPO: &str = "rimeinn/rime-snow-pinyin";
 
 #[cfg(test)]
 pub(crate) fn package_from_location(location: &str) -> Result<RemotePackage, String> {
