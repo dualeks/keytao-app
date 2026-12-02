@@ -431,12 +431,17 @@ Invoke-Checked $cmakeExecutable @(
 Invoke-Checked $cmakeExecutable @(
     "--build", $openccHostBuildDir,
     "--config", "Release",
-    "--target", "opencc_dict"
+    "--target", "opencc_dict", "opencc"
 )
 $openccHostDict = Get-ChildItem -LiteralPath $openccHostBuildDir -Recurse -File -Filter "opencc_dict.exe" |
     Select-Object -First 1
 if (-not $openccHostDict) {
     throw "The OpenCC host build did not produce opencc_dict.exe."
+}
+$openccHostBin = Get-ChildItem -LiteralPath $openccHostBuildDir -Recurse -File -Filter "opencc.exe" |
+    Select-Object -First 1
+if (-not $openccHostBin) {
+    throw "The OpenCC host build did not produce opencc.exe."
 }
 
 $openccDataCmake = Join-Path $openccSourceDir "data\CMakeLists.txt"
@@ -461,6 +466,26 @@ endif()
     $openccDataText = $openccDataText.Replace($openccDictNeedle, $openccDictReplacement)
     Set-Content -LiteralPath $openccDataCmake -Encoding UTF8 -NoNewline -Value $openccDataText
 }
+if ($openccDataText -notmatch 'OPENCC_HOST_BIN') {
+    $openccNeedle = 'set(OPENCC_BIN opencc)'
+    if (-not $openccDataText.Contains($openccNeedle)) {
+        throw "Unable to patch the OpenCC executable in $openccDataCmake."
+    }
+    $openccReplacement = @'
+if(DEFINED ENV{OPENCC_HOST_BIN})
+  add_executable(opencc_host IMPORTED GLOBAL)
+  set_target_properties(
+    opencc_host
+    PROPERTIES IMPORTED_LOCATION "$ENV{OPENCC_HOST_BIN}"
+  )
+  set(OPENCC_BIN opencc_host)
+else()
+  set(OPENCC_BIN opencc)
+endif()
+'@
+    $openccDataText = $openccDataText.Replace($openccNeedle, $openccReplacement)
+    Set-Content -LiteralPath $openccDataCmake -Encoding UTF8 -NoNewline -Value $openccDataText
+}
 
 $sourceCmake = Join-Path $sourceDir "src\CMakeLists.txt"
 $cmakeText = Get-Content -LiteralPath $sourceCmake -Raw
@@ -476,6 +501,17 @@ if ($Arch -eq "arm64" -and $cmakeText -notmatch 'OUTPUT_NAME\s+"rime-arm64"') {
     Set-Content -LiteralPath $sourceCmake -Encoding UTF8 -NoNewline -Value $cmakeText
 }
 
+$buildConfig = Join-Path $sourceDir "src\rime\build_config.h.in"
+$buildConfigText = Get-Content -LiteralPath $buildConfig -Raw
+if ($buildConfigText -cnotmatch '(?m)^#include <rime_api\.h>\r?$') {
+    $guardLine = '(?m)^(#define RIME_BUILD_CONFIG_H_)(\r?\n)'
+    if ($buildConfigText -cnotmatch $guardLine) {
+        throw "Unable to patch the librime build configuration in $buildConfig."
+    }
+    $buildConfigText = $buildConfigText -creplace $guardLine, '$1$2#include <rime_api.h>$2'
+    Set-Content -LiteralPath $buildConfig -Encoding UTF8 -NoNewline -Value $buildConfigText
+}
+
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $buildDir, $distDir
 New-Item -ItemType Directory -Force -Path $depsPrefix, $distDir | Out-Null
 
@@ -487,6 +523,7 @@ foreach ($name in @(
     "RIME_ROOT",
     "CMAKE_GENERATOR",
     "OPENCC_HOST_DICT_BIN",
+    "OPENCC_HOST_BIN",
     "PYTHON_EXECUTABLE",
     "RIME_PLUGINS",
     "common_cmake_flags",
@@ -504,6 +541,7 @@ try {
     $env:RIME_ROOT = $sourceDir
     $env:CMAKE_GENERATOR = $cmakeGenerator
     $env:OPENCC_HOST_DICT_BIN = $openccHostDict.FullName
+    $env:OPENCC_HOST_BIN = $openccHostBin.FullName
     $env:PYTHON_EXECUTABLE = $pythonExecutable
     $env:RIME_PLUGINS = "hchunhui/librime-lua@$resolvedLuaPluginRef lotem/librime-octagram@$resolvedOctagramPluginRef ime-lm"
     $env:common_cmake_flags = "-DPYTHON_EXECUTABLE:FILEPATH=$pythonExecutable -DBUILD_TOOLS=OFF"

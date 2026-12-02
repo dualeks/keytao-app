@@ -269,6 +269,12 @@ PY
     rm -f "$release_json"
 }
 
+strip_opencc_jieba_data() {
+    local destination="$1"
+    rm -rf "$destination/jieba_dict"
+    rm -f "$destination/"*jieba*.json
+}
+
 fetch_opencc_data() {
     local destination="$1"
     mkdir -p "$destination"
@@ -279,6 +285,7 @@ fetch_opencc_data() {
         if [ -d "$source" ] && has_glob "$source/*.ocd2"; then
             echo "Using OpenCC data from $source"
             copy_dir_contents "$source" "$destination"
+            strip_opencc_jieba_data "$destination"
             copy_opencc_metadata_for_data_dir "$source" "$destination"
             return
         fi
@@ -304,6 +311,7 @@ fetch_opencc_data() {
         exit 1
     fi
     copy_dir_contents "$(dirname "$data_marker")" "$destination"
+    strip_opencc_jieba_data "$destination"
     write_opencc_metadata_for_data_dir \
         "$destination" \
         "$tag" \
@@ -492,6 +500,7 @@ fetch_macos() {
     mkdir -p "$destination/rime-data"
     if [ -d "$deps_root/share/opencc" ]; then
         ditto "$deps_root/share/opencc" "$destination/rime-data/opencc"
+        strip_opencc_jieba_data "$destination/rime-data/opencc"
     fi
     fetch_base_rime_data "$destination/rime-data"
     opencc_pc="$(find "$deps_root" -type f -path '*/pkgconfig/opencc.pc' -print -quit || true)"

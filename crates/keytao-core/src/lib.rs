@@ -642,9 +642,14 @@ fn prune_rime_logs(log_dir: &Path) {
         .filter_map(|entry| {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if ![".log.INFO.", ".log.WARNING.", ".log.ERROR.", ".log.FATAL."]
-                .iter()
-                .any(|marker| name.contains(marker))
+            if ![
+                (".log.INFO.", ".INFO.log"),
+                (".log.WARNING.", ".WARNING.log"),
+                (".log.ERROR.", ".ERROR.log"),
+                (".log.FATAL.", ".FATAL.log"),
+            ]
+            .iter()
+            .any(|(marker, suffix)| name.contains(marker) || name.ends_with(suffix))
                 || !entry.file_type().ok()?.is_file()
             {
                 return None;
@@ -2457,10 +2462,38 @@ mod desktop {
 
     #[test]
     fn skipped_schema_reports_first_error_and_clears_after_successful_deploy() {
+        assert_skipped_schema_reports_first_error_and_clears(
+            "rime.keytao.log.ERROR.20261120-020000.42.log",
+            "E20261120 02:00:00.000001 123 config.cc:1] old error\n",
+            concat!(
+                "E20261120 02:01:00.000001 123 config.cc:1] copy on write failed; incompatible node type: commit\n",
+                "E20261120 02:01:01.000001 123 config.cc:2] error building config: keytao_broken.schema\n",
+            ),
+        );
+    }
+
+    #[test]
+    fn skipped_schema_reports_first_spdlog_error_and_clears_after_successful_deploy() {
+        assert_skipped_schema_reports_first_error_and_clears(
+            "rime.keytao.20261120.42.ERROR.log",
+            "[2026-11-20 02:00:00.000] [rime.keytao] [error] [config.cc:1] old error\n",
+            concat!(
+                "[2026-11-20 02:01:00.000] [rime.keytao] [error] [config.cc:1] copy on write failed; incompatible node type: commit\n",
+                "[2026-11-20 02:01:01.000] [rime.keytao] [error] [config.cc:2] error building config: keytao_broken.schema\n",
+            ),
+        );
+    }
+
+    #[cfg(test)]
+    fn assert_skipped_schema_reports_first_error_and_clears(
+        log_name: &str,
+        old_log: &str,
+        new_log: &str,
+    ) {
         use std::io::Write;
 
         let root = std::env::temp_dir().join(format!(
-            "keytao-skipped-warning-{}-{}",
+            "keytao-skipped-warning-{log_name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2481,21 +2514,15 @@ mod desktop {
             .unwrap();
         }
         begin_deployment_with_invalidation(&root, false).unwrap();
-        let log_path = root.join("rime.keytao.log.ERROR.20261120-020000.42.log");
-        std::fs::write(
-            &log_path,
-            "E20261120 02:00:00.000001 123 config.cc:1] old error\n",
-        )
-        .unwrap();
+        let log_path = root.join(log_name);
+        std::fs::write(&log_path, old_log).unwrap();
         let log = deployment_log::DeploymentLog::capture(root.clone());
-        writeln!(
-            std::fs::OpenOptions::new()
-                .append(true)
-                .open(&log_path)
-                .unwrap(),
-            "E20261120 02:01:00.000001 123 config.cc:1] copy on write failed; incompatible node type: commit\nE20261120 02:01:01.000001 123 config.cc:2] error building config: keytao_broken.schema"
-        )
-        .unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&log_path)
+            .unwrap()
+            .write_all(new_log.as_bytes())
+            .unwrap();
         record_skipped_schema(&root, "keytao_broken", &log, "generic failure".into()).unwrap();
         assert_eq!(
             deployment_warning(&root).as_deref(),
@@ -3425,9 +3452,16 @@ mod desktop {
         chord_composer: bool,
         shortcuts: Vec<SchemaShortcut>,
         paging_symbol_bindings: Vec<SchemaShortcut>,
+        shift_space_option_binding: Option<(OptionAction, String)>,
         speller_alphabet: String,
         modifier_taps: Vec<u32>,
         switch_names: Option<Vec<String>>,
+    }
+
+    enum OptionAction {
+        Toggle,
+        Set,
+        Unset,
     }
 
     enum PagingSymbol {
@@ -3721,6 +3755,26 @@ mod desktop {
             cached
         }
 
+        fn apply_shift_space_binding_locked(&self) -> bool {
+            let Ok(status) = self.session.status() else {
+                return false;
+            };
+            if status.is_composing {
+                return false;
+            }
+            let policy = self.schema_key_policy(status.schema_id());
+            let Some((action, name)) = &policy.shift_space_option_binding else {
+                return false;
+            };
+            let enabled = match action {
+                OptionAction::Toggle => !get_session_option(&self.session, name),
+                OptionAction::Set => true,
+                OptionAction::Unset => false,
+            };
+            set_session_option(&self.session, name, enabled);
+            true
+        }
+
         fn switches_before_shortcut(&self, keycode: u32, mask: u32) -> Vec<SchemaSwitchSetting> {
             if mask & RIME_RELEASE_MASK != 0 {
                 return Vec::new();
@@ -3836,11 +3890,22 @@ mod desktop {
             } else {
                 self.switches_before_shortcut(keycode, mask)
             };
-            let status = if paged {
+            let mut status = if paged {
                 KeyStatus::Accept
             } else {
                 self.session.process_key(key_event(keycode, mask))
             };
+            // ponytail: Restore only option actions; select/send and inline ASCII preedit keep
+            // librime 1.18 behavior. Remove once librime restores the Shift+space clause.
+            // Only plain or undeclared options qualify; indexed and grouped targets are skipped.
+            if matches!(status, KeyStatus::Pass)
+                && keycode == key_policy::XK_SPACE
+                && mask == RIME_MOD_SHIFT
+                && get_session_option(&self.session, "ascii_mode")
+                && self.apply_shift_space_binding_locked()
+            {
+                status = KeyStatus::Accept;
+            }
             let mut state = extract_state_with_commit(self);
             if matches!(status, KeyStatus::Accept) {
                 state.switch_hint = switches
@@ -4444,11 +4509,12 @@ mod desktop {
             let has_chord = processors
                 .iter()
                 .any(|processor| processor.split('@').next() == Some("chord_composer"));
+            let mut shift_space_option_binding = None;
             let (mut shortcuts, paging_symbol_bindings) = if processors
                 .iter()
                 .any(|processor| processor.split('@').next() == Some("key_binder"))
             {
-                schema_binder_shortcuts_locked(config)
+                schema_binder_shortcuts_locked(config, &mut shift_space_option_binding)
             } else {
                 (Vec::new(), Vec::new())
             };
@@ -4480,6 +4546,7 @@ mod desktop {
                 chord_composer: has_chord,
                 shortcuts,
                 paging_symbol_bindings,
+                shift_space_option_binding,
                 speller_alphabet: config_string_locked(config, "speller/alphabet")
                     .unwrap_or_default(),
                 modifier_taps,
@@ -4501,6 +4568,7 @@ mod desktop {
 
     fn schema_binder_shortcuts_locked(
         config: &mut RimeConfig,
+        shift_space_option_binding: &mut Option<(OptionAction, String)>,
     ) -> (Vec<SchemaShortcut>, Vec<SchemaShortcut>) {
         let mut shortcuts = Vec::new();
         let mut paging_symbol_bindings = Vec::new();
@@ -4523,9 +4591,10 @@ mod desktop {
                 let Some(path) = cstr_to_str(iterator.path) else {
                     continue;
                 };
-                let action = [
+                let actions = [
                     "send", "send_sequence", "toggle", "set_option", "unset_option", "select",
-                ]
+                ];
+                let action = actions
                     .into_iter()
                     .find(|name| config_string_locked(config, &format!("{path}/{name}")).is_some());
                 let (Some(accept), Some(when)) = (
@@ -4556,8 +4625,61 @@ mod desktop {
                     _ => None,
                 };
                 shortcuts.extend(shortcut);
+                if when == "always"
+                    && accept.ends_with("+space")
+                    && SchemaShortcut::parse(&accept, &when).is_some_and(|binding| {
+                        (binding.key, binding.modifiers) == (key_policy::XK_SPACE, RIME_MOD_SHIFT)
+                    })
+                {
+                    // An empty send_sequence also takes precedence over an earlier option action.
+                    let binding = rime_api_member!(api, config_get_cstring).and_then(|get| {
+                        actions.into_iter().find_map(|action| {
+                            let key = CString::new(format!("{path}/{action}")).ok()?;
+                            cstr_to_str(get(config, key.as_ptr())).map(|target| (action, target))
+                        })
+                    });
+                    if let Some((action, target)) = binding {
+                        *shift_space_option_binding = match action {
+                            "toggle" => Some((OptionAction::Toggle, target)),
+                            "set_option" => Some((OptionAction::Set, target)),
+                            "unset_option" => Some((OptionAction::Unset, target)),
+                            _ => None,
+                        }
+                        .filter(|(_, target)| !target.is_empty() && !target.starts_with('@'));
+                    }
+                }
             }
             end(&mut iterator);
+
+            if let Some((_, target)) = shift_space_option_binding.as_ref() {
+                if begin(&mut iterator, config, c"switches".as_ptr()) != 0 {
+                    while next(&mut iterator) != 0 {
+                        let Some(path) = cstr_to_str(iterator.path) else {
+                            continue;
+                        };
+                        let Ok(key) = CString::new(format!("{path}/options")) else {
+                            continue;
+                        };
+                        let mut options = std::mem::zeroed();
+                        if begin(&mut options, config, key.as_ptr()) == 0 {
+                            continue;
+                        }
+                        let mut grouped = config_string_locked(config, &format!("{path}/name"))
+                            .as_ref() == Some(target);
+                        while !grouped && next(&mut options) != 0 {
+                            grouped = cstr_to_str(options.path)
+                                .and_then(|path| config_string_locked(config, &path))
+                                .as_ref() == Some(target);
+                        }
+                        end(&mut options);
+                        if grouped {
+                            *shift_space_option_binding = None;
+                            break;
+                        }
+                    }
+                    end(&mut iterator);
+                }
+            }
         }
         (shortcuts, paging_symbol_bindings)
     }
@@ -12567,12 +12689,17 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("keytao-glog-prune-{suffix}"));
+        let dir = std::env::temp_dir().join(format!("keytao-rime-log-prune-{suffix}"));
         std::fs::create_dir_all(&dir).unwrap();
         let levels = ["INFO", "WARNING", "ERROR", "FATAL"];
         let mut names = Vec::new();
-        for index in 0..25 {
-            let name = format!("rime.keytao.log.{}.{:02}", levels[index % 4], 99 - index);
+        for index in 0..29 {
+            let level = levels[index % 4];
+            let name = if (4..25).contains(&index) {
+                format!("rime.keytao.log.{level}.{:02}", 99 - index)
+            } else {
+                format!("rime.keytao.20261120.{index}.{level}.log")
+            };
             let file = std::fs::File::create(dir.join(&name)).unwrap();
             file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(index as u64 + 1))
                 .unwrap();
@@ -12582,24 +12709,26 @@ mod tests {
             "keytao-app.log",
             "keytao-ime.log",
             "rime.log.INFO",
+            "archive.ERROR.log.gz",
             "other.txt",
         ] {
             std::fs::write(dir.join(name), "keep").unwrap();
         }
-        std::fs::create_dir(dir.join("directory.log.INFO.keep")).unwrap();
+        std::fs::create_dir(dir.join("directory.INFO.log")).unwrap();
         super::prune_rime_logs(&dir);
         for (index, name) in names.iter().enumerate() {
-            assert_eq!(dir.join(name).exists(), index >= 5, "{name}");
+            assert_eq!(dir.join(name).exists(), index >= 9, "{name}");
         }
         for name in [
             "keytao-app.log",
             "keytao-ime.log",
             "rime.log.INFO",
+            "archive.ERROR.log.gz",
             "other.txt",
         ] {
             assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), "keep");
         }
-        assert!(dir.join("directory.log.INFO.keep").is_dir());
+        assert!(dir.join("directory.INFO.log").is_dir());
         super::prune_rime_logs(&dir.join("missing"));
         std::fs::remove_dir_all(dir).unwrap();
     }

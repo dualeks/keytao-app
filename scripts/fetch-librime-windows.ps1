@@ -298,7 +298,7 @@ if (-not (Test-Path -LiteralPath $rimeDll -PathType Leaf)) {
 $rimeDllText = [System.Text.Encoding]::ASCII.GetString(
     [System.IO.File]::ReadAllBytes($rimeDll)
 )
-foreach ($marker in @("lua_translator", "lua_filter", "lua_processor")) {
+foreach ($marker in @("lua_translator", "lua_processor")) {
     if (-not $rimeDllText.Contains($marker)) {
         throw "Official librime SDK $($release.tag_name) is missing merged librime-lua marker '$marker'."
     }

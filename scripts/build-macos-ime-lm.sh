@@ -18,13 +18,13 @@ mkdir -p "$work/config/rime" "$(dirname "$output")"
 if [[ ! -d "$headers/src/rime" ]]; then
     git clone --depth 1 --branch "$version" https://github.com/rime/librime.git "$headers"
 fi
-boost="${KEYTAO_IME_LM_BOOST_INCLUDE:-$headers/deps/boost-1.89.0}"
+boost="${KEYTAO_IME_LM_BOOST_INCLUDE:-$headers/deps/boost}"
 if [[ ! -f "$boost/boost/version.hpp" ]]; then
     bash "$headers/install-boost.sh" --download
 fi
 prepare_ime_lm "$source_dir" ""
 # The standalone plugin uses the SDK's C++ API without linking a second glog.
-printf '#pragma once\n' > "$work/config/rime/build_config.h"
+printf '#pragma once\n#include <rime_api.h>\n' > "$work/config/rime/build_config.h"
 plugin="$source_dir/integrations/rime/src"
 binaries=()
 for arch in $(lipo -archs "$library"); do

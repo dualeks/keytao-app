@@ -42,7 +42,7 @@ const _librimeLicenses = [
   ('Lua', 'MIT', ['assets/licenses/lua-LICENSE.txt']),
   (
     'librime-octagram',
-    'GPL-3.0',
+    'BSD-3-Clause',
     [
       'assets/licenses/librime-octagram-SOURCE.txt',
       'assets/licenses/librime-octagram-LICENSE.txt',
@@ -60,7 +60,8 @@ const _librimeLicenses = [
     ['assets/licenses/marisa-trie-LICENSE.txt'],
   ),
   ('yaml-cpp', 'MIT', ['assets/licenses/yaml-cpp-LICENSE.txt']),
-  ('glog', 'BSD-3-Clause', ['assets/licenses/glog-LICENSE.txt']),
+  ('spdlog', 'MIT', ['assets/licenses/spdlog-LICENSE.txt']),
+  ('fmt', 'MIT', ['assets/licenses/fmt-LICENSE.txt']),
 ];
 
 class AboutPage extends StatelessWidget {
