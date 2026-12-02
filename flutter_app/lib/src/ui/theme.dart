@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:forui/forui.dart';
 
 import '../rust/api/types.dart';
+import 'theme_reveal.dart';
 
 @immutable
 class AppPalette {
@@ -497,16 +498,21 @@ class KeyTaoTheme extends StatelessWidget {
         ],
         supportedLocales: FLocalizations.supportedLocales,
         theme: _materialTheme(palette, brightness, primary),
-        builder: (context, child) => FTheme(
-          data: themed,
-          platform: switch (platform) {
-            BridgePlatform.macOs => FPlatformVariant.macOS,
-            BridgePlatform.android => FPlatformVariant.android,
-            BridgePlatform.ios => FPlatformVariant.iOS,
-            BridgePlatform.windows => FPlatformVariant.windows,
-            _ => FPlatformVariant.linux,
-          },
-          child: FTooltipGroup(child: FToaster(child: child!)),
+        themeAnimationStyle: AnimationStyle.noAnimation,
+        builder: (context, child) => ThemeReveal(
+          brightness: brightness,
+          child: FTheme(
+            data: themed,
+            motion: const FThemeMotion(duration: Duration.zero),
+            platform: switch (platform) {
+              BridgePlatform.macOs => FPlatformVariant.macOS,
+              BridgePlatform.android => FPlatformVariant.android,
+              BridgePlatform.ios => FPlatformVariant.iOS,
+              BridgePlatform.windows => FPlatformVariant.windows,
+              _ => FPlatformVariant.linux,
+            },
+            child: FTooltipGroup(child: FToaster(child: child!)),
+          ),
         ),
         home: home,
       ),
