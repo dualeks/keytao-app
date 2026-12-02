@@ -37,6 +37,17 @@ fn resolve_mobile_theme_for_platform(
     }
     normalize_colors(&mut mobile);
 
+    let mut overrides = overrides.clone();
+    normalize_colors(&mut overrides);
+    if overrides.pointer("/keyboard/background").is_none() {
+        if let Some(average) = overrides
+            .pointer("/keyboard/backgroundGradient")
+            .and_then(gradient_average)
+        {
+            overrides["keyboard"]["background"] = color(average);
+        }
+    }
+
     let accent = pc
         .ui
         .accent_color
@@ -62,7 +73,7 @@ fn resolve_mobile_theme_for_platform(
     );
     let override_keyboard_bg = overrides
         .pointer("/keyboard/background")
-        .and_then(|value| value.as_str().and_then(parse_color).or_else(|| rgba_value(value)));
+        .and_then(rgba_value);
     let flipped_background = override_keyboard_bg.filter(|&bg| {
         let ov_light = relative_luminance(composite_over(bg, base_backdrop)) >= 0.45;
         let pc_light = relative_luminance(composite_over(pc.panel.background, base_backdrop)) >= 0.45;
@@ -230,8 +241,6 @@ fn resolve_mobile_theme_for_platform(
         mobile["candidateBar"]["selectedIndicatorColor"] = color(indicator);
     }
 
-    let mut overrides = overrides.clone();
-    normalize_colors(&mut overrides);
     merge(&mut mobile, &overrides);
     let comment_position = overrides
         .pointer("/candidateBar/commentPosition")
@@ -312,6 +321,24 @@ fn rgba_value(value: &Value) -> Option<RgbaColor> {
         green: object.get("green")?.as_u64()?.min(255) as u8,
         blue: object.get("blue")?.as_u64()?.min(255) as u8,
         alpha: object.get("alpha")?.as_u64()?.min(255) as u8,
+    })
+}
+
+fn gradient_average(value: &Value) -> Option<RgbaColor> {
+    let stops = value.as_array()?;
+    if !matches!(stops.len(), 2 | 3) {
+        return None;
+    }
+    let stops = stops.iter().map(rgba_value).collect::<Option<Vec<_>>>()?;
+    let mean = |channel: fn(&RgbaColor) -> u8| {
+        let sum: u16 = stops.iter().map(|stop| u16::from(channel(stop))).sum();
+        (f32::from(sum) / stops.len() as f32).round() as u8
+    };
+    Some(RgbaColor {
+        red: mean(|stop| stop.red),
+        green: mean(|stop| stop.green),
+        blue: mean(|stop| stop.blue),
+        alpha: mean(|stop| stop.alpha),
     })
 }
 
@@ -588,6 +615,7 @@ pub fn resolve_mobile_key_style(
 /// Shared source-validation and final-resolution ranges for mobile appearance.
 pub(crate) fn sanitize_mobile_number(field: &str, value: f64) -> Option<f64> {
     let (min, max) = match field {
+        "backgroundGradientAngle" => (0.0, 360.0),
         "backgroundOpacity" => (0.0, 1.0),
         "borderWidth" | "buttonBorderWidth" => (0.0, 2.0),
         "selectedBorderWidth" => (0.0, 3.0),
@@ -595,6 +623,7 @@ pub(crate) fn sanitize_mobile_number(field: &str, value: f64) -> Option<f64> {
         "paddingX" => (0.0, 28.0),
         "inlineGap" => (0.0, 18.0),
         "shadowOffsetY" => (0.0, 4.0),
+        "shadowBlur" => (0.0, 8.0),
         "fontScale" | "hintFontScale" => (0.8, 1.3),
         "commentFontSize" => (9.0, 24.0),
         _ => return None,
@@ -637,15 +666,18 @@ pub(crate) fn apply_background_opacity(mobile: &mut Value) {
     if opacity == 1.0 {
         return;
     }
+    fn scale_alpha(value: &mut Value, opacity: f64) {
+        if let Some(alpha) = value.get_mut("alpha") {
+            if let Some(byte) = alpha.as_u64() {
+                *alpha = json!((byte as f64 * opacity).round() as u8);
+            }
+        }
+    }
     fn scale(value: &mut Value, opacity: f64) {
         if let Some(fields) = value.as_object_mut() {
             for (field, value) in fields {
                 if field == "background" || field.ends_with("Background") {
-                    if let Some(alpha) = value.get_mut("alpha") {
-                        if let Some(byte) = alpha.as_u64() {
-                            *alpha = json!((byte as f64 * opacity).round() as u8);
-                        }
-                    }
+                    scale_alpha(value, opacity);
                 } else if value.is_object() {
                     scale(value, opacity);
                 }
@@ -653,6 +685,14 @@ pub(crate) fn apply_background_opacity(mobile: &mut Value) {
         }
     }
     scale(mobile, opacity);
+    if let Some(stops) = mobile
+        .pointer_mut("/keyboard/backgroundGradient")
+        .and_then(Value::as_array_mut)
+    {
+        for stop in stops {
+            scale_alpha(stop, opacity);
+        }
+    }
 }
 
 fn is_color_field(field: &str) -> bool {
@@ -666,6 +706,7 @@ fn is_color_field(field: &str) -> bool {
             | "pressedForeground"
             | "borderColor"
             | "shadowColor"
+            | "pressedShadowColor"
             | "swipeHintForeground"
             | "selectedForeground"
             | "selectedBackground"
@@ -712,11 +753,18 @@ fn merge(target: &mut Value, source: &Value) {
 }
 
 fn normalize_colors(value: &mut Value) {
+    fn normalize_color(value: &mut Value) {
+        if let Some(parsed) = value.as_str().and_then(parse_color) {
+            *value = color(parsed);
+        }
+    }
     if let Some(object) = value.as_object_mut() {
         for (field, value) in object {
             if is_color_field(field) {
-                if let Some(parsed) = value.as_str().and_then(parse_color) {
-                    *value = color(parsed);
+                normalize_color(value);
+            } else if field == "backgroundGradient" {
+                if let Some(stops) = value.as_array_mut() {
+                    stops.iter_mut().for_each(normalize_color);
                 }
             } else {
                 normalize_colors(value);
@@ -743,7 +791,152 @@ fn sanitize_numbers(value: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::{parse_theme_source_json, resolve_theme_source};
     use crate::{resolve_theme_with_pending_settings, EffectiveColorScheme};
+
+    fn gradient_source(keyboard: Value) -> Value {
+        json!({
+            "version": 3,
+            "meta": {"id": "test.gradient", "name": "Gradient"},
+            "mobile": {"keyboard": keyboard}
+        })
+    }
+
+    #[test]
+    fn gradient_validation_accepts_only_supported_color_lists() {
+        for (stops, accepted) in [
+            (json!([]), true),
+            (json!(["#000", "transparent"]), true),
+            (json!(["#000", "#123456", "#FEDCBA98"]), true),
+            (json!(["#000"]), false),
+            (json!(["#000", "#123", "#456", "#789"]), false),
+            (json!(["#000", "bad"]), false),
+        ] {
+            let source = parse_theme_source_json(
+                &gradient_source(json!({"backgroundGradient": stops})).to_string(),
+            )
+            .unwrap();
+            let theme = resolve_theme_source(&source, EffectiveColorScheme::Light);
+            let gradient = theme.mobile.pointer("/keyboard/backgroundGradient");
+            assert_eq!(gradient.is_some(), accepted, "{stops}");
+            if let Some(gradient) = gradient {
+                let gradient = gradient.as_array().unwrap();
+                assert_eq!(gradient.len(), stops.as_array().unwrap().len());
+                assert!(gradient.iter().all(|stop| rgba_value(stop).is_some()));
+                let system_dark = resolve_theme_source(&source, EffectiveColorScheme::Dark);
+                assert_eq!(system_dark.mobile["isDark"], gradient.is_empty());
+            } else {
+                assert_eq!(
+                    source.report.dropped,
+                    ["mobile.keyboard.backgroundGradient"]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn gradient_injects_average_only_without_an_explicit_background() {
+        for (background, expected) in [(None, "#303C4860"), (Some("#12345678"), "#12345678")] {
+            let mut keyboard = json!({"backgroundGradient": ["#000C1840", "#303C4860", "#606C7880"]});
+            if let Some(background) = background {
+                keyboard["background"] = json!(background);
+            }
+            let source =
+                parse_theme_source_json(&gradient_source(keyboard).to_string()).unwrap();
+            let theme = resolve_theme_source(&source, EffectiveColorScheme::Light);
+            let expected = color(parse_color(expected).unwrap());
+            for path in [
+                "/keyboard/background",
+                "/keyboard/pageBackground",
+                "/candidateBar/expandedBackground",
+            ] {
+                assert_eq!(theme.mobile.pointer(path), Some(&expected), "{path}");
+            }
+        }
+    }
+
+    #[test]
+    fn gradient_flipped_keyboard_keeps_inherited_key_foregrounds_readable() {
+        let mut source = gradient_source(json!({"backgroundGradient": ["#181818", "#282828"]}));
+        source["meta"]["appearance"] = json!("light");
+        source["common"]["accentColor"] = json!("#3264D0");
+        source["pc"]["candidate"]["foreground"] = json!("#6F6F6F");
+        let source = parse_theme_source_json(&source.to_string()).unwrap();
+        let theme = resolve_theme_source(&source, EffectiveColorScheme::Light);
+        let keyboard = &theme.mobile["keyboard"];
+        let keyboard_bg = composite_over(
+            rgba_value(&keyboard["background"]).unwrap(),
+            parse_color("#FFFFFF").unwrap(),
+        );
+        for (group, name) in [("keyTypes", "function"), ("keyClasses", "accentPunctuation")] {
+            let key = &keyboard[group][name];
+            assert!(
+                key.get("foreground").is_none(),
+                "{name} must inherit foreground"
+            );
+            let bg = composite_over(rgba_value(&key["background"]).unwrap(), keyboard_bg);
+            let fg = composite_over(rgba_value(&keyboard["key"]["foreground"]).unwrap(), bg);
+            let ratio = contrast_ratio(fg, bg);
+            assert!(ratio >= 4.5, "{name} contrast {ratio:.2} < 4.5");
+        }
+        assert_eq!(keyboard_bg, parse_color("#202020").unwrap());
+    }
+
+    #[test]
+    fn gradient_variant_and_opacity_survive_compilation() {
+        let mut source = gradient_source(json!({
+            "backgroundGradient": ["#102030FF", "#40506080"],
+            "backgroundOpacity": 0.5
+        }));
+        source["dark"]["mobile"]["keyboard"]["backgroundGradient"] = json!([]);
+        let source = parse_theme_source_json(&source.to_string()).unwrap();
+        let compiled = crate::source::compile_theme(&source, "").unwrap();
+        for (scheme, expected) in [
+            (
+                EffectiveColorScheme::Light,
+                json!([
+                    {"red": 16, "green": 32, "blue": 48, "alpha": 128},
+                    {"red": 64, "green": 80, "blue": 96, "alpha": 64}
+                ]),
+            ),
+            (EffectiveColorScheme::Dark, json!([])),
+        ] {
+            let theme = crate::resolve_compiled_theme_yaml(&compiled, scheme);
+            let resolved: Value =
+                serde_json::from_str(&crate::resolved_theme_json(&theme).unwrap()).unwrap();
+            let keyboard = &resolved["mobile"]["keyboard"];
+            assert_eq!(keyboard["backgroundGradient"], expected);
+            // Omission preserves the renderer default of 180 degrees.
+            assert!(keyboard.get("backgroundGradientAngle").is_none());
+        }
+    }
+
+    #[test]
+    fn glow_fields_resolve_and_pressed_color_overlays_key_state() {
+        let source = parse_theme_source_json(
+            &gradient_source(json!({
+                "key": {"shadowBlur": 12, "pressedShadowColor": "#00EEFF88"},
+                "keyTypes": {"function": {"shadowBlur": -1}},
+                "keyStates": {"selected": {"pressedShadowColor": "#10203040"}}
+            }))
+            .to_string(),
+        )
+        .unwrap();
+        let theme = resolve_theme_source(&source, EffectiveColorScheme::Light);
+        let keyboard = &theme.mobile["keyboard"];
+        assert_eq!(keyboard["key"]["shadowBlur"], 8.0);
+        assert_eq!(keyboard["keyTypes"]["function"]["shadowBlur"], 0.0);
+        assert_eq!(
+            keyboard["key"]["pressedShadowColor"],
+            json!({"red": 0, "green": 238, "blue": 255, "alpha": 136})
+        );
+        let selected =
+            resolve_mobile_key_style(&theme.mobile, &key(json!({"label":"a"})), false, true, false);
+        assert_eq!(
+            selected["pressedShadowColor"],
+            json!({"red": 16, "green": 32, "blue": 48, "alpha": 64})
+        );
+    }
 
     fn theme(dark: bool, overrides: Value) -> Value {
         let scheme = if dark {
@@ -1244,6 +1437,7 @@ mod tests {
     #[test]
     fn numeric_limits_share_the_validation_ranges() {
         for (field, low, high) in [
+            ("backgroundGradientAngle", 0.0, 360.0),
             ("borderWidth", 0.0, 2.0),
             ("cornerRadius", 0.0, 24.0),
             ("shadowOffsetY", 0.0, 4.0),
@@ -1251,7 +1445,7 @@ mod tests {
             ("hintFontScale", 0.8, 1.3),
         ] {
             assert_eq!(sanitize_mobile_number(field, -1.0), Some(low));
-            assert_eq!(sanitize_mobile_number(field, 100.0), Some(high));
+            assert_eq!(sanitize_mobile_number(field, high + 1.0), Some(high));
             assert_eq!(sanitize_mobile_number(field, f64::NAN), None);
         }
         let mobile = theme(

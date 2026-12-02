@@ -220,13 +220,13 @@ fn source_schema(preserve_local_text: bool) -> Value {
     pc_schema["panel"]["backgroundImage"] = json!("imageId");
     pc_schema["panel"]["material"] = json!("panelMaterial");
     pc_schema["modeHint"]["textOutlineColor"] = json!("color");
-    let style = json!({"background":"color","foreground":"color","hintForeground":"color","pressedBackground":"color","pressedForeground":"color","borderColor":"color","borderWidth":0,"cornerRadius":0,"shadowColor":"color","shadowOffsetY":0,"fontScale":1,"hintFontScale":1,"fontWeight":"weight"});
+    let style = json!({"background":"color","foreground":"color","hintForeground":"color","pressedBackground":"color","pressedForeground":"color","borderColor":"color","borderWidth":0,"cornerRadius":0,"shadowColor":"color","shadowOffsetY":0,"shadowBlur":0,"pressedShadowColor":"color","fontScale":1,"hintFontScale":1,"fontWeight":"weight"});
     let mut key = style.clone();
     key["swipeHintForeground"] = json!("color");
     key["swipeHintVisible"] = json!(true);
     let mut colors = style.clone();
     colors.as_object_mut().unwrap().retain(|_, v| v == "color");
-    let mobile = json!({"keyboard": {"background":"color","backgroundImage":"imageId","backgroundOpacity":1,"pageBackground":"color","keySurface":"keySurface","key":key,
+    let mobile = json!({"keyboard": {"background":"color","backgroundImage":"imageId","backgroundGradient":"colorList","backgroundGradientAngle":0,"backgroundOpacity":1,"pageBackground":"color","keySurface":"keySurface","key":key,
         "keyTypes":{"character":style,"function":style,"space":style,"enter":style,"backspace":style,"shift":style},
         "keyClasses":{"accent":style,"accentPunctuation":style},"keyStates":{"selected":colors,"shiftOn":colors},
         "toolbar":{"background":"color","foreground":"color","selectedForeground":"color",
@@ -321,6 +321,18 @@ fn validate_leaf(
         "imageId" => text
             .filter(|id| id.is_empty() || crate::is_theme_background_id(id))
             .map(|id| json!(id)),
+        "colorList" => {
+            let stops = value.as_array()?;
+            if !matches!(stops.len(), 0 | 2 | 3) {
+                return None;
+            }
+            let color = json!("color");
+            stops
+                .iter()
+                .map(|stop| validate_leaf(stop, &color, path, report))
+                .collect::<Option<Vec<_>>>()
+                .map(Value::Array)
+        }
         "color" => {
             let text = text?;
             let expanded = if text.starts_with('#')
@@ -509,6 +521,7 @@ pub fn resolve_theme_source(
                 match v {
                     Value::String(s) => s.starts_with('#'),
                     Value::Object(o) => o.values().any(has_color),
+                    Value::Array(a) => a.iter().any(has_color),
                     _ => false,
                 }
             }

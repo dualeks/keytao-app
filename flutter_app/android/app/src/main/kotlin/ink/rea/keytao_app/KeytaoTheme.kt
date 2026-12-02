@@ -86,6 +86,8 @@ data class KeytaoKeyStyle(
     val cornerRadius: Float,
     val shadowColor: KeytaoColor,
     val shadowOffsetY: Float,
+    val shadowBlur: Float,
+    val pressedShadowColor: KeytaoColor?,
     val fontScale: Float,
     val hintFontScale: Float,
     val swipeHintForeground: KeytaoColor,
@@ -103,6 +105,8 @@ data class KeytaoKeyStyle(
         cornerRadius = json.getDouble("cornerRadius").toFloat(),
         shadowColor = json.themeColor("shadowColor"),
         shadowOffsetY = json.getDouble("shadowOffsetY").toFloat(),
+        shadowBlur = json.optDouble("shadowBlur", 0.0).toFloat(),
+        pressedShadowColor = json.optJSONObject("pressedShadowColor")?.toKeytaoColor(),
         fontScale = json.getDouble("fontScale").toFloat(),
         hintFontScale = json.getDouble("hintFontScale").toFloat(),
         swipeHintForeground = json.themeColor("swipeHintForeground"),
@@ -148,6 +152,10 @@ class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
     private val mobile = root.getJSONObject("mobile")
     val keyboard = mobile.getJSONObject("keyboard")
     val backgroundOpacity = keyboard.optDouble("backgroundOpacity", 1.0).coerceIn(0.0, 1.0)
+    val backgroundGradient = keyboard.optJSONArray("backgroundGradient")
+        ?.takeIf { it.length() in 2..3 }
+        ?.let { stops -> IntArray(stops.length()) { stops.getJSONObject(it).toKeytaoColor().toArgb() } }
+    val backgroundGradientAngle = keyboard.optDouble("backgroundGradientAngle", 180.0)
     val candidateBar = mobile.getJSONObject("candidateBar")
     val hasLiquidMaterial = candidateBar.optString("material") == "liquid"
     val toolbar = keyboard.getJSONObject("toolbar")

@@ -75,6 +75,8 @@ Lk 列全部为 —，表中省略。
 |---|---|---|---|---|---|---|---|
 | 键盘背景色 | `mobile.keyboard.background` | color | `pc.panel.background` 混 accent 7% | ◐ | ◐ | 新增（现在借用 panel，`flutter_app/lib/src/ui/mobile_keyboard_preview.dart:58`） | P0 |
 | 键盘背景图 | `mobile.keyboard.backgroundImage` | 本地图片 ID | 无 | ✓ | ✓ | 图片铺在键帽和候选栏下面 | P1 |
+| 键盘背景渐变 | `mobile.keyboard.backgroundGradient` | 2–3 个 color，等距排列 | 无 | ✓ | ✓ | Android、iOS 和 Flutter 预览按图片、渐变、纯色的顺序选择。变体可用 `[]` 关闭。未设 `background` 时以色标平均色作为纯色回退，色标 alpha 随 `backgroundOpacity` 缩放。旧版可使用显式 `background` 回退。 | P1 |
+| 键盘渐变方向 | `mobile.keyboard.backgroundGradientAngle` | 0–360°（CSS 约定） | 180°，从上到下 | ✓ | ✓ | 0° 向上，90° 向右 | P1 |
 | 背景整体不透明度 | `mobile.keyboard.backgroundOpacity` | 0–1 | 1 | ✓ | ✓ | 与各层背景色的 alpha 相乘 | P1 |
 | 按键底色 | `key.background` | color | B.6 | ◐ | ◐ | 新增（现借 `candidate.background`，`KeytaoKeyboardView.kt:6979`，`crates/keytao-ios-ime/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift:7133-7134`） | P0 |
 | 按键文字色 | `key.foreground` | color | `pc.candidate.foreground` | ◐ | ◐ | 新增 | P0 |
@@ -89,7 +91,7 @@ Lk 列全部为 —，表中省略。
 | 选中态 | `keyStates.selected.*` | KeyStyle 颜色子集 | B.6 | ◐ | ◐ | 新增（iOS `KeyTaoIOSKeyboardView.swift:7121-7125`） | P1 |
 | Shift 开 | `keyStates.shiftOn.*` | KeyStyle 颜色子集，仅作用于 shift 键 | 继承 `keyClasses.accent` | ◐ | ◐ | 新增 | P1 |
 | 按键边框 | `key.borderColor`、`borderWidth` | color、0–2 | light `#1A222C1C`，dark `#FFFFFF16`；宽 1 | ◐ | ◐ | 新增（现写死，`KeytaoKeyboardView.kt:6965-6969`） | P1 |
-| 按键阴影 | `key.shadowColor`、`shadowOffsetY` | color、0–4 | transparent、1 | ○ | ○ | 新增，**仅实心偏移阴影，无模糊** | P1 |
+| 按键阴影 | `key.shadowColor`、`shadowOffsetY` | color、0–4 | transparent、1 | ○ | ○ | 阴影颜色与垂直偏移 | P1 |
 | 字号缩放 | `key.fontScale`、`hintFontScale` | 0.8–1.3 | 1.0 | ◐ | ◐ | 新增，乘在现行布局算出的字号上 | P1 |
 | 上下滑提示字 | `key.swipeHintForeground`、`swipeHintVisible` | color、bool | `hintForeground`、true | ◐ | ◐ | 新增（布局来源 `crates/keytao-theme/src/mobile_layout.rs:83,85`） | P1 |
 | 工具栏 | `mobile.keyboard.toolbar.background`、`foreground`、`selectedForeground` | color | transparent、`pc.navigation.foreground`、accent | ◐ | ◐ | 新增 | P1 |
@@ -247,6 +249,8 @@ dark:  { common?, pc?, mobile? }
 | `cornerRadius` | 0–24 |
 | `shadowColor` | color |
 | `shadowOffsetY` | 0–4 |
+| `shadowBlur` | 0–8 dp/pt，默认 0。Android 需 API 28 或更高版本才绘制模糊 |
+| `pressedShadowColor` | color，按压时使用，缺省沿用 `shadowColor` |
 | `fontScale`、`hintFontScale` | 0.8–1.3 |
 | `fontWeight` | 9 档字重 |
 

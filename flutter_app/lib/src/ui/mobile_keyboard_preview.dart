@@ -59,6 +59,61 @@ class _CandidateIndicatorPainter extends CustomPainter {
       color != oldDelegate.color || paddingX != oldDelegate.paddingX;
 }
 
+class _KeySurfaceDecoration extends BoxDecoration {
+  const _KeySurfaceDecoration({
+    super.color,
+    super.border,
+    required BorderRadius super.borderRadius,
+    super.gradient,
+    super.boxShadow,
+  });
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) {
+    final shadow = boxShadow?.firstOrNull;
+    if (shadow == null || shadow.blurRadius == 0) {
+      return super.createBoxPainter(onChanged);
+    }
+    return _KeyGlowPainter(
+      borderRadius as BorderRadius,
+      shadow,
+      copyWith(boxShadow: const []).createBoxPainter(onChanged),
+    );
+  }
+}
+
+class _KeyGlowPainter extends BoxPainter {
+  _KeyGlowPainter(this.radius, this.shadow, this.surface);
+
+  final BorderRadius radius;
+  final BoxShadow shadow;
+  final BoxPainter surface;
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final rect = offset & configuration.size!;
+    final body = radius.toRRect(rect);
+    final shifted = body.shift(shadow.offset);
+    final glowBounds = rect.expandToInclude(shifted.outerRect);
+    final clip = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(glowBounds.inflate(3 * shadow.blurSigma + 1))
+      ..addRRect(body);
+    // The key fill may be translucent, so exclude the unshifted body.
+    canvas.save();
+    canvas.clipPath(clip);
+    canvas.drawRRect(shifted, shadow.toPaint());
+    canvas.restore();
+    surface.paint(canvas, offset, configuration);
+  }
+
+  @override
+  void dispose() {
+    surface.dispose();
+    super.dispose();
+  }
+}
+
 enum KeyboardPreviewGesture {
   tap,
   longPress,
@@ -215,14 +270,32 @@ class MobileKeyboardPreview extends StatelessWidget {
   double _metric(Map<String, dynamic> section, String name) =>
       (section[name] as num).toDouble();
 
-  Color _color(Map<String, dynamic> section, String key) {
-    final value = section[key] as Map<String, dynamic>;
-    return Color.fromARGB(
-      value['alpha'] as int,
-      value['red'] as int,
-      value['green'] as int,
-      value['blue'] as int,
+  Color _color(Map<String, dynamic> section, String key) =>
+      _rgbaColor(section[key] as Map<String, dynamic>);
+
+  Color _rgbaColor(Map<String, dynamic> value) => Color.fromARGB(
+    value['alpha'] as int,
+    value['red'] as int,
+    value['green'] as int,
+    value['blue'] as int,
+  );
+
+  List<BoxShadow>? _keyShadows(
+    Map<String, dynamic> style, {
+    bool pressed = false,
+  }) {
+    final color = _color(
+      style,
+      pressed && style['pressedShadowColor'] != null
+          ? 'pressedShadowColor'
+          : 'shadowColor',
     );
+    final offset = math.max(0.0, _metric(style, 'shadowOffsetY'));
+    final blur = (style['shadowBlur'] as num?)?.toDouble() ?? 0.0;
+    if ((offset == 0 && blur == 0) || color.a == 0) return null;
+    return [
+      BoxShadow(color: color, offset: Offset(0, offset), blurRadius: blur),
+    ];
   }
 
   FontWeight _weight(dynamic value) => switch (value) {
@@ -459,12 +532,7 @@ class MobileKeyboardPreview extends StatelessWidget {
     final candidateField = path.startsWith(candidatePath)
         ? path.substring(candidatePath.length)
         : null;
-    final surfaceShadow = [
-      BoxShadow(
-        color: _color(baseKey, 'shadowColor'),
-        offset: Offset(0, _metric(baseKey, 'shadowOffsetY')),
-      ),
-    ];
+    final surfaceShadow = _keyShadows(baseKey);
     Widget edit(Widget child, String field, String label) {
       final callback = onEditField;
       if (callback == null) return child;
@@ -501,16 +569,21 @@ class MobileKeyboardPreview extends StatelessWidget {
       return fallback is Map<String, dynamic> ? fallback : null;
     }
 
-    Widget wrapInteractiveKey(Widget child, int? layerRow, int? layerCol) {
-      if (layerRow == null || layerCol == null) return child;
+    Widget wrapInteractiveKey(
+      Widget Function(bool) buildKey,
+      int? layerRow,
+      int? layerCol,
+    ) {
+      if (layerRow == null || layerCol == null) return buildKey(false);
       final isSelected =
           selectedKey != null &&
           selectedKey!.$1 == layerRow &&
           selectedKey!.$2 == layerCol;
-      var result = child;
-      if (isSelected) {
+      Widget buildChild(bool pressed) {
+        final child = buildKey(pressed);
+        if (!isSelected) return child;
         final highlight = selectedKeyColor ?? const Color(0xFF0A84FF);
-        result = DecoratedBox(
+        return DecoratedBox(
           position: DecorationPosition.foreground,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(
@@ -519,24 +592,27 @@ class MobileKeyboardPreview extends StatelessWidget {
             border: Border.all(color: highlight, width: 2.2),
             color: highlight.withValues(alpha: 0.14),
           ),
-          child: result,
+          child: child,
         );
       }
+
       if (onKeyGesture != null) {
-        result = _InteractivePreviewKey(
+        return _InteractivePreviewKey(
           key: ValueKey('keyboard-interactive-key-$layerRow-$layerCol'),
           onGesture: (g) => onKeyGesture!(layerRow, layerCol, g),
-          child: result,
+          buildChild: buildChild,
         );
-      } else if (onKeyTap != null) {
-        result = GestureDetector(
+      }
+      final child = buildChild(false);
+      if (onKeyTap != null) {
+        return GestureDetector(
           key: ValueKey('keyboard-editable-key-$layerRow-$layerCol'),
           behavior: HitTestBehavior.opaque,
           onTap: () => onKeyTap!(layerRow, layerCol),
-          child: result,
+          child: child,
         );
       }
-      return result;
+      return child;
     }
 
     Widget key(
@@ -641,12 +717,12 @@ class MobileKeyboardPreview extends StatelessWidget {
                   math.min(4, spec.stack.length),
             );
         return wrapInteractiveKey(
-          Container(
+          (touchPressed) => Container(
             key: ValueKey('keyboard-preview-key-${spec.label}'),
             width: width,
             height: effectiveHeight,
             clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
+            decoration: _KeySurfaceDecoration(
               color: bgColor,
               gradient: glassHighlight,
               borderRadius: BorderRadius.circular(
@@ -657,12 +733,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                 width: borderWidth,
                 style: borderWidth > 0 ? BorderStyle.solid : BorderStyle.none,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: _color(style, 'shadowColor'),
-                  offset: Offset(0, _metric(style, 'shadowOffsetY')),
-                ),
-              ],
+              boxShadow: _keyShadows(style, pressed: pressed || touchPressed),
             ),
             child: ListView.builder(
               key: ValueKey((layout?['id'], layerName, layerRow, layerCol)),
@@ -962,7 +1033,6 @@ class MobileKeyboardPreview extends StatelessWidget {
           ],
         );
       }
-      final shadowOffset = math.max(0.0, _metric(style, 'shadowOffsetY'));
       final highlightBorder = themePreviewBorder(
         field != null && !legend && !hintHighlighted ||
             pressed ||
@@ -972,12 +1042,12 @@ class MobileKeyboardPreview extends StatelessWidget {
             spec.label == 'q' && path == 'common.cornerRadius',
       );
       return wrapInteractiveKey(
-        edit(
+        (touchPressed) => edit(
           Container(
             key: ValueKey('keyboard-preview-key-${spec.label}'),
             width: width,
             height: effectiveHeight,
-            decoration: BoxDecoration(
+            decoration: _KeySurfaceDecoration(
               color: bgColor,
               gradient: glassHighlight,
               borderRadius: BorderRadius.circular(
@@ -988,12 +1058,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                 width: borderWidth,
                 style: borderWidth > 0 ? BorderStyle.solid : BorderStyle.none,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: _color(style, 'shadowColor'),
-                  offset: Offset(0, shadowOffset),
-                ),
-              ],
+              boxShadow: _keyShadows(style, pressed: pressed || touchPressed),
             ),
             foregroundDecoration: BoxDecoration(border: highlightBorder),
             child: body,
@@ -1125,7 +1190,7 @@ class MobileKeyboardPreview extends StatelessWidget {
       Container(
         height: math.min(34, barHeight - 12),
         alignment: Alignment.center,
-        decoration: BoxDecoration(
+        decoration: _KeySurfaceDecoration(
           color: _color(
             toolbar,
             background ?? (active ? 'activeBackground' : 'buttonBackground'),
@@ -1339,13 +1404,34 @@ class MobileKeyboardPreview extends StatelessWidget {
       keyboard['backgroundImage'],
       background,
     );
+    final stops = keyboard['backgroundGradient'];
+    LinearGradient? gradient;
+    if (image == null &&
+        candidateField != 'expandedBackground' &&
+        stops is List &&
+        stops.length >= 2) {
+      final degrees = (keyboard['backgroundGradientAngle'] as num?) ?? 180;
+      final angle = degrees * math.pi / 180;
+      final dx = math.sin(angle);
+      final dy = -math.cos(angle);
+      final length = (width * dx).abs() + (height * dy).abs();
+      final end = Alignment(dx * length / width, dy * length / height);
+      gradient = LinearGradient(
+        begin: -end,
+        end: end,
+        colors: stops.cast<Map<String, dynamic>>().map(_rgbaColor).toList(),
+      );
+    }
     final keyboardSurface = edit(
       Container(
         key: const ValueKey('mobile-keyboard-preview'),
         width: width,
         height: height,
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(color: image == null ? background : null),
+        decoration: BoxDecoration(
+          color: image == null && gradient == null ? background : null,
+          gradient: gradient,
+        ),
         foregroundDecoration: BoxDecoration(
           border: themePreviewBorder(
             path == 'mobile.keyboard.background' ||
@@ -1410,7 +1496,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                                         ),
                                         vertical: alignStackedRow ? 3 : 0,
                                       ),
-                                      decoration: BoxDecoration(
+                                      decoration: _KeySurfaceDecoration(
                                         color: _color(
                                           candidateBar,
                                           index == 0
@@ -1689,11 +1775,11 @@ class _InteractivePreviewKey extends StatefulWidget {
   const _InteractivePreviewKey({
     super.key,
     required this.onGesture,
-    required this.child,
+    required this.buildChild,
   });
 
   final ValueChanged<KeyboardPreviewGesture> onGesture;
-  final Widget child;
+  final Widget Function(bool) buildChild;
 
   @override
   State<_InteractivePreviewKey> createState() => _InteractivePreviewKeyState();
@@ -1755,7 +1841,7 @@ class _InteractivePreviewKeyState extends State<_InteractivePreviewKey> {
     child: AnimatedOpacity(
       duration: const Duration(milliseconds: 60),
       opacity: _pressed ? 0.65 : 1.0,
-      child: widget.child,
+      child: widget.buildChild(_pressed),
     ),
   );
 }
