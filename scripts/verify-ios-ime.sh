@@ -50,12 +50,32 @@ echo "Checking Swift iOS keyboard sources"
 "$IOS_IME_DIR/test-touch-rollover.sh"
 "$IOS_IME_DIR/test-interaction-policy.sh"
 "$IOS_IME_DIR/test-floating-layout.sh"
-APP_GROUP_TEST="$(mktemp)"
-trap 'rm "$APP_GROUP_TEST"' EXIT
-xcrun swiftc -o "$APP_GROUP_TEST" \
+APP_GROUP_TEST_DIR="$(mktemp -d)"
+trap 'rm -rf "$APP_GROUP_TEST_DIR"' EXIT
+cat > "$APP_GROUP_TEST_DIR/main.c" <<'EOF'
+int main(void) { return 0; }
+EOF
+cat > "$APP_GROUP_TEST_DIR/entitlements.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.application-groups</key>
+    <array>
+        <string>group.test.one</string>
+        <string>group.test.two</string>
+    </array>
+</dict>
+</plist>
+EOF
+xcrun --sdk macosx clang -arch arm64 -arch x86_64 -o "$APP_GROUP_TEST_DIR/with-entitlements" "$APP_GROUP_TEST_DIR/main.c"
+cp "$APP_GROUP_TEST_DIR/with-entitlements" "$APP_GROUP_TEST_DIR/without-entitlements"
+codesign --force --sign - --entitlements "$APP_GROUP_TEST_DIR/entitlements.plist" "$APP_GROUP_TEST_DIR/with-entitlements"
+codesign --force --sign - "$APP_GROUP_TEST_DIR/without-entitlements"
+xcrun swiftc -o "$APP_GROUP_TEST_DIR/check" \
     "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSAppGroup.swift" \
     "$IOS_IME_DIR/Tests/AppGroupTests/main.swift"
-"$APP_GROUP_TEST"
+"$APP_GROUP_TEST_DIR/check" "$APP_GROUP_TEST_DIR/with-entitlements" \
+    "$APP_GROUP_TEST_DIR/without-entitlements" "$APP_GROUP_TEST_DIR/main.c"
 
 # Apple requires every custom keyboard to offer a way out to another keyboard.
 # The effective layout comes from user-editable keyboard.yaml, so the guarantee
@@ -69,7 +89,7 @@ if ! grep -q 'func applyInputModeSwitchKey' "$KEYBOARD_VIEW"; then
     echo "ERROR: KeyTaoIOSKeyboardView must inject a keyboardPicker key into the active layout." >&2
     exit 1
 fi
-if ! grep -q 'return applyInputModeSwitchKey(to: rows)' "$KEYBOARD_VIEW"; then
+if ! grep -q 'return applyInputModeSwitchKey(to: ' "$KEYBOARD_VIEW"; then
     echo "ERROR: activeRows() must run the layout through applyInputModeSwitchKey()." >&2
     exit 1
 fi

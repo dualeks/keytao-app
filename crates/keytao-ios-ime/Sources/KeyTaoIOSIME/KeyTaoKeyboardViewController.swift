@@ -757,8 +757,12 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             showMessage("候选词已变化，请重新选择")
             return
         }
-        guard hasFullAccess, KeyTaoIOSAppGroup.resolve() != nil else {
+        guard hasFullAccess else {
             showMessage("请开启键盘「允许完全访问」以编辑词库")
+            return
+        }
+        guard KeyTaoIOSAppGroup.resolve() != nil else {
+            showMessage("签名缺少 App Group，请重新签名 KeyTao")
             return
         }
         do {
@@ -1517,8 +1521,12 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         guard !hostTraits.bypassesRime, !hostTraits.isSensitive, currentState.hasComposition,
               currentState.highlightedCandidateIndex == 0,
               currentState.candidates.first?.text == "添加自造词", engine.rawInput() == "ozz" else { return false }
-        guard hasFullAccess, KeyTaoIOSAppGroup.resolve() != nil else {
+        guard hasFullAccess else {
             showMessage("请开启键盘「允许完全访问」，或在 KeyTao 中添加自造词")
+            return true
+        }
+        guard KeyTaoIOSAppGroup.resolve() != nil else {
+            showMessage("签名缺少 App Group，请重新签名 KeyTao")
             return true
         }
         // Let the schema publish its own request before handing off to the containing app.
@@ -2369,6 +2377,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             message = "正在部署方案…"
         } else if !installed && !hasFullAccess {
             message = "请在系统设置中允许 KeyTao 完全访问"
+        } else if !installed && KeyTaoIOSAppGroup.resolve() == nil {
+            message = "签名缺少 App Group，请重新签名 KeyTao"
         } else if !installed {
             message = "请先在 KeyTao App 安装键道方案"
         } else if !deployed {

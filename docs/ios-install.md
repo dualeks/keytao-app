@@ -46,7 +46,7 @@ Payload/KeyTao.app/PlugIns/KeyTaoKeyboard.appex
 | 提供公开测试 | TestFlight | 需要付费会员 |
 | 面向普通用户长期分发 | App Store | 需要付费会员和审核 |
 
-Apple 的免费 Personal Team 只适合在自己的设备上测试，不是公开分发方式。它有设备、App 数量和 7 天描述文件有效期等限制，可使用的 capability 也少于付费会员。如果 Personal Team profile 没有授权 App Groups，只能移除该 entitlement 后测试包内数据。开源或免费软件不会免除 Apple 的代码签名要求。
+Apple 的免费 Personal Team 只适合在自己的设备上测试，不是公开分发方式。它有设备、App 数量和 7 天描述文件有效期等限制，可使用的 capability 也少于付费会员。免费 Personal Team 支持 App Groups。签名 KeyTao 时，主 App 和键盘扩展必须保留并使用同一个 App Group。开源或免费软件不会免除 Apple 的代码签名要求。
 
 符合资格的非营利组织、教育机构和政府实体可以申请 [Apple Developer Program 会费减免](https://developer.apple.com/support/membership-fee-waiver/)，但项目开源或不盈利本身不等于自动符合减免条件。
 
@@ -107,7 +107,7 @@ open flutter_app/ios/Runner.xcworkspace
 3. 确认两个 target 都包含 **App Groups** capability，并勾选同一个 App Group。
 4. 选择已连接的 iPhone 或 iPad，运行 `Runner` scheme。
 
-如果使用免费 Personal Team，而 Xcode 提示 profile 不支持 App Groups，需要从两个 target 移除 App Groups capability 和对应 entitlement。这样只能测试键盘包内自带的 Rime 数据，主 App 与键盘扩展之间的方案、主题和部署状态共享不会完整工作。
+使用免费 Personal Team 时也要保留两个 target 的 App Groups capability 和对应 entitlement。若描述文件未授权所选 App Group，请重新配置签名，让两个 target 的描述文件授权同一个 App Group。
 
 ## 方式二：手动重签 Release IPA
 
@@ -387,7 +387,7 @@ Development 或 Ad Hoc 包只能安装到 provisioning profile 已登记的设�
 5. 回到 KeyTao 主 App，安装方案并执行部署。
 6. 打开任意普通文本框，长按地球键并选择 KeyTao 输入法。
 
-KeyTao 需要“允许完全访问”才能通过 App Group 与主 App 共享已安装方案、主题和部署状态。不开放时，键盘只能使用扩展自身容器或包内的基础数据。
+KeyTao 需要“允许完全访问”才能通过 App Group 与主 App 共享已安装方案、主题和部署状态。
 
 iOS 在密码、安全输入框和部分特殊键盘类型中会强制切回系统键盘，这是系统限制，不代表 KeyTao 安装失败。
 
@@ -429,6 +429,8 @@ Payload/KeyTao.app/PlugIns/KeyTaoKeyboard.appex
 ### 第三方签名工具安装后键盘异常
 
 某些工具会自动改写 Bundle ID、移除 entitlement，或只签外层 App。KeyTao 包含键盘扩展和 App Group，这类改写很容易导致扩展无法加载或无法共享方案。不要把 Apple ID 密码、证书私钥或未加密的 `.p12` 上传给不可信服务。
+
+使用 `.p12` 和描述文件重签时，主 App 与键盘扩展须分别使用显式 App ID 的描述文件，并授权同一个 App Group。App Group 可以使用任意已获授权的标识符，通配描述文件无法用于此方式。
 
 ## Apple 官方资料
 

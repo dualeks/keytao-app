@@ -564,8 +564,19 @@ enum KeyTaoIOSBundledData {
   private static func preparePaths() throws -> [String: String] {
     let manager = FileManager.default
     guard let appGroup = KeyTaoIOSAppGroup.resolve() else {
+      let keyboard = Bundle.main.builtInPlugInsURL?.appendingPathComponent("KeyTaoKeyboard.appex")
+      let hasKeyboard = keyboard.map { manager.fileExists(atPath: $0.path) } ?? false
+      let groups = KeyTaoIOSAppGroup.mainSignedGroups ?? []
+      let message: String
+      if !hasKeyboard {
+        message = "签名时移除了键盘扩展，请重新签名并保留键盘扩展。"
+      } else if groups.isEmpty {
+        message = "签名未包含 App Group，键盘无法与 App 共享方案。请使用带 App Group 的描述文件重新签名 App 和键盘扩展。"
+      } else {
+        message = "签名中的 App Group 不可用：\(groups.joined(separator: ", "))。请为 App 和键盘扩展签入同一个 App Group。"
+      }
       throw NSError(domain: "keytao/ios", code: 1, userInfo: [
-        NSLocalizedDescriptionKey: "无法访问 KeyTao 的共享容器。请为主 App 和键盘扩展签入同一个 App Group。"
+        NSLocalizedDescriptionKey: "\(message)（\(Bundle.main.bundleIdentifier ?? "")）"
       ])
     }
     let data = try manager.url(
