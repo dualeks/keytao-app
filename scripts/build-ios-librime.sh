@@ -119,7 +119,7 @@ prepare_librime_source() {
     git -C "$source_dir" fetch --depth 1 origin "$LIBRIME_REF" >&2
     git -C "$source_dir" checkout --detach FETCH_HEAD >&2
     git -C "$source_dir" submodule update --init --depth 1 \
-        deps/glog \
+        deps/spdlog \
         deps/leveldb \
         deps/marisa-trie \
         deps/opencc \
@@ -174,11 +174,10 @@ patch_opencc_for_ios() {
     local src_cmake="$opencc_dir/src/CMakeLists.txt"
     local root_cmake="$opencc_dir/CMakeLists.txt"
 
-    if ! grep -q "KEYTAO_IOS_SKIP_OPENCC_TOOLS" "$src_cmake"; then
-        perl -0pi -e 's/add_subdirectory\(tools\)/# KEYTAO_IOS_SKIP_OPENCC_TOOLS\nif (NOT CMAKE_SYSTEM_NAME MATCHES "iOS")\n  add_subdirectory(tools)\nendif()/g' "$src_cmake"
-    fi
-    if ! grep -q "KEYTAO_IOS_SKIP_OPENCC_DATA" "$root_cmake"; then
-        perl -0pi -e 's/add_subdirectory\(data\)\nadd_subdirectory\(test\)/# KEYTAO_IOS_SKIP_OPENCC_DATA\nif (NOT CMAKE_SYSTEM_NAME MATCHES "iOS")\n  add_subdirectory(data)\n  add_subdirectory(test)\nendif()/g' "$root_cmake"
+    perl -0pi -e 's/^[ \t]*add_subdirectory\((tools|data|test)\)[ \t]*\r?\n//mg' \
+        "$root_cmake" "$src_cmake"
+    if grep -E 'add_subdirectory\((tools|data|test)\)' "$root_cmake" "$src_cmake"; then
+        die "OpenCC host tools, data and tests must be disabled"
     fi
 }
 
@@ -255,10 +254,6 @@ build_target() {
     done < <(common_cmake_args "$sdkroot" "$arch" "$prefix")
 
     note "Building iOS librime dependencies for $runtime"
-    build_cmake_project "$cmake_bin" "$source_dir/deps/glog" "$work/build/glog" \
-        "${common[@]}" \
-        -DBUILD_TESTING=OFF \
-        -DWITH_GFLAGS=OFF
     build_cmake_project "$cmake_bin" "$source_dir/deps/yaml-cpp" "$work/build/yaml-cpp" \
         "${common[@]}" \
         -DYAML_CPP_BUILD_CONTRIB=OFF \
@@ -270,7 +265,8 @@ build_target() {
         -DLEVELDB_BUILD_TESTS=OFF \
         -DHAVE_CRC32C=OFF \
         -DHAVE_SNAPPY=OFF \
-        -DHAVE_TCMALLOC=OFF
+        -DHAVE_TCMALLOC=OFF \
+        -DHAVE_ZSTD=OFF
     build_cmake_project "$cmake_bin" "$source_dir/deps/marisa-trie" "$work/build/marisa" \
         "${common[@]}" \
         -DBUILD_TESTING=OFF \
@@ -280,6 +276,7 @@ build_target() {
         -DCMAKE_CXX_FLAGS="-I$prefix/include" \
         -DLIBMARISA="$prefix/lib/libmarisa.a" \
         -DBUILD_DOCUMENTATION=OFF \
+        -DBUILD_OPENCC_JIEBA_PLUGIN=OFF \
         -DBUILD_PYTHON=OFF \
         -DENABLE_GTEST=OFF \
         -DENABLE_BENCHMARK=OFF \
@@ -302,8 +299,6 @@ build_target() {
         -DBoost_INCLUDE_DIRS="$prefix/include" \
         -DBOOST_ROOT="$prefix" \
         -DBOOST_INCLUDEDIR="$prefix/include" \
-        -DGlog_INCLUDE_PATH="$prefix/include" \
-        -DGlog_LIBRARY="$prefix/lib/libglog.a" \
         -DYamlCpp_INCLUDE_PATH="$prefix/include" \
         -DYamlCpp_NEW_API="$prefix/include" \
         -DYamlCpp_LIBRARY="$prefix/lib/libyaml-cpp.a" \
@@ -331,8 +326,12 @@ build_target() {
     cp "$install_dir/include"/rime*.h "$sdk_dir/include/"
     cp "$install_dir/lib/librime.a" "$sdk_dir/lib/librime.a"
     cp "$ffi" "$sdk_dir/lib/libchinese_ime_lm_ffi.a"
+    local spdlog
+    spdlog="$(find "$work/build/librime" -name libspdlog.a)"
+    [[ -f "$spdlog" ]] || die "missing built spdlog archive for $target"
+    cp "$spdlog" "$sdk_dir/lib/libspdlog.a"
+    rm -f "$sdk_dir/lib/libglog.a"
     for static_lib in \
-        libglog.a \
         libleveldb.a \
         libmarisa.a \
         libopencc.a \
