@@ -1237,6 +1237,17 @@ class AppController extends ChangeNotifier {
         (isLocalScheme(key) && !isBundledSchemePackage(key))) {
       return;
     }
+    if (!_schemeSettingsLoaded) {
+      if (!bridgeReady) return;
+      try {
+        await _loadLocalSchemeSettings();
+      } catch (failure) {
+        schemeSyncError = errorText(failure);
+        _changed();
+        return;
+      }
+      if (!_schemeSettingsLoaded || _disposed) return;
+    }
     final keys = hiddenSchemes;
     final family = _schemeVisibilityKey(key);
     if (!(hidden ? keys.add(family) : keys.remove(family))) return;
@@ -2719,19 +2730,7 @@ class AppController extends ChangeNotifier {
       if (_initializeBridge case final initialize?) {
         final configured = await initialize();
         if (_disposed) return;
-        try {
-          final state =
-              jsonDecode(await core.getSchemeSyncState()) as Map<String, dynamic>;
-          if (_disposed) return;
-          // Taps before this read used the default filters.
-          _schemeLibraryModified = false;
-          _restoreSchemeLibraryPreferences(
-            state['settings'] as Map<String, dynamic>? ?? const {},
-          );
-          _changed();
-        } catch (failure) {
-          debugPrint('Scheme library restore failed: ${errorText(failure)}');
-        }
+        await _loadLocalSchemeSettings(restoreStartupTags: true);
         if (_disposed) return;
         _info = configured;
         _initializeBridge = null;
@@ -3331,6 +3330,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     source = value;
+    if (!_schemeSettingsLoaded) _schemeSettings['download_source'] = value;
     _changed();
     unawaited(_persistSchemeSettings());
   }
@@ -3909,6 +3909,7 @@ class AppController extends ChangeNotifier {
         _pendingCloudPackageUploads.remove(key);
         _invalidateSchemeUpdates();
         await _readInstalledPackages();
+        if (!_schemeSettingsLoaded) await _loadLocalSchemeSettings();
         if (_rememberGitScheme(
           schemeKey: key,
           repoUrl: repoUrl,
@@ -4576,7 +4577,10 @@ class AppController extends ChangeNotifier {
     _changed();
   }
 
-  void _readSchemeSyncState(String value) {
+  void _readSchemeSyncState(String value, {bool preserveSelection = false}) {
+    final pendingSource = preserveSelection
+        ? _schemeSettings['download_source'] as String?
+        : null;
     final state = jsonDecode(value) as Map<String, dynamic>;
     followAccountSync = state['follow_account_sync'] == true;
     syncedSchemes
@@ -4586,10 +4590,12 @@ class AppController extends ChangeNotifier {
     _schemeSettings = Map<String, dynamic>.from(
       state['settings'] as Map? ?? const {},
     );
-    if (_schemeSettings['download_source'] case final String value) {
+    if ((pendingSource ?? _schemeSettings['download_source'])
+        case final String value) {
       source = value;
     }
-    if (_schemeSettings['selected_scheme'] case final String value) {
+    if (_schemeSettings['selected_scheme'] case final String value
+        when !preserveSelection || !_manuallySelectedScheme) {
       if (value != scheme) {
         scheme = value;
         schemeRelease = null;
@@ -4601,6 +4607,17 @@ class AppController extends ChangeNotifier {
   }
 
   Map<String, dynamic> _schemeSettings = {};
+
+  Future<void> _loadLocalSchemeSettings({bool restoreStartupTags = false}) async {
+    if (_schemeSettingsLoaded) return;
+    final state = await core.getSchemeSyncState();
+    if (_disposed || _schemeSettingsLoaded) return;
+    _readSchemeSyncState(state, preserveSelection: true);
+    // Taps before startup loaded the settings used the default filters.
+    if (restoreStartupTags) _schemeLibraryModified = false;
+    _restoreSchemeLibraryPreferences(_schemeSettings);
+    _schemeSettingsLoaded = true;
+  }
 
   Future<void> loadSchemeSyncState() async {
     try {
@@ -4691,15 +4708,23 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _persistSchemeSettings({bool schedule = true}) {
-    if (_applyingCloudProfile || _disposed) return Future.value();
-    final snapshot = _schemeSettingsSnapshot();
+    if (_applyingCloudProfile || _disposed || _initializeBridge != null) {
+      return Future.value();
+    }
+    final snapshot = _schemeSettingsLoaded ? _schemeSettingsSnapshot() : null;
     final write = (_schemeSettingsWrite ?? Future<void>.value()).then((
       _,
     ) async {
       try {
+        if (snapshot == null) {
+          await _loadLocalSchemeSettings();
+          if (!_schemeSettingsLoaded || _disposed || _applyingCloudProfile) {
+            return;
+          }
+        }
         _readSchemeSyncState(
           await core.setSchemeSyncPreferences(
-            settingsJson: jsonEncode(snapshot),
+            settingsJson: jsonEncode(snapshot ?? _schemeSettingsSnapshot()),
           ),
         );
         if (schedule) scheduleSchemeProfileSync();

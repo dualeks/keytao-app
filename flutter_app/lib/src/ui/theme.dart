@@ -134,7 +134,11 @@ class AppPalette {
         ground = hsl.withSaturation(0.42).toColor();
       }
       if (ground.computeLuminance() > 0.90) {
-        final tint = Color.lerp(const Color(0xFF1A1D24), rawAccent, .22)!;
+        final tint = Color.lerp(
+          const Color(0xFF1A1D24),
+          rawAccent.withValues(alpha: 1),
+          .22,
+        )!;
         ground = Color.lerp(ground, tint, .048)!;
       }
     }
@@ -162,7 +166,7 @@ class AppPalette {
 
     final surfaces = [ground, surface, controlSurface];
     final accent = skinAccent != null
-        ? rawAccent
+        ? accentBase
         : ensureContrast(
             accentBase,
             [ground, surface],

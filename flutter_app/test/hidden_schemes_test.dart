@@ -22,10 +22,36 @@ import 'view_fixture.dart';
 class _VisibilityCore implements RustLibApi {
   Map<String, dynamic> settings = {};
   int writes = 0;
+  Stream<BridgeEvent>? startupEvents;
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
     final method = invocation.memberName.toString();
+    if (method.contains('CoreEvents') && startupEvents != null) {
+      return startupEvents!;
+    }
+    if (method.contains('GetImeUiSettings') ||
+        method.contains('SetImeUiSettings')) {
+      final colorScheme =
+          invocation.namedArguments[#colorScheme] as UiColorSchemeDto? ??
+          UiColorSchemeDto.auto;
+      return Future.value(
+        ImeUiSettingsDto(
+          colorScheme: colorScheme,
+          effectiveColorScheme: EffectiveColorSchemeDto.dark,
+          orientation: PanelOrientationDto.horizontal,
+          embeddedComposition: false,
+          hideCandidatePanel: false,
+          showTrayModeIndicator: false,
+          effectiveEmbeddedComposition: false,
+          accentColor: '#3B73D9',
+          fontSize: 18,
+          backgroundColor: '',
+          themeExists: true,
+          message: '',
+        ),
+      );
+    }
     if (method.contains('GetSchemeSyncState') ||
         method.contains('SetSchemeSyncPreferences')) {
       if (invocation.namedArguments[#settingsJson] case final String value) {
@@ -177,6 +203,54 @@ void main() {
       },
     );
   }
+
+  test(
+    'appearance save during startup preserves stored scheme settings',
+    () async {
+      final library = {
+        'tags': [SchemeLibraryTag.values.last.name],
+        'order': SchemeLibraryTag.values.reversed
+            .map((tag) => tag.name)
+            .toList(),
+      };
+      final stored = {
+        'scheme_library': library,
+        'hidden_schemes': ['txjx'],
+        'download_source': 'github',
+      };
+      api.settings = {...stored};
+      final refreshing = Completer<void>();
+      final events = StreamController<BridgeEvent>(
+        onListen: refreshing.complete,
+      );
+      api.startupEvents = events.stream;
+      controller.dispose();
+      controller = createController(
+        platform: BridgePlatform.ios,
+        initializeBridge: () async => controller.info,
+      );
+      final startup = controller.retryStartup();
+      await refreshing.future;
+      try {
+        expect(controller.bridgeReady, isTrue);
+        expect(api.writes, 0);
+        controller.operation = OperationKind.deploy;
+        expect(
+          await controller.saveUi(colorScheme: UiColorSchemeDto.dark),
+          isTrue,
+        );
+        expect(api.settings['ime_ui']['color_scheme'], 'dark');
+        for (final entry in stored.entries) {
+          expect(api.settings[entry.key], entry.value, reason: entry.key);
+        }
+      } finally {
+        controller.operation = null;
+        events.addError(StateError('Startup refresh interrupted'));
+        await startup;
+        await events.close();
+      }
+    },
+  );
 
   test(
     'hidden schemes persist and can be restored after controller restart',
