@@ -97,7 +97,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         fun onSettingChanged(key: String, value: String)
     }
 
-    private data class KeyRect(val spec: KeySpec, val rect: RectF, val sticky: Boolean = false)
+    private data class KeyRect(
+        val spec: KeySpec,
+        val rect: RectF,
+        val sticky: Boolean = false,
+    )
     private data class ActiveRowSpan(val weight: Float, var remainingRows: Int)
     private data class KeyTouch(
         var key: KeyRect,
@@ -598,7 +602,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         intArrayOf(0x4dffffff, 0x00ffffff, 0x18000000),
         floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP,
     )
-    private val keyGlassMatrix = Matrix()
+    private val keyHighlightMatrix = Matrix()
     private var backgroundImageSignature: String? = null
     private var keyboardImage: Bitmap? = null
     private val keyboardImagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -4373,10 +4377,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         }
 
         val keyRect = RectF(rect)
-        if (pressProgress > 0f) {
-            keyRect.offset(0f, dp(1f) * pressProgress)
-        }
+        val label = displayLabel(key)
         val command = actionForMode(key)
+        if (pressProgress > 0f) {
+            keyRect.offset(0f, dp(pressProgress))
+        }
         val mnemonicActive = config.mnemonicHintsEnabled &&
             config.hasMnemonics &&
             keyboardLayer == "letters" &&
@@ -4390,7 +4395,6 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         drawKeySurface(canvas, keyRect, style, pressProgress)
         if (command.type == KeyCommandTypes.SHIFT) drawShiftStateDecoration(canvas, keyRect, style)
 
-        val label = displayLabel(key)
         if (activeMnemonic != null && (activeMnemonic.topText != null || activeMnemonic.bottomLines.isNotEmpty())) {
             drawMnemonicKeyContent(canvas, keyRect, label, activeMnemonic, style, pressProgress)
             return
@@ -4417,7 +4421,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             drawRemixIcon(canvas, glyph, keyRect.centerX(), keyRect.centerY(), size, foreground)
         } else {
             textPaint.textAlign = Paint.Align.CENTER
-            var labelSize = sp(keyLabelSizeSp(label) * style.fontScale)
+            val nominalSp = keyLabelSizeSp(label)
+            var labelSize = sp(nominalSp * style.fontScale)
             textPaint.textSize = labelSize
             val maxLabelWidth = (keyRect.width() - dp(if (voiceHint) 32f else 10f)).coerceAtLeast(0f)
             while (labelSize > sp(12f) && textPaint.measureText(label) > maxLabelWidth) {
@@ -4654,17 +4659,22 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         paint.color = (if (pressProgress > 0f) style.pressedBackground else style.background).toArgb()
         canvas.drawRoundRect(rect, radius, radius, paint)
         if (theme.hasLiquidMaterial && rect.height() > 0f) {
-            keyGlassMatrix.setScale(1f, rect.height())
-            keyGlassMatrix.postTranslate(0f, rect.top)
-            keyGlassHighlight.setLocalMatrix(keyGlassMatrix)
-            paint.color = Color.WHITE
-            paint.shader = keyGlassHighlight
-            canvas.drawRoundRect(rect, radius, radius, paint)
-            paint.shader = null
+            drawKeyShader(canvas, rect, radius, keyGlassHighlight)
         }
         drawKeyOutline(canvas, rect, style)
     }
 
+    private fun drawKeyShader(canvas: Canvas, rect: RectF, radius: Float, shader: Shader) {
+        if (rect.width() <= 0f || rect.height() <= 0f) return
+        keyHighlightMatrix.setScale(rect.width(), rect.height())
+        keyHighlightMatrix.postTranslate(rect.left, rect.top)
+        shader.setLocalMatrix(keyHighlightMatrix)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        paint.shader = shader
+        canvas.drawRoundRect(rect, radius, radius, paint)
+        paint.shader = null
+    }
     private fun drawShiftStateDecoration(canvas: Canvas, rect: RectF, style: KeytaoKeyStyle) {
         val temporaryEnglish = isTemporaryEnglishActive()
         if (shiftState == KeyboardShiftState.OFF && !temporaryEnglish) return
@@ -5260,14 +5270,14 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             val naturalRowHeight = ((availableHeight - rowGapFloor * (rowCount + 1)) / rowCount)
                 .coerceAtLeast(if (emojiSearchQuery != null) 0f else dp(36f))
             val rowHeight = min(naturalRowHeight, keyboardMaxKeyHeight())
-            val verticalGap = ((availableHeight - rowHeight * rowCount) / (rowCount + 1))
-                .coerceAtLeast(rowGapFloor)
+            val verticalGap = ((availableHeight - rowHeight * rowCount) / (rowCount + 1)).coerceAtLeast(rowGapFloor)
+            val startY = top + verticalGap
             keyboardScrollY = 0f
             keyboardScrollContentHeight = availableHeight
             keyboardScrollViewportHeight = availableHeight
             keyboardScrollViewportTop = top
             keyboardScrollViewportBottom = bottom
-            appendRows(rows, 0, top + verticalGap, rowHeight, verticalGap, sticky = false)
+            appendRows(rows, 0, startY, rowHeight, verticalGap, sticky = false)
         }
 
         keyboardLayoutCache = KeyboardLayoutCache(signature, rows, nextRects, categorizedSymbols)

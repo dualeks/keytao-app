@@ -815,8 +815,14 @@ pub fn migrate_current_theme_once(theme_path: &Path) -> Result<bool, String> {
 }
 
 fn migrate_theme_from_base(theme_path: &Path, base: &Value) -> Result<bool, String> {
-    if base.get("themeId").and_then(Value::as_str).and_then(built_in_yaml).is_some() {
+    let theme_id = base.get("themeId").and_then(Value::as_str);
+    if theme_id.and_then(built_in_yaml).is_some() {
         return Ok(false);
+    }
+    // Every selectable keytao.* theme must be in BUILT_IN_THEMES or it resets here.
+    if theme_id.is_some_and(is_built_in) {
+        write_compiled(theme_path, &built_in_theme(), base)?;
+        return Ok(true);
     }
     if let Some(path) = source_path_from_base(theme_path, base)? {
         if path
@@ -2354,6 +2360,31 @@ mod tests {
                 assert_manual_backup(&dir, &original);
             }
         }
+    }
+
+    #[test]
+    fn startup_refresh_falls_back_from_removed_built_in_theme() {
+        let dir = TempDir::new();
+        let theme = dir.theme();
+        let surface = "retired";
+        let image = format!("{surface}-steel");
+        let base = json!({
+            "version": 3,
+            "themeId": "keytao.removed-for-test",
+            "mobile": {"keyboard": {"keySurface": surface, "backgroundImage": image}},
+            "ui": {"colorScheme": "dark"},
+        });
+        fs::write(&theme, value_yaml(&base).unwrap()).unwrap();
+
+        assert!(refresh_current_theme(&theme).unwrap());
+        let compiled = fs::read_to_string(&theme).unwrap();
+        let resolved = yaml_object(&compiled).unwrap();
+        assert_eq!(resolved["themeId"], DEFAULT_THEME_ID);
+        assert!(!compiled.contains("keySurface"));
+        assert!(!compiled.contains(&image));
+        assert_eq!(resolved["ui"]["colorScheme"], "dark");
+        assert!(!dir.0.join("themes").exists());
+        assert!(!refresh_current_theme(&theme).unwrap());
     }
 
     #[test]

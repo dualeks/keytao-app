@@ -415,8 +415,9 @@ class MobileKeyboardPreview extends StatelessWidget {
       gapFloor,
       (configuredHeight - keyHeight * rows.length) / (rows.length + 1),
     );
+    final rowStart = verticalGap;
     final height = barHeight + configuredHeight;
-    final fadeStart = barHeight + keyHeight + 2 * verticalGap;
+    final fadeStart = barHeight + rowStart + keyHeight + verticalGap;
     final showFull = mobilePreview || editorPreview || fullHeight;
     final visibleHeight = showFull
         ? height
@@ -479,9 +480,10 @@ class MobileKeyboardPreview extends StatelessWidget {
     }
 
     final fallback = appFontFallback(context);
+    final family = fontFamily ?? theme['font']['effectiveFamily'] as String?;
     TextStyle textStyle(double size, Color color, FontWeight weight) =>
         TextStyle(
-          fontFamily: fontFamily ?? theme['font']['effectiveFamily'] as String?,
+          fontFamily: family == 'serif' && !android ? 'Georgia' : family,
           fontFamilyFallback: fallback,
           fontSize: size,
           fontWeight: weight,
@@ -556,6 +558,13 @@ class MobileKeyboardPreview extends StatelessWidget {
               RegExp(r'^[a-z]$').hasMatch(baseLabel)
           ? baseLabel.toUpperCase()
           : baseLabel;
+      final function = const {
+        'mode',
+        'keyboardMode',
+        'space',
+        'enter',
+        'backspace',
+      }.contains(action);
       final label = switch (action) {
         'space' when schemeName.isNotEmpty => schemeName,
         'mode' => asciiMode
@@ -568,13 +577,6 @@ class MobileKeyboardPreview extends StatelessWidget {
       final hint = keyboardSettings?.keyHintVisible == false
           ? null
           : (spec.slots?.topRight ?? spec.hint);
-      final function = const {
-        'mode',
-        'keyboardMode',
-        'space',
-        'enter',
-        'backspace',
-      }.contains(action);
       final punctuation = _punctuation.contains(spec.label);
       final pressed =
           spec == stateSample &&
@@ -586,7 +588,8 @@ class MobileKeyboardPreview extends StatelessWidget {
           action == 'shift' &&
           (shifted || path == 'mobile.keyboard.keyStates.shiftOn.background');
       final icon = switch ((action, spec.icon)) {
-        ('enter', _) when spec.label == '↵' => RemixIcons.cornerDownLeftLine,
+        ('enter', _) when spec.label == '↵' =>
+          RemixIcons.cornerDownLeftLine,
         ('backspace', 'label') || ('shift', 'label') => null,
         ('backspace', 'filled') => RemixIcons.deleteBack2Fill,
         ('backspace', _) => RemixIcons.deleteBack2Line,
@@ -618,8 +621,8 @@ class MobileKeyboardPreview extends StatelessWidget {
                 _color(style, 'foreground');
       Widget drawIcon(double size) =>
           action == 'shift' && (spec.icon == 'filled' || shiftOn)
-          ? Icon(RemixIcons.arrowUpFill, color: foreground, size: size)
-          : Icon(icon, color: foreground, size: size);
+            ? Icon(RemixIcons.arrowUpFill, color: foreground, size: size)
+            : Icon(icon, color: foreground, size: size);
       final hintColor =
           _parseHexColor(groupStyle?['hintForeground'] as String?) ??
           _color(style, 'hintForeground');
@@ -906,7 +909,9 @@ class MobileKeyboardPreview extends StatelessWidget {
                               label,
                               textScaler: TextScaler.noScaling,
                               style: textStyle(
-                                (label.length > 2 || _cjk.hasMatch(label) ? 15 : 20) *
+                                (label.length > 2 || _cjk.hasMatch(label)
+                                        ? 15
+                                        : 20) *
                                     fontScale,
                                 foreground,
                                 _weight(style['fontWeight']),
@@ -957,6 +962,15 @@ class MobileKeyboardPreview extends StatelessWidget {
           ],
         );
       }
+      final shadowOffset = math.max(0.0, _metric(style, 'shadowOffsetY'));
+      final highlightBorder = themePreviewBorder(
+        field != null && !legend && !hintHighlighted ||
+            pressed ||
+            selected ||
+            (action == 'backspace' || action == 'shift') &&
+                path == backgroundTarget ||
+            spec.label == 'q' && path == 'common.cornerRadius',
+      );
       return wrapInteractiveKey(
         edit(
           Container(
@@ -977,24 +991,15 @@ class MobileKeyboardPreview extends StatelessWidget {
               boxShadow: [
                 BoxShadow(
                   color: _color(style, 'shadowColor'),
-                  offset: Offset(0, _metric(style, 'shadowOffsetY')),
+                  offset: Offset(0, shadowOffset),
                 ),
               ],
             ),
-            foregroundDecoration: BoxDecoration(
-              border: themePreviewBorder(
-                field != null && !legend && !hintHighlighted ||
-                    pressed ||
-                    selected ||
-                    (action == 'backspace' || action == 'shift') &&
-                        path == backgroundTarget ||
-                    spec.label == 'q' && path == 'common.cornerRadius',
-              ),
-            ),
+            foregroundDecoration: BoxDecoration(border: highlightBorder),
             child: body,
           ),
           backgroundTarget,
-          '$label 底色',
+          '${spec.label} 底色',
         ),
         layerRow,
         layerCol,
@@ -1004,19 +1009,25 @@ class MobileKeyboardPreview extends StatelessWidget {
     final accentField = path.startsWith('mobile.keyboard.keyClasses.accent.');
     final sampleAccent =
         accentField && !rows.expand((row) => row).any((key) => key.accent);
-    Widget keyRow(List<_PreviewKey> row, int index) {
-      if (row.isEmpty) return SizedBox(height: keyHeight);
+
+    double rowWidthFor(List<_PreviewKey> row, int index) {
       final gapWidth = horizontalGap * (row.length - 1);
-      final weight = rowWeight(row);
       final fillsWidth =
           index == 0 ||
           index == rows.length - 1 ||
           row.length <= 5 ||
           row.any((key) => key.action == 'shift' || key.action == 'backspace');
-      final rowWidth = fillsWidth
+      return fillsWidth
           ? maximumRowWidth
-          : math.min(maximumRowWidth, referenceUnitWidth * weight + gapWidth);
-      final unitWidth = (rowWidth - gapWidth) / weight;
+          : math.min(maximumRowWidth, referenceUnitWidth * rowWeight(row) + gapWidth);
+    }
+
+    double rowUnitWidth(List<_PreviewKey> row, double rowWidth) =>
+        (rowWidth - horizontalGap * (row.length - 1)) / rowWeight(row);
+
+    Widget keyRow(List<_PreviewKey> row, int index) {
+      if (row.isEmpty) return SizedBox(height: keyHeight);
+      final unitWidth = rowUnitWidth(row, rowWidthFor(row, index));
       final layerRow = index >= rowOffset ? index - rowOffset : null;
       return Row(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -1046,7 +1057,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                 Positioned(
                   left: 0,
                   right: 0,
-                  top: verticalGap + index * (keyHeight + verticalGap),
+                  top: rowStart + index * (keyHeight + verticalGap),
                   child: keyRow(row, index),
                 ),
             ],
@@ -1068,7 +1079,7 @@ class MobileKeyboardPreview extends StatelessWidget {
         for (final span in activeSpans) {
           x += unitWidth * span.weight + horizontalGap;
         }
-        final top = verticalGap + rowIndex * (keyHeight + verticalGap);
+        final top = rowStart + rowIndex * (keyHeight + verticalGap);
         final nextSpans = <({double weight, int remaining})>[
           for (final s in activeSpans)
             if (s.remaining > 1) (weight: s.weight, remaining: s.remaining - 1),
