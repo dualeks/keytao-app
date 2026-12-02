@@ -443,10 +443,11 @@ final class KeyTaoIOSKeyboardView: UIView {
     private lazy var recentEmojis: [String] = loadRecentEmojis()
     private var visibleRecentEmojis: [String] = []
     private var emojiSearchOrigin: KeyTaoKeyboardNavigation?
+    private static let emojiSearchFieldCommand = KeyTaoKeyCommand.panel("emojiSearchField")
     private var emojiSearchQuery = ""
     private var emojiSearchResults: [String] = []
     var isEmojiSearching: Bool { emojiSearchOrigin != nil }
-    var emojiSearchExtraHeight: CGFloat { isEmojiSearching ? Self.emojiSearchRowHeight * 2 : 0 }
+    var emojiSearchExtraHeight: CGFloat { isEmojiSearching ? Self.emojiSearchRowHeight : 0 }
     private static let emojiSearchRowHeight: CGFloat = 44
     private var cachedEmojiSearchIndex: KeyTaoEmojiSearchIndex?
     private var emojiSearchIndex: KeyTaoEmojiSearchIndex {
@@ -1166,7 +1167,6 @@ final class KeyTaoIOSKeyboardView: UIView {
         if candidatePanelExpanded {
             drawExpandedCandidatePanel()
         } else {
-            drawEmojiSearchQuery()
             drawKeyboard(in: rect)
             drawKeyFeedbackOverlays()
         }
@@ -1454,7 +1454,9 @@ final class KeyTaoIOSKeyboardView: UIView {
             && !state.candidatePanel.candidates.isEmpty
             && point.y < config.candidateBarHeightDp
             && candidateExpandRect?.contains(point) == true
-        pressedToolbar = point.y < config.candidateBarHeightDp ? toolbarRects.first { $0.rect.contains(point) } : nil
+        pressedToolbar = point.y < config.candidateBarHeightDp ? toolbarRects.first {
+            $0.action.command != Self.emojiSearchFieldCommand && $0.rect.contains(point)
+        } : nil
         toolbarTouchActive = candidateBarContent() == .toolbar
             && !toolbarRects.isEmpty
             && toolbarViewportRect().contains(point)
@@ -2715,13 +2717,6 @@ final class KeyTaoIOSKeyboardView: UIView {
             })
             return elements
         }
-        if isEmojiSearching {
-            let query = UIAccessibilityElement(accessibilityContainer: self)
-            query.accessibilityFrameInContainerSpace = emojiSearchQueryRect()
-            query.accessibilityTraits = .staticText
-            query.accessibilityLabel = "搜索 Emoji：\(emojiSearchDisplayText())"
-            elements.append(query)
-        }
         let viewport = CGRect(x: 0, y: keyboardScrollViewportTop, width: bounds.width, height: keyboardScrollViewportHeight)
         for (keyIndex, key) in keyRects.enumerated() {
             let visibleRect = key.sticky || !keyRectsCategorized ? key.rect : key.rect.intersection(viewport)
@@ -2848,6 +2843,14 @@ final class KeyTaoIOSKeyboardView: UIView {
             elements.append(element)
         }
         for toolbar in toolbarRects {
+            if toolbar.action.command == Self.emojiSearchFieldCommand {
+                let query = UIAccessibilityElement(accessibilityContainer: self)
+                query.accessibilityFrameInContainerSpace = toolbar.drawingRect ?? toolbar.rect
+                query.accessibilityTraits = .staticText
+                query.accessibilityLabel = "搜索 Emoji：\(toolbar.action.label)"
+                elements.append(query)
+                continue
+            }
             let element = KeyTaoActivatingAccessibilityElement(accessibilityContainer: self)
             element.accessibilityFrameInContainerSpace = toolbar.rect
             element.accessibilityTraits = .button
@@ -3008,7 +3011,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             }
             context.restoreGState()
         }
-        drawLogo(in: logoRect())
+        if !isEmojiSearching { drawLogo(in: logoRect()) }
     }
 
     private func candidateMenuActionLabel(_ action: String) -> String {
@@ -3107,16 +3110,10 @@ final class KeyTaoIOSKeyboardView: UIView {
         return textWidth("…", size: candidateLabelSize()) <= availableWidth ? "…" : ""
     }
 
-    private func emojiSearchQueryRect() -> CGRect {
-        CGRect(x: keyboardOuterInset(), y: config.candidateBarHeightDp,
-               width: max(0, bounds.width - keyboardOuterInset() * 2 - 68), height: Self.emojiSearchRowHeight)
-    }
-
-    private func drawEmojiSearchQuery() {
-        guard isEmojiSearching else { return }
-        let query = emojiSearchDisplayText()
+    private func drawEmojiSearchQuery(_ query: String, in rect: CGRect) {
+        guard rect.width > 16 else { return }
         drawTruncatedText(query.isEmpty ? "输入关键词搜索 Emoji" : query,
-                          in: emojiSearchQueryRect().insetBy(dx: 8, dy: 0),
+                          in: rect.insetBy(dx: 8, dy: 0),
                           color: query.isEmpty ? theme.mobile.candidateBar.commentColor.uiColor : theme.mobile.candidateBar.foreground.uiColor,
                           size: 16, alignment: .left)
     }
@@ -3137,17 +3134,13 @@ final class KeyTaoIOSKeyboardView: UIView {
         let width = max(0, bounds.width - inset * 2)
         let height = Self.emojiSearchRowHeight
         if isEmojiSearching {
-            let queryRect = emojiSearchQueryRect()
-            keys.append(KeyRect(spec: KeyTaoKeySpec(label: "返回", action: .panel("emojiSearchCancel")),
-                                rect: CGRect(x: queryRect.maxX + 4, y: queryRect.minY + 2,
-                                             width: 64, height: height - 4), sticky: true))
             let columns = max(1, Int(width / 44))
             let results = emojiSearchResults.prefix(columns)
             let cellWidth = width / CGFloat(columns)
             for (index, emoji) in results.enumerated() {
                 keys.append(KeyRect(spec: KeyTaoKeySpec(label: emoji, action: .panel("emojiSearchResult:\(emoji)")),
                                     rect: CGRect(x: inset + CGFloat(index) * cellWidth + 2,
-                                                 y: queryRect.maxY + 2, width: cellWidth - 4,
+                                                 y: config.candidateBarHeightDp + 2, width: cellWidth - 4,
                                                  height: height - 4), sticky: true))
             }
         } else if isEmojiLayer {
@@ -4216,6 +4209,10 @@ final class KeyTaoIOSKeyboardView: UIView {
         let toolbar = theme.mobile.keyboard.toolbar
         let rect = item.drawingRect ?? item.rect
         drawToolbarSurface(rect, pressed: pressed, active: isAccentToolbar(item.action), selected: item.action.selected)
+        if item.action.command == Self.emojiSearchFieldCommand {
+            drawEmojiSearchQuery(item.action.label, in: rect)
+            return
+        }
         let color = (selected ? toolbar.selectedForeground : toolbar.foreground).uiColor
         if let secondary = item.action.secondaryLabel, !secondary.isEmpty {
             drawToolbarPair(primary: item.action.label, secondary: secondary, rect: rect, pressed: selected)
@@ -5601,17 +5598,18 @@ final class KeyTaoIOSKeyboardView: UIView {
         let top = (barHeight - chipHeight) / 2
         let viewport = toolbarViewportRect()
         let actions = toolbarActions()
-        let naturalWidths = actions.map { toolbarChipWidth($0) }
+        let naturalWidths = actions.map { $0.command == Self.emojiSearchFieldCommand ? 0 : toolbarChipWidth($0) }
         let naturalGap: CGFloat = 6
         let naturalTotal = naturalWidths.reduce(0, +) + naturalGap * CGFloat(max(0, actions.count - 1))
         let compression = naturalTotal > 0 ? max(0.85, min(1, viewport.width / naturalTotal)) : 1
         let gap = naturalGap * compression
         let widths = naturalWidths.map { max(44, $0 * compression) }
-        toolbarContentWidth = widths.reduce(0, +) + gap * CGFloat(max(0, actions.count - 1))
+        toolbarContentWidth = isEmojiSearching ? viewport.width : widths.reduce(0, +) + gap * CGFloat(max(0, actions.count - 1))
         toolbarScrollX = max(0, min(maxToolbarScroll(), toolbarScrollX))
         var x = viewport.minX - toolbarScrollX
         var rects: [ToolbarRect] = []
-        for (action, width) in zip(actions, widths) {
+        for (action, chipWidth) in zip(actions, widths) {
+            let width = action.command == Self.emojiSearchFieldCommand ? max(0, viewport.maxX - x) : chipWidth
             let drawingRect = CGRect(x: x, y: top, width: width, height: chipHeight)
             let hitRect = CGRect(x: x, y: 0, width: width, height: barHeight).intersection(viewport)
             if !hitRect.isNull, hitRect.width > 0 {
@@ -5624,7 +5622,7 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func toolbarViewportRect() -> CGRect {
         let left = panelGap * 1.5
-        let right = logoRect().minX - (bounds.width < 300 ? 4 : 8)
+        let right = isEmojiSearching ? candidateBarContentWidth - left : logoRect().minX - (bounds.width < 300 ? 4 : 8)
         return CGRect(x: left, y: 0, width: max(0, right - left), height: config.candidateBarHeightDp)
     }
 
@@ -6266,6 +6264,13 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func toolbarActions() -> [ToolbarAction] {
+        if isEmojiSearching {
+            return [
+                ToolbarAction(label: "返回", command: .panel("emojiSearchCancel")),
+                languageToggleAction(),
+                ToolbarAction(label: emojiSearchDisplayText(), command: Self.emojiSearchFieldCommand),
+            ]
+        }
         let base = baseToolbarActions()
         let byID = Dictionary(uniqueKeysWithValues: base.compactMap { action in
             action.id.map { ($0, action) }
@@ -7618,7 +7623,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func keyboardTop() -> CGFloat {
-        if isEmojiSearching { return config.candidateBarHeightDp + Self.emojiSearchRowHeight * 2 }
+        if isEmojiSearching { return config.candidateBarHeightDp + emojiSearchExtraHeight }
         if usesFullHeightSymbolKeyboard() {
             return isEmojiLayer ? Self.emojiSearchRowHeight : 0
         }

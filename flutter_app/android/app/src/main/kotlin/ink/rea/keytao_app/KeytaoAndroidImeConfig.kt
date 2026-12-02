@@ -240,7 +240,7 @@ data class KeytaoAndroidImeConfig(
     }
 
     fun emojiSearchHeightDp(): Float {
-        val rowCount = rows.size + 2 + if (numberRowEnabled && numberRowMode != "hidden" && rows.isNotEmpty()) 1 else 0
+        val rowCount = rows.size + 1 + if (numberRowEnabled && numberRowMode != "hidden" && rows.isNotEmpty()) 1 else 0
         return maxOf(effectiveKeyboardHeightDp, rowCount * 36f + (rowCount + 1) * verticalGapDp)
     }
 
