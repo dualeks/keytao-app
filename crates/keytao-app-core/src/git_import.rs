@@ -388,7 +388,7 @@ fn matches_pattern(pattern: &str, candidate: &str) -> bool {
     true
 }
 
-fn pick_release_asset(
+pub(crate) fn pick_release_asset(
     release: &serde_json::Value,
     asset_name: Option<&str>,
     repo_name: &str,
@@ -462,13 +462,13 @@ fn pick_release_asset(
     Some((zipball, tag))
 }
 
-enum ApiResult {
+pub(crate) enum ApiResult {
     Json(serde_json::Value),
     NotFound,
     RateLimited,
 }
 
-async fn fetch_api_json(client: &reqwest::Client, url: &str) -> Result<ApiResult, CoreError> {
+pub(crate) async fn fetch_api_json(client: &reqwest::Client, url: &str) -> Result<ApiResult, CoreError> {
     let response = client
         .get(url)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json, application/json")
