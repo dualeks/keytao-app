@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:forui/forui.dart';
 
 import '../rust/api/types.dart';
+import 'app_icons.dart';
 import 'theme_reveal.dart';
 
 @immutable
@@ -441,6 +442,30 @@ class KeyTaoTheme extends StatelessWidget {
       colors: colors,
       touch: touch,
       typography: typography,
+      icons: const FIcons(
+        arrowLeft: FIcon(AppIcons.arrowLeft),
+        calendar: FIcon(AppIcons.calendar),
+        check: FIcon(AppIcons.check),
+        chevronDown: FIcon(AppIcons.chevronDown),
+        chevronLeft: FIcon(AppIcons.chevronLeft),
+        chevronRight: FIcon(AppIcons.chevronRight),
+        chevronUp: FIcon(AppIcons.chevronUp),
+        chevronsUpDown: FIcon(AppIcons.selector),
+        circleAlert: FIcon(AppIcons.alertCircle),
+        clock4: FIcon(AppIcons.clockHour4),
+        ellipsis: FIcon(AppIcons.dots),
+        error: FIcon(AppIcons.alertCircle),
+        eye: FIcon(AppIcons.eye),
+        eyeClosed: FIcon(AppIcons.eyeClosed),
+        gripHorizontal: FIcon(AppIcons.gripHorizontal),
+        gripVertical: FIcon(AppIcons.gripVertical),
+        loader: FIcon(AppIcons.loader),
+        loaderCircle: FIcon(AppIcons.loader2),
+        loaderPinwheel: FIcon(AppIcons.loader3),
+        search: FIcon(AppIcons.search),
+        userRound: FIcon(AppIcons.userCircle),
+        x: FIcon(AppIcons.x),
+      ),
       style:
           FStyle.inherit(
             colors: colors,

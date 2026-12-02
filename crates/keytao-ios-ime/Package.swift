@@ -22,7 +22,7 @@ let package = Package(
                 .process("Resources/default-theme-light.json"),
                 .process("Resources/keytao_ios_ime.json"),
                 .process("Resources/keytao-logo.png"),
-                .process("Resources/keytao_remix.ttf"),
+                .process("Resources/keytao_icons.ttf"),
             ]
         ),
     ]

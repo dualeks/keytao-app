@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../rust/api/types.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'theme.dart';
 import 'theme_background_preview.dart';
 
@@ -665,11 +665,11 @@ class MobileKeyboardPreview extends StatelessWidget {
           (shifted || path == 'mobile.keyboard.keyStates.shiftOn.background');
       final icon = switch ((action, spec.icon)) {
         ('enter', _) when spec.label == '↵' =>
-          RemixIcons.cornerDownLeftLine,
+          AppIcons.cornerDownLeft,
         ('backspace', 'label') || ('shift', 'label') => null,
-        ('backspace', 'filled') => RemixIcons.deleteBack2Fill,
-        ('backspace', _) => RemixIcons.deleteBack2Line,
-        ('shift', _) => RemixIcons.arrowUpLine,
+        ('backspace', 'filled') => AppIcons.backspaceFilled,
+        ('backspace', _) => AppIcons.backspace,
+        ('shift', _) => AppIcons.arrowBigUp,
         _ => null,
       };
       final style = {
@@ -697,7 +697,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                 _color(style, 'foreground');
       Widget drawIcon(double size) =>
           action == 'shift' && (spec.icon == 'filled' || shiftOn)
-            ? Icon(RemixIcons.arrowUpFill, color: foreground, size: size)
+            ? Icon(AppIcons.arrowBigUpFilled, color: foreground, size: size)
             : Icon(icon, color: foreground, size: size);
       final hintColor =
           _parseHexColor(groupStyle?['hintForeground'] as String?) ??
@@ -1006,7 +1006,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                 right: 8,
                 child: Align(
                   alignment: Alignment.centerRight,
-                  child: Icon(RemixIcons.micLine, size: 14, color: hintColor),
+                  child: Icon(AppIcons.microphone, size: 14, color: hintColor),
                 ),
               ),
             if (hint != null)
@@ -1219,8 +1219,8 @@ class MobileKeyboardPreview extends StatelessWidget {
       '工具栏按钮底色',
     );
     Widget toolbarIcon(IconData icon, String label, {bool active = false}) {
-      final activeSample = icon == RemixIcons.gridLine;
-      final plainSample = icon == RemixIcons.sideBarLine;
+      final activeSample = icon == AppIcons.gridDots;
+      final plainSample = icon == AppIcons.layoutSidebar;
       return SizedBox(
         width: 46,
         child: tile(
@@ -1578,7 +1578,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                         width: 38,
                         child: tile(
                           Icon(
-                            RemixIcons.arrowDownSLine,
+                            AppIcons.chevronDown,
                             size: 22,
                             color: _color(toolbar, 'foreground'),
                           ),
@@ -1611,7 +1611,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                             spacing: 6,
                             children: [
                               toolbarIcon(
-                                RemixIcons.gridLine,
+                                AppIcons.gridDots,
                                 '方案',
                                 active: true,
                               ),
@@ -1651,27 +1651,27 @@ class MobileKeyboardPreview extends StatelessWidget {
                                 ),
                               ),
                               toolbarIcon(
-                                RemixIcons.cursorLine,
+                                AppIcons.cursorText,
                                 '选择',
                                 active: true,
                               ),
                               if (keyboardSettings?.clipboardHistoryEnabled !=
                                   false)
                                 toolbarIcon(
-                                  RemixIcons.clipboardLine,
+                                  AppIcons.clipboard,
                                   '剪贴板',
                                   active: true,
                                 ),
                               toolbarIcon(
-                                RemixIcons.emotionHappyLine,
+                                AppIcons.moodSmile,
                                 '表情',
                                 active: true,
                               ),
-                              toolbarIcon(RemixIcons.sideBarLine, '布局'),
+                              toolbarIcon(AppIcons.layoutSidebar, '布局'),
                               if (Theme.of(context).platform ==
                                   TargetPlatform.android)
                                 toolbarIcon(
-                                  RemixIcons.pictureInPicture2Line,
+                                  AppIcons.pictureInPicture,
                                   '悬浮',
                                 ),
                             ],

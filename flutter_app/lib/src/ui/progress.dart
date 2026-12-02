@@ -4,7 +4,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../app/options.dart';
 import '../rust/api/types.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'widgets.dart';
 
 class InstallProgressView extends StatelessWidget {
@@ -62,9 +62,9 @@ class DeploySteps extends StatelessWidget {
               else
                 Icon(
                   switch (step.state) {
-                    DeployStepState.ok => RemixIcons.checkboxCircleLine,
-                    DeployStepState.failed => RemixIcons.closeCircleLine,
-                    DeployStepState.neutral => RemixIcons.refreshLine,
+                    DeployStepState.ok => AppIcons.circleCheck,
+                    DeployStepState.failed => AppIcons.circleX,
+                    DeployStepState.neutral => AppIcons.refresh,
                   },
                   size: 18,
                   color: _color(context, step.state),
@@ -138,14 +138,14 @@ class OperationLogButton extends StatelessWidget {
         child: FButton(
           variant: FButtonVariant.ghost,
           onPress: openLogs,
-          prefix: const Icon(RemixIcons.fileList3Line, size: 18),
+          prefix: const Icon(AppIcons.fileDescription, size: 18),
           child: Text(label),
         ),
       );
     }
     return ActionButton(
       label,
-      icon: RemixIcons.fileList3Line,
+      icon: AppIcons.fileDescription,
       onPress: openLogs,
     );
   }

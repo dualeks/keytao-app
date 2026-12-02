@@ -7,7 +7,7 @@ import '../rust/api/types.dart';
 import 'about_page.dart';
 import 'english_switch_key_picker.dart';
 import 'package_orphans.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'scheme_page.dart' show SchemeLibrarySections;
 import 'settings.dart';
 import 'progress.dart';
@@ -80,12 +80,12 @@ class InputPage extends StatelessWidget {
               children: [
                 ActionButton(
                   '输入设置',
-                  icon: RemixIcons.settings3Line,
+                  icon: AppIcons.settings,
                   onPress: () => controller.selectPage(AppPage.settings),
                 ),
                 ActionButton(
                   '自造词与词典',
-                  icon: RemixIcons.bookOpenLine,
+                  icon: AppIcons.book,
                   onPress: () => controller.selectPage(AppPage.library),
                 ),
                 OperationLogButton(controller: controller),
@@ -147,9 +147,9 @@ class InputSettingsPage extends StatelessWidget {
             child: const Row(
               spacing: 10,
               children: [
-                Icon(RemixIcons.informationLine, size: 18),
+                Icon(AppIcons.infoCircle, size: 18),
                 Expanded(child: Text('关于 KeyTao')),
-                Icon(RemixIcons.arrowRightSLine, size: 18),
+                Icon(AppIcons.chevronRight, size: 18),
               ],
             ),
           ),
@@ -310,7 +310,7 @@ class _DesktopEnglishSwitchKeyRow extends StatelessWidget {
                             }
                           },
                     child: const Icon(
-                      RemixIcons.keyboardLine,
+                      AppIcons.keyboard,
                       size: 16,
                       semanticLabel: '自定义切换中英键',
                     ),
@@ -357,7 +357,7 @@ class _DeploymentActivity extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: ActionButton(
               c.startupError != null ? '重试启动' : '重试迁移',
-              icon: RemixIcons.refreshLine,
+              icon: AppIcons.refresh,
               compact: true,
               onPress: c.startupError != null
                   ? c.retryStartup
@@ -565,7 +565,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                     ? null
                     : Text(choice.subtitle!),
                 semanticsChecked: choice.checked,
-                suffix: choice.checked ? const Icon(RemixIcons.checkLine) : null,
+                suffix: choice.checked ? const Icon(AppIcons.check) : null,
                 onPress: c.busy
                     ? null
                     : () {
@@ -605,7 +605,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                 title: Text(name),
                 semanticsChecked: c.inputEngine == id,
                 suffix: c.inputEngine == id
-                    ? const Icon(RemixIcons.checkLine)
+                    ? const Icon(AppIcons.check)
                     : null,
                 onPress: () {
                   popover.hide();
@@ -631,7 +631,7 @@ class _CurrentSchemeHero extends StatelessWidget {
               spacing: 4,
               children: [
                 EyebrowLabel(engine),
-                Icon(RemixIcons.arrowDownSLine, size: 14, color: color),
+                Icon(AppIcons.chevronDown, size: 14, color: color),
               ],
             ),
           ),
@@ -764,7 +764,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                       ),
                       if (choices.isNotEmpty)
                         Icon(
-                          RemixIcons.arrowDownSLine,
+                          AppIcons.chevronDown,
                           size: desktop ? 20 : 18,
                           color: palette.muted,
                         ),
@@ -837,7 +837,7 @@ class _CurrentSchemeHero extends StatelessWidget {
               ActionButton(
                 deploying ? AppStrings.deploying : AppStrings.deploy,
                 key: const ValueKey('input-deploy-button'),
-                icon: RemixIcons.playLine,
+                icon: AppIcons.playerPlay,
                 loading: deploying,
                 compact: !desktop,
                 tooltip: c.deployTooltip,
@@ -855,7 +855,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                               Localizations.localeOf(context),
                             ),
                       key: const ValueKey('rime-sync-button'),
-                      icon: desktop ? RemixIcons.refreshLine : null,
+                      icon: desktop ? AppIcons.refresh : null,
                       loading: c.rimeSyncing,
                       compact: !desktop,
                       onPress: c.busy || c.rimeSyncLoading
@@ -894,7 +894,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                           ),
                         ),
                         child: Icon(
-                          RemixIcons.moreLine,
+                          AppIcons.dots,
                           color: c.busyOutsideDeployment || c.rimeSyncLoading
                               ? palette.unselected
                               : palette.ink,
@@ -910,7 +910,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                 ActionButton(
                   AppStrings.openDirectory,
                   key: const ValueKey('input-open-directory-button'),
-                  icon: desktop ? RemixIcons.folderOpenLine : null,
+                  icon: desktop ? AppIcons.folderOpen : null,
                   compact: !desktop,
                   onPress: c.busyOutsideDeployment ? null : c.openActiveSchemeDirectory,
                 ),
@@ -936,7 +936,7 @@ class _CurrentSchemeHero extends StatelessWidget {
               c.deployWarning != null)
             StatusMessage(
               c.deployWarning!,
-              icon: RemixIcons.alertLine,
+              icon: AppIcons.alertTriangle,
               color: warningColor(context),
             ),
           if (c.prefersLibjd && !c.hasConvertedSchemes) ...[
@@ -1050,7 +1050,7 @@ class WindowsImeCard extends StatelessWidget {
     final s = c.windowsIme;
     return Section(
       title: AppStrings.windowsIme,
-      icon: RemixIcons.keyboardLine,
+      icon: AppIcons.keyboard,
       trailing: _StatusBadge(
         c.windowsRegistrationLabel,
         ready: !c.windowsRegistrationBusy && s?.registered == true,
@@ -1093,7 +1093,7 @@ class WindowsImeCard extends StatelessWidget {
           children: [
             ActionButton(
               AppStrings.refresh,
-              icon: RemixIcons.refreshLine,
+              icon: AppIcons.refresh,
               onPress: c.windowsRegistrationBusy ? null : c.refreshWindowsIme,
             ),
           ],
@@ -1115,7 +1115,7 @@ class LinuxImeCard extends StatelessWidget {
     final s = c.linuxIme;
     return Section(
       title: AppStrings.linuxIme,
-      icon: RemixIcons.cpuLine,
+      icon: AppIcons.cpu,
       trailing: _StatusBadge(
         s?.running == true ? AppStrings.running : AppStrings.notRunning,
         ready: s?.running == true,
@@ -1175,7 +1175,7 @@ class IosImeCard extends StatelessWidget {
             controller.iosKeyboardFullAccess == true
         ? AppStrings.iosKeyboardReady
         : AppStrings.iosOnboarding,
-    icon: RemixIcons.keyboardLine,
+    icon: AppIcons.keyboard,
     children: [
       if (!controller.iosKeyboardEnabled) ...[
         const Text(AppStrings.iosAddKeyboard),
@@ -1193,7 +1193,7 @@ class IosImeCard extends StatelessWidget {
           children: [
             ActionButton(
               AppStrings.openSystemSettings,
-              icon: RemixIcons.settings3Line,
+              icon: AppIcons.settings,
               onPress: controller.busyOutsideDeployment
                   ? null
                   : controller.openInputMethodSettings,
@@ -1210,7 +1210,7 @@ class MacosImeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Section(
     title: AppStrings.macosIme,
-    icon: RemixIcons.keyboardLine,
+    icon: AppIcons.keyboard,
     trailing:
         controller.prefersLibjd &&
             !controller.isUsingLibjd &&
@@ -1237,7 +1237,7 @@ class AndroidImeCard extends StatelessWidget {
     Widget status(String label, bool done) => Row(
       children: [
         Icon(
-          done ? RemixIcons.checkboxCircleLine : RemixIcons.checkboxBlankCircleLine,
+          done ? AppIcons.circleCheck : AppIcons.circle,
           size: 18,
           color: done ? successColor(context) : null,
         ),
@@ -1247,7 +1247,7 @@ class AndroidImeCard extends StatelessWidget {
     );
     return Section(
       title: AppStrings.imeSettings,
-      icon: RemixIcons.keyboardLine,
+      icon: AppIcons.keyboard,
       children: [
         ValueRow(AppStrings.directory, c.defaultDir),
         if (c.storage != null && c.storage!['granted'] != true)
@@ -1255,7 +1255,7 @@ class AndroidImeCard extends StatelessWidget {
             children: [
               ActionButton(
                 AppStrings.openStoragePermission,
-                icon: RemixIcons.folderOpenLine,
+                icon: AppIcons.folderOpen,
                 onPress: c.canOpenStorageSettings
                     ? c.openStoragePermissionSettings
                     : null,
@@ -1269,20 +1269,20 @@ class AndroidImeCard extends StatelessWidget {
           children: [
             ActionButton(
               AppStrings.openSystemSettings,
-              icon: RemixIcons.settings3Line,
+              icon: AppIcons.settings,
               onPress: c.busyOutsideDeployment ? null : c.openInputMethodSettings,
             ),
             ActionButton(
               AppStrings.chooseKeytao,
               primary: true,
-              icon: RemixIcons.keyboardLine,
+              icon: AppIcons.keyboard,
               onPress: c.busyOutsideDeployment || c.ime?['canShowPicker'] != true
                   ? null
                   : c.showInputMethodPicker,
             ),
             ActionButton(
               AppStrings.recheck,
-              icon: RemixIcons.refreshLine,
+              icon: AppIcons.refresh,
               onPress: c.busyOutsideDeployment ? null : c.refreshWorkspace,
             ),
           ],

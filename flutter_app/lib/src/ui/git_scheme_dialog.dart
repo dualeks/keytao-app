@@ -5,7 +5,7 @@ import '../app/controller.dart';
 import '../app/options.dart';
 import '../rust/api/types.dart';
 import 'progress.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'widgets.dart';
 
 void showGitSchemeDialog(
@@ -156,7 +156,7 @@ class _GitSchemeDialogState extends State<_GitSchemeDialog> {
           _isInstalled ? '保存并同步' : '下载并添加',
           key: const ValueKey('git-scheme-submit'),
           primary: true,
-          icon: RemixIcons.download2Line,
+          icon: AppIcons.download,
           loading: _submitting,
           onPress: canSubmit ? _submit : null,
         ),

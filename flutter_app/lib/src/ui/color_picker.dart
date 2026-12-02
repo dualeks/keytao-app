@@ -4,7 +4,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../app/options.dart';
 import 'candidate_panel_preview.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'theme.dart';
 
 Color parseAccentColor(String hex) {
@@ -251,8 +251,8 @@ class AccentPicker extends StatelessWidget {
                     child: custom || isSelected
                         ? Icon(
                             custom
-                                ? RemixIcons.dropperLine
-                                : RemixIcons.checkLine,
+                                ? AppIcons.colorPicker
+                                : AppIcons.check,
                             size: 14,
                             color: swatchColor.computeLuminance() > .179
                                 ? Colors.black
@@ -305,7 +305,7 @@ class AccentPicker extends StatelessWidget {
                         ? () => _save('')
                         : null,
                     child: Icon(
-                      RemixIcons.arrowGoBackLine,
+                      AppIcons.arrowBackUp,
                       size: touch ? 16 : 14,
                     ),
                   ),

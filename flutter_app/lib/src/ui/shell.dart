@@ -17,7 +17,7 @@ import 'keyboard_library.dart';
 import 'library_page.dart';
 import 'login.dart';
 import 'progress.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'skin_page.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -34,12 +34,12 @@ extension PageIcon on AppPage {
   };
 
   IconData get icon => switch (this) {
-    AppPage.input => RemixIcons.keyboardLine,
-    AppPage.scheme => RemixIcons.download2Line,
-    AppPage.settings => RemixIcons.settings3Line,
-    AppPage.skin => RemixIcons.paletteLine,
-    AppPage.library => RemixIcons.bookShelfLine,
-    AppPage.about => RemixIcons.informationLine,
+    AppPage.input => AppIcons.keyboard,
+    AppPage.scheme => AppIcons.download,
+    AppPage.settings => AppIcons.settings,
+    AppPage.skin => AppIcons.palette,
+    AppPage.library => AppIcons.books,
+    AppPage.about => AppIcons.infoCircle,
   };
 }
 
@@ -900,7 +900,7 @@ class _AccountButton extends StatelessWidget {
           onPress: controller.bridgeReady
               ? () => showAccountDialog(context, controller)
               : null,
-          prefix: const Icon(RemixIcons.userLine, size: 18),
+          prefix: const Icon(AppIcons.user, size: 18),
           child: showName
               ? Flexible(
                   child: Text(
@@ -995,7 +995,7 @@ class _GitHubStarHintState extends State<_GitHubStarHint> {
             semanticsLabel: openLabel,
             onPress: () => widget.controller.open(repositoryUrl),
             prefix: Icon(
-              FLucideIcons.star,
+              AppIcons.star,
               size: mobile ? 13 : 15,
               color: starColor,
             ),

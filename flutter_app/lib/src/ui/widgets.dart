@@ -10,7 +10,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../app/options.dart';
 import '../rust/api/types.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'theme.dart';
 
 class SchemaLogo extends StatelessWidget {
@@ -265,7 +265,7 @@ class _BigTextRadioState<T> extends State<_BigTextRadio<T>>
                 SizedBox.square(
                   dimension: 16,
                   child: widget.selected
-                      ? Icon(RemixIcons.checkLine, color: marker, size: 16)
+                      ? Icon(AppIcons.check, color: marker, size: 16)
                       : null,
                 ),
               ],
@@ -1494,19 +1494,19 @@ class AppUpdateBanner extends StatelessWidget {
     final (label, icon) = switch (action) {
       AppUpdateAction.download => (
         AppStrings.downloadAppUpdatePackage(locale),
-        RemixIcons.download2Line,
+        AppIcons.download,
       ),
       AppUpdateAction.openPackage => (
         AppStrings.openAppUpdatePackage(locale),
-        RemixIcons.archiveStackLine,
+        AppIcons.archive,
       ),
       AppUpdateAction.restart => (
         AppStrings.restartForAppUpdate(locale),
-        RemixIcons.refreshLine,
+        AppIcons.refresh,
       ),
       AppUpdateAction.openLink => (
         AppStrings.downloadAppUpdate(locale),
-        RemixIcons.externalLinkLine,
+        AppIcons.externalLink,
       ),
     };
     final progress = controller.appUpdateProgress;
@@ -1518,7 +1518,7 @@ class AppUpdateBanner extends StatelessWidget {
       children: [
         FTile(
           prefix: Icon(
-            RemixIcons.arrowUpCircleLine,
+            AppIcons.circleArrowUp,
             size: context.platformVariant.touch ? 18 : 16,
           ),
           title: Text(
@@ -1598,7 +1598,7 @@ class AppUpdateBanner extends StatelessWidget {
         if (controller.appUpdateActionError case final error?) ...[
           FTile(
             title: Text(AppStrings.copyAppUpdateError(locale)),
-            suffix: const Icon(RemixIcons.fileCopyLine, size: 16),
+            suffix: const Icon(AppIcons.copy, size: 16),
             onPress: () async {
               await Clipboard.setData(ClipboardData(text: error));
               if (context.mounted) {
@@ -1619,7 +1619,7 @@ class AppUpdateBanner extends StatelessWidget {
               action == AppUpdateAction.openPackage)
             FTile(
               title: Text(AppStrings.redownloadAppUpdatePackage(locale)),
-              suffix: const Icon(RemixIcons.download2Line, size: 16),
+              suffix: const Icon(AppIcons.download, size: 16),
               onPress: controller.canDownloadAppUpdate
                   ? () => _download(redownload: true)
                   : null,
@@ -1649,7 +1649,7 @@ class SchemeUpdateBanner extends StatelessWidget {
             Row(
               children: [
                 Icon(
-                  RemixIcons.arrowUpCircleLine,
+                  AppIcons.circleArrowUp,
                   size: context.platformVariant.touch ? 18 : 16,
                 ),
                 const SizedBox(width: 8),
@@ -1669,7 +1669,7 @@ class SchemeUpdateBanner extends StatelessWidget {
                         ? null
                         : () => controller.dismissSchemeUpdate(update),
                     child: const Icon(
-                      RemixIcons.closeLine,
+                      AppIcons.x,
                       size: 16,
                       semanticLabel: AppStrings.close,
                     ),
@@ -1753,7 +1753,7 @@ class StatusMessage extends StatelessWidget {
   const StatusMessage(
     this.message, {
     super.key,
-    this.icon = RemixIcons.informationLine,
+    this.icon = AppIcons.infoCircle,
     this.color,
   });
   final String message;
@@ -1795,7 +1795,7 @@ class ErrorMessage extends StatelessWidget {
   Widget build(BuildContext context) => message?.isNotEmpty == true
       ? StatusMessage(
           message!,
-          icon: RemixIcons.errorWarningLine,
+          icon: AppIcons.alertCircle,
           color: context.theme.colors.destructive,
         )
       : const SizedBox.shrink();

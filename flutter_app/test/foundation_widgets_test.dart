@@ -6,7 +6,7 @@ import 'package:forui/forui.dart';
 import 'package:keytao/src/app/controller.dart';
 import 'package:keytao/src/ui/color_picker.dart';
 import 'package:keytao/src/rust/api/types.dart';
-import 'package:keytao/src/ui/remix_icons.dart';
+import 'package:keytao/src/ui/app_icons.dart';
 import 'package:keytao/src/ui/settings.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
@@ -528,7 +528,7 @@ void main() {
         child: const ActionButton(
           '使用中',
           success: true,
-          icon: RemixIcons.checkLine,
+          icon: AppIcons.check,
         ),
       );
       final grounds = <Color>{};

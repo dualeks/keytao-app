@@ -9,7 +9,7 @@ import '../app/controller.dart';
 import '../app/options.dart';
 import '../rust/api/core.dart' as core;
 import '../rust/api/types.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'widgets.dart';
 
 bool _hasConflict(UserWordComparisonDto comparison) =>
@@ -330,11 +330,11 @@ class UserWordsNotice extends StatelessWidget {
         title: c.userWordsReportScheme == null
             ? '自造词'
             : '${c.packageDisplayName(c.userWordsReportScheme!)} · 自造词',
-        icon: RemixIcons.bookOpenLine,
+        icon: AppIcons.book,
         trailing: FButton.icon(
           variant: FButtonVariant.ghost,
           onPress: c.dismissUserWordsReport,
-          child: const Icon(RemixIcons.closeLine, size: 16, semanticLabel: '关闭'),
+          child: const Icon(AppIcons.x, size: 16, semanticLabel: '关闭'),
         ),
         children: [
           if (report != null) ...[
@@ -1181,7 +1181,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
                     variant: FButtonVariant.ghost,
                     onPress: () => Navigator.pop(context),
                     child: const Icon(
-                      RemixIcons.arrowLeftLine,
+                      AppIcons.arrowLeft,
                       semanticLabel: '返回',
                     ),
                   ),
@@ -1196,7 +1196,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
                   ),
                   ActionButton(
                     '添加',
-                    icon: RemixIcons.addLine,
+                    icon: AppIcons.plus,
                     onPress: editingBlocked ? null : _edit,
                   ),
                 ],
@@ -1273,7 +1273,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
                             if (c.isKeytaoScheme(_scheme))
                               ActionButton(
                                 '加词平台',
-                                icon: RemixIcons.externalLinkLine,
+                                icon: AppIcons.externalLink,
                                 onPress: () => c.open(keytaoWordPlatformUrl),
                               ),
                             if (c.isKeytaoScheme(_scheme) &&
@@ -1282,7 +1282,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
                                 ActionButton('生成公共草稿', onPress: cloudBlocked ? null : _draftSelected),
                               ActionButton(
                                 c.syncingDictionary ? '同步中…' : '同步',
-                                icon: RemixIcons.refreshLine,
+                                icon: AppIcons.refresh,
                                 onPress: cloudBlocked ? null : _sync,
                               ),
                               if (canContribute)
@@ -1459,7 +1459,7 @@ class _UserWordsPageState extends State<UserWordsPage> {
                                             ? null
                                             : () => _delete(entry),
                                         child: Icon(
-                                          RemixIcons.deleteBin6Line,
+                                          AppIcons.trash,
                                           size: 16,
                                           semanticLabel: '删除 ${entry.word}',
                                         ),

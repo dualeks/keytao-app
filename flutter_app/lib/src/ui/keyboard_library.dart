@@ -9,7 +9,7 @@ import '../rust/api/types.dart';
 import 'candidate_panel_preview.dart';
 import 'keyboard_editor_page.dart';
 import 'mobile_keyboard_preview.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -225,26 +225,26 @@ class _KeyboardLibrarySectionState extends State<KeyboardLibrarySection> {
                 children: [
                   _action(
                     '粘贴导入',
-                    RemixIcons.clipboardLine,
+                    AppIcons.clipboard,
                     _enabled ? _paste : null,
                   ),
                   _action(
                     '复制分享串',
-                    RemixIcons.fileCopyLine,
+                    AppIcons.copy,
                     _enabled && current != null
                         ? () => _export(current.id, copy: true)
                         : null,
                   ),
                   _action(
                     '导出文件',
-                    RemixIcons.download2Line,
+                    AppIcons.download,
                     _enabled && current != null
                         ? () => _export(current.id)
                         : null,
                   ),
                   _action(
                     '导入文件',
-                    RemixIcons.upload2Line,
+                    AppIcons.upload,
                     _enabled ? _openFile : null,
                   ),
                   FButton(
@@ -264,7 +264,7 @@ class _KeyboardLibrarySectionState extends State<KeyboardLibrarySection> {
         ),
         if (_busy) const FProgress(),
         if (keyboards.isEmpty)
-          StatusMessage('正在加载键盘方案…', icon: RemixIcons.keyboardLine)
+          StatusMessage('正在加载键盘方案…', icon: AppIcons.keyboard)
         else
           LayoutBuilder(
             key: const ValueKey('keyboard-profile-grid'),
@@ -301,7 +301,7 @@ class _KeyboardLibrarySectionState extends State<KeyboardLibrarySection> {
             },
           ),
         if (_status case final message?)
-          StatusMessage(message, icon: RemixIcons.checkboxCircleLine),
+          StatusMessage(message, icon: AppIcons.circleCheck),
         if (_error case final message?) ErrorMessage(message),
       ],
     );
@@ -361,7 +361,7 @@ class _CompactKeyboardCard extends StatelessWidget {
               if (isRecommended) _Badge('推荐', accent),
               if (active)
                 Icon(
-                  RemixIcons.checkLine,
+                  AppIcons.check,
                   size: 13,
                   color: accent,
                   semanticLabel: '当前键盘',

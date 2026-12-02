@@ -9,7 +9,7 @@ import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/app/options.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
 import 'package:keytao/src/ui/input_page.dart';
-import 'package:keytao/src/ui/remix_icons.dart';
+import 'package:keytao/src/ui/app_icons.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
 
@@ -259,8 +259,8 @@ void main() {
         findsNothing,
       );
       for (final (id, action, icon, install) in [
-        ('metasequoia-25m', '下载', RemixIcons.download2Line, true),
-        ('metasequoia-4m', '卸载', RemixIcons.deleteBin6Line, false),
+        ('metasequoia-25m', '下载', AppIcons.download, true),
+        ('metasequoia-4m', '卸载', AppIcons.trash, false),
       ]) {
         if (id == 'metasequoia-4m') {
           final title = find.byKey(
@@ -281,7 +281,7 @@ void main() {
       }
       final more = find.descendant(
         of: find.byKey(const ValueKey('addon-wanxiang')),
-        matching: find.byIcon(RemixIcons.moreLine),
+        matching: find.byIcon(AppIcons.dots),
       );
       await tester.ensureVisible(more);
       await tester.tap(more);
@@ -411,7 +411,7 @@ void main() {
     await _pump(tester, c);
     final more = find.descendant(
       of: find.byKey(const ValueKey('addon-wanxiang')),
-      matching: find.byIcon(RemixIcons.moreLine),
+      matching: find.byIcon(AppIcons.dots),
     );
     await tester.ensureVisible(more);
     await tester.tap(more);
@@ -696,7 +696,7 @@ void main() {
       }
 
       await pumpSchemes();
-      final moreButtons = find.byIcon(RemixIcons.moreLine);
+      final moreButtons = find.byIcon(AppIcons.dots);
       expect(moreButtons, findsNWidgets(2));
 
       c.schemaModels[('keytao', 'keytao-yjl')] =
@@ -1075,7 +1075,7 @@ void main() {
       await tester.pumpAndSettle();
       final more = find.descendant(
         of: find.byKey(const ValueKey('shelf-scheme-$key')),
-        matching: find.byIcon(RemixIcons.moreLine),
+        matching: find.byIcon(AppIcons.dots),
       );
       await tester.ensureVisible(more);
       await tester.tap(more);
@@ -1171,7 +1171,7 @@ void main() {
     ]) {
       final more = find.descendant(
         of: find.byKey(ValueKey(card)),
-        matching: find.byIcon(RemixIcons.moreLine),
+        matching: find.byIcon(AppIcons.dots),
       );
       await tester.ensureVisible(more);
       await tester.tap(more);

@@ -13,7 +13,7 @@ import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
 import 'package:keytao/src/ui/input_page.dart';
 import 'package:keytao/src/ui/package_orphans.dart';
-import 'package:keytao/src/ui/remix_icons.dart';
+import 'package:keytao/src/ui/app_icons.dart';
 import 'package:keytao/src/ui/scheme_page.dart' show SchemePackageRow;
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
@@ -1010,7 +1010,7 @@ void main() {
         of: find.byWidgetPredicate(
           (widget) => widget is SchemePackageRow && widget.schemeKey == 'xmjd',
         ),
-        matching: find.byIcon(RemixIcons.moreLine),
+        matching: find.byIcon(AppIcons.dots),
       );
       await tester.ensureVisible(xmjdMenu);
       await tester.tap(xmjdMenu);
@@ -1194,7 +1194,7 @@ void main() {
       );
       final more = find.descendant(
         of: find.byKey(const ValueKey('scheme-package-local-git-demo')),
-        matching: find.byIcon(RemixIcons.moreLine),
+        matching: find.byIcon(AppIcons.dots),
       );
       await tester.ensureVisible(more);
       await tester.tap(more);

@@ -208,9 +208,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val categorizedSymbols: Boolean,
     )
     private enum class ToolbarIcon(val glyph: String) {
-        FUNCTION("\uee90"), SELECTION("\uec0a"), CLIPBOARD("\ueb91"), EMOJI("\uec8d"),
-        GLOBE("\uedcf"), ONE_HANDED("\uee94"), FLOATING("\ueff4"), BACK("\uea60"),
-        FORWARD("\uea6c"), EDIT("\uefe0"), SETTINGS("\uf0e6"),
+        FUNCTION("\uedba"), SELECTION("\uee6d"), CLIPBOARD("\uea6f"), EMOJI("\ueaf7"),
+        GLOBE("\ueb54"), ONE_HANDED("\ueada"), FLOATING("\ued35"), BACK("\uea19"),
+        FORWARD("\uea1f"), EDIT("\ueb04"), SETTINGS("\ueb20"),
     }
     private enum class PanelItemStyle {
         DEFAULT, SECTION, SCHEMA, OPTION, SLIDER, SWATCHES, EMPTY, MEDIA,
@@ -2218,15 +2218,15 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 canvas.drawRoundRect(rect, dp(candidateCornerRadiusDp()), dp(candidateCornerRadiusDp()), paint)
             }
             val glyph = when (action) {
-                "pin_candidate" -> "\uf037"
-                "hide_candidate" -> "\uecb7"
-                "delete" -> "\uec26"
-                "edit_code_order" -> "\uefe0"
-                "insert_code_word" -> "\uee63"
+                "pin_candidate" -> "\uec9c"
+                "hide_candidate" -> "\uecf0"
+                "delete" -> "\ueb41"
+                "edit_code_order" -> "\ueb04"
+                "insert_code_word" -> "\ueed0"
                 else -> continue
             }
             val color = if (pressed) theme.keySelectedForeground else theme.keyForeground
-            drawRemixIcon(
+            drawIcon(
                 canvas, glyph, rect.centerX(), rect.centerY(),
                 minOf(dp(20f), rect.width(), rect.height()), color.toArgb(),
             )
@@ -2360,8 +2360,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private fun drawCandidateExpandButton(canvas: Canvas, rect: RectF) {
         drawToolbarSurface(canvas, rect, candidateExpandPressed)
         val color = theme.toolbar.themeColor(if (candidateExpandPressed) "selectedForeground" else "foreground").toArgb()
-        val glyph = if (candidatePanelExpanded) "\uea78" else "\uea4e"
-        drawRemixIcon(canvas, glyph, rect.centerX(), rect.centerY(), minOf(dp(20f), rect.width(), rect.height()), color)
+        val glyph = if (candidatePanelExpanded) "\uea62" else "\uea5f"
+        drawIcon(canvas, glyph, rect.centerX(), rect.centerY(), minOf(dp(20f), rect.width(), rect.height()), color)
     }
 
     private fun drawExpandedCandidatePanel(canvas: Canvas) {
@@ -4316,23 +4316,23 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         ))
     }
 
-    private val remixPaint by lazy {
+    private val iconPaint by lazy {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = ResourcesCompat.getFont(context, R.font.keytao_remix)
+            typeface = ResourcesCompat.getFont(context, R.font.keytao_icons)
             textAlign = Paint.Align.CENTER
         }
     }
 
-    private fun drawRemixIcon(canvas: Canvas, glyph: String, x: Float, y: Float, size: Float, color: Int) {
-        remixPaint.color = color
-        remixPaint.textSize = size
-        val baseline = y - (remixPaint.ascent() + remixPaint.descent()) / 2f
-        canvas.drawText(glyph, x, baseline, remixPaint)
+    private fun drawIcon(canvas: Canvas, glyph: String, x: Float, y: Float, size: Float, color: Int) {
+        iconPaint.color = color
+        iconPaint.textSize = size
+        val baseline = y - (iconPaint.ascent() + iconPaint.descent()) / 2f
+        canvas.drawText(glyph, x, baseline, iconPaint)
     }
 
     private fun drawToolbarIcon(canvas: Canvas, icon: ToolbarIcon, rect: RectF, color: Int) {
         val size = minOf(dp(21f), rect.width() - dp(16f), rect.height() - dp(11f)).coerceAtLeast(dp(14f))
-        drawRemixIcon(canvas, icon.glyph, rect.centerX(), rect.centerY(), size, color)
+        drawIcon(canvas, icon.glyph, rect.centerX(), rect.centerY(), size, color)
     }
 
     private fun drawKeytaoLogo(canvas: Canvas, barHeight: Float, leftPadding: Float, size: Float = dp(30f)) {
@@ -4437,15 +4437,15 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val voiceHint = isVoiceInputOffered(key)
         val filled = key.icon == "filled" || (command.type == KeyCommandTypes.SHIFT && isShiftActive())
         val glyph = when (command.type) {
-            KeyCommandTypes.SHIFT -> if (filled) "\uea75" else "\uea76"
-            KeyCommandTypes.BACKSPACE -> if (filled) "\uec19" else "\uec1a"
-            KeyCommandTypes.ENTER -> "\uf307".takeIf { label == "↵" || label == "↩" || label == "⏎" }
+            KeyCommandTypes.SHIFT -> if (filled) "\uf6cf" else "\ueddd"
+            KeyCommandTypes.BACKSPACE -> if (filled) "\uf7dc" else "\uea2d"
+            KeyCommandTypes.ENTER -> "\uea7c".takeIf { label == "↵" || label == "↩" || label == "⏎" }
             else -> null
         }
         val foreground = keyForegroundColor(style, pressProgress)
         if (glyph != null && key.icon != "label") {
             val size = minOf(dp(24f) * style.fontScale, keyRect.width() * 0.63f, keyRect.height() * 0.5f)
-            drawRemixIcon(canvas, glyph, keyRect.centerX(), keyRect.centerY(), size, foreground)
+            drawIcon(canvas, glyph, keyRect.centerX(), keyRect.centerY(), size, foreground)
         } else {
             textPaint.textAlign = Paint.Align.CENTER
             val nominalSp = keyLabelSizeSp(label)
@@ -4480,7 +4480,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun drawVoiceHintIcon(canvas: Canvas, keyRect: RectF, style: KeytaoKeyStyle) {
         val size = min(dp(13f) * style.hintFontScale.coerceIn(0.8f, 1.35f), keyRect.height() * 0.34f)
-        drawRemixIcon(canvas, "\uef50", keyRect.right - dp(10.5f), keyRect.centerY(), size, style.hintForeground.toArgb())
+        drawIcon(canvas, "\ueaf0", keyRect.right - dp(10.5f), keyRect.centerY(), size, style.hintForeground.toArgb())
     }
 
     private fun drawSlottedKeyContent(
@@ -4813,7 +4813,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         paint.style = Paint.Style.FILL
         paint.color = theme.candidateBar.themeColor("background").toArgb()
         canvas.drawRect(bar, paint)
-        drawRemixIcon(canvas, "\ueb99", close.centerX(), close.centerY(), minOf(dp(20f), close.width(), close.height()), theme.keyForeground.toArgb())
+        drawIcon(canvas, "\ueb55", close.centerX(), close.centerY(), minOf(dp(20f), close.width(), close.height()), theme.keyForeground.toArgb())
 
         paint.color = theme.accentColor.toArgb()
         val centerX = (bar.left + close.left) / 2f

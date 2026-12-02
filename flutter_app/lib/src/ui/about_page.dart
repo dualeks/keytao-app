@@ -10,12 +10,12 @@ import '../app/options.dart';
 import '../app/uninstaller.dart';
 import '../rust/api/types.dart';
 import 'debug_page.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
 const _licenses = [
-  ('Remix Icon', 'Remix Icon License 1.0', ['assets/licenses/remixicon-LICENSE.txt']),
+  ('Tabler Icons', 'MIT', ['assets/licenses/tabler-icons-LICENSE.txt']),
   ('librime', 'BSD-3-Clause', ['assets/licenses/librime-LICENSE.txt']),
   (
     'libjd-engine',
@@ -116,7 +116,7 @@ class AboutPage extends StatelessWidget {
             ActionButton('取消', onPress: () => Navigator.pop(context)),
             ActionButton(
               '继续',
-              icon: RemixIcons.deleteBin6Line,
+              icon: AppIcons.trash,
               primary: true,
               onPress: () => Navigator.pop(context, true),
             ),
@@ -169,7 +169,7 @@ class AboutPage extends StatelessWidget {
               ActionButton('返回', onPress: () => Navigator.pop(context)),
               ActionButton(
                 '永久删除并卸载',
-                icon: RemixIcons.deleteBin6Line,
+                icon: AppIcons.trash,
                 primary: true,
                 onPress: confirmed ? () => Navigator.pop(context, true) : null,
               ),
@@ -227,7 +227,7 @@ class AboutPage extends StatelessWidget {
   Widget _repositoryButton(
     String name,
     String url, {
-    IconData icon = RemixIcons.externalLinkLine,
+    IconData icon = AppIcons.externalLink,
   }) {
     final label = '打开 $name 的 GitHub 首页';
     return FTooltip(
@@ -263,7 +263,7 @@ class AboutPage extends StatelessWidget {
         ),
         if (license != null)
           Expanded(flex: 3, child: Text(license, textAlign: TextAlign.end)),
-        const Icon(RemixIcons.arrowRightSLine, size: 16),
+        const Icon(AppIcons.chevronRight, size: 16),
       ],
     ),
   );
@@ -351,7 +351,7 @@ class AboutPage extends StatelessWidget {
             HairlineGridCell(
               child: Section(
                 title: AppStrings.about,
-                icon: RemixIcons.informationLine,
+                icon: AppIcons.infoCircle,
                 children: [
                   ValueRow(
                     AppStrings.keytaoVersion,
@@ -371,7 +371,7 @@ class AboutPage extends StatelessWidget {
                                   dimension: 16,
                                   child: FCircularProgress(),
                                 )
-                              : const Icon(RemixIcons.refreshLine, size: 16),
+                              : const Icon(AppIcons.refresh, size: 16),
                           child: Text(checkUpdateLabel),
                         ),
                         _repositoryButton('KeyTao App', repositoryUrl),
@@ -435,7 +435,7 @@ class AboutPage extends StatelessWidget {
                     trailing: _repositoryButton(
                       'Rea',
                       'https://github.com/reaink',
-                      icon: RemixIcons.githubFill,
+                      icon: AppIcons.brandGithubFilled,
                     ),
                   ),
                   ValueRow(AppStrings.platform, c.aboutValues['平台']!),
@@ -445,7 +445,7 @@ class AboutPage extends StatelessWidget {
                     child: ActionButton(
                       '打开',
                       key: const ValueKey('about-word-platform'),
-                      icon: RemixIcons.externalLinkLine,
+                      icon: AppIcons.externalLink,
                       tooltip: keytaoWordPlatformUrl,
                       onPress: () => c.open(keytaoWordPlatformUrl),
                     ),
@@ -458,7 +458,7 @@ class AboutPage extends StatelessWidget {
                     keepInline: true,
                     child: ActionButton(
                       'GitHub Issues',
-                      icon: RemixIcons.externalLinkLine,
+                      icon: AppIcons.externalLink,
                       onPress: () => c.open('$repositoryUrl/issues'),
                     ),
                   ),
@@ -468,7 +468,7 @@ class AboutPage extends StatelessWidget {
             HairlineGridCell(
               child: Section(
                 title: 'xkinput 的其他项目',
-                icon: RemixIcons.githubFill,
+                icon: AppIcons.brandGithubFilled,
                 children: [
                   for (final name in const [
                     'KeyTao',
@@ -482,7 +482,7 @@ class AboutPage extends StatelessWidget {
                       child: _repositoryButton(
                         name,
                         'https://github.com/xkinput/$name',
-                        icon: RemixIcons.githubFill,
+                        icon: AppIcons.brandGithubFilled,
                       ),
                     ),
                 ],
@@ -515,7 +515,7 @@ class AboutPage extends StatelessWidget {
               HairlineGridCell(
                 child: Section(
                   title: '应用卸载',
-                  icon: RemixIcons.deleteBin6Line,
+                  icon: AppIcons.trash,
                   children: [
                     SettingRow(
                       '卸载 KeyTao',
@@ -523,7 +523,7 @@ class AboutPage extends StatelessWidget {
                       child: ActionButton(
                         '卸载应用',
                         key: const ValueKey('uninstall-keytao'),
-                        icon: RemixIcons.deleteBin6Line,
+                        icon: AppIcons.trash,
                         onPress: c.busy || c.syncingDictionary
                             ? null
                             : () => _uninstall(context),

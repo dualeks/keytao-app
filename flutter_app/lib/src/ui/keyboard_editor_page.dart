@@ -10,7 +10,7 @@ import '../app/controller.dart';
 import '../rust/api/types.dart';
 import 'candidate_panel_preview.dart';
 import 'mobile_keyboard_preview.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -1223,7 +1223,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                     variant: FButtonVariant.ghost,
                     size: FButtonSizeVariant.sm,
                     onPress: () => Navigator.of(context).pop(),
-                    child: const Icon(RemixIcons.arrowLeftLine, size: 18),
+                    child: const Icon(AppIcons.arrowLeft, size: 18),
                   ),
                   Expanded(
                     child: Column(
@@ -1308,7 +1308,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                                 children: [
                                   if (kb.current)
                                     Icon(
-                                      RemixIcons.checkLine,
+                                      AppIcons.check,
                                       size: 13,
                                       color: accent,
                                     ),
@@ -1338,51 +1338,51 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                       children: [
                         _ActionChip(
                           '复制副本',
-                          RemixIcons.fileAddLine,
+                          AppIcons.filePlus,
                           _busy ? null : _duplicate,
                         ),
                         if (!_isBuiltIn)
                           _ActionChip(
                             '重命名',
-                            RemixIcons.pencilLine,
+                            AppIcons.pencil,
                             _busy ? null : _rename,
                           ),
                         _ActionChip(
                           '复制分享串',
-                          RemixIcons.fileCopyLine,
+                          AppIcons.copy,
                           _busy ? null : () => _export(copy: true),
                         ),
                         _ActionChip(
                           '导出文件',
-                          RemixIcons.download2Line,
+                          AppIcons.download,
                           _busy ? null : () => _export(),
                         ),
                         _ActionChip(
                           '粘贴导入',
-                          RemixIcons.clipboardLine,
+                          AppIcons.clipboard,
                           _busy ? null : _pasteImport,
                         ),
                         _ActionChip(
                           '导入文件',
-                          RemixIcons.upload2Line,
+                          AppIcons.upload,
                           _busy ? null : _fileImport,
                         ),
                         _ActionChip(
                           '原始 JSON',
-                          RemixIcons.codeLine,
+                          AppIcons.code,
                           _busy ? null : _openRawJsonDialog,
                         ),
                         if (!_isBuiltIn)
                           _ActionChip(
                             '删除',
-                            RemixIcons.deleteBin6Line,
+                            AppIcons.trash,
                             _busy ? null : _delete,
                           ),
                       ],
                     ),
                     if (_status case final msg?) ...[
                       const SizedBox(height: 8),
-                      StatusMessage(msg, icon: RemixIcons.checkboxCircleLine),
+                      StatusMessage(msg, icon: AppIcons.circleCheck),
                     ],
                     if (_error case final msg?) ...[
                       const SizedBox(height: 8),
@@ -1398,7 +1398,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                         _ModeChip(
                           key: const ValueKey('mode-edit-keys'),
                           label: '编辑按键',
-                          icon: RemixIcons.equalizerLine,
+                          icon: AppIcons.adjustmentsHorizontal,
                           selected: _mode == _EditorMode.editKeys,
                           onTap: () => setState(() {
                             _setPreviewLanguage(false);
@@ -1408,7 +1408,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                         _ModeChip(
                           key: const ValueKey('mode-test-keyboard'),
                           label: '效果测试',
-                          icon: RemixIcons.playLine,
+                          icon: AppIcons.playerPlay,
                           selected: _mode == _EditorMode.testKeyboard,
                           onTap: () =>
                               setState(() => _mode = _EditorMode.testKeyboard),
@@ -1416,7 +1416,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                         _ModeChip(
                           key: const ValueKey('mode-layout-settings'),
                           label: '整体布局',
-                          icon: RemixIcons.layoutGridLine,
+                          icon: AppIcons.layoutGrid,
                           selected: _mode == _EditorMode.layoutSettings,
                           onTap: () => setState(
                             () => _mode = _EditorMode.layoutSettings,
@@ -1482,7 +1482,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                                 ? null
                                 : () => _deleteCustomLayer(layer),
                           ),
-                        _ActionChip('新建层', RemixIcons.addLine, _addLayerDialog),
+                        _ActionChip('新建层', AppIcons.plus, _addLayerDialog),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -1620,7 +1620,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
         Row(
           spacing: 6,
           children: [
-            Icon(RemixIcons.pulseLine, size: 14, color: accent),
+            Icon(AppIcons.activity, size: 14, color: accent),
             Expanded(
               child: Text(
                 _testFeedback,
@@ -1645,7 +1645,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
     final sel = _selectedKey;
     final keyMap = _selectedKeyMap;
     if (sel == null || keyMap == null) {
-      return StatusMessage('点击上方键盘任意按键开始编辑', icon: RemixIcons.cursorLine);
+      return StatusMessage('点击上方键盘任意按键开始编辑', icon: AppIcons.pointer);
     }
     final rows = _rowsForLayer(_layout, _layerName);
     final rowLen = rows[sel.$1].length;
@@ -1690,43 +1690,43 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             children: [
               _ActionChip(
                 '左移',
-                RemixIcons.arrowLeftLine,
+                AppIcons.arrowLeft,
                 sel.$2 > 0 ? () => _moveSelectedKey(-1) : null,
               ),
               _ActionChip(
                 '右移',
-                RemixIcons.arrowRightLine,
+                AppIcons.arrowRight,
                 sel.$2 < rowLen - 1 ? () => _moveSelectedKey(1) : null,
               ),
               _ActionChip(
                 '左加键',
-                RemixIcons.addLine,
+                AppIcons.plus,
                 () => _insertKey(after: false),
               ),
               _ActionChip(
                 '右加键',
-                RemixIcons.addLine,
+                AppIcons.plus,
                 () => _insertKey(after: true),
               ),
-              _ActionChip('复制键', RemixIcons.fileCopyLine, _duplicateSelectedKey),
+              _ActionChip('复制键', AppIcons.copy, _duplicateSelectedKey),
               _ActionChip(
                 '删键',
-                RemixIcons.deleteBin6Line,
+                AppIcons.trash,
                 rowLen > 1 ? _deleteSelectedKey : null,
               ),
               _ActionChip(
                 '上加行',
-                RemixIcons.insertRowTop,
+                AppIcons.rowInsertTop,
                 () => _insertRow(below: false),
               ),
               _ActionChip(
                 '下加行',
-                RemixIcons.insertRowBottom,
+                AppIcons.rowInsertBottom,
                 () => _insertRow(below: true),
               ),
               _ActionChip(
                 '删本行',
-                RemixIcons.deleteRow,
+                AppIcons.rowRemove,
                 rows.length > 1 ? _deleteSelectedRow : null,
               ),
             ],
@@ -2130,7 +2130,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                       k['alternates'] = next;
                     }
                   }),
-                  child: const Icon(RemixIcons.deleteBin6Line, size: 15),
+                  child: const Icon(AppIcons.trash, size: 15),
                 ),
               ],
             ),
@@ -2365,7 +2365,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                     k['stack'] = next;
                   }
                 }),
-                child: const Icon(RemixIcons.deleteBin6Line, size: 15),
+                child: const Icon(AppIcons.trash, size: 15),
               ),
             ],
           ),
@@ -2807,7 +2807,7 @@ class _KeyGroupCard extends StatelessWidget {
                 variant: FButtonVariant.ghost,
                 size: FButtonSizeVariant.sm,
                 onPress: onDelete,
-                child: const Icon(RemixIcons.deleteBin6Line, size: 15),
+                child: const Icon(AppIcons.trash, size: 15),
               ),
             ],
           ),
@@ -3043,7 +3043,7 @@ class _LayerChip extends StatelessWidget {
             if (onDelete != null)
               GestureDetector(
                 onTap: onDelete,
-                child: Icon(RemixIcons.closeLine, size: 12, color: palette.muted),
+                child: Icon(AppIcons.x, size: 12, color: palette.muted),
               ),
           ],
         ),

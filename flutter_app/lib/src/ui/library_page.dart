@@ -5,7 +5,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../app/options.dart';
 import 'dictionary_editor.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'settings.dart';
 import 'user_words.dart';
 import 'widgets.dart';
@@ -30,7 +30,7 @@ class LibraryPage extends StatelessWidget {
                 title: '自造词',
                 trailing: ActionButton(
                   '查看自造词',
-                  icon: RemixIcons.bookOpenLine,
+                  icon: AppIcons.book,
                   onPress:
                       c.busyOutsideDeployment ||
                           (c.installedPackages.isEmpty &&
@@ -70,7 +70,7 @@ class LibraryPage extends StatelessWidget {
                 title: 'Rime 词库',
                 trailing: ActionButton(
                   '浏览与编辑',
-                  icon: RemixIcons.bookOpenLine,
+                  icon: AppIcons.book,
                   onPress: c.busyOutsideDeployment || (c.installedPackages.isEmpty && c.local?.installed != true)
                       ? null
                       : () => openDictionaryEditor(context, c),
@@ -187,7 +187,7 @@ class _PhrasesEditorState extends State<_PhrasesEditor> {
                   spacing: 8,
                   children: [
                     const Icon(
-                      RemixIcons.draggable,
+                      AppIcons.gripVertical,
                       size: 18,
                       semanticLabel: '拖动排序',
                     ),
@@ -198,7 +198,7 @@ class _PhrasesEditorState extends State<_PhrasesEditor> {
                           ? null
                           : () => setState(() => _phrases.removeAt(index)),
                       child: const Icon(
-                        RemixIcons.deleteBin6Line,
+                        AppIcons.trash,
                         size: 18,
                         semanticLabel: '移除短语',
                       ),

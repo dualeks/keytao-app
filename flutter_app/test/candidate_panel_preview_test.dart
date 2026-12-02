@@ -11,7 +11,7 @@ import 'package:keytao/src/app/options.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/ui/candidate_panel_preview.dart';
 import 'package:keytao/src/ui/color_picker.dart';
-import 'package:keytao/src/ui/remix_icons.dart';
+import 'package:keytao/src/ui/app_icons.dart';
 import 'package:keytao/src/ui/settings.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/theme_editor.dart';
@@ -642,7 +642,7 @@ void main() {
       );
       await tester.tapAt(tester.getRect(space).topLeft + const Offset(8, 8));
       await tester.tap(find.text('KeyTao'));
-      await tester.tap(find.byIcon(RemixIcons.gridLine));
+      await tester.tap(find.byIcon(AppIcons.gridDots));
       await show(highlighted: 'mobile.candidateBar.background');
       await tester.pumpAndSettle();
       await tester.tap(find.text('zhè'));
@@ -1186,7 +1186,7 @@ void main() {
       final picker = find.byType(BackgroundPicker);
       final custom = find.descendant(
         of: picker,
-        matching: find.byIcon(RemixIcons.dropperLine),
+        matching: find.byIcon(AppIcons.colorPicker),
       );
       Future<void> editBackground() async {
         await tester.ensureVisible(custom);
@@ -1240,7 +1240,7 @@ void main() {
 
       final reset = find.descendant(
         of: picker,
-        matching: find.byIcon(RemixIcons.arrowGoBackLine),
+        matching: find.byIcon(AppIcons.arrowBackUp),
       );
       await tester.ensureVisible(reset);
       await tester.tap(reset);

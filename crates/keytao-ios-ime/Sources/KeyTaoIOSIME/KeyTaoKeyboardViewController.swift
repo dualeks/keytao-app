@@ -2833,8 +2833,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             height: size
         )
         let destination: KeyTaoIOSKeyboardSide = layoutState.side.opposite
-        let iconFont = KeyTaoIOSKeyboardView.remixFont
-        let arrow = destination == .left ? "\u{ea64}" : "\u{ea6e}"
+        let iconFont = KeyTaoIOSKeyboardView.iconFont
+        let arrow = destination == .left ? "\u{ea60}" : "\u{ea61}"
         button.titleLabel?.font = iconFont?.withSize(22) ?? .systemFont(ofSize: 22)
         button.setTitle(iconFont == nil ? (destination == .left ? "‹" : "›") : arrow, for: .normal)
         button.accessibilityLabel = destination == .left ? "切换到左侧单手键盘" : "切换到右侧单手键盘"
