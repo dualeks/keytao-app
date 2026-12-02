@@ -1409,6 +1409,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           _compactRows([
             _slider('边框宽度', 'pc.candidate.borderWidth', 0, 3, 6),
             _slider('高亮圆角', 'pc.candidate.cornerRadius', 0, 24, 24),
+            _slider('候选内间距', 'pc.candidate.paddingX', 0, 28, 28),
             _toggle('竖排高亮等宽', 'pc.candidate.verticalFullWidth'),
             _toggle('显示候选分隔线', 'pc.candidate.separatorVisible'),
           ]),

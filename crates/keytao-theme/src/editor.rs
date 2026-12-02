@@ -51,6 +51,7 @@ const FIELDS: &[(&str, u8)] = &[
     ("pc.candidate.selectedBorderColor", DESKTOP),
     ("pc.candidate.borderWidth", DESKTOP),
     ("pc.candidate.cornerRadius", DESKTOP),
+    ("pc.candidate.paddingX", DESKTOP),
     ("pc.candidate.labelSuffix", DESKTOP),
     ("pc.candidate.verticalFullWidth", DESKTOP),
     ("pc.candidate.separatorVisible", DESKTOP),
