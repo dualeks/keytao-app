@@ -12,7 +12,7 @@ import 'package:keytao/src/app/strings.dart';
 import 'package:keytao/src/rust/api/core.dart' show AddonStatusDto;
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
-import 'package:keytao/src/ui/remix_icons.dart';
+import 'package:keytao/src/ui/app_icons.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
@@ -389,7 +389,7 @@ void main() {
     Future<void> openMenu(String key) async {
       final more = find.descendant(
         of: find.byKey(ValueKey('shelf-scheme-$key')),
-        matching: find.byIcon(RemixIcons.moreLine),
+        matching: find.byIcon(AppIcons.dots),
       );
       await tester.ensureVisible(more);
       await tester.pumpAndSettle();
@@ -452,7 +452,7 @@ void main() {
     final wubi = find.byKey(const ValueKey('shelf-scheme-local-rime-wubi86'));
     final download = find.descendant(
       of: wubi,
-      matching: find.byIcon(RemixIcons.download2Line),
+      matching: find.byIcon(AppIcons.download),
     );
     await tester.ensureVisible(download);
     await tester.pumpAndSettle();
@@ -495,7 +495,7 @@ void main() {
       );
       final more = find.descendant(
         of: bundled,
-        matching: find.byIcon(RemixIcons.moreLine),
+        matching: find.byIcon(AppIcons.dots),
       );
       await tester.ensureVisible(more);
       await tester.pumpAndSettle();

@@ -15,7 +15,7 @@ import 'model_parameter_dialog.dart';
 import 'progress.dart';
 import 'package_orphans.dart';
 import 'package_schema_selection.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'settings.dart' show SchemaSwitchesSection, showCloudPackageTransfer;
 import 'theme.dart';
 import 'user_words.dart';
@@ -53,7 +53,7 @@ void _showLocalSchemeImportDialog(
             '去选择',
             key: const ValueKey('import-local-source-button'),
             primary: true,
-            icon: RemixIcons.folderOpenLine,
+            icon: AppIcons.folderOpen,
             onPress: () {
               Navigator.pop(dialogContext);
               startImport();
@@ -68,7 +68,7 @@ void _showLocalSchemeImportDialog(
                 children: [
                   FItem(
                     key: const ValueKey('import-local-folder-item'),
-                    prefix: const Icon(RemixIcons.folderOpenLine, size: 15),
+                    prefix: const Icon(AppIcons.folderOpen, size: 15),
                     title: const Text('选择 Rime 文件夹'),
                     onPress: () {
                       Navigator.pop(dialogContext);
@@ -77,7 +77,7 @@ void _showLocalSchemeImportDialog(
                   ),
                   FItem(
                     key: const ValueKey('import-local-zip-item'),
-                    prefix: const Icon(RemixIcons.fileZipLine, size: 15),
+                    prefix: const Icon(AppIcons.fileZip, size: 15),
                     title: const Text('选择 ZIP 或 7z 压缩包'),
                     onPress: () {
                       Navigator.pop(dialogContext);
@@ -91,7 +91,7 @@ void _showLocalSchemeImportDialog(
               '去选择',
               key: const ValueKey('import-local-source-button'),
               primary: true,
-              icon: RemixIcons.folderOpenLine,
+              icon: AppIcons.folderOpen,
               onPress: controller.toggle,
             ),
           ),
@@ -158,7 +158,7 @@ class SchemePage extends StatelessWidget {
           HairlineGridCell(
             child: StatusMessage(
               warning,
-              icon: RemixIcons.alertLine,
+              icon: AppIcons.alertTriangle,
               color: warningColor(context),
             ),
           ),
@@ -180,10 +180,10 @@ class SchemePage extends StatelessWidget {
                 StatusMessage(
                   '$status${c.localSchemaIds == null ? '' : ' ${c.localSchemaIds}'}',
                   icon: c.local!.deployed
-                      ? RemixIcons.checkboxCircleLine
+                      ? AppIcons.circleCheck
                       : c.local!.installed
-                      ? RemixIcons.alertLine
-                      : RemixIcons.informationLine,
+                      ? AppIcons.alertTriangle
+                      : AppIcons.infoCircle,
                   color: c.local!.deployed
                       ? successColor(context)
                       : c.local!.installed
@@ -197,19 +197,19 @@ class SchemePage extends StatelessWidget {
                   if (!c.prefersLibjd)
                     ActionButton(
                       c.isDeploying ? AppStrings.deploying : AppStrings.deploy,
-                      icon: RemixIcons.playLine,
+                      icon: AppIcons.playerPlay,
                       loading: c.isDeploying,
                       tooltip: c.deployTooltip,
                       onPress: c.canDeploy ? c.deploy : null,
                     ),
                   ActionButton(
                     AppStrings.checkLocal,
-                    icon: RemixIcons.refreshLine,
+                    icon: AppIcons.refresh,
                     onPress: c.busyOutsideDeployment ? null : c.refreshWorkspace,
                   ),
                   ActionButton(
                     AppStrings.openDirectory,
-                    icon: RemixIcons.folderOpenLine,
+                    icon: AppIcons.folderOpen,
                     onPress: c.isAndroid || c.busyOutsideDeployment
                         ? null
                         : c.openActiveSchemeDirectory,
@@ -303,7 +303,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
           key: ValueKey('scheme-tag-${tag.name}'),
           compact: true,
           success: checked,
-          icon: checked ? RemixIcons.checkLine : RemixIcons.draggable,
+          icon: checked ? AppIcons.check : AppIcons.gripVertical,
           tooltip: c.isMobile ? null : '拖动排序',
           onPress: () {
             setState(() {
@@ -501,7 +501,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                     ActionButton(
                       '导入本地方案',
                       key: const ValueKey('add-local-scheme'),
-                      icon: RemixIcons.folderOpenLine,
+                      icon: AppIcons.folderOpen,
                       onPress: c.busy
                           ? null
                           : () => open(
@@ -512,7 +512,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                     ActionButton(
                       '从 Git 添加',
                       key: const ValueKey('add-custom-scheme'),
-                      icon: RemixIcons.gitBranchLine,
+                      icon: AppIcons.gitBranch,
                       onPress: c.busy
                           ? null
                           : () =>
@@ -528,7 +528,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                         ActionButton(
                           c.packageDisplayName(key),
                           key: ValueKey('add-hidden-scheme-$key'),
-                          icon: RemixIcons.eyeLine,
+                          icon: AppIcons.eye,
                           onPress: c.busy
                               ? null
                               : () => c.setSchemeHidden(key, false),
@@ -546,7 +546,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                           key: ValueKey(
                             'add-remembered-git-scheme-${package.schemeKey}',
                           ),
-                          icon: RemixIcons.gitBranchLine,
+                          icon: AppIcons.gitBranch,
                           onPress: c.busy
                               ? null
                               : () => open(
@@ -565,7 +565,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                   children: [
                     ActionButton(
                       '清理残留文件',
-                      icon: RemixIcons.deleteBin6Line,
+                      icon: AppIcons.trash,
                       onPress: c.busy
                           ? null
                           : () =>
@@ -708,7 +708,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                         dimension: 16,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(RemixIcons.refreshLine, size: 18),
+                    : const Icon(AppIcons.refresh, size: 18),
                 onPressed: c.busyOutsideDeployment || c.schemeLibraryRefreshing
                     ? null
                     : c.refreshSchemeLibrary,
@@ -718,7 +718,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                 key: const ValueKey('add-scheme-button'),
                 compact: true,
                 primary: true,
-                icon: RemixIcons.addLine,
+                icon: AppIcons.plus,
                 iconOnly: c.isMobile,
                 onPress: _showAddSchemes,
               ),
@@ -739,7 +739,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                 ActionButton(
                   '重试加载内置方案',
                   key: const ValueKey('retry-bundled-schemes'),
-                  icon: RemixIcons.refreshLine,
+                  icon: AppIcons.refresh,
                   onPress: () => setState(_resetBundled),
                 ),
               ],
@@ -815,7 +815,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
                 _addingBundled == choice.packageKey
                     ? AppStrings.installing
                     : '添加',
-                icon: RemixIcons.addLine,
+                icon: AppIcons.plus,
                 iconOnly: widget.controller.isMobile,
                 loading: _addingBundled == choice.packageKey,
                 onPress: widget.controller.busy || _addingBundled != null
@@ -860,7 +860,7 @@ class _SchemeLibrarySectionsState extends State<SchemeLibrarySections> {
         ),
         ActionButton(
           AppStrings.download,
-          icon: RemixIcons.download2Line,
+          icon: AppIcons.download,
           iconOnly: c.isMobile,
           onPress: c.busy
               ? null
@@ -1005,7 +1005,7 @@ class _CardShelfState extends State<_CardShelf> {
                   }
                 : null,
             icon: Icon(
-              dir < 0 ? RemixIcons.arrowLeftSLine : RemixIcons.arrowRightSLine,
+              dir < 0 ? AppIcons.chevronLeft : AppIcons.chevronRight,
               size: 18,
             ),
           );
@@ -1174,7 +1174,7 @@ class _CardVariantTitle extends StatelessWidget {
               title: Text(entry.value),
               semanticsChecked: entry.key == selected,
               suffix: entry.key == selected
-                  ? const Icon(RemixIcons.checkLine)
+                  ? const Icon(AppIcons.check)
                   : null,
               onPress: () {
                 popover.hide();
@@ -1195,7 +1195,7 @@ class _CardVariantTitle extends StatelessWidget {
       ),
       onPress: onSelect == null ? null : popover.toggle,
       onSecondaryPress: onSecondaryPress,
-      suffix: const Icon(RemixIcons.arrowDownSLine, size: 14),
+      suffix: const Icon(AppIcons.chevronDown, size: 14),
       child: Flexible(child: label),
     ),
   );
@@ -1294,7 +1294,7 @@ class _SchemeMoreButton extends StatelessWidget {
           },
         ),
       ),
-      child: const Icon(RemixIcons.moreLine, semanticLabel: '更多操作'),
+      child: const Icon(AppIcons.dots, semanticLabel: '更多操作'),
     ),
   );
 }
@@ -1306,7 +1306,7 @@ FItem _exportSchemeZipItem(
 ) => FItem(
   key: ValueKey('export-scheme-$key'),
   title: const Text('导出方案 ZIP'),
-  prefix: const Icon(RemixIcons.fileZipLine),
+  prefix: const Icon(AppIcons.fileZip),
   enabled: !controller.busyOutsideDeployment,
   onPress: controller.busyOutsideDeployment
       ? null
@@ -1326,7 +1326,7 @@ FItem _hideSchemeMenuItem(
   subtitle: Text(
     controller.isSchemeDeployed(schemeKey) ? '已部署的方案不能隐藏' : '可从「添加方案」恢复',
   ),
-  prefix: const Icon(RemixIcons.eyeOffLine),
+  prefix: const Icon(AppIcons.eyeOff),
   enabled: controller.canHideScheme(schemeKey),
   onPress: controller.canHideScheme(schemeKey)
       ? () {
@@ -1496,7 +1496,7 @@ class SchemePackageRow extends StatelessWidget {
             '更新',
             compact: mobile && !compact,
             primary: !needsDeploy,
-            icon: RemixIcons.arrowUpCircleLine,
+            icon: AppIcons.circleArrowUp,
             iconOnly: mobile,
             onPress: c.busy ? null : () => c.updateSchemePackage(schemeKey),
           ),
@@ -1517,7 +1517,7 @@ class SchemePackageRow extends StatelessWidget {
                       ? '${AppStrings.installing} $installPercent%'
                       : AppStrings.installing),
             compact: mobile && !compact,
-            icon: c.canCancelDownload ? RemixIcons.closeLine : null,
+            icon: c.canCancelDownload ? AppIcons.x : null,
             loading: !c.canCancelDownload,
             onPress: c.canCancelDownload ? c.cancelDownload : null,
           )
@@ -1533,7 +1533,7 @@ class SchemePackageRow extends StatelessWidget {
             '下载',
             compact: mobile && !compact,
             primary: false,
-            icon: RemixIcons.download2Line,
+            icon: AppIcons.download,
             iconOnly: mobile,
             onPress: c.busy ? null : () => c.installSchemePackage(schemeKey),
           )
@@ -1549,7 +1549,7 @@ class SchemePackageRow extends StatelessWidget {
             primary: !inUse && (needsDeploy || update == null),
             compact: mobile && !compact,
             success: inUse,
-            icon: inUse ? RemixIcons.checkLine : RemixIcons.playLine,
+            icon: inUse ? AppIcons.check : AppIcons.playerPlay,
             iconOnly: mobile,
             onPress: c.busy || inUse
                 ? null
@@ -1561,7 +1561,7 @@ class SchemePackageRow extends StatelessWidget {
           ActionButton(
             '下载',
             compact: mobile && !compact,
-            icon: RemixIcons.download2Line,
+            icon: AppIcons.download,
             iconOnly: mobile,
             onPress: c.busy ? null : () => c.downloadSchemePackage(schemeKey),
           ),
@@ -1576,7 +1576,7 @@ class SchemePackageRow extends StatelessWidget {
                   if (changelogBody != null)
                     FItem(
                       title: const Text(AppStrings.changelog),
-                      prefix: const Icon(RemixIcons.fileList3Line),
+                      prefix: const Icon(AppIcons.fileDescription),
                       onPress: () {
                         popover.hide();
                         showChangelog(context, c, changelogBody);
@@ -1588,7 +1588,7 @@ class SchemePackageRow extends StatelessWidget {
                       case final url?)
                     FItem(
                       title: const Text('仓库地址'),
-                      prefix: const Icon(RemixIcons.externalLinkLine),
+                      prefix: const Icon(AppIcons.externalLink),
                       enabled: true,
                       onPress: () {
                         popover.hide();
@@ -1602,7 +1602,7 @@ class SchemePackageRow extends StatelessWidget {
                     if (legacyDownload)
                       FItem(
                         title: const Text('下载'),
-                        prefix: const Icon(RemixIcons.download2Line),
+                        prefix: const Icon(AppIcons.download),
                         onPress: c.busy
                             ? null
                             : () {
@@ -1613,7 +1613,7 @@ class SchemePackageRow extends StatelessWidget {
                     if (active && !c.prefersLibjd)
                       FItem(
                         title: const Text('重新部署'),
-                        prefix: const Icon(RemixIcons.refreshLine),
+                        prefix: const Icon(AppIcons.refresh),
                         onPress: c.canDeploy
                             ? () {
                                 popover.hide();
@@ -1626,7 +1626,7 @@ class SchemePackageRow extends StatelessWidget {
                             c.packageDeployError(schemeKey) != null))
                       FItem(
                         title: Text(isLocal ? '修复并重新部署' : '备份并重下修复'),
-                        prefix: const Icon(RemixIcons.toolsLine),
+                        prefix: const Icon(AppIcons.tools),
                         onPress: c.busy
                             ? null
                             : () {
@@ -1641,7 +1641,7 @@ class SchemePackageRow extends StatelessWidget {
                               ? selectConversionSchemaLabel
                               : AppStrings.selectSchemas,
                         ),
-                        prefix: const Icon(RemixIcons.listCheck3),
+                        prefix: const Icon(AppIcons.listCheck),
                         onPress: c.busyOutsideDeployment
                             ? null
                             : () {
@@ -1657,7 +1657,7 @@ class SchemePackageRow extends StatelessWidget {
                     if (!c.isMobile)
                       FItem(
                         title: const Text('打开方案目录'),
-                        prefix: const Icon(RemixIcons.folderOpenLine),
+                        prefix: const Icon(AppIcons.folderOpen),
                         onPress: () {
                           popover.hide();
                           c.openSchemeDirectory(schemeKey);
@@ -1673,7 +1673,7 @@ class SchemePackageRow extends StatelessWidget {
                     if (package.supportsUserWords)
                       FItem(
                         title: const Text('自造词'),
-                        prefix: const Icon(RemixIcons.bookOpenLine),
+                        prefix: const Icon(AppIcons.book),
                         onPress: c.busyOutsideDeployment
                             ? null
                             : () {
@@ -1684,7 +1684,7 @@ class SchemePackageRow extends StatelessWidget {
                     if (active && c.accountUser != null)
                       FItem(
                         title: const Text('上传'),
-                        prefix: const Icon(RemixIcons.upload2Line),
+                        prefix: const Icon(AppIcons.upload),
                         enabled: !c.busyOutsideDeployment && package.hasPackageZip,
                         onPress: c.busyOutsideDeployment || !package.hasPackageZip
                             ? null
@@ -1700,7 +1700,7 @@ class SchemePackageRow extends StatelessWidget {
                     if (package.git != null) ...[
                       FItem(
                         title: const Text('同步更新'),
-                        prefix: const Icon(RemixIcons.download2Line),
+                        prefix: const Icon(AppIcons.download),
                         onPress: c.busy
                             ? null
                             : () {
@@ -1711,7 +1711,7 @@ class SchemePackageRow extends StatelessWidget {
                       if (!recommendedSchemes.containsKey(schemeKey))
                         FItem(
                           title: const Text('配置 Git 来源'),
-                          prefix: const Icon(RemixIcons.equalizerLine),
+                          prefix: const Icon(AppIcons.adjustmentsHorizontal),
                           onPress: c.busy
                               ? null
                               : () {
@@ -1726,7 +1726,7 @@ class SchemePackageRow extends StatelessWidget {
                     ] else if (isLocal)
                       FItem(
                         title: const Text('重新导入'),
-                        prefix: const Icon(RemixIcons.folderOpenLine),
+                        prefix: const Icon(AppIcons.folderOpen),
                         onPress: c.busy
                             ? null
                             : () {
@@ -1743,7 +1743,7 @@ class SchemePackageRow extends StatelessWidget {
                         title: const Text('随账号同步'),
                         semanticsChecked: c.syncedSchemes.contains(schemeKey),
                         suffix: c.syncedSchemes.contains(schemeKey)
-                            ? const Icon(RemixIcons.checkLine)
+                            ? const Icon(AppIcons.check)
                             : null,
                         onPress: c.busyOutsideDeployment
                             ? null
@@ -1778,7 +1778,7 @@ class SchemePackageRow extends StatelessWidget {
                     FItem(
                       title: const Text(AppStrings.uninstall),
                       variant: FItemVariant.destructive,
-                      prefix: const Icon(RemixIcons.deleteBin6Line),
+                      prefix: const Icon(AppIcons.trash),
                       enabled: !c.busy,
                       onPress: c.busy
                           ? null
@@ -2065,7 +2065,7 @@ class _SchemeSource extends StatelessWidget {
                   title: Text(entry.value),
                   semanticsChecked: c.source == entry.key,
                   suffix: c.source == entry.key
-                      ? const Icon(RemixIcons.checkLine)
+                      ? const Icon(AppIcons.check)
                       : null,
                   onPress: c.busyOutsideDeployment
                       ? null
@@ -2168,7 +2168,7 @@ class SchemeSelection extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 10),
-        StatusMessage(c.schemeSelectionText, icon: RemixIcons.download2Line),
+        StatusMessage(c.schemeSelectionText, icon: AppIcons.download),
       ],
     );
   }
@@ -2233,7 +2233,7 @@ class VersionPicker extends StatelessWidget {
                           dimension: 16,
                           child: FCircularProgress(),
                         )
-                      : const Icon(RemixIcons.refreshLine, size: 16),
+                      : const Icon(AppIcons.refresh, size: 16),
                 ),
               ),
               if (c.changelogBody != null)
@@ -2288,7 +2288,7 @@ FItem _checkSchemeUpdateItem(
   final enabled = !c.busyOutsideDeployment && !checking;
   return FItem(
     title: Text(checking ? AppStrings.checking : AppStrings.checkUpdate),
-    prefix: const Icon(RemixIcons.refreshLine),
+    prefix: const Icon(AppIcons.refresh),
     enabled: enabled,
     onPress: enabled
         ? () {
@@ -2312,7 +2312,7 @@ FItem _schemaModelMenuItem(
   title: Text(
     showPackageName ? c.packageDisplayName(key) : AppStrings.grammarModelMenu,
   ),
-  prefix: const Icon(RemixIcons.cpuLine),
+  prefix: const Icon(AppIcons.cpu),
   enabled: !c.busyOutsideDeployment,
   onPress: c.busyOutsideDeployment
       ? null
@@ -2450,7 +2450,7 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
             ? (percent > 0 ? '下载中 $percent%' : '下载中…')
             : AppStrings.download,
         key: ValueKey('model-download-${option.id}'),
-        icon: RemixIcons.download2Line,
+        icon: AppIcons.download,
         iconOnly: c.isMobile,
         compact: true,
         loading: downloading,
@@ -2484,8 +2484,8 @@ class _SchemaModelDialogState extends State<_SchemaModelDialog> {
             )
           : Icon(
               selected
-                  ? RemixIcons.checkboxCircleLine
-                  : RemixIcons.checkboxBlankCircleLine,
+                  ? AppIcons.circleCheck
+                  : AppIcons.circle,
             ),
       suffix: option == null ? null : modelAction(option),
       onPress: () async {
@@ -2692,7 +2692,7 @@ class _ModelsSectionState extends State<_ModelsSection> {
                 builder: (_, popover, _) => ActionButton(
                   '按方案设置',
                   key: const ValueKey('model-shelf-settings'),
-                  icon: RemixIcons.equalizerLine,
+                  icon: AppIcons.adjustmentsHorizontal,
                   iconOnly: c.isMobile,
                   compact: true,
                   onPress: c.busyOutsideDeployment ? null : popover.toggle,
@@ -2756,7 +2756,7 @@ class _ModelsSectionState extends State<_ModelsSection> {
             Row(
               spacing: 8,
               children: [
-                _CardStamp(icon: RemixIcons.cpuLine),
+                _CardStamp(icon: AppIcons.cpu),
                 Expanded(
                   child: Text(
                     sizeText,
@@ -2805,7 +2805,7 @@ class _ModelsSectionState extends State<_ModelsSection> {
                         : (pct > 0
                               ? '${AppStrings.deploying} $pct%'
                               : AppStrings.deploying),
-                    icon: canCancel ? RemixIcons.closeLine : null,
+                    icon: canCancel ? AppIcons.x : null,
                     compact: true,
                     loading: !canCancel,
                     onPress: canCancel ? c.cancelWanxiangGrammarDownload : null,
@@ -2814,8 +2814,8 @@ class _ModelsSectionState extends State<_ModelsSection> {
                   ActionButton(
                     installed ? AppStrings.uninstall : AppStrings.download,
                     icon: installed
-                        ? RemixIcons.deleteBin6Line
-                        : RemixIcons.download2Line,
+                        ? AppIcons.trash
+                        : AppIcons.download,
                     iconOnly: c.isMobile,
                     onPress: c.canManageGrammarModel(model)
                         ? () => c.manageGrammarModel(id, !installed)
@@ -2829,7 +2829,7 @@ class _ModelsSectionState extends State<_ModelsSection> {
                       children: [
                         FItem(
                           title: const Text('仓库地址'),
-                          prefix: const Icon(RemixIcons.externalLinkLine),
+                          prefix: const Icon(AppIcons.externalLink),
                           onPress: () {
                             popover.hide();
                             c.open(model.repoUrl);
@@ -3058,7 +3058,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                     label,
                     compact: mobile,
                     primary: installed,
-                    icon: RemixIcons.download2Line,
+                    icon: AppIcons.download,
                     iconOnly: mobile,
                     tooltip: tooltip,
                     onPress: install,
@@ -3076,7 +3076,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                     compact: mobile,
                     primary: !inUse,
                     success: inUse && deployLabel == null,
-                    icon: inUse ? RemixIcons.checkLine : RemixIcons.playLine,
+                    icon: inUse ? AppIcons.check : AppIcons.playerPlay,
                     iconOnly: mobile && deployLabel == null,
                     loading:
                         deployLabel == AppStrings.packageDeploying ||
@@ -3095,7 +3095,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                         if (installed && packageKey == 'wanxiang')
                           FItem(
                             title: const Text('重新下载完整方案'),
-                            prefix: const Icon(RemixIcons.download2Line),
+                            prefix: const Icon(AppIcons.download),
                             onPress: install == null
                                 ? null
                                 : () {
@@ -3106,7 +3106,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                         if (installed && !c.prefersLibjd)
                           FItem(
                             title: const Text('重新部署'),
-                            prefix: const Icon(RemixIcons.refreshLine),
+                            prefix: const Icon(AppIcons.refresh),
                             onPress: c.canDeploy
                                 ? () {
                                     popover.hide();
@@ -3121,7 +3121,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                                   ? selectConversionSchemaLabel
                                   : AppStrings.selectSchemas,
                             ),
-                            prefix: const Icon(RemixIcons.listCheck3),
+                            prefix: const Icon(AppIcons.listCheck),
                             enabled: !c.busyOutsideDeployment,
                             onPress: c.busyOutsideDeployment
                                 ? null
@@ -3138,7 +3138,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                         if (installed && !c.isMobile)
                           FItem(
                             title: const Text('打开方案目录'),
-                            prefix: const Icon(RemixIcons.folderOpenLine),
+                            prefix: const Icon(AppIcons.folderOpen),
                             enabled: !c.busyOutsideDeployment,
                             onPress: c.busyOutsideDeployment
                                 ? null
@@ -3158,7 +3158,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                           _checkSchemeUpdateItem(c, packageKey, popover),
                         FItem(
                           title: const Text('仓库地址'),
-                          prefix: const Icon(RemixIcons.externalLinkLine),
+                          prefix: const Icon(AppIcons.externalLink),
                           onPress: () {
                             popover.hide();
                             c.open(repositoryUrl);
@@ -3168,7 +3168,7 @@ Map<String, Widget> _addonCells(BuildContext context, AppController c) {
                           FItem(
                             title: const Text(AppStrings.uninstall),
                             variant: FItemVariant.destructive,
-                            prefix: const Icon(RemixIcons.deleteBin6Line),
+                            prefix: const Icon(AppIcons.trash),
                             enabled: uninstall != null,
                             onPress: uninstall == null
                                 ? null

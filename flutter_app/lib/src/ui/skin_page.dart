@@ -3,7 +3,7 @@ import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
 import '../app/options.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'settings.dart';
 import 'widgets.dart';
 
@@ -33,7 +33,7 @@ class SkinPage extends StatelessWidget {
                 onPress: controller.canOpenTheme ? controller.openTheme : null,
                 variant: FButtonVariant.ghost,
                 child: const Icon(
-                  RemixIcons.folderOpenLine,
+                  AppIcons.folderOpen,
                   size: 16,
                   semanticLabel: AppStrings.openTheme,
                 ),

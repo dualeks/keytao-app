@@ -6,7 +6,7 @@ import 'package:forui/forui.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
 import 'package:keytao/src/ui/input_page.dart';
-import 'package:keytao/src/ui/remix_icons.dart';
+import 'package:keytao/src/ui/app_icons.dart';
 import 'package:keytao/src/ui/theme.dart';
 
 import 'view_fixture.dart';
@@ -145,7 +145,7 @@ void main() {
           expect(
             find.descendant(
               of: find.byKey(const ValueKey('input-deploy-button')),
-              matching: find.byIcon(RemixIcons.playLine),
+              matching: find.byIcon(AppIcons.playerPlay),
             ),
             findsOneWidget,
           );

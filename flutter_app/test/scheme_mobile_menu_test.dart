@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:keytao/src/app/options.dart';
 import 'package:keytao/src/rust/api/types.dart';
-import 'package:keytao/src/ui/remix_icons.dart';
+import 'package:keytao/src/ui/app_icons.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
@@ -61,7 +61,7 @@ void main() {
         expect(
           find.descendant(
             of: repository,
-            matching: find.byIcon(RemixIcons.download2Line),
+            matching: find.byIcon(AppIcons.download),
           ),
           findsOneWidget,
         );
@@ -72,7 +72,7 @@ void main() {
       final txjx = find.byKey(const ValueKey('shelf-scheme-txjx'));
       final more = find.descendant(
         of: txjx,
-        matching: find.byIcon(RemixIcons.moreLine),
+        matching: find.byIcon(AppIcons.dots),
       );
       await tester.drag(
         find.byKey(const ValueKey('scheme-shelf')),

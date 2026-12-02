@@ -10,7 +10,7 @@ import 'package:keytao/src/platform/android_host.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
 import 'package:keytao/src/ui/about_page.dart';
-import 'package:keytao/src/ui/remix_icons.dart';
+import 'package:keytao/src/ui/app_icons.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/widgets.dart';
 
@@ -172,7 +172,7 @@ void main() {
       'https://github.com/hronro/ime-jd',
       'https://github.com/reaink',
     ]);
-    expect(find.byIcon(RemixIcons.githubFill), findsOneWidget);
+    expect(find.byIcon(AppIcons.brandGithubFilled), findsOneWidget);
 
     final updateButton = find.byKey(const ValueKey('check-app-update'));
     await tester.ensureVisible(updateButton);
@@ -183,7 +183,7 @@ void main() {
     expect(
       find.descendant(
         of: updateButton,
-        matching: find.byIcon(RemixIcons.refreshLine),
+        matching: find.byIcon(AppIcons.refresh),
       ),
       findsOneWidget,
     );

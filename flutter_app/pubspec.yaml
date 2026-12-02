@@ -27,9 +27,9 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   fonts:
-    - family: RemixIcon
+    - family: KeyTaoIcons
       fonts:
-        - asset: assets/fonts/remixicon.ttf
+        - asset: assets/fonts/keytao_icons.ttf
   assets:
     - assets/logo.png
     - assets/keytao_pinyin_t9.schema.yaml

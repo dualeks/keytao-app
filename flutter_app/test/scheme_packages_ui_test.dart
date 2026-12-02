@@ -26,7 +26,7 @@ import 'package:keytao/src/ui/login.dart' show showAccountDialog;
 import 'package:keytao/src/ui/onboarding.dart';
 import 'package:keytao/src/ui/package_schema_selection.dart'
     show showLocalImportSchemaSelection;
-import 'package:keytao/src/ui/remix_icons.dart';
+import 'package:keytao/src/ui/app_icons.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
 import 'package:keytao/src/ui/settings.dart' show showCloudPackageTransfer;
 import 'package:keytao/src/ui/theme.dart';
@@ -487,7 +487,7 @@ void main() {
       buildCacheBytes: BigInt.from(2 * 1024 * 1024),
       imeJdCacheBytes: BigInt.from(1024 * 1024),
     );
-    final more = find.byIcon(RemixIcons.moreLine);
+    final more = find.byIcon(AppIcons.dots);
     final buildCache = find.widgetWithText(FItem, '释放编译缓存');
     final imeJdCache = find.widgetWithText(FItem, '释放 ime-jd 词典');
 
@@ -596,7 +596,7 @@ void main() {
           ),
         ];
         await _pumpRow(tester, c, key);
-        await select(key, find.byIcon(RemixIcons.moreLine));
+        await select(key, find.byIcon(AppIcons.dots));
       }
       const installed = AddonStatusDto(
         installed: true,
@@ -613,7 +613,7 @@ void main() {
         'rime_ice',
         find.descendant(
           of: find.byKey(const ValueKey('addon-rime-ice')),
-          matching: find.byIcon(RemixIcons.moreLine),
+          matching: find.byIcon(AppIcons.dots),
         ),
       );
       await _pumpLibraryPage(tester, c);
@@ -627,7 +627,7 @@ void main() {
           key,
           find.descendant(
             of: find.byKey(ValueKey(card)),
-            matching: find.byIcon(RemixIcons.moreLine),
+            matching: find.byIcon(AppIcons.dots),
           ),
         );
       }
@@ -754,7 +754,7 @@ void main() {
             }
             final more = find.descendant(
               of: card,
-              matching: find.byIcon(RemixIcons.moreLine),
+              matching: find.byIcon(AppIcons.dots),
             );
             await tester.ensureVisible(more);
             await tester.tap(more);
@@ -854,7 +854,7 @@ void main() {
         final card = find.byKey(ValueKey(key));
         final more = find.descendant(
           of: card,
-          matching: find.byIcon(RemixIcons.moreLine),
+          matching: find.byIcon(AppIcons.dots),
         );
         expect(more, findsOneWidget);
         await tester.ensureVisible(more);
@@ -936,7 +936,7 @@ void main() {
           expect(c.actions, ['export:local-custom']);
           c.actions.clear();
         } else {
-          await tester.tap(find.byIcon(RemixIcons.moreLine));
+          await tester.tap(find.byIcon(AppIcons.dots));
         }
         await tester.pumpAndSettle();
         expect(find.byType(FItem), findsNothing);
@@ -1130,7 +1130,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byIcon(RemixIcons.userLine), findsOneWidget);
+    expect(find.byIcon(AppIcons.user), findsOneWidget);
     final input = find.descendant(
       of: find.byKey(const ValueKey('workbench-trial-input')),
       matching: find.byType(EditableText),
@@ -1140,14 +1140,14 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 320);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.byIcon(RemixIcons.userLine), findsNothing);
+    expect(find.byIcon(AppIcons.user), findsNothing);
     expect(tester.widget<EditableText>(input).focusNode.hasFocus, isTrue);
     final viewport = tester.getRect(find.byKey(const PageStorageKey('ime')));
     expect(viewport.height, greaterThan(0));
     expect(viewport.bottom, lessThanOrEqualTo(55));
     tester.view.resetViewInsets();
     await tester.pumpAndSettle();
-    expect(find.byIcon(RemixIcons.userLine), findsOneWidget);
+    expect(find.byIcon(AppIcons.user), findsOneWidget);
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
@@ -1179,7 +1179,7 @@ void main() {
     final sourceButton = find.byKey(const ValueKey('add-scheme-button'));
     final icon = find.descendant(
       of: sourceButton,
-      matching: find.byIcon(RemixIcons.addLine),
+      matching: find.byIcon(AppIcons.plus),
     );
     Focus.of(tester.element(icon)).requestFocus();
     await tester.pumpAndSettle();
@@ -1790,7 +1790,7 @@ void main() {
       }
       for (final label in entry.labels) {
         if (label == '卸载') {
-          await tester.tap(find.byIcon(RemixIcons.moreLine));
+          await tester.tap(find.byIcon(AppIcons.dots));
           await tester.pumpAndSettle();
           await tester.tap(find.widgetWithText(FItem, label));
         } else {
@@ -1800,7 +1800,7 @@ void main() {
       }
       expect(c.actions, entry.calls);
       if (entry.package?.active == true) {
-        await tester.tap(find.byIcon(RemixIcons.moreLine));
+        await tester.tap(find.byIcon(AppIcons.dots));
         await tester.pumpAndSettle();
         expect(find.text('自造词'), findsOneWidget);
         expect(find.text('卸载'), findsOneWidget);
@@ -1811,7 +1811,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(c.actions.last, 'download:keytao');
         } else {
-          await tester.tap(find.byIcon(RemixIcons.moreLine));
+          await tester.tap(find.byIcon(AppIcons.dots));
         }
         await tester.pumpAndSettle();
       }
@@ -1824,7 +1824,7 @@ void main() {
         ),
       );
       if (entry.package != null) {
-        await tester.tap(find.byIcon(RemixIcons.moreLine));
+        await tester.tap(find.byIcon(AppIcons.dots));
         await tester.pumpAndSettle();
         expect(tester.widgetList<FItem>(find.byType(FItem)), isNotEmpty);
         final repository = tester.widget<FItem>(
@@ -1852,7 +1852,7 @@ void main() {
             isA<FItem>().having((item) => item.onPress, 'onPress', isNull),
           ),
         );
-        await tester.tap(find.byIcon(RemixIcons.moreLine));
+        await tester.tap(find.byIcon(AppIcons.dots));
         await tester.pumpAndSettle();
       }
       expect(tester.takeException(), isNull);
@@ -1891,7 +1891,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(FItem), findsNothing);
       final gesture = await tester.startGesture(
-        tester.getCenter(find.byIcon(RemixIcons.moreLine)),
+        tester.getCenter(find.byIcon(AppIcons.dots)),
       );
       c.busy = true;
       c.rebuild();
@@ -1935,14 +1935,14 @@ void main() {
           ),
         ];
         await _pumpRow(tester, c, 'keydo');
-        await tester.tap(find.byIcon(RemixIcons.moreLine));
+        await tester.tap(find.byIcon(AppIcons.dots));
         await tester.pumpAndSettle();
         expect(find.text('仓库地址'), findsOneWidget);
         expect(
           find.text('自造词'),
           supportsUserWords ? findsOneWidget : findsNothing,
         );
-        await tester.tap(find.byIcon(RemixIcons.moreLine));
+        await tester.tap(find.byIcon(AppIcons.dots));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       }
@@ -2189,7 +2189,7 @@ void main() {
         );
         final install = find.descendant(
           of: optional,
-          matching: find.byIcon(RemixIcons.download2Line),
+          matching: find.byIcon(AppIcons.download),
         );
         await tester.ensureVisible(install);
         await tester.pumpAndSettle();
@@ -2197,7 +2197,7 @@ void main() {
         expect(c.actions.last, 'wanxiang:true');
         final gitMenu = find.descendant(
           of: find.byKey(const ValueKey('scheme-package-local-git')),
-          matching: find.byIcon(RemixIcons.moreLine),
+          matching: find.byIcon(AppIcons.dots),
         );
         await tester.ensureVisible(gitMenu);
         await tester.tap(gitMenu);
@@ -2237,7 +2237,7 @@ void main() {
       expect(find.text('重新导入'), findsNothing);
       expect(find.text('随账号同步'), findsNothing);
       expect(find.text('卸载'), findsNothing);
-      final more = find.byIcon(RemixIcons.moreLine);
+      final more = find.byIcon(AppIcons.dots);
       await tester.tap(more);
       await tester.pumpAndSettle();
       expect(find.text('上传'), active ? findsOneWidget : findsNothing);
@@ -2382,7 +2382,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('scheme-package-xmjd-feiding')),
-        matching: find.byIcon(RemixIcons.arrowDownSLine),
+        matching: find.byIcon(AppIcons.chevronDown),
       ),
       findsOneWidget,
     );
@@ -2423,7 +2423,7 @@ void main() {
       );
       final close = find.descendant(
         of: banner,
-        matching: find.byIcon(RemixIcons.closeLine),
+        matching: find.byIcon(AppIcons.x),
       );
       expect(banner, findsOneWidget);
       expect(

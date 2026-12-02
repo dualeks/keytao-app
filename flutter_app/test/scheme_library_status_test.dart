@@ -7,7 +7,7 @@ import 'package:keytao/src/rust/api/core.dart' show WanxiangGrammarStatusDto;
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
 import 'package:keytao/src/ui/input_page.dart';
-import 'package:keytao/src/ui/remix_icons.dart';
+import 'package:keytao/src/ui/app_icons.dart';
 import 'package:keytao/src/ui/scheme_page.dart';
 import 'package:keytao/src/ui/settings.dart' show AccountCard;
 import 'package:keytao/src/ui/theme.dart';
@@ -241,7 +241,7 @@ void main() {
       expect(hide, findsNothing);
       final more = find.descendant(
         of: find.byKey(const ValueKey('shelf-scheme-txjx')),
-        matching: find.byIcon(RemixIcons.moreLine),
+        matching: find.byIcon(AppIcons.dots),
       );
       await tester.ensureVisible(more);
       await tester.pumpAndSettle();

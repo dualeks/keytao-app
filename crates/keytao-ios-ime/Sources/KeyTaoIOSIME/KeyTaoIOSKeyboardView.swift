@@ -549,7 +549,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     func update(theme: KeyTaoImeTheme) {
         self.theme = theme
         refreshThemeDrawingCache()
-        dismissKeyboardButton.tintColor = theme.mobile.keyboard.toolbar.foreground.uiColor
+        dismissKeyboardButton.setTitleColor(theme.mobile.keyboard.toolbar.foreground.uiColor, for: .normal)
         updateCandidateBackdrop()
         updateKeyGlassGroup()
         refreshBackgroundImage()
@@ -1315,14 +1315,10 @@ final class KeyTaoIOSKeyboardView: UIView {
         isAccessibilityElement = false
         isMultipleTouchEnabled = true
         contentMode = .redraw
-        dismissKeyboardButton.setImage(
-            UIImage(
-                systemName: "keyboard.chevron.compact.down",
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 18)
-            ),
-            for: .normal
-        )
-        dismissKeyboardButton.tintColor = theme.mobile.keyboard.toolbar.foreground.uiColor
+        dismissKeyboardButton.titleLabel?.font = Self.iconFont?.withSize(18) ?? .systemFont(ofSize: 18)
+        // The down-chevron glyph is intentional for dismissing the keyboard.
+        dismissKeyboardButton.setTitle(Self.iconFont == nil ? "⌄" : "\u{ec7f}", for: .normal)
+        dismissKeyboardButton.setTitleColor(theme.mobile.keyboard.toolbar.foreground.uiColor, for: .normal)
         dismissKeyboardButton.accessibilityLabel = "收起键盘"
         dismissKeyboardButton.accessibilityIdentifier = "keytao-toolbar-dismiss-keyboard"
         dismissKeyboardButton.addTarget(self, action: #selector(dismissKeyboard), for: .touchUpInside)
@@ -3076,14 +3072,14 @@ final class KeyTaoIOSKeyboardView: UIView {
             drawToolbarSurface(button.rect, pressed: pressed, active: false, selected: false)
             let (glyph, fallback): (String, String)
             switch button.action {
-            case "pin_candidate": (glyph, fallback) = ("\u{f037}", "↑")
-            case "hide_candidate": (glyph, fallback) = ("\u{ecb7}", "⊘")
-            case "delete": (glyph, fallback) = ("\u{ec26}", "⌫")
-            case "edit_code_order": (glyph, fallback) = ("\u{efe0}", "✎")
-            case "insert_code_word": (glyph, fallback) = ("\u{ee63}", "+")
+            case "pin_candidate": (glyph, fallback) = ("\u{ec9c}", "↑")
+            case "hide_candidate": (glyph, fallback) = ("\u{ecf0}", "⊘")
+            case "delete": (glyph, fallback) = ("\u{eb41}", "⌫")
+            case "edit_code_order": (glyph, fallback) = ("\u{eb04}", "✎")
+            case "insert_code_word": (glyph, fallback) = ("\u{eed0}", "+")
             default: continue
             }
-            drawRemix(
+            drawIcon(
                 glyph,
                 in: button.rect,
                 color: pressed ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.candidateBar.foreground.uiColor,
@@ -3308,8 +3304,8 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func drawExpandButton(_ rect: CGRect) {
         let pressed = candidateExpandPressed
         drawToolbarSurface(rect, pressed: pressed, active: false, selected: false)
-        drawRemix(
-            candidatePanelExpanded ? "\u{ea78}" : "\u{ea4e}",
+        drawIcon(
+            candidatePanelExpanded ? "\u{ea62}" : "\u{ea5f}",
             in: rect,
             color: pressed ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.candidateBar.foreground.uiColor,
             size: fontSize,
@@ -4335,14 +4331,14 @@ final class KeyTaoIOSKeyboardView: UIView {
         secondary.draw(at: CGPoint(x: x2, y: y2), withAttributes: [.font: secondaryFont, .foregroundColor: secondaryColor])
     }
 
-    static let remixFont: UIFont? = {
-        guard let url = KeyTaoIOSBundle.url(forResource: "keytao_remix", withExtension: "ttf"),
-              let provider = CGDataProvider(url: url as CFURL), let face = CGFont(provider) else { return nil }
-        return CTFontCreateWithGraphicsFont(face, 20, nil, nil) as UIFont
+    static let iconFont: UIFont? = {
+        guard let url = KeyTaoIOSBundle.url(forResource: "keytao_icons", withExtension: "ttf") else { return nil }
+        CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        return UIFont(name: "KeyTaoIcons", size: 20)
     }()
 
-    private func drawRemix(_ glyph: String, in rect: CGRect, color: UIColor, size: CGFloat, fallback: String) {
-        if let font = Self.remixFont {
+    private func drawIcon(_ glyph: String, in rect: CGRect, color: UIColor, size: CGFloat, fallback: String) {
+        if let font = Self.iconFont {
             drawText(glyph, in: rect, color: color, font: font.withSize(size), alignment: .center)
         } else {
             drawText(fallback, in: rect, color: color, size: size, weight: .regular, alignment: .center)
@@ -4352,23 +4348,23 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func drawToolbarIcon(_ icon: KeyTaoToolbarIcon, in rect: CGRect, color: UIColor) {
         let glyph: String
         switch icon {
-        case .function: glyph = "\u{ea42}"
-        case .selection: glyph = "\u{ec0a}"
-        case .clipboard: glyph = "\u{eb91}"
-        case .emoji: glyph = "\u{ec8d}"
+        case .function: glyph = "\u{edba}"
+        case .selection: glyph = "\u{ee6d}"
+        case .clipboard: glyph = "\u{ea6f}"
+        case .emoji: glyph = "\u{eaf7}"
         case .layout:
             switch layoutPresentation.displayedMode {
-            case .oneHanded: glyph = layoutPresentation.side == .left ? "\u{ee94}" : "\u{ee9b}"
-            case .split: glyph = "\u{ee8d}"
-            case .full: glyph = "\u{ee75}"
+            case .oneHanded: glyph = layoutPresentation.side == .left ? "\u{eada}" : "\u{ead9}"
+            case .split: glyph = "\u{ead4}"
+            case .full: glyph = "\u{ebd6}"
             }
-        case .back: glyph = "\u{ea60}"
-        case .previousPage: glyph = "\u{ea64}"
-        case .nextPage: glyph = "\u{ea6e}"
-        case .edit: glyph = "\u{ec86}"
-        case .settings: glyph = "\u{f0e6}"
+        case .back: glyph = "\u{ea19}"
+        case .previousPage: glyph = "\u{ea60}"
+        case .nextPage: glyph = "\u{ea61}"
+        case .edit: glyph = "\u{ea98}"
+        case .settings: glyph = "\u{eb20}"
         }
-        drawRemix(glyph, in: rect, color: color, size: max(14, min(23, rect.width - 12, rect.height - 8)), fallback: "•")
+        drawIcon(glyph, in: rect, color: color, size: max(14, min(23, rect.width - 12, rect.height - 8)), fallback: "•")
     }
 
     private func drawLogo(in rect: CGRect) {
@@ -4444,29 +4440,27 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         let symbol: String?
         switch command {
-        case KeyTaoCommandType.keyboardPicker: symbol = "\u{edcf}"
-        case KeyTaoCommandType.dismissKeyboard: symbol = "\u{ea4e}"
+        case KeyTaoCommandType.keyboardPicker: symbol = "\u{eb54}"
+        case KeyTaoCommandType.dismissKeyboard: symbol = "\u{ea5f}"
         case KeyTaoCommandType.shift where key.icon != "label":
             let filled = key.icon == "filled" || isShiftKeyHighlighted
             if shiftState == .locked {
-                symbol = filled ? "\u{f2ea}" : "\u{f2eb}"
+                symbol = filled ? "\u{f6d1}" : "\u{efef}"
             } else {
-                symbol = filled ? "\u{ea75}" : "\u{ea76}"
+                symbol = filled ? "\u{f6cf}" : "\u{eddd}"
             }
         case KeyTaoCommandType.backspace where key.icon != "label":
-            symbol = key.icon == "filled" ? "\u{ec19}" : "\u{ec1a}"
+            symbol = key.icon == "filled" ? "\u{f7dc}" : "\u{ea2d}"
         case KeyTaoCommandType.enter where key.icon != "label" && ["↵", "↩", "⏎"].contains(label):
-            symbol = "\u{f307}"
+            symbol = "\u{ea7c}"
         default: symbol = nil
         }
-        if actionForMode(key).type == KeyTaoCommandType.keyboardPicker, let globe = Self.inputModeSwitchImage {
-            let size = min(22 * style.fontScale, keyRect.height * 0.55, keyRect.width * 0.6)
-            globe.withTintColor(color, renderingMode: .alwaysOriginal).draw(
-                in: CGRect(x: keyRect.midX - size / 2, y: keyRect.midY - size / 2, width: size, height: size)
-            )
+        if actionForMode(key).type == KeyTaoCommandType.keyboardPicker {
+            drawIcon("\u{eb54}", in: keyRect, color: color,
+                     size: min(22 * style.fontScale, keyRect.height * 0.55, keyRect.width * 0.6), fallback: label)
         } else if let symbol {
-            drawRemix(symbol, in: keyRect, color: color,
-                      size: min(25 * style.fontScale, keyRect.height * 0.55, keyRect.width * 0.6), fallback: label)
+            drawIcon(symbol, in: keyRect, color: color,
+                     size: min(25 * style.fontScale, keyRect.height * 0.55, keyRect.width * 0.6), fallback: label)
         } else {
             drawText(label, in: keyRect, color: color, font: font, alignment: .center)
         }
@@ -8111,7 +8105,6 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private static let inputModeSwitchKeyWeight: CGFloat = 1.05
-    private static let inputModeSwitchImage = UIImage(systemName: "globe")
     private static let keyPreviewMargin: CGFloat = 4
     private static let keyPreviewMinimumWidth: CGFloat = 48
     private static let keyPreviewMinimumHeight: CGFloat = 48

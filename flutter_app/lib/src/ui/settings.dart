@@ -11,7 +11,7 @@ import 'candidate_panel_preview.dart';
 import 'color_picker.dart';
 import 'keyboard_library.dart';
 import 'login.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'rime_sync_dialog.dart';
 import 'system_font_picker.dart';
 import 'theme.dart';
@@ -182,7 +182,7 @@ class _CloudPackageTransferDialogState
               if (_succeeded)
                 StatusMessage(
                   _upload ? '上传成功' : '下载成功',
-                  icon: RemixIcons.checkboxCircleLine,
+                  icon: AppIcons.circleCheck,
                   color: successColor(context),
                 ),
               if (_transferring || _succeeded) ...[
@@ -522,7 +522,7 @@ class _SettingsCardState extends State<SettingsCard> {
         padding: const EdgeInsets.all(16),
         child: Section(
           title: '输入试打',
-          icon: RemixIcons.keyboardLine,
+          icon: AppIcons.keyboard,
           children: [
             const FTextField(
               key: ValueKey('workbench-trial-input'),
@@ -774,7 +774,7 @@ class _SettingsCardState extends State<SettingsCard> {
                     }
                   : null,
               child: const Icon(
-                RemixIcons.arrowGoBackLine,
+                AppIcons.arrowBackUp,
                 size: 14,
                 semanticLabel: '候选条最大宽度：恢复默认',
               ),
@@ -808,7 +808,7 @@ class _SettingsCardState extends State<SettingsCard> {
                   ? () => _savePreview(resetCornerRadius: true)
                   : null,
               child: const Icon(
-                RemixIcons.arrowGoBackLine,
+                AppIcons.arrowBackUp,
                 size: 14,
                 semanticLabel: '圆角：恢复默认',
               ),
@@ -1268,7 +1268,7 @@ class _SettingsCardState extends State<SettingsCard> {
             children: [
               ActionButton(
                 AppStrings.resetMobileKeyboard,
-                icon: RemixIcons.refreshLine,
+                icon: AppIcons.refresh,
                 onPress: enabled ? c.resetAndroidSettings : null,
               ),
             ],
@@ -1292,7 +1292,7 @@ class _SettingsCardState extends State<SettingsCard> {
             title: Text(label),
             subtitle: component.isEmpty ? null : Text(component),
             selected: checked,
-            suffix: checked ? const Icon(RemixIcons.checkLine) : null,
+            suffix: checked ? const Icon(AppIcons.check) : null,
             onPress: () => Navigator.pop(context, component),
           );
         }
@@ -1330,7 +1330,7 @@ class _SettingsCardState extends State<SettingsCard> {
     if (c.isIos) {
       return Section(
         title: AppStrings.voiceInput,
-        icon: RemixIcons.micLine,
+        icon: AppIcons.microphone,
         children: [
           Text(
             AppStrings.voiceIosHint,
@@ -1391,7 +1391,7 @@ class _SettingsCardState extends State<SettingsCard> {
 
     return Section(
       title: AppStrings.voiceInput,
-      icon: RemixIcons.micLine,
+      icon: AppIcons.microphone,
       trailing: status == null
           ? null
           : StatusPill(
@@ -1419,13 +1419,13 @@ class _SettingsCardState extends State<SettingsCard> {
         if (guidance != null)
           StatusMessage(
             guidance,
-            icon: RemixIcons.alertLine,
+            icon: AppIcons.alertTriangle,
             color: warningColor(context),
           )
         else if (status != null && enabled && ready)
           StatusMessage(
             '长按键盘空格键即可开始语音输入。',
-            icon: RemixIcons.checkboxCircleLine,
+            icon: AppIcons.circleCheck,
             color: successColor(context),
           ),
         ActionRow(
@@ -1505,7 +1505,7 @@ class AccountCard extends StatelessWidget {
       label: '数据管理',
       child: Section(
         title: '账号与同步',
-        icon: RemixIcons.database2Line,
+        icon: AppIcons.database,
         trailing: ActionButton(
           c.accountUser == null ? AppStrings.login : '我的',
           onPress: () => showAccountDialog(context, c),
@@ -1552,7 +1552,7 @@ class AccountCard extends StatelessWidget {
                   variant: FButtonVariant.ghost,
                   onPress: c.busyOutsideDeployment ? null : c.refreshCloudPackages,
                   child: Icon(
-                    RemixIcons.refreshLine,
+                    AppIcons.refresh,
                     size: context.platformVariant.touch ? 18 : 16,
                     semanticLabel: '刷新云端方案',
                   ),
@@ -1618,7 +1618,7 @@ class SchemaSwitchesSection extends StatelessWidget {
     if (c.schemaSwitchError case final error?) {
       return Section(
         title: '方案开关',
-        icon: RemixIcons.equalizerLine,
+        icon: AppIcons.adjustmentsHorizontal,
         children: [
           ErrorMessage(error),
           ActionRow(
@@ -1664,7 +1664,7 @@ class SchemaSwitchesSection extends StatelessWidget {
         );
         return Section(
           title: '方案开关',
-          icon: RemixIcons.equalizerLine,
+          icon: AppIcons.adjustmentsHorizontal,
           children: [
             for (var index = 0; index < switches.length; index += 2)
               Table(

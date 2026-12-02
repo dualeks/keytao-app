@@ -7,7 +7,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../app/strings.dart';
 import '../rust/api/types.dart';
-import 'remix_icons.dart';
+import 'app_icons.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -222,7 +222,7 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
               ActionButton(
                 '复制目录',
                 compact: true,
-                icon: RemixIcons.fileCopyLine,
+                icon: AppIcons.copy,
                 onPress: _moving
                     ? null
                     : () async {
@@ -234,7 +234,7 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
               ActionButton(
                 '打开目录',
                 compact: true,
-                icon: RemixIcons.folderOpenLine,
+                icon: AppIcons.folderOpen,
                 onPress: _moving
                     ? null
                     : () async {
@@ -246,7 +246,7 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
             ActionButton(
               '删除',
               compact: true,
-              icon: RemixIcons.deleteBin6Line,
+              icon: AppIcons.trash,
               onPress: _moving ? null : () => _confirmDelete(file, path),
             ),
           ],
@@ -312,8 +312,8 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
                 }),
                 child: Icon(
                   expanded
-                      ? RemixIcons.arrowDownSLine
-                      : RemixIcons.arrowRightSLine,
+                      ? AppIcons.chevronDown
+                      : AppIcons.chevronRight,
                   size: 16,
                 ),
               ),
@@ -391,7 +391,7 @@ class _PackageOrphanDialogState extends State<_PackageOrphanDialog> {
           if (hasItems)
             ActionButton(
               '移到废纸篓 ($_selectedCount)',
-              icon: RemixIcons.deleteBin6Line,
+              icon: AppIcons.trash,
               primary: true,
               onPress: _loading || _moving || _selectedCount == 0
                   ? null
