@@ -16,6 +16,8 @@ source_dir="$work/chinese-ime-lm"
 headers="${KEYTAO_LIBRIME_SOURCE:-$work/librime-$version}"
 mkdir -p "$work/config/rime" "$(dirname "$output")"
 if [[ ! -d "$headers/src/rime" ]]; then
+    # A restored CI cache can leave a partial checkout behind.
+    [[ -n "${KEYTAO_LIBRIME_SOURCE:-}" ]] || rm -rf "$headers"
     git clone --depth 1 --branch "$version" https://github.com/rime/librime.git "$headers"
 fi
 boost="${KEYTAO_IME_LM_BOOST_INCLUDE:-$headers/deps/boost}"
