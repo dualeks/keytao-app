@@ -163,7 +163,7 @@ pc:
   navigation: { ... }
   modeHint: { ... }
 mobile:
-  keyboard: { background, backgroundImage, backgroundOpacity, pageBackground, key, keyTypes, keyClasses, keyStates, toolbar, floating }
+  keyboard: { background, backgroundImage, backgroundOpacity, pageBackground, keySurface, key, keyTypes, keyClasses, keyStates, toolbar, floating }
   candidateBar: { ... }
 light: { common?, pc?, mobile? }   # partial overrides
 dark:  { common?, pc?, mobile? }
@@ -276,7 +276,7 @@ dark:  { common?, pc?, mobile? }
 - **字体族**：规范形式是逗号分隔字符串，例如 `"PingFang SC, Microsoft YaHei UI"`。解析时也接受字符串数组，拼接成逗号分隔字符串。resolved JSON 永远输出字符串。最多 8 项，每项最多 64 字符。
 - **字重**：9 档全部保留，平台不支持时向下取最近一档。
 
-桌面候选框和中英文模式提示共用 `pc.panel.backgroundImage`。候选框的图片透明度取自 `pc.panel.background` 的 alpha，模式提示取自 `pc.modeHint.background` 的 alpha。移动键盘用 `mobile.keyboard.backgroundImage`。七张内置背景均以 PNG 随 App 提供，图片 ID 是原图去掉 `.png` 后的文件名，例如雾山的 `ink-mist`。两个图片字段都可在 `light`、`dark` 中分别覆盖，空字符串清除该外观继承的图。[七款配方与 PNG 原图](themes/recipes/)
+桌面候选框和中英文模式提示共用 `pc.panel.backgroundImage`。候选框的图片透明度取自 `pc.panel.background` 的 alpha，模式提示取自 `pc.modeHint.background` 的 alpha。移动键盘用 `mobile.keyboard.backgroundImage`。内置背景以 PNG 随 App 提供，图片 ID 是原图去掉 `.png` 后的文件名，例如雾山的 `ink-mist`。两个图片字段都可在 `light`、`dark` 中分别覆盖，空字符串清除该外观继承的图。[主题配方与 PNG 原图](themes/recipes/)
 
 编辑器的「导入图片」接受 PNG、JPEG 和 WebP，最大 24 MiB、6400 万像素。导入会按比例缩至最长边 1600 像素以内，保存为用户数据目录下的 `theme-backgrounds/custom-<SHA-256>.png`。哈希取自转换后的 PNG。分享串和导出的主题 JSON 携带图片 ID；跨设备使用自选图片时，还需带上该 PNG，或在目标设备的编辑器里重新选择照片。
 

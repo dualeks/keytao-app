@@ -132,7 +132,9 @@ data class KeytaoKeyStyle(
 class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
     private val ui = root.getJSONObject("ui")
     private val font = root.getJSONObject("font")
-    private val fontFamily = if (font.isNull("effectiveFamily")) Typeface.DEFAULT else {
+    private val fontFamily = if (font.isNull("effectiveFamily")) {
+        if (font.optString("family") == "serif") Typeface.SERIF else Typeface.DEFAULT
+    } else {
         val file = font.optString("effectiveFile").takeIf { it.isNotEmpty() }
         val loaded = file?.let {
             runCatching {

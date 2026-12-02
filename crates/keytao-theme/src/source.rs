@@ -226,7 +226,7 @@ fn source_schema(preserve_local_text: bool) -> Value {
     key["swipeHintVisible"] = json!(true);
     let mut colors = style.clone();
     colors.as_object_mut().unwrap().retain(|_, v| v == "color");
-    let mobile = json!({"keyboard": {"background":"color","backgroundImage":"imageId","backgroundOpacity":1,"pageBackground":"color","key":key,
+    let mobile = json!({"keyboard": {"background":"color","backgroundImage":"imageId","backgroundOpacity":1,"pageBackground":"color","keySurface":"keySurface","key":key,
         "keyTypes":{"character":style,"function":style,"space":style,"enter":style,"backspace":style,"shift":style},
         "keyClasses":{"accent":style,"accentPunctuation":style},"keyStates":{"selected":colors,"shiftOn":colors},
         "toolbar":{"background":"color","foreground":"color","selectedForeground":"color",
@@ -357,6 +357,7 @@ fn validate_leaf(
         "panelMaterial" => serde_json::from_value::<crate::PanelMaterial>(value.clone())
             .ok()
             .map(|_| value.clone()),
+        "keySurface" => text.filter(|s| *s == "flat").map(|s| json!(s)),
         "commentPosition" => serde_json::from_value::<CommentPosition>(value.clone())
             .ok()
             .map(|_| value.clone()),

@@ -3157,8 +3157,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 guard keyDrawingBounds(key.rect).intersects(rect) else { continue }
                 let touchState = activeTouchState(forKeyAt: index, in: activeTouchSnapshot)
                 drawKey(
-                    key.spec,
-                    rect: key.rect,
+                    key,
                     keyIndex: index,
                     pressProgress: keyPressProgress(for: index, pressed: touchState.pressed),
                     pressedStackIndices: touchState.pressedStackIndices
@@ -4360,12 +4359,13 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func drawKey(
-        _ key: KeyTaoKeySpec,
-        rect: CGRect,
+        _ bounds: KeyRect,
         keyIndex: Int,
         pressProgress: CGFloat,
         pressedStackIndices: Set<Int> = []
     ) {
+        let key = bounds.spec
+        let rect = bounds.rect
         let context = UIGraphicsGetCurrentContext()
         context?.saveGState()
         defer { context?.restoreGState() }
@@ -4387,6 +4387,8 @@ final class KeyTaoIOSKeyboardView: UIView {
             return
         }
 
+        let label = displayLabel(key)
+        let command = actionForMode(key).type
         var keyRect = rect
         if pressProgress > 0, keyGlassGroup?.isHidden != false {
             keyRect.origin.y += pressProgress
@@ -4394,7 +4396,6 @@ final class KeyTaoIOSKeyboardView: UIView {
         drawKeySurface(keyRect, style: style, pressProgress: pressProgress)
         drawShiftStateDecoration(key, rect: keyRect, style: style)
 
-        let label = displayLabel(key)
         let baseSize = keyLabelSize(for: label, keySize: keyRect.size) * style.fontScale
         let font = fittedFont(for: label, size: baseSize, maxWidth: keyRect.width - 10, weight: style.fontWeight)
         let color = keyForegroundColor(style, pressProgress: pressProgress)
@@ -4408,7 +4409,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             return
         }
         let symbol: String?
-        switch actionForMode(key).type {
+        switch command {
         case KeyTaoCommandType.keyboardPicker: symbol = "\u{edcf}"
         case KeyTaoCommandType.dismissKeyboard: symbol = "\u{ea4e}"
         case KeyTaoCommandType.shift where key.icon != "label":
@@ -4689,7 +4690,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func keyDrawingBounds(_ rect: CGRect) -> CGRect {
-        rect.insetBy(dx: -4, dy: -5)
+        rect.insetBy(dx: -6, dy: -5)
     }
 
     private func invalidateKeyTouchFeedback(_ touch: ActiveTouch) {
@@ -5061,9 +5062,13 @@ final class KeyTaoIOSKeyboardView: UIView {
             )
         } else {
             let minimumRowHeight = compactLandscape ? KeyTaoIOSKeyboardSizing.minimumLandscapeKeyHeight : 36
-            let naturalRowHeight = max(minimumRowHeight, (availableHeight - verticalGapFloor * (rowCount + 1)) / rowCount)
+            let naturalRowHeight = max(
+                minimumRowHeight,
+                (availableHeight - verticalGapFloor * (rowCount + 1)) / rowCount
+            )
             let rowHeight = min(naturalRowHeight, keyboardMaxKeyHeight())
             let verticalGap = max(verticalGapFloor, (availableHeight - rowHeight * rowCount) / (rowCount + 1))
+            let startY = top + verticalGap
             keyboardScrollY = 0
             keyboardScrollContentHeight = availableHeight
             keyboardScrollViewportHeight = availableHeight
@@ -5072,7 +5077,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             appendRows(
                 rows,
                 rowIndexOffset: 0,
-                startY: top + verticalGap,
+                startY: startY,
                 rowHeight: rowHeight,
                 verticalGap: verticalGap,
                 sticky: false
@@ -7298,9 +7303,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         keyPressLastTimestamp = displayLink.timestamp
         recordRuntimeDisplayFrame(displayLink.timestamp, previous: previousTimestamp)
         guard previousTimestamp > 0 else { return }
-        let step = CGFloat(min(1, (displayLink.timestamp - previousTimestamp) / Self.keyPressAnimationDuration))
         var completed: [Int] = []
         for (keyIndex, var animation) in keyPressAnimations {
+            let step = CGFloat(min(1, (displayLink.timestamp - previousTimestamp) / Self.keyPressAnimationDuration))
             let delta = animation.target - animation.progress
             if abs(delta) <= step {
                 animation.progress = animation.target
@@ -8006,7 +8011,10 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func themedFont(size: CGFloat, weight: KeyTaoThemeFontWeight) -> UIFont {
-        .keytaoThemeFont(family: theme.font.effectiveFamily, size: size, weight: weight)
+        .keytaoThemeFont(
+            family: theme.font.effectiveFamily,
+            size: size, weight: weight
+        )
     }
 
     private static func loadLogoImage() -> UIImage? {
