@@ -1,12 +1,15 @@
 //! TSF display attribute provider for active composition text.
 
 use std::cell::{Cell, RefCell};
+use std::ffi::c_void;
 
 use windows::{
-    core::{implement, Error, Result, BSTR, GUID},
+    core::{implement, s, w, Error, Interface, Result, BSTR, GUID, HRESULT, PCWSTR},
     Win32::{
-        Foundation::{BOOL, COLORREF, E_INVALIDARG, S_FALSE},
+        Foundation::{BOOL, COLORREF, E_INVALIDARG, MAX_PATH, S_FALSE, S_OK},
         System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
+        System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW},
+        System::SystemInformation::GetSystemDirectoryW,
         UI::TextServices::{
             CLSID_TF_CategoryMgr, IEnumTfDisplayAttributeInfo, IEnumTfDisplayAttributeInfo_Impl,
             ITfCategoryMgr, ITfDisplayAttributeInfo, ITfDisplayAttributeInfo_Impl,
@@ -191,10 +194,36 @@ impl IEnumTfDisplayAttributeInfo_Impl for DisplayAttributeEnumerator_Impl {
     }
 }
 
+fn create_category_manager_without_com() -> Option<ITfCategoryMgr> {
+    unsafe {
+        let module = GetModuleHandleW(w!("msctf.dll")).ok().or_else(|| {
+            let mut directory = [0u16; MAX_PATH as usize];
+            let length = GetSystemDirectoryW(Some(&mut directory)) as usize;
+            if length == 0 || length >= directory.len() {
+                return None;
+            }
+            let mut path = directory[..length].to_vec();
+            path.extend("\\msctf.dll\0".encode_utf16());
+            // Keep a fallback load resident with the registered atoms.
+            LoadLibraryW(PCWSTR(path.as_ptr())).ok()
+        })?;
+        let proc = GetProcAddress(module, s!("TF_CreateCategoryMgr"))?;
+        let create: unsafe extern "system" fn(*mut *mut c_void) -> HRESULT =
+            std::mem::transmute(proc);
+        let mut manager = std::ptr::null_mut();
+        if create(&mut manager) != S_OK || manager.is_null() {
+            return None;
+        }
+        Some(ITfCategoryMgr::from_raw(manager))
+    }
+}
+
 pub(crate) fn register_atoms() -> Result<(u32, u32)> {
     unsafe {
-        let manager: ITfCategoryMgr =
-            CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
+        let manager = match create_category_manager_without_com() {
+            Some(manager) => manager,
+            None => CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?,
+        };
         Ok((
             manager.RegisterGUID(&GUID_DISPLAY_ATTRIBUTE_INPUT)?,
             manager.RegisterGUID(&GUID_DISPLAY_ATTRIBUTE_CONVERTED)?,

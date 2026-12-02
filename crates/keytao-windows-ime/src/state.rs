@@ -11,15 +11,16 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use windows::{
-    core::Interface,
+    core::{Interface, GUID},
     Win32::{
         Foundation::HWND,
         System::Threading::GetCurrentProcess,
         UI::Input::KeyboardAndMouse::GetFocus,
         UI::TextServices::{
-            ITfComposition, ITfContext, ITfDocumentMgr, ITfKeyEventSink, ITfSource,
-            ITfTextLayoutSink, ITfThreadFocusSink, ITfThreadMgr, ITfThreadMgrEventSink,
-            TF_TMAE_UIELEMENTENABLEDONLY, TF_TMF_UIELEMENTENABLEDONLY,
+            ITfCompartmentMgr, ITfComposition, ITfContext, ITfDocumentMgr, ITfKeyEventSink,
+            ITfSource, ITfTextLayoutSink, ITfThreadFocusSink, ITfThreadMgr, ITfThreadMgrEventSink,
+            GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
+            TF_CONVERSIONMODE_NATIVE, TF_TMAE_UIELEMENTENABLEDONLY, TF_TMF_UIELEMENTENABLEDONLY,
         },
     },
 };
@@ -190,6 +191,8 @@ pub struct TsfState {
     /// Cached `GUID_COMPARTMENT_KEYBOARD_OPENCLOSE`. A closed keyboard passes
     /// every keystroke through unaltered.
     pub keyboard_open: bool,
+    observed_keyboard_open: bool,
+    observed_conversion_mode: Option<u32>,
     /// The policy acknowledged by the running session;
     /// `None` after an engine (re)build, so the policy is pushed again.
     input_policy_applied: Option<InputContextPolicy>,
@@ -353,6 +356,8 @@ impl TsfState {
             input_context_source: None,
             input_context_document_mgr: None,
             keyboard_open: true,
+            observed_keyboard_open: true,
+            observed_conversion_mode: None,
             input_policy_applied: None,
             input_context_retry: InputContextRetry::default(),
             input_context_retry_source: None,
@@ -1259,11 +1264,43 @@ pub(crate) fn apply_open_close_change(shared_state: &SharedState) {
         let st = shared_state.borrow();
         (st.thread_mgr.clone(), st.keyboard_open)
     };
-    let open = crate::input_context::keyboard_is_open(thread_mgr.as_ref());
+    let open = read_thread_compartment(thread_mgr.as_ref(), &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE)
+        .map(|value| value != 0);
+    if let Some(open) = open {
+        let previous =
+            std::mem::replace(&mut shared_state.borrow_mut().observed_keyboard_open, open);
+        if previous != open {
+            keytao_core::rt_log!(Level::Info, "input", "keyboard_open_changed", open = open);
+        }
+    }
+    let open = open.unwrap_or(true);
     if open == current {
         return;
     }
     set_keyboard_open_state(shared_state, open);
+}
+
+fn read_thread_compartment(thread_mgr: Option<&ITfThreadMgr>, guid: &GUID) -> Option<i32> {
+    let manager = thread_mgr?.cast::<ITfCompartmentMgr>().ok()?;
+    let value = unsafe {
+        let compartment = manager.GetCompartment(guid).ok()?;
+        compartment.GetValue().ok()?
+    };
+    if value.is_empty() {
+        return None;
+    }
+    i32::try_from(&value).ok()
+}
+
+pub(crate) fn initialize_compartment_log(shared_state: &SharedState, thread_mgr: &ITfThreadMgr) {
+    let open = crate::input_context::keyboard_is_open(Some(thread_mgr));
+    let mode = read_thread_compartment(
+        Some(thread_mgr),
+        &GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION,
+    );
+    let mut st = shared_state.borrow_mut();
+    st.observed_keyboard_open = open;
+    st.observed_conversion_mode = mode.map(|mode| mode as u32);
 }
 
 /// `GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION` changed. The language bar
@@ -1273,8 +1310,27 @@ pub(crate) fn apply_conversion_mode_change(shared_state: &SharedState) {
         let st = shared_state.borrow();
         (st.thread_mgr.clone(), st.english_mode)
     };
-    let Some(ascii_mode) = crate::input_context::conversion_mode_is_ascii(thread_mgr.as_ref())
-    else {
+    let ascii_mode = crate::input_context::conversion_mode_is_ascii(thread_mgr.as_ref());
+    if let Some(mode) = read_thread_compartment(
+        thread_mgr.as_ref(),
+        &GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION,
+    ) {
+        let mode = mode as u32;
+        let previous = shared_state
+            .borrow_mut()
+            .observed_conversion_mode
+            .replace(mode);
+        if previous != Some(mode) {
+            keytao_core::rt_log!(
+                Level::Info,
+                "input",
+                "conversion_mode_changed",
+                mode = mode,
+                ascii = mode & TF_CONVERSIONMODE_NATIVE == 0,
+            );
+        }
+    }
+    let Some(ascii_mode) = ascii_mode else {
         return;
     };
     if ascii_mode == current {

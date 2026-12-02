@@ -7,9 +7,9 @@
 //!   4. ITfTextInputProcessor::Deactivate → unadvise, cleanup
 
 use windows::{
-    core::{implement, IUnknown, Interface, Result, GUID},
+    core::{implement, Error, IUnknown, Interface, Result, GUID},
     Win32::{
-        Foundation::{BOOL, CLASS_E_NOAGGREGATION, E_POINTER},
+        Foundation::{BOOL, CLASS_E_NOAGGREGATION, E_INVALIDARG, E_POINTER},
         System::Com::{IClassFactory, IClassFactory_Impl},
         UI::TextServices::*,
     },
@@ -25,11 +25,11 @@ use crate::{
         append_diagnostic, apply_context_compartment_change, apply_conversion_mode_change,
         apply_open_close_change, clear_compartment_sinks, clear_context_compartment_sinks,
         context_compartment_sinks_cover, hide_ime_windows, host_executable_basename,
-        input_context_matches, input_document_matches, new_shared_state,
-        publish_initial_compartments, refresh_engine_for_focus, refresh_input_context,
-        refresh_language_bar, reset_input_for_focus_change, same_com_object, start_engine_warmup,
-        store_compartment_sink, store_context_compartment_sinks, terminate_input_now,
-        CompartmentSinkRegistration, SharedState, WeakState,
+        initialize_compartment_log, input_context_matches, input_document_matches,
+        new_shared_state, publish_initial_compartments, refresh_engine_for_focus,
+        refresh_input_context, refresh_language_bar, reset_input_for_focus_change, same_com_object,
+        start_engine_warmup, store_compartment_sink, store_context_compartment_sinks,
+        terminate_input_now, CompartmentSinkRegistration, SharedState, WeakState,
     },
 };
 
@@ -114,17 +114,39 @@ fn activate_service(
         st.converted_display_attribute_atom = None;
     }
 
-    let thread_mgr = thread_mgr.ok_or(windows::core::Error::from(
-        windows::Win32::Foundation::E_INVALIDARG,
-    ))?;
-    pin_module()?;
+    fn activation_error(stage: &str, error: Error) -> Error {
+        keytao_core::rt_log!(
+            keytao_core::runtime_log::Level::Info,
+            "lifecycle",
+            "tsf_activate_failed",
+            stage = stage,
+            hr = error.code().0,
+            host_exe = host_executable_basename(),
+        );
+        error
+    }
+
+    let thread_mgr =
+        thread_mgr.ok_or_else(|| activation_error("null_thread_mgr", E_INVALIDARG.into()))?;
+    pin_module().map_err(|error| activation_error("pin_module", error))?;
     let thread_mgr_flags = thread_mgr
         .cast::<ITfThreadMgrEx>()
         .ok()
         .and_then(|manager| unsafe { manager.GetActiveFlags().ok() })
         .unwrap_or(0);
     let (display_attribute_atom, converted_display_attribute_atom) =
-        display_attribute::register_atoms()?;
+        match display_attribute::register_atoms() {
+            Ok((input, converted)) => (Some(input), Some(converted)),
+            Err(error) => {
+                keytao_core::rt_log!(
+                    keytao_core::runtime_log::Level::Info,
+                    "lifecycle",
+                    "tsf_display_attributes_unavailable",
+                    hr = error.code().0,
+                );
+                (None, None)
+            }
+        };
 
     {
         let mut st = state.borrow_mut();
@@ -137,8 +159,8 @@ fn activate_service(
         st.client_id = client_id;
         st.activation_flags = activation_flags;
         st.thread_mgr_flags = thread_mgr_flags;
-        st.display_attribute_atom = Some(display_attribute_atom);
-        st.converted_display_attribute_atom = Some(converted_display_attribute_atom);
+        st.display_attribute_atom = display_attribute_atom;
+        st.converted_display_attribute_atom = converted_display_attribute_atom;
     }
 
     let key_sink = KeyEventSink {
@@ -147,13 +169,15 @@ fn activate_service(
     };
     let key_sink_iface: ITfKeyEventSink = key_sink.into();
 
-    let keystroke_mgr: ITfKeystrokeMgr = thread_mgr.cast()?;
+    let keystroke_mgr: ITfKeystrokeMgr = thread_mgr
+        .cast()
+        .map_err(|error| activation_error("cast_keystroke_mgr", error))?;
     let advise_result =
         unsafe { keystroke_mgr.AdviseKeyEventSink(client_id, &key_sink_iface, BOOL::from(true)) };
     if let Err(error) = advise_result {
         reset_activation(state);
         append_diagnostic(format!("AdviseKeyEventSink failed: {error}"));
-        return Err(error);
+        return Err(activation_error("advise_key_event_sink", error));
     }
 
     let thread_sink = ThreadMgrEventSink {
@@ -169,7 +193,7 @@ fn activate_service(
             }
             reset_activation(state);
             append_diagnostic(format!("Query ITfSource failed: {error}"));
-            return Err(error);
+            return Err(activation_error("cast_thread_source", error));
         }
     };
     let thread_sink_cookie =
@@ -181,7 +205,7 @@ fn activate_service(
                 }
                 reset_activation(state);
                 append_diagnostic(format!("Advise ThreadMgrEventSink failed: {error}"));
-                return Err(error);
+                return Err(activation_error("advise_thread_mgr_sink", error));
             }
         };
 
@@ -200,7 +224,7 @@ fn activate_service(
                 }
                 reset_activation(state);
                 append_diagnostic(format!("Advise ThreadFocusSink failed: {error}"));
-                return Err(error);
+                return Err(activation_error("advise_thread_focus_sink", error));
             }
         };
 
@@ -215,6 +239,7 @@ fn activate_service(
     st.language_bar_enabled = true;
     drop(st);
 
+    initialize_compartment_log(state, thread_mgr);
     advise_compartment_sinks(state, thread_mgr);
     publish_initial_compartments(state);
 
@@ -225,7 +250,9 @@ fn activate_service(
         "tsf_activated",
         host_exe = host_executable_basename(),
         activation_flags = activation_flags,
-        thread_manager_flags = thread_mgr_flags
+        thread_manager_flags = thread_mgr_flags,
+        keyboard_open = crate::input_context::keyboard_is_open(Some(thread_mgr)),
+        ascii_mode = crate::input_context::conversion_mode_is_ascii(Some(thread_mgr))
     );
     append_diagnostic(format!(
         "TSF activated client_id={client_id} activation_flags=0x{activation_flags:08x} thread_mgr_flags=0x{thread_mgr_flags:08x}"

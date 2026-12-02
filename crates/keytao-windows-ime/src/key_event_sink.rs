@@ -1309,6 +1309,9 @@ fn probe_caret(
                     return None;
                 }
                 if range_is_line_break(ec, &range) {
+                    if diagnostics_enabled() {
+                        append_diagnostic(format!("caret probe range={kind} skipped=line_break"));
+                    }
                     return None;
                 }
                 try_range(kind, &range, adjacent, Some((shift_hr, shifted)))
