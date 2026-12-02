@@ -3452,9 +3452,16 @@ mod desktop {
         chord_composer: bool,
         shortcuts: Vec<SchemaShortcut>,
         paging_symbol_bindings: Vec<SchemaShortcut>,
+        shift_space_option_binding: Option<(OptionAction, String)>,
         speller_alphabet: String,
         modifier_taps: Vec<u32>,
         switch_names: Option<Vec<String>>,
+    }
+
+    enum OptionAction {
+        Toggle,
+        Set,
+        Unset,
     }
 
     enum PagingSymbol {
@@ -3748,6 +3755,26 @@ mod desktop {
             cached
         }
 
+        fn apply_shift_space_binding_locked(&self) -> bool {
+            let Ok(status) = self.session.status() else {
+                return false;
+            };
+            if status.is_composing {
+                return false;
+            }
+            let policy = self.schema_key_policy(status.schema_id());
+            let Some((action, name)) = &policy.shift_space_option_binding else {
+                return false;
+            };
+            let enabled = match action {
+                OptionAction::Toggle => !get_session_option(&self.session, name),
+                OptionAction::Set => true,
+                OptionAction::Unset => false,
+            };
+            set_session_option(&self.session, name, enabled);
+            true
+        }
+
         fn switches_before_shortcut(&self, keycode: u32, mask: u32) -> Vec<SchemaSwitchSetting> {
             if mask & RIME_RELEASE_MASK != 0 {
                 return Vec::new();
@@ -3863,11 +3890,22 @@ mod desktop {
             } else {
                 self.switches_before_shortcut(keycode, mask)
             };
-            let status = if paged {
+            let mut status = if paged {
                 KeyStatus::Accept
             } else {
                 self.session.process_key(key_event(keycode, mask))
             };
+            // ponytail: Restore only option actions; select/send and inline ASCII preedit keep
+            // librime 1.18 behavior. Remove once librime restores the Shift+space clause.
+            // Only plain or undeclared options qualify; indexed and grouped targets are skipped.
+            if matches!(status, KeyStatus::Pass)
+                && keycode == key_policy::XK_SPACE
+                && mask == RIME_MOD_SHIFT
+                && get_session_option(&self.session, "ascii_mode")
+                && self.apply_shift_space_binding_locked()
+            {
+                status = KeyStatus::Accept;
+            }
             let mut state = extract_state_with_commit(self);
             if matches!(status, KeyStatus::Accept) {
                 state.switch_hint = switches
@@ -4471,11 +4509,12 @@ mod desktop {
             let has_chord = processors
                 .iter()
                 .any(|processor| processor.split('@').next() == Some("chord_composer"));
+            let mut shift_space_option_binding = None;
             let (mut shortcuts, paging_symbol_bindings) = if processors
                 .iter()
                 .any(|processor| processor.split('@').next() == Some("key_binder"))
             {
-                schema_binder_shortcuts_locked(config)
+                schema_binder_shortcuts_locked(config, &mut shift_space_option_binding)
             } else {
                 (Vec::new(), Vec::new())
             };
@@ -4507,6 +4546,7 @@ mod desktop {
                 chord_composer: has_chord,
                 shortcuts,
                 paging_symbol_bindings,
+                shift_space_option_binding,
                 speller_alphabet: config_string_locked(config, "speller/alphabet")
                     .unwrap_or_default(),
                 modifier_taps,
@@ -4528,6 +4568,7 @@ mod desktop {
 
     fn schema_binder_shortcuts_locked(
         config: &mut RimeConfig,
+        shift_space_option_binding: &mut Option<(OptionAction, String)>,
     ) -> (Vec<SchemaShortcut>, Vec<SchemaShortcut>) {
         let mut shortcuts = Vec::new();
         let mut paging_symbol_bindings = Vec::new();
@@ -4550,9 +4591,10 @@ mod desktop {
                 let Some(path) = cstr_to_str(iterator.path) else {
                     continue;
                 };
-                let action = [
+                let actions = [
                     "send", "send_sequence", "toggle", "set_option", "unset_option", "select",
-                ]
+                ];
+                let action = actions
                     .into_iter()
                     .find(|name| config_string_locked(config, &format!("{path}/{name}")).is_some());
                 let (Some(accept), Some(when)) = (
@@ -4583,8 +4625,61 @@ mod desktop {
                     _ => None,
                 };
                 shortcuts.extend(shortcut);
+                if when == "always"
+                    && accept.ends_with("+space")
+                    && SchemaShortcut::parse(&accept, &when).is_some_and(|binding| {
+                        (binding.key, binding.modifiers) == (key_policy::XK_SPACE, RIME_MOD_SHIFT)
+                    })
+                {
+                    // An empty send_sequence also takes precedence over an earlier option action.
+                    let binding = rime_api_member!(api, config_get_cstring).and_then(|get| {
+                        actions.into_iter().find_map(|action| {
+                            let key = CString::new(format!("{path}/{action}")).ok()?;
+                            cstr_to_str(get(config, key.as_ptr())).map(|target| (action, target))
+                        })
+                    });
+                    if let Some((action, target)) = binding {
+                        *shift_space_option_binding = match action {
+                            "toggle" => Some((OptionAction::Toggle, target)),
+                            "set_option" => Some((OptionAction::Set, target)),
+                            "unset_option" => Some((OptionAction::Unset, target)),
+                            _ => None,
+                        }
+                        .filter(|(_, target)| !target.is_empty() && !target.starts_with('@'));
+                    }
+                }
             }
             end(&mut iterator);
+
+            if let Some((_, target)) = shift_space_option_binding.as_ref() {
+                if begin(&mut iterator, config, c"switches".as_ptr()) != 0 {
+                    while next(&mut iterator) != 0 {
+                        let Some(path) = cstr_to_str(iterator.path) else {
+                            continue;
+                        };
+                        let Ok(key) = CString::new(format!("{path}/options")) else {
+                            continue;
+                        };
+                        let mut options = std::mem::zeroed();
+                        if begin(&mut options, config, key.as_ptr()) == 0 {
+                            continue;
+                        }
+                        let mut grouped = config_string_locked(config, &format!("{path}/name"))
+                            .as_ref() == Some(target);
+                        while !grouped && next(&mut options) != 0 {
+                            grouped = cstr_to_str(options.path)
+                                .and_then(|path| config_string_locked(config, &path))
+                                .as_ref() == Some(target);
+                        }
+                        end(&mut options);
+                        if grouped {
+                            *shift_space_option_binding = None;
+                            break;
+                        }
+                    }
+                    end(&mut iterator);
+                }
+            }
         }
         (shortcuts, paging_symbol_bindings)
     }

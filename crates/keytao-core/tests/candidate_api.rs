@@ -662,6 +662,47 @@ fn configured_switch_chords_are_advertised_and_noop_shift_preserves_mode() {
 }
 
 #[test]
+fn shift_space_fallback_preserves_lock_and_radio_switches() {
+    use keytao_core::{RIME_MOD_LOCK, RIME_MOD_SHIFT};
+
+    let _serialized = serialized();
+    for target in ["ascii_mode", "punctuation_ascii"] {
+        let dir = smoke_fixture::scratch_dir("shift-space-fallback");
+        smoke_fixture::write(&dir).unwrap();
+        let schema_path = dir.join(format!("{}.schema.yaml", smoke_fixture::SCHEMA_ID));
+        let schema = std::fs::read_to_string(&schema_path).unwrap();
+        std::fs::write(
+            schema_path,
+            format!(
+                "{schema}\nkey_binder:\n  bindings:\n    - {{when: always, accept: Shift+space, toggle: {target}}}\n"
+            ),
+        )
+        .unwrap();
+        let runtime = ImeRuntime::with_dirs(&dir, dir.to_string_lossy().into_owned());
+        runtime.init().unwrap();
+        let session = runtime.create_session().unwrap();
+        session.set_ascii_mode(true).unwrap();
+
+        if target == "ascii_mode" {
+            let result = session
+                .process_key_result(b' '.into(), RIME_MOD_SHIFT | RIME_MOD_LOCK)
+                .unwrap();
+            assert!(!result.accepted, "Caps Lock must prevent the Shift+space binding");
+            assert!(result.state.ascii_mode);
+        } else {
+            assert!(session.get_option("punctuation_cjk"));
+            assert!(!session.get_option("punctuation_ascii"));
+            session.process_key_result(b' '.into(), RIME_MOD_SHIFT).unwrap();
+            assert!(!(session.get_option("punctuation_ascii") && session.get_option("punctuation_cjk")));
+        }
+
+        drop(session);
+        drop(runtime);
+        cleanup(&dir);
+    }
+}
+
+#[test]
 fn lua_candidate_shortcuts_follow_deployed_settings_only_when_candidates_are_visible() {
     use keytao_core::{key_policy, RIME_MOD_CONTROL, RIME_RELEASE_MASK};
 
