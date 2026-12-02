@@ -33,6 +33,10 @@ class _StatusCore implements RustLibApi {
   }
 
   @override
+  Future<String> crateApiCoreGetSchemeSyncState() async =>
+      '{"settings":{},"follow_account_sync":false,"synced_schemes":[]}';
+
+  @override
   Future<String> crateApiCoreSetSchemeSyncPreferences({
     bool? followAccountSync,
     String? schemeKey,

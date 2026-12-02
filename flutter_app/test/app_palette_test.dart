@@ -130,6 +130,36 @@ void main() {
     },
   );
 
+  test('translucent skin accent is composited over an opaque ground', () async {
+    final controller = _SkinController();
+    addTearDown(controller.dispose);
+    final snapshot = await controller.getThemeEditor();
+    const rawAccent = Color(0x803264D0);
+    for (final (brightness, variant) in [
+      (Brightness.light, 'resolvedLight'),
+      (Brightness.dark, 'resolvedDark'),
+    ]) {
+      final skin = snapshot[variant] as Map<String, dynamic>;
+      skin['ui']['accentColor'] = {
+        'alpha': 128,
+        'red': 50,
+        'green': 100,
+        'blue': 208,
+      };
+      if (brightness == Brightness.light) {
+        skin['ui']['backgroundColor'] = {
+          'alpha': 255,
+          'red': 255,
+          'green': 255,
+          'blue': 255,
+        };
+      }
+      final result = AppPalette.fromSkin(skin, brightness, mobile: false);
+      expect(result.accent.a, 1);
+      expect(result.accent, Color.alphaBlend(rawAccent, result.palette.ground));
+    }
+  });
+
   test('accent tint keeps app text at WCAG AA contrast', () {
     for (final brightness in Brightness.values) {
       final base = brightness == Brightness.dark
