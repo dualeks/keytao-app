@@ -1103,15 +1103,6 @@ final class KeyTaoIOSEngine {
         return keysym == 0 ? nil : keysym
     }
 
-    /// Converts a Unicode scalar offset from `ImeState` into the UTF-16 unit
-    /// offset UIKit expects.
-    static func utf16Offset(in text: String, charOffset: Int) -> Int {
-        guard charOffset > 0 else {
-            return 0
-        }
-        return text.withCString { Int(keytao_utf16_offset_from_chars($0, UInt32(charOffset))) }
-    }
-
     func setAsciiMode(_ enabled: Bool) -> KeyTaoImeState {
         guard let session, let state = decodeState(keytao_session_set_ascii_mode_json(session, enabled)) else {
             var empty = KeyTaoImeState.empty

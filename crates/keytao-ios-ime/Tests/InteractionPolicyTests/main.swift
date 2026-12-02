@@ -768,6 +768,27 @@ expect(
 expect(keyTaoBackwardDeletionBatch("中", remainingLimit: 0), [], "an exhausted deletion budget is a no-op")
 expect(keyTaoBackwardDeletionBatch("中", remainingLimit: -1), [], "a negative deletion budget is a no-op")
 
+expect(
+    keyTaoMarkedTextSelectedRange(preedit: "j", cursor: 1),
+    NSRange(location: 1, length: 0),
+    "a 顶功 trigger letter is marked with the caret after it, not selected"
+)
+expect(
+    keyTaoMarkedTextSelectedRange(preedit: "fygl", cursor: 4),
+    NSRange(location: 4, length: 0),
+    "a raw code keeps the caret at its end"
+)
+expect(
+    keyTaoMarkedTextSelectedRange(preedit: "😀a", cursor: 1),
+    NSRange(location: 2, length: 0),
+    "scalar offsets convert to UTF-16"
+)
+expect(
+    keyTaoMarkedTextSelectedRange(preedit: "ab", cursor: 9),
+    NSRange(location: 2, length: 0),
+    "an out-of-range cursor is clamped"
+)
+
 let firstMarkedDocument = UUID()
 let nextMarkedDocument = UUID()
 var markedOwnership = KeyTaoMarkedTextOwnership()

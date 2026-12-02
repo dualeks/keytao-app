@@ -906,7 +906,7 @@ class _CurrentSchemeHero extends StatelessWidget {
                     ),
                   ],
                 ),
-              if (!c.isAndroid)
+              if (!c.isMobile)
                 ActionButton(
                   AppStrings.openDirectory,
                   key: const ValueKey('input-open-directory-button'),
