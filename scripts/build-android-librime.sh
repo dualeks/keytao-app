@@ -48,7 +48,7 @@ checkout_repo() {
 prepare_source() {
     checkout_repo https://github.com/rime/librime.git "$LIBRIME_VERSION" "$source_dir"
     git -C "$source_dir" submodule update --init --depth 1 \
-        deps/glog deps/leveldb deps/marisa-trie deps/opencc deps/yaml-cpp
+        deps/spdlog deps/leveldb deps/marisa-trie deps/opencc deps/yaml-cpp
     # Upstream: fcitx5-android/prebuilder d7774b67a46237ed53aae913c7f02ddb367f647c.
     # Keep RimeSetOption save_options persistence and deprecated-config handling.
     if git -C "$source_dir" apply --check "$PATCH"; then
@@ -107,8 +107,6 @@ build_abi() {
         -DBUILD_SHARED_LIBS=OFF
     )
     note "Building Android librime dependencies for $abi"
-    build_project glog "$source_dir/deps/glog" -DBUILD_TESTING=OFF -DWITH_GFLAGS=OFF \
-        -DWITH_UNWIND=none -DCMAKE_CXX_STANDARD_LIBRARIES=-llog
     build_project yaml-cpp "$source_dir/deps/yaml-cpp" \
         -DYAML_CPP_BUILD_CONTRIB=OFF -DYAML_CPP_BUILD_TESTS=OFF -DYAML_CPP_BUILD_TOOLS=OFF
     # Today's Android runtime has no snappy; existing LevelDB data was written without it.
@@ -138,7 +136,6 @@ build_abi() {
         -DCMAKE_CXX_STANDARD_LIBRARIES=-llog \
         -DBoost_NO_SYSTEM_PATHS=ON -DBoost_NO_BOOST_CMAKE=ON \
         -DBoost_ROOT="$prefix" -DBoost_INCLUDE_DIR="$prefix/include" -DBOOST_ROOT="$prefix" \
-        -DGlog_INCLUDE_PATH="$prefix/include" -DGlog_LIBRARY="$prefix/lib/libglog.a" \
         -DYamlCpp_INCLUDE_PATH="$prefix/include" -DYamlCpp_NEW_API="$prefix/include" -DYamlCpp_LIBRARY="$prefix/lib/libyaml-cpp.a" \
         -DLevelDb_INCLUDE_PATH="$prefix/include" -DLevelDb_LIBRARY="$prefix/lib/libleveldb.a" \
         -DMarisa_INCLUDE_PATH="$prefix/include" -DMarisa_LIBRARY="$prefix/lib/libmarisa.a" \

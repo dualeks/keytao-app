@@ -1,22 +1,9 @@
-diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 8faa61f8..671622ce 100644
---- a/src/CMakeLists.txt
-+++ b/src/CMakeLists.txt
-@@ -166,6 +166,8 @@ if(BUILD_SHARED_LIBS)
- else()
-   add_library(rime-static STATIC ${rime_src})
-   target_link_libraries(rime-static ${rime_deps})
-+  target_compile_options(rime-static PRIVATE "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.")
-+  target_compile_definitions(rime-static PRIVATE BOOST_DISABLE_CURRENT_LOCATION BOOST_ALL_NO_EMBEDDED_GDB_SCRIPTS)
-   set_target_properties(rime-static PROPERTIES
-     OUTPUT_NAME "rime" PREFIX "lib"
-     ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/lib)
 diff --git a/src/rime/engine.cc b/src/rime/engine.cc
-index 4a54f64c..2efe0c93 100644
+index 67d4f812..e6b60a0e 100644
 --- a/src/rime/engine.cc
 +++ b/src/rime/engine.cc
-@@ -52,7 +52,6 @@ class ConcreteEngine : public Engine {
-   vector<of<Filter>> filters_;
+@@ -120,7 +120,6 @@ class ConcreteEngine : public Engine {
+   vector<ComponentEntry<Filter>> filters_;
    vector<of<Formatter>> formatters_;
    vector<of<Processor>> post_processors_;
 -  an<Switcher> switcher_;
@@ -85,10 +72,10 @@ index a69ae741..9b3d4b16 100644
    time_t last_active_time_ = 0;
    string commit_text_;
  };
-diff --git a/src/rime_api_impl.h b/src/rime_api_impl.h
-index 30f4514f..c17d4794 100644
---- a/src/rime_api_impl.h
-+++ b/src/rime_api_impl.h
+diff --git a/src/rime_api_impl.cc b/src/rime_api_impl.cc
+index 9c9a2910..9d79b06a 100644
+--- a/src/rime_api_impl.cc
++++ b/src/rime_api_impl.cc
 @@ -17,6 +17,8 @@
  #include <rime/setup.h>
  #include <rime/signature.h>

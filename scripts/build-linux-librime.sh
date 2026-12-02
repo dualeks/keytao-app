@@ -16,7 +16,7 @@ DEPS_PREFIX="$WORK_DIR/deps"
 
 git clone --depth 1 --branch "$LIBRIME_VERSION" https://github.com/rime/librime.git "$SOURCE_DIR"
 git -C "$SOURCE_DIR" submodule update --init --depth 1 \
-  deps/glog deps/leveldb deps/marisa-trie deps/opencc deps/yaml-cpp
+  deps/spdlog deps/leveldb deps/marisa-trie deps/opencc deps/yaml-cpp
 
 checkout_plugin_revision() {
   local repository="$1" revision="$2" destination="$3"
@@ -47,13 +47,11 @@ build_dependency() {
   cmake --build "$WORK_DIR/build/$name" --target install
 }
 
-build_dependency glog "$SOURCE_DIR/deps/glog" \
-  -DBUILD_TESTING=OFF -DWITH_GFLAGS=OFF -DWITH_UNWIND=none
 build_dependency yaml "$SOURCE_DIR/deps/yaml-cpp" \
   -DYAML_CPP_BUILD_CONTRIB=OFF -DYAML_CPP_BUILD_TESTS=OFF -DYAML_CPP_BUILD_TOOLS=OFF
 build_dependency leveldb "$SOURCE_DIR/deps/leveldb" \
   -DLEVELDB_BUILD_BENCHMARKS=OFF -DLEVELDB_BUILD_TESTS=OFF \
-  -DHAVE_CRC32C=OFF -DHAVE_TCMALLOC=OFF -DHAVE_SNAPPY=ON
+  -DHAVE_CRC32C=OFF -DHAVE_ZSTD=OFF -DHAVE_TCMALLOC=OFF -DHAVE_SNAPPY=ON
 # Existing user databases may contain Snappy-compressed blocks.
 grep -Eq '^#define HAVE_SNAPPY 1$' "$WORK_DIR/build/leveldb/include/port/port_config.h" \
   || { echo 'LevelDB must support Snappy to read existing user databases' >&2; exit 1; }
