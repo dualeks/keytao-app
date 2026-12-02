@@ -662,6 +662,298 @@ fn install_variant_receipt(mut receipt: InstallReceipt, variant: &str) -> Instal
     receipt
 }
 
+fn install_upstream_fixture(
+    mut receipt: InstallReceipt,
+    variant: &str,
+    package: &RemotePackage,
+) -> Result<InstallReceipt, String> {
+    let source = variant_source(variant)?;
+    let archive = receipt.work.join("upstream.zip");
+    archive_at(
+        &archive,
+        &[
+            (
+                "default.yaml",
+                &format!(
+                    "schema_list: [{{schema: {source}}}, {{schema: wx_extra}}]\n\
+                     punctuator: {{full_shape: {{'.': '。'}}, half_shape: {{'.': '.'}}}}\n"
+                ),
+            ),
+            (
+                &format!("{source}.schema.yaml"),
+                &format!(
+                    "schema: {{schema_id: {source}, name: Upstream fixture, version: '1'}}\n\
+                     engine: {{translators: [table_translator]}}\n\
+                     translator: {{dictionary: {source}, enable_user_dict: false}}\n"
+                ),
+            ),
+            (
+                "wx_extra.schema.yaml",
+                &format!(
+                    "schema: {{schema_id: wx_extra, name: Upstream extra, version: '1'}}\n\
+                     engine: {{translators: [table_translator]}}\n\
+                     translator: {{dictionary: {source}, enable_user_dict: false}}\n"
+                ),
+            ),
+            (
+                &format!("{source}.dict.yaml"),
+                &format!("---\nname: {source}\nversion: '1'\n...\n词\tci\n"),
+            ),
+            ("wanxiang_algebra.yaml", ALGEBRA),
+            (
+                "dicts/extra.dict.yaml",
+                "---\nname: extra\nversion: '1'\n...\n乙\tb\n",
+            ),
+            ("lua/wanxiang/fixture.lua", "return function() end\n"),
+            ("custom/wx_extra.custom.yaml", "patch: {}\n"),
+        ],
+    );
+    let files = extract_upstream(&archive, &receipt.work.join("files"), package, variant)?;
+    commit_files(
+        &mut receipt,
+        files,
+        package,
+        DOWNLOAD_SHA256.into(),
+        variant,
+    )?;
+    Ok(receipt)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "ios"))]
+#[tokio::test]
+async fn isolated_portable_status_offers_update_without_losing_deployment() {
+    let root = TestRoot::new();
+    let host = crate::scheme_host::tests::AddonHost::new(&root.path);
+    host.write_bundled_keytao();
+    let status = manage_wanxiang_with(
+        &host.core,
+        true,
+        "zrm".into(),
+        &host,
+        |receipt, variant| async move { Ok(install_variant_receipt(receipt, &variant)) },
+    )
+    .await
+    .unwrap();
+    assert!(status.installed && status.deployed);
+    assert_eq!(status.variant, "zrm");
+    assert_eq!(status.version, "");
+}
+
+#[test]
+fn isolated_upstream_status_keeps_the_release_version() {
+    assert_eq!(
+        isolated_upstream_fixture_version(&fixture_package()),
+        VERSION
+    );
+}
+
+#[test]
+fn isolated_upstream_status_reserves_the_empty_version_for_portable_installs() {
+    let package = package_for_install(Err("version lookup unavailable".into()), "base").unwrap();
+    assert!(!isolated_upstream_fixture_version(&package).is_empty());
+}
+
+fn isolated_upstream_fixture_version(package: &RemotePackage) -> String {
+    let root = TestRoot::new();
+    let host = crate::scheme_host::tests::AddonHost::new(&root.path);
+    assert!(!RuntimeDirs::needs_migration(&root.path));
+    let mut receipt = InstallReceipt::new(&root.path).unwrap();
+    receipt.attach_store(&host.core, SCHEMA_ID).unwrap();
+    let mut receipt = install_upstream_fixture(receipt, "base", package).unwrap();
+    receipt.commit_store(true).unwrap();
+    receipt.finish().unwrap();
+    let status = wanxiang_status(&host.core, &root.path).unwrap();
+    assert!(status.installed);
+    assert!(!status.deployed);
+    assert_eq!(status.variant, "base");
+    status.version
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "ios"))]
+#[tokio::test]
+async fn isolated_portable_upgrade_replaces_sources_and_preserves_userdb() {
+    for (variant, source) in [("base", "wanxiang"), ("zrm", "wanxiang_pro")] {
+        let root = TestRoot::new();
+        let host = crate::scheme_host::tests::AddonHost::new(&root.path);
+        host.write_bundled_keytao();
+        let previous = manage_wanxiang_with(
+            &host.core,
+            true,
+            variant.into(),
+            &host,
+            |receipt, variant| async move { Ok(install_variant_receipt(receipt, &variant)) },
+        )
+        .await
+        .unwrap();
+        assert!(previous.installed && previous.deployed, "{variant}");
+        let store = crate::addon_store::isolated_files(&host.core, SCHEMA_ID).unwrap();
+        let runtime = root.path.join("runtime/wanxiang");
+        for directory in [&store, &runtime] {
+            assert!(directory.join("wanxiang-dicts").is_dir(), "{variant}");
+            assert!(
+                fs::read_to_string(directory.join("wanxiang.schema.yaml"))
+                    .unwrap()
+                    .contains("18.0.5-keytao-basic")
+            );
+        }
+        let userdb = runtime.join("wanxiang.userdb");
+        fs::create_dir(&userdb).unwrap();
+        let learned = userdb.join("00001.log");
+        fs::write(&learned, b"learned").unwrap();
+
+        let status = manage_wanxiang_with(
+            &host.core,
+            true,
+            variant.into(),
+            &host,
+            |receipt, variant| async move {
+                install_upstream_fixture(receipt, &variant, &fixture_package())
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{variant} upgrade failed: {error}"));
+        assert!(status.installed && status.deployed, "{variant}");
+        assert_eq!(status.variant, variant);
+        assert_eq!(status.version, VERSION);
+        let upstream_paths = BTreeSet::from([
+            format!("{source}.schema.yaml"),
+            format!("{source}.dict.yaml"),
+            "wx_extra.schema.yaml".into(),
+            "default.yaml".into(),
+            "wanxiang_algebra.yaml".into(),
+            "dicts/extra.dict.yaml".into(),
+            "lua/wanxiang/fixture.lua".into(),
+            "custom/wx_extra.custom.yaml".into(),
+            NOTICE.into(),
+        ]);
+        let stored_paths = crate::addon_store::source_files(&host.core, SCHEMA_ID)
+            .unwrap()
+            .into_iter()
+            .map(|(_, relative)| relative.to_str().unwrap().to_owned())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(stored_paths, upstream_paths, "{variant}");
+        for relative in upstream_paths {
+            assert_eq!(
+                fs::read(runtime.join(&relative))
+                    .unwrap_or_else(|error| panic!("{variant} runtime {relative}: {error}")),
+                fs::read(store.join(&relative)).unwrap(),
+                "{variant} runtime {relative}"
+            );
+        }
+        assert!(!store.join("wanxiang-dicts").exists(), "{variant}");
+        match fs::read_dir(runtime.join("wanxiang-dicts")) {
+            Ok(mut entries) => assert!(entries.next().is_none(), "{variant} kept old dictionaries"),
+            Err(error) => assert_eq!(error.kind(), io::ErrorKind::NotFound, "{variant}"),
+        }
+        if source != SCHEMA_ID {
+            assert!(!runtime.join("wanxiang.schema.yaml").exists(), "{variant}");
+            assert!(!runtime.join("wanxiang.dict.yaml").exists(), "{variant}");
+        }
+        assert!(
+            fs::read_to_string(runtime.join(format!("{source}.schema.yaml")))
+                .unwrap()
+                .contains("name: Upstream fixture")
+        );
+        assert_eq!(fs::read(&learned).unwrap(), b"learned", "{variant}");
+        let selected = crate::package_schemas::package_schemas(&host.core, SCHEMA_ID)
+            .unwrap()
+            .into_iter()
+            .filter(|schema| schema.selected)
+            .map(|schema| schema.id)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(selected, BTreeSet::from([source.into(), "wx_extra".into()]));
+        for id in selected {
+            assert!(
+                runtime.join(format!("build/{id}.schema.yaml")).is_file(),
+                "{variant} {id}"
+            );
+        }
+    }
+}
+
+#[test]
+fn upstream_flypy_defaults_to_xiaohe_in_schemas_and_custom_templates() {
+    assert_upstream_shuangpin_defaults("flypy", "小鹤双拼");
+}
+
+#[test]
+fn upstream_zrm_keeps_its_default_in_schemas_and_custom_templates() {
+    assert_upstream_shuangpin_defaults("zrm", "自然码");
+}
+
+fn assert_upstream_shuangpin_defaults(variant: &str, expected: &str) {
+    let root = TestRoot::new();
+    let archive = root.path.join("upstream.zip");
+    let yaml = |layout: &str| {
+        format!(
+            "#- wanxiang_algebra:/pro/自然码\r\n\
+             choice: wanxiang_algebra:/pro/{layout}  # wanxiang_algebra:/pro/自然码\r\n\
+             adjacent: wanxiang_algebra:/pro/{layout}#comment\r\n\
+             priority: wanxiang_algebra:/自然码提权\r\n\
+             longer: wanxiang_algebra:/pro/自然码提权\r\n\
+             nested: wanxiang_algebra:/pro/自然码/其它\r\n\
+             other_section: wanxiang_algebra:/other/{layout}"
+        )
+    };
+    let original = yaml("自然码");
+    let schema = format!("schema: {{schema_id: wanxiang_pro}}\r\n{original}");
+    let other_schema = format!("schema: {{schema_id: wx_extra}}\r\n{original}");
+    let mixed = "  __include: wanxiang_algebra:/mixed/全拼\r\n";
+    let reverse = "  __include: wanxiang_algebra:/reverse/全拼\r\n";
+    archive_at(
+        &archive,
+        &[
+            ("default.yaml", "schema_list: [{schema: wanxiang_pro}]"),
+            ("wanxiang_pro.schema.yaml", &schema),
+            ("wanxiang_mixedcode.schema.yaml", mixed),
+            ("wanxiang_reverse.schema.yaml", reverse),
+            ("wx_extra.schema.yaml", &other_schema),
+            ("wanxiang_pro.dict.yaml", "---\nname: wanxiang_pro\n...\n"),
+            ("wanxiang_algebra.yaml", ALGEBRA),
+            ("custom/wanxiang_pro.custom.yaml", &original),
+            ("custom/wanxiang_mixedcode.custom.yaml", mixed),
+            ("custom/wanxiang_reverse.custom.yaml", reverse),
+            ("custom/wx_extra.custom.yaml", &original),
+            ("custom/untouched.yaml", &original),
+            ("wanxiang_pro.custom.yaml", &original),
+        ],
+    );
+    let stage = root.path.join("stage");
+    let files = extract_upstream(&archive, &stage, &fixture_package(), variant).unwrap();
+    let auxiliary_expected = if variant == "flypy" { expected } else { "全拼" };
+    let mixed_expected = mixed.replace("全拼", auxiliary_expected);
+    let reverse_expected = reverse.replace("全拼", auxiliary_expected);
+    let mut mismatches = Vec::new();
+    for (relative, content) in [
+        (
+            "wanxiang_pro.schema.yaml",
+            format!("schema: {{schema_id: wanxiang_pro}}\r\n{}", yaml(expected)),
+        ),
+        ("wanxiang_mixedcode.schema.yaml", mixed_expected.clone()),
+        ("wanxiang_reverse.schema.yaml", reverse_expected.clone()),
+        ("wx_extra.schema.yaml", other_schema),
+        ("custom/wanxiang_pro.custom.yaml", yaml(expected)),
+        ("custom/wanxiang_mixedcode.custom.yaml", mixed_expected),
+        ("custom/wanxiang_reverse.custom.yaml", reverse_expected),
+        ("custom/wx_extra.custom.yaml", original.clone()),
+        ("custom/untouched.yaml", original.clone()),
+        ("wanxiang_pro.custom.yaml", original),
+    ] {
+        let path = stage.join(relative);
+        let actual = fs::read_to_string(&path).unwrap();
+        if actual != content {
+            mismatches.push(format!("{relative}: expected {content:?}, got {actual:?}"));
+        }
+        let file = files.iter().find(|file| file.path == relative).unwrap();
+        assert_eq!(
+            (file.sha256.clone(), file.size),
+            fingerprint(&path).unwrap(),
+            "{relative}"
+        );
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
 async fn isolated_wanxiang_deploys_upstream_schema_and_loads_lua() {
