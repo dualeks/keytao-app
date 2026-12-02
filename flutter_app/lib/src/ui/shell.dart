@@ -305,7 +305,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   _GitHubStarHint(
                     controller: c,
                     compact: constraints.maxWidth < 360,
+                    mobile: !wide,
                   ),
+                if (!wide) const SizedBox(width: 4),
                 if (!wide) _AccountButton(controller: c),
               ],
             ),
@@ -914,9 +916,14 @@ class _AccountButton extends StatelessWidget {
 }
 
 class _GitHubStarHint extends StatefulWidget {
-  const _GitHubStarHint({required this.controller, required this.compact});
+  const _GitHubStarHint({
+    required this.controller,
+    required this.compact,
+    this.mobile = false,
+  });
   final AppController controller;
   final bool compact;
+  final bool mobile;
 
   @override
   State<_GitHubStarHint> createState() => _GitHubStarHintState();
@@ -928,17 +935,44 @@ class _GitHubStarHintState extends State<_GitHubStarHint> {
   @override
   Widget build(BuildContext context) {
     const openLabel = '在 GitHub 为 KeyTao App 点 Star';
-    final buttonStyle = FButtonStyleDelta.delta(
-      decoration: FVariants.all(const BoxDecoration()),
-    );
     final palette = AppPalette.of(context);
+    final isDark = context.theme.colors.brightness == Brightness.dark;
     final background = _hovered
         ? Color.alphaBlend(
-            palette.ink.withValues(alpha: .12),
+            palette.ink.withValues(alpha: .10),
             palette.controlSurface,
           )
         : palette.controlSurface;
     final foreground = ChromeAccent.readableOn(palette.ink, background);
+    final starColor = isDark
+        ? const Color(0xFFFFD54A)
+        : const Color(0xFFD18E00);
+    final mobile = widget.mobile;
+    final buttonStyle = FButtonStyleDelta.delta(
+      decoration: FVariants.all(const BoxDecoration()),
+      contentStyle: FButtonContentStyleDelta.delta(
+        constraints: mobile
+            ? BoxConstraints(minWidth: widget.compact ? 28 : 32, minHeight: 28)
+            : const BoxConstraints(minWidth: 36, minHeight: 32),
+        spacing: mobile ? 4 : 6,
+        padding: EdgeInsetsGeometryDelta.value(
+          mobile
+              ? EdgeInsets.symmetric(
+                  horizontal: widget.compact ? 7 : 9,
+                  vertical: 4,
+                )
+              : const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        ),
+        textStyle: FVariants.all(
+          context.theme.typography.body.sm.copyWith(
+            fontSize: mobile ? 12 : 12.5,
+            fontWeight: FontWeight.w500,
+            height: 1.1,
+            color: foreground,
+          ),
+        ),
+      ),
+    );
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -949,7 +983,8 @@ class _GitHubStarHintState extends State<_GitHubStarHint> {
         curve: Curves.easeOut,
         decoration: BoxDecoration(
           color: background,
-          borderRadius: BorderRadius.circular(_hovered ? 999 : 12),
+          border: Border.all(color: palette.hairline),
+          borderRadius: BorderRadius.circular(999),
         ),
         child: FTooltip(
           tipBuilder: (_, _) => const Text(openLabel),
@@ -959,14 +994,17 @@ class _GitHubStarHintState extends State<_GitHubStarHint> {
             mainAxisSize: MainAxisSize.min,
             semanticsLabel: openLabel,
             onPress: () => widget.controller.open(repositoryUrl),
-            prefix: const Icon(
+            prefix: Icon(
               FLucideIcons.star,
-              size: 16,
-              color: Color(0xFFFFD54A),
+              size: mobile ? 13 : 15,
+              color: starColor,
             ),
             child: widget.compact
                 ? const SizedBox.shrink()
-                : Text('GitHub Star', style: TextStyle(color: foreground)),
+                : Text(
+                    mobile ? 'Star' : 'GitHub Star',
+                    style: TextStyle(color: foreground),
+                  ),
           ),
         ),
       ),
