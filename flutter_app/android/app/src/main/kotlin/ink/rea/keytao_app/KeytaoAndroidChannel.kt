@@ -92,6 +92,9 @@ class KeytaoAndroidChannel(
                 "openAppUpdatePackage" -> openAppUpdatePackage(call, reply)
                 "shareRuntimeLog" -> shareRuntimeLog(reply)
                 "shareThemeFile" -> shareThemeFile(call, reply)
+                "syncSystemPalette" -> Thread {
+                    reply.success(runCatching { KeytaoSystemPalette.sync(activity) }.getOrDefault(false))
+                }.start()
                 else -> reply.notImplemented()
             }
         } catch (ex: Exception) {

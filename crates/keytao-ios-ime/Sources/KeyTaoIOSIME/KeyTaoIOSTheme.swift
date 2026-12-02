@@ -191,6 +191,8 @@ public struct KeyTaoImeTheme: Codable {
         public var cornerRadius: CGFloat
         public var shadowColor: KeyTaoThemeColor
         public var shadowOffsetY: CGFloat
+        public var shadowBlur: CGFloat?
+        public var pressedShadowColor: KeyTaoThemeColor?
         public var fontScale: CGFloat
         public var hintFontScale: CGFloat
         public var fontWeight: KeyTaoThemeFontWeight
@@ -210,6 +212,8 @@ public struct KeyTaoImeTheme: Codable {
             style.cornerRadius = overlay.cornerRadius ?? cornerRadius
             style.shadowColor = overlay.shadowColor ?? shadowColor
             style.shadowOffsetY = overlay.shadowOffsetY ?? shadowOffsetY
+            style.shadowBlur = overlay.shadowBlur ?? shadowBlur
+            style.pressedShadowColor = overlay.pressedShadowColor ?? pressedShadowColor
             style.fontScale = overlay.fontScale ?? fontScale
             style.hintFontScale = overlay.hintFontScale ?? hintFontScale
             style.fontWeight = overlay.fontWeight ?? fontWeight
@@ -250,6 +254,8 @@ public struct KeyTaoImeTheme: Codable {
         public var cornerRadius: CGFloat?
         public var shadowColor: KeyTaoThemeColor?
         public var shadowOffsetY: CGFloat?
+        public var shadowBlur: CGFloat?
+        public var pressedShadowColor: KeyTaoThemeColor?
         public var fontScale: CGFloat?
         public var hintFontScale: CGFloat?
         public var fontWeight: KeyTaoThemeFontWeight?
@@ -279,6 +285,8 @@ public struct KeyTaoImeTheme: Codable {
 
             public var background: KeyTaoThemeColor
             public var backgroundImage: String?
+            public var backgroundGradient: [KeyTaoThemeColor]?
+            public var backgroundGradientAngle: CGFloat?
             public var backgroundOpacity: CGFloat?
             public var pageBackground: KeyTaoThemeColor
             public var key: KeyStyle

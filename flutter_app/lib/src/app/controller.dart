@@ -2684,6 +2684,10 @@ class AppController extends ChangeNotifier {
         }),
       if (!isAndroid || storageReady)
         read(() async {
+          if (isAndroid && await android.syncSystemPalette()) {
+            themeLibraryRevision++;
+            skinRevision++;
+          }
           uiSettings = await core.getImeUiSettings();
         }),
       if (!isMobile) ...[

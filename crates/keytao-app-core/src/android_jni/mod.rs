@@ -560,6 +560,39 @@ pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeResolve
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeSyncSystemPalette(
+    mut env: JNIEnv<'_>,
+    _receiver: JObject<'_>,
+    path: JString<'_>,
+    palette_json: JString<'_>,
+) -> jboolean {
+    android_jni_guard("nativeSyncSystemPalette", 0, || {
+        let Some(path) = optional_jni_path(&mut env, path) else {
+            return 0;
+        };
+        let value;
+        let palette = if palette_json.is_null() {
+            None
+        } else {
+            let Ok(decoded) = env.get_string(&palette_json) else {
+                return 0;
+            };
+            value = decoded;
+            // The palette wire format is ASCII, so no modified UTF-8 conversion is needed.
+            let Ok(json) = value.to_str() else {
+                return 0;
+            };
+            Some(json)
+        };
+        matches!(
+            keytao_theme::theme_store::set_system_palette(&path, palette),
+            Ok(true)
+        ) as jboolean
+    })
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeWriteThemeUi(
     mut env: JNIEnv<'_>,
     _receiver: JObject<'_>,
