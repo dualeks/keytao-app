@@ -37,9 +37,11 @@ check(release['steps'].any? { |s| s['uses'] == 'actions/download-artifact@v4' &&
 release_steps = release.fetch('steps')
 create_index = release_steps.index { |s| s['id'] == 'create' }
 upload_index = release_steps.index { |s| s['run'] == 'gh release upload "$GITHUB_REF_NAME" dist/release-upload/* --clobber' }
+notes_index = release_steps.index { |s| s.fetch('run', '').include?('node scripts/release-download-table.mjs ') }
 publish_index = release_steps.index { |s| s['run'] == 'gh release edit "$GITHUB_REF_NAME" --draft=false' }
-check(create_index && upload_index && publish_index && create_index < upload_index && upload_index < publish_index, 'Release must create a draft, upload all assets, then publish')
-check([create_index, upload_index, publish_index].all? { |i| !release_steps[i].key?('if') && !release_steps[i]['continue-on-error'] }, 'Release steps must run in order and stop on failure')
+check(create_index && upload_index && notes_index && publish_index && create_index < upload_index && upload_index < notes_index && notes_index < publish_index, 'Release must create a draft, upload all assets, add the download table, then publish')
+check([create_index, upload_index, notes_index, publish_index].all? { |i| !release_steps[i].key?('if') && !release_steps[i]['continue-on-error'] }, 'Release steps must run in order and stop on failure')
+check(release_steps[notes_index]['run'].start_with?("set -euo pipefail\n"), 'A failed notes fetch must not overwrite the handwritten notes')
 
 sync_nix = jobs.fetch('sync-nix-release')
 check(sync_nix['if'] == "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')", 'Nix release sync must be tag-push-only')

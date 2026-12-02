@@ -580,6 +580,12 @@ jobs:
     outputs:
       release-id: ${{ steps.create.outputs.result }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release-download-table.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - uses: actions/download-artifact@v4
         with:
           path: dist/release-upload
@@ -616,6 +622,20 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: gh release upload "$GITHUB_REF_NAME" dist/release-upload/* --clobber
+
+      - name: Add download table to release notes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          notes_dir=$(mktemp -d)
+          # Strip the final newline added by gh's jq output to preserve the body bytes.
+          gh release view "$GITHUB_REF_NAME" --json body -q .body | head -c -1 > "$notes_dir/current.md"
+          node scripts/release-download-table.mjs "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$VERSION" dist/release-upload "$notes_dir/current.md" > "$notes_dir/updated.md"
+          gh release edit "$GITHUB_REF_NAME" --notes-file "$notes_dir/updated.md"
 
       - name: Publish release
         env:
