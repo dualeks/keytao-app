@@ -149,7 +149,10 @@ Widget _settingsWidget(ViewController controller, {required bool appearance}) =>
               listenable: controller,
               builder: (_, _) => appearance
                   ? SettingsCard.skin(controller: controller)
-                  : SettingsCard(controller: controller),
+                  : SettingsCard(
+                      controller: controller,
+                      hero: const SizedBox.shrink(),
+                    ),
             ),
           ),
         ),
@@ -515,7 +518,10 @@ void main() {
         platform: BridgePlatform.android,
         home: FScaffold(
           child: SingleChildScrollView(
-            child: SettingsCard(controller: controller),
+            child: SettingsCard(
+              controller: controller,
+              hero: const SizedBox.shrink(),
+            ),
           ),
         ),
       ),
@@ -539,7 +545,7 @@ void main() {
     final third = find.byKey(const ValueKey('keyboard-preview-key-z'));
     expect(viewport, findsNothing);
     final bounds = tester.getRect(keyboard);
-    expect(bounds.height, 318); // The fixture configures 266 dp plus a 52 dp bar.
+    expect(tester.getSize(keyboard).height, 318); // The fixture configures 266 dp plus a 52 dp bar.
     expect(tester.getRect(first).bottom, lessThan(bounds.bottom));
     expect(tester.getRect(second).bottom, lessThan(bounds.bottom));
     expect(tester.getRect(third).bottom, lessThan(bounds.bottom));
@@ -556,10 +562,6 @@ void main() {
     expect(
       find.descendant(of: keyboard, matching: find.text('@')),
       findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('mobile-candidate-bar-preview')),
-      findsNothing,
     );
     expect(find.bySemanticsLabel('KeyTao 键盘预览，键道6，静态展示'), findsOneWidget);
     tester.view.physicalSize = const Size(360, 667);
@@ -579,6 +581,10 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('mobile-candidate-bar-preview')),
+      findsNothing,
+    );
     expect(tester.getSize(keyboard).height, 252);
     tester.view.physicalSize = const Size(667, 360);
     await tester.pumpAndSettle();
@@ -625,7 +631,7 @@ void main() {
       await tester.pumpAndSettle();
       final space = find.byKey(const ValueKey('keyboard-preview-key-空格'));
       final keyboard = find.byKey(const ValueKey('mobile-keyboard-preview'));
-      expect(tester.getRect(keyboard).height, 280);
+      expect(tester.getSize(keyboard).height, 280);
       expect(
         tester.getRect(space).bottom,
         lessThan(tester.getRect(keyboard).bottom),
