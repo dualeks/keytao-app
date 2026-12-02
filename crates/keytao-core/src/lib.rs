@@ -642,9 +642,14 @@ fn prune_rime_logs(log_dir: &Path) {
         .filter_map(|entry| {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if ![".log.INFO.", ".log.WARNING.", ".log.ERROR.", ".log.FATAL."]
-                .iter()
-                .any(|marker| name.contains(marker))
+            if ![
+                (".log.INFO.", ".INFO.log"),
+                (".log.WARNING.", ".WARNING.log"),
+                (".log.ERROR.", ".ERROR.log"),
+                (".log.FATAL.", ".FATAL.log"),
+            ]
+            .iter()
+            .any(|(marker, suffix)| name.contains(marker) || name.ends_with(suffix))
                 || !entry.file_type().ok()?.is_file()
             {
                 return None;
@@ -2457,10 +2462,38 @@ mod desktop {
 
     #[test]
     fn skipped_schema_reports_first_error_and_clears_after_successful_deploy() {
+        assert_skipped_schema_reports_first_error_and_clears(
+            "rime.keytao.log.ERROR.20261120-020000.42.log",
+            "E20261120 02:00:00.000001 123 config.cc:1] old error\n",
+            concat!(
+                "E20261120 02:01:00.000001 123 config.cc:1] copy on write failed; incompatible node type: commit\n",
+                "E20261120 02:01:01.000001 123 config.cc:2] error building config: keytao_broken.schema\n",
+            ),
+        );
+    }
+
+    #[test]
+    fn skipped_schema_reports_first_spdlog_error_and_clears_after_successful_deploy() {
+        assert_skipped_schema_reports_first_error_and_clears(
+            "rime.keytao.20261120.42.ERROR.log",
+            "[2026-11-20 02:00:00.000] [rime.keytao] [error] [config.cc:1] old error\n",
+            concat!(
+                "[2026-11-20 02:01:00.000] [rime.keytao] [error] [config.cc:1] copy on write failed; incompatible node type: commit\n",
+                "[2026-11-20 02:01:01.000] [rime.keytao] [error] [config.cc:2] error building config: keytao_broken.schema\n",
+            ),
+        );
+    }
+
+    #[cfg(test)]
+    fn assert_skipped_schema_reports_first_error_and_clears(
+        log_name: &str,
+        old_log: &str,
+        new_log: &str,
+    ) {
         use std::io::Write;
 
         let root = std::env::temp_dir().join(format!(
-            "keytao-skipped-warning-{}-{}",
+            "keytao-skipped-warning-{log_name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2481,21 +2514,15 @@ mod desktop {
             .unwrap();
         }
         begin_deployment_with_invalidation(&root, false).unwrap();
-        let log_path = root.join("rime.keytao.log.ERROR.20261120-020000.42.log");
-        std::fs::write(
-            &log_path,
-            "E20261120 02:00:00.000001 123 config.cc:1] old error\n",
-        )
-        .unwrap();
+        let log_path = root.join(log_name);
+        std::fs::write(&log_path, old_log).unwrap();
         let log = deployment_log::DeploymentLog::capture(root.clone());
-        writeln!(
-            std::fs::OpenOptions::new()
-                .append(true)
-                .open(&log_path)
-                .unwrap(),
-            "E20261120 02:01:00.000001 123 config.cc:1] copy on write failed; incompatible node type: commit\nE20261120 02:01:01.000001 123 config.cc:2] error building config: keytao_broken.schema"
-        )
-        .unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&log_path)
+            .unwrap()
+            .write_all(new_log.as_bytes())
+            .unwrap();
         record_skipped_schema(&root, "keytao_broken", &log, "generic failure".into()).unwrap();
         assert_eq!(
             deployment_warning(&root).as_deref(),
@@ -12567,12 +12594,17 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("keytao-glog-prune-{suffix}"));
+        let dir = std::env::temp_dir().join(format!("keytao-rime-log-prune-{suffix}"));
         std::fs::create_dir_all(&dir).unwrap();
         let levels = ["INFO", "WARNING", "ERROR", "FATAL"];
         let mut names = Vec::new();
-        for index in 0..25 {
-            let name = format!("rime.keytao.log.{}.{:02}", levels[index % 4], 99 - index);
+        for index in 0..29 {
+            let level = levels[index % 4];
+            let name = if (4..25).contains(&index) {
+                format!("rime.keytao.log.{level}.{:02}", 99 - index)
+            } else {
+                format!("rime.keytao.20261120.{index}.{level}.log")
+            };
             let file = std::fs::File::create(dir.join(&name)).unwrap();
             file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(index as u64 + 1))
                 .unwrap();
@@ -12582,24 +12614,26 @@ mod tests {
             "keytao-app.log",
             "keytao-ime.log",
             "rime.log.INFO",
+            "archive.ERROR.log.gz",
             "other.txt",
         ] {
             std::fs::write(dir.join(name), "keep").unwrap();
         }
-        std::fs::create_dir(dir.join("directory.log.INFO.keep")).unwrap();
+        std::fs::create_dir(dir.join("directory.INFO.log")).unwrap();
         super::prune_rime_logs(&dir);
         for (index, name) in names.iter().enumerate() {
-            assert_eq!(dir.join(name).exists(), index >= 5, "{name}");
+            assert_eq!(dir.join(name).exists(), index >= 9, "{name}");
         }
         for name in [
             "keytao-app.log",
             "keytao-ime.log",
             "rime.log.INFO",
+            "archive.ERROR.log.gz",
             "other.txt",
         ] {
             assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), "keep");
         }
-        assert!(dir.join("directory.log.INFO.keep").is_dir());
+        assert!(dir.join("directory.INFO.log").is_dir());
         super::prune_rime_logs(&dir.join("missing"));
         std::fs::remove_dir_all(dir).unwrap();
     }

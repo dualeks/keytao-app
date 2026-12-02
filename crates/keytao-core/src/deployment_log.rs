@@ -15,14 +15,38 @@ fn log_files(directory: &Path, severity: &str) -> Vec<PathBuf> {
         return Vec::new();
     };
     let marker = format!(".log.{severity}.");
+    let suffix = format!(".{severity}.log");
     entries
         .filter_map(Result::ok)
         .filter(|entry| {
-            entry.file_name().to_string_lossy().contains(&marker)
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            (name.contains(&marker) || name.ends_with(&suffix))
                 && entry.file_type().is_ok_and(|kind| kind.is_file())
         })
         .map(|entry| entry.path())
         .collect()
+}
+
+fn message_parts<'a>(line: &'a str, severity: &str, glog_level: char) -> Option<(String, &'a str)> {
+    if let Some(line) = line.strip_prefix('[') {
+        let (timestamp, line) = line.split_once("] [")?;
+        let (_, line) = line.split_once("] [")?;
+        let (level, line) = line.split_once("] [")?;
+        let (_, message) = line.split_once("] ")?;
+        if !level.eq_ignore_ascii_case(severity) {
+            return None;
+        }
+        // Use glog's date and microsecond precision to order both formats together.
+        let timestamp = timestamp.replace('-', "");
+        return Some((format!("{glog_level}{timestamp}000"), message));
+    }
+
+    if !line.starts_with(glog_level) || !line.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    let (prefix, message) = line.split_once("] ")?;
+    Some((prefix.to_owned(), message))
 }
 
 impl DeploymentLog {
@@ -52,12 +76,7 @@ impl DeploymentLog {
                 continue;
             }
             for line in BufReader::new(file).lines().map_while(Result::ok) {
-                if !line.starts_with(level)
-                    || !line.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
-                {
-                    continue;
-                }
-                let Some((prefix, message)) = line.split_once("] ") else {
+                let Some((prefix, message)) = message_parts(&line, severity, level) else {
                     continue;
                 };
                 let message = message.trim();
@@ -65,15 +84,14 @@ impl DeploymentLog {
                     || limit.is_some()
                         && recent
                             .iter()
-                            .any(|(previous, text)| text == message && previous.as_str() >= prefix)
+                            .any(|(previous, text)| text == message && previous >= &prefix)
                 {
                     continue;
                 }
                 if limit.is_some() {
                     recent.retain(|(_, text)| text != message);
                 }
-                recent.push((prefix.to_owned(), message.to_owned()));
-                // glog's date/time prefix orders entries across process/rotation files.
+                recent.push((prefix, message.to_owned()));
                 recent.sort_by(|a, b| a.0.cmp(&b.0));
                 if limit.is_some_and(|limit| recent.len() > limit) {
                     recent.remove(0);
@@ -239,6 +257,42 @@ mod tests {
             "E20261115 02:01:01.000001 123 a.cc:1] new error\n",
         );
         assert_eq!(window.summary(), "new error");
+    }
+
+    #[test]
+    fn spdlog_warnings_use_the_same_window_and_errors_take_priority() {
+        let logs = TempLog::new();
+        let warning = "rime.keytao.20261115.42.WARNING.log";
+        logs.append(
+            warning,
+            "[2026-11-15 02:00:00.000] [rime.keytao] [warning] [a.cc:1] old warning\n",
+        );
+        let window = DeploymentLog::capture(logs.0.clone());
+        logs.append(
+            warning,
+            concat!(
+                "[2026-11-15 02:01:00.000] [rime.keytao] [warning] [a.cc:1] new warning\n",
+                "[2026-11-15 02:01:01.000] [rime.keytao] [error] [a.cc:1] mirrored error\n",
+            ),
+        );
+        assert_eq!(window.summary(), "new warning");
+        logs.append(
+            "rime.keytao.20261115.42.ERROR.log",
+            "[2026-11-15 02:01:02.000] [rime.keytao] [error] [a.cc:1] later error\n",
+        );
+        logs.append(
+            "rime.keytao.20261115-020100.41.ERROR.log",
+            "[2026-11-15 02:01:01.000] [rime.keytao] [error] [a.cc:2] missing [dict] file\n",
+        );
+        logs.append(
+            "rime.keytao.log.ERROR.20261115-020100.40.log",
+            "E20261115 02:01:01.500001 123 a.cc:1] glog error\n",
+        );
+        assert_eq!(window.first_error().as_deref(), Some("missing [dict] file"));
+        assert_eq!(
+            window.summary(),
+            "missing [dict] file\nglog error\nlater error"
+        );
     }
 
     #[test]
