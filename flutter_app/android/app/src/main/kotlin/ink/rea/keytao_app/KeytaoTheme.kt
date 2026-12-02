@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import androidx.core.graphics.TypefaceCompat
 import androidx.core.provider.FontsContractCompat
 import java.io.File
@@ -265,12 +266,58 @@ class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
     }
 }
 
+object KeytaoSystemPalette {
+    private var synced = false
+    private var lastReading: String? = null
+
+    private fun read(context: Context): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        val shades = mapOf(
+            "accent1_0" to android.R.color.system_accent1_0,
+            "accent1_100" to android.R.color.system_accent1_100,
+            "accent1_200" to android.R.color.system_accent1_200,
+            "accent1_300" to android.R.color.system_accent1_300,
+            "accent1_600" to android.R.color.system_accent1_600,
+            "accent1_700" to android.R.color.system_accent1_700,
+            "accent1_800" to android.R.color.system_accent1_800,
+            "accent2_100" to android.R.color.system_accent2_100,
+            "accent2_700" to android.R.color.system_accent2_700,
+            "neutral1_10" to android.R.color.system_neutral1_10,
+            "neutral1_50" to android.R.color.system_neutral1_50,
+            "neutral1_100" to android.R.color.system_neutral1_100,
+            "neutral1_700" to android.R.color.system_neutral1_700,
+            "neutral1_800" to android.R.color.system_neutral1_800,
+            "neutral1_900" to android.R.color.system_neutral1_900,
+            "neutral2_200" to android.R.color.system_neutral2_200,
+            "neutral2_700" to android.R.color.system_neutral2_700,
+        )
+        val palette = JSONObject()
+        for ((key, id) in shades) {
+            val color = context.getColor(id)
+            palette.put(key, KeytaoColor(Color.red(color), Color.green(color), Color.blue(color)).toHex())
+        }
+        return palette.toString()
+    }
+
+    @Synchronized
+    fun sync(context: Context): Boolean {
+        val path = KeytaoAndroidPaths.themeFileOrNull(context) ?: return false
+        val reading = runCatching { read(context) }.getOrElse { return false }
+        if (synced && reading == lastReading) return false
+        // Unchanged resources in this process must not overwrite a newer palette from another process.
+        lastReading = reading
+        synced = true
+        return KeytaoNativeBridge.syncSystemPalette(path.absolutePath, reading)
+    }
+}
+
 object KeytaoThemeResolver {
     private var cachedSignature: String? = null
     private var cachedTheme: KeytaoImeTheme? = null
 
     @Synchronized
     fun resolve(context: Context): KeytaoImeTheme {
+        KeytaoSystemPalette.sync(context)
         KeytaoImeTheme.loadDefault(context)
         val userTheme = KeytaoAndroidPaths.themeFileOrNull(context)
         val scheme = systemColorScheme(context)

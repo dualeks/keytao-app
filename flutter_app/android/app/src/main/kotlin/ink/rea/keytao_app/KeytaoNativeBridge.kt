@@ -61,6 +61,11 @@ object KeytaoNativeBridge {
         return runCatching { nativeWriteThemeUi(path, colorScheme, accentHex) }.getOrDefault(false)
     }
 
+    fun syncSystemPalette(path: String, paletteJson: String?): Boolean {
+        if (!loaded) return false
+        return runCatching { nativeSyncSystemPalette(path, paletteJson) }.getOrDefault(false)
+    }
+
     fun writeThemeAppearance(
         path: String,
         colorScheme: String,
@@ -459,6 +464,8 @@ object KeytaoNativeBridge {
     ): String
 
     external fun nativeWriteThemeUi(path: String, colorScheme: String, accentHex: String?): Boolean
+
+    external fun nativeSyncSystemPalette(path: String, paletteJson: String?): Boolean
 
     external fun nativeWriteThemeAppearance(
         path: String,

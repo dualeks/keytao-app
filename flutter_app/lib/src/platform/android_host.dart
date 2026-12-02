@@ -41,6 +41,14 @@ class AndroidHost {
 
   Future<Map<String, dynamic>> paths() => _map('paths');
   Future<Map<String, dynamic>> imeStatus() => _map('imeStatus');
+  Future<bool> syncSystemPalette() async {
+    try {
+      return await _channel.invokeMethod<bool>('syncSystemPalette') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<Map<String, dynamic>> voiceInputStatus() => _map('voiceInputStatus');
   Future<Map<String, dynamic>> setVoiceInputEnabled(bool enabled) =>
       _map('setVoiceInputEnabled', {'enabled': enabled});
