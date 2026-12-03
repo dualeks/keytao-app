@@ -384,6 +384,10 @@ bool keytao_fit_candidate_widths(const float *natural,
                                  float available,
                                  float *output);
 
+/**
+ * Returns NULL when an existing keyboard file cannot be read, so the caller
+ * does not cache the bundled default as the user's layout.
+ */
 char *keytao_resolve_keyboard_json(const char *default_keyboard_path,
                                    const char *user_keyboard_path);
 

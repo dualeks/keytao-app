@@ -207,13 +207,12 @@ fn canonical_keyboard_json(value: &Value) -> Result<String, String> {
     Ok(out)
 }
 
+/// The id the IME renders, from the same resolver. An unreadable keyboard.yaml
+/// yields "", which matches no keyboard instead of claiming the default is active.
 fn active_keyboard_id(keyboard_path: &Path) -> String {
-    let Ok(content) = fs::read_to_string(keyboard_path) else {
-        return DEFAULT_KEYBOARD_ID.into();
-    };
-    let source = current_compiled_builtin(&content).unwrap_or(&content);
-    let layout = resolve_mobile_layout_from_yaml(source);
-    layout.id
+    crate::mobile_layout::resolve_mobile_layout_from_paths(None, Some(keyboard_path))
+        .map(|layout| layout.id)
+        .unwrap_or_default()
 }
 
 fn load_all_keyboards(keyboard_path: &Path) -> Vec<StoredKeyboard> {
@@ -979,6 +978,25 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_keyboard_yaml_is_an_error_not_the_default_layout() {
+        use crate::mobile_layout::resolve_mobile_layout_from_paths as resolve;
+        let (dir, path) = temp_keyboard_path("unreadable");
+        assert_eq!(resolve(None, Some(&path)).unwrap().id, DEFAULT_KEYBOARD_ID);
+        let custom = duplicate_keyboard(&path, DEFAULT_KEYBOARD_ID, Some("Mine")).unwrap();
+        apply_keyboard(&path, &custom.id).unwrap();
+        let current = list_keyboards(&path)
+            .unwrap()
+            .into_iter()
+            .find(|k| k.current);
+        assert_eq!(current.map(|k| k.id), Some(custom.id.clone()));
+        assert_eq!(resolve(None, Some(&path)).unwrap().id, custom.id);
+        fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert!(resolve(None, Some(&path)).is_err());
+        assert!(!list_keyboards(&path).unwrap().iter().any(|k| k.current));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn compiled_builtin_refresh_preserves_manual_edits_and_custom_keyboards() {
         let builtin = include_str!("../keyboards/keytao30.yaml");
         let previous = builtin.replace("键道6 分号键盘", "Previous");
@@ -999,7 +1017,9 @@ mod tests {
         let compiled = compile_keyboard_yaml(RETIRED_CALM_KEYBOARD_ID, calm).unwrap();
         fs::write(&path, &compiled).unwrap();
         assert_eq!(
-            crate::mobile_layout::resolve_mobile_layout_from_paths(None, Some(&path)).id,
+            crate::mobile_layout::resolve_mobile_layout_from_paths(None, Some(&path))
+                .unwrap()
+                .id,
             DEFAULT_KEYBOARD_ID
         );
         let list = list_keyboards(&path).unwrap();
@@ -1010,7 +1030,9 @@ mod tests {
         let edited = compiled.replace("静简26布局", "My Edited Layout");
         fs::write(&path, &edited).unwrap();
         assert_eq!(
-            crate::mobile_layout::resolve_mobile_layout_from_paths(None, Some(&path)).name,
+            crate::mobile_layout::resolve_mobile_layout_from_paths(None, Some(&path))
+                .unwrap()
+                .name,
             "My Edited Layout"
         );
         fs::remove_dir_all(dir).unwrap();

@@ -140,7 +140,8 @@ Swift/macOS 通过 `keytao-core-ffi` 获取 normalized JSON，不直接解析 YA
 ```rust
 use keytao_theme::mobile_layout;
 
-let layout = mobile_layout::resolve_mobile_layout_from_paths(None, Some(&user_keyboard_yaml));
+// 文件不存在时用内置默认；存在但读取失败时返回 Err，调用方不得把默认布局当成用户布局缓存。
+let layout = mobile_layout::resolve_mobile_layout_from_paths(None, Some(&user_keyboard_yaml))?;
 let json = mobile_layout::mobile_layout_json(&layout)?;
 ```
 

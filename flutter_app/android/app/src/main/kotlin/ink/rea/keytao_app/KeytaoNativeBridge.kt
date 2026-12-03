@@ -502,7 +502,7 @@ object KeytaoNativeBridge {
     external fun nativeResolveKeyboardJson(
         defaultKeyboardPath: String?,
         userKeyboardPath: String?,
-    ): String
+    ): String?
 
     external fun nativeListKeyboardsJson(userKeyboardPath: String?): String
 
