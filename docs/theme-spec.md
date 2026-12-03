@@ -19,6 +19,7 @@ PC 列：M = macOS，W = Windows，Lp = Linux 自绘面板（`UiCapabilities::fu
 - Android 和 iOS 可[直接在键盘里切换主题](#在键盘里切换主题)。
 - v3 主题支持在基础样式、键型和键类中配置[按键特效](#按键特效)，可在键盘编辑器的「效果测试」预览。
 - 按键阴影支持横向偏移，并可叠加一层[键帽高光](#新拟态与键帽高光)，做出新拟态和立体键帽。
+- 键盘背景可叠加程序生成的[颗粒、点阵、方格或横纹纹理](#a3-mobile-键盘mobilekeyboard)，无需图片。
 
 ---
 
@@ -87,6 +88,9 @@ Lk 列全部为 —，表中省略。
 | 键盘背景渐变 | `mobile.keyboard.backgroundGradient` | 2–3 个 color，等距排列 | 无 | ✓ | ✓ | Android、iOS 和 Flutter 预览按图片、渐变、纯色的顺序选择。变体可用 `[]` 关闭。未设 `background` 时以色标平均色作为纯色回退，色标 alpha 随 `backgroundOpacity` 缩放。旧版可使用显式 `background` 回退。 | P1 |
 | 键盘渐变方向 | `mobile.keyboard.backgroundGradientAngle` | 0–360°（CSS 约定） | 180°，从上到下 | ✓ | ✓ | 0° 向上，90° 向右 | P1 |
 | 背景整体不透明度 | `mobile.keyboard.backgroundOpacity` | 0–1 | 1 | ✓ | ✓ | 与各层背景色的 alpha 相乘 | P1 |
+| 键盘背景纹理 | `mobile.keyboard.backgroundTexture` | string，区分大小写：`none`、`grain`（颗粒）、`dots`（点阵）、`grid`（方格）、`scanlines`（横纹） | 无 | ○ | ○ | 程序生成，画在图片、渐变或纯色之上、按键之下。按键、扩展页面和候选栏不继承。变体可用 `none` 关闭。未知取值导入时丢弃 | P1 |
+| 纹理颜色 | `mobile.keyboard.backgroundTextureColor` | color，alpha 上限 `0x80` | 键盘背景（含渐变平均色）叠在外观底色上，亮度 ≥ 0.45 取 `#0000001F`，否则 `#FFFFFF1F` | ○ | ○ | alpha 随 `backgroundOpacity` 缩放 | P1 |
+| 纹理缩放 | `mobile.keyboard.backgroundTextureScale` | 0.5–2 | 1 | ○ | ○ | 缩放纹理单元 | P1 |
 | 按键底色 | `key.background` | color | B.6 | ✓ | ✓ | 支持半透明底色 | P0 |
 | 按键文字色 | `key.foreground` | color | `pc.candidate.foreground` | ✓ | ✓ | 随按键样式叠加 | P0 |
 | 按键提示字色 | `key.hintForeground` | color | `pc.candidate.commentColor` | ✓ | ✓ | 随按键样式叠加 | P0 |
@@ -118,6 +122,14 @@ Lk 列全部为 —，表中省略。
 | Android 导航栏区域 | 无字段 | — | 取 `mobile.keyboard.background` | ◐ | — | 行为约定 | P1 |
 | iOS 地球、麦克风区域 | 无字段 | — | 系统绘制 | — | — | 主题无法控制 | — |
 | 键盘几何 | `height`、`horizontalGap`、`verticalGap`、`outerInset`、`maxKeyHeight` | — | — | ✓ | ✓ | 已有，**留在 keyboard.yaml，不进主题** | — |
+
+纹理图块（各端使用同一套整数运算）：
+
+- `cell = max(1, floor(scale·density+0.5))`，单位为设备像素；
+- grain：每个单元取 lowbias32(`((cy<<16)|cx)^0x9E3779B9`)，图块边长 `n = min(64, 256/cell)` 个单元；
+- dots：周期 8 个单元，4×4 超采样；
+- grid：周期 16 个单元。scanlines：周期 3 个单元；
+- alpha 按非预乘计算，只预乘一次。
 
 ### A.4 Mobile 候选栏（`mobile.candidateBar`）
 

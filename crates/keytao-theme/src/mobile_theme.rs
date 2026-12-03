@@ -330,8 +330,53 @@ fn resolve_mobile_theme_for_platform(
         base_backdrop,
         flipped_background.map(|_| accent_surface(0.22, None)),
     );
+    resolve_keyboard_texture(&mut mobile["keyboard"], base_backdrop);
     sanitize_numbers(&mut mobile);
     mobile
+}
+
+/// D14–D16: an absent or `none` texture emits none of its fields. Otherwise fill
+/// scale 1 and an ink of #000 or #FFF at 0x1F by keyboard luminance, then cap alpha.
+fn resolve_keyboard_texture(keyboard: &mut Value, backdrop: RgbaColor) {
+    const FIELDS: [&str; 3] = [
+        "backgroundTexture",
+        "backgroundTextureColor",
+        "backgroundTextureScale",
+    ];
+    let background = rgba_value(&keyboard["background"]).unwrap_or(backdrop);
+    let Some(keyboard) = keyboard.as_object_mut() else {
+        return;
+    };
+    if !matches!(
+        keyboard.get(FIELDS[0]).and_then(Value::as_str),
+        Some("grain" | "dots" | "grid" | "scanlines")
+    ) {
+        for field in FIELDS {
+            keyboard.remove(field);
+        }
+        return;
+    }
+    let ink = if relative_luminance(composite_over(background, backdrop)) >= 0.45 {
+        0
+    } else {
+        255
+    };
+    let mut texture = keyboard
+        .get(FIELDS[1])
+        .and_then(rgba_value)
+        .unwrap_or(RgbaColor {
+            red: ink,
+            green: ink,
+            blue: ink,
+            alpha: 0x1F,
+        });
+    texture.alpha = texture.alpha.min(0x80);
+    keyboard.insert(FIELDS[1].into(), color(texture));
+    let scale = keyboard
+        .get(FIELDS[2])
+        .and_then(Value::as_f64)
+        .unwrap_or(1.0);
+    keyboard.insert(FIELDS[2].into(), json!(scale));
 }
 
 fn rgba_value(value: &Value) -> Option<RgbaColor> {
@@ -646,6 +691,7 @@ pub(crate) fn sanitize_mobile_number(field: &str, value: f64) -> Option<f64> {
         "shadowOffsetX" | "highlightOffsetX" | "highlightOffsetY" => (-4.0, 4.0),
         "shadowBlur" | "highlightBlur" => (0.0, 8.0),
         "pressDuration" => (0.0, 200.0),
+        "backgroundTextureScale" => (0.5, 2.0),
         "fontScale" | "hintFontScale" => (0.8, 1.3),
         "commentFontSize" => (9.0, 24.0),
         _ => return None,
@@ -698,7 +744,10 @@ pub(crate) fn apply_background_opacity(mobile: &mut Value) {
     fn scale(value: &mut Value, opacity: f64) {
         if let Some(fields) = value.as_object_mut() {
             for (field, value) in fields {
-                if field == "background" || field.ends_with("Background") {
+                if field == "background"
+                    || field.ends_with("Background")
+                    || field == "backgroundTextureColor"
+                {
                     scale_alpha(value, opacity);
                 } else if value.is_object() {
                     scale(value, opacity);
@@ -748,6 +797,7 @@ fn is_color_field(field: &str) -> bool {
             | "preeditForeground"
             | "preeditBackground"
             | "expandedBackground"
+            | "backgroundTextureColor"
     )
 }
 
@@ -1265,6 +1315,193 @@ mod tests {
             assert_eq!(key["pressNeighbors"], neighbors);
             assert_eq!(key["pressDuration"], duration);
             assert_eq!(key["pressEffectColor"], rgba);
+        }
+    }
+
+    fn texture_source(keyboard: Value) -> crate::source::ThemeSource {
+        parse_theme_source_json(
+            &json!({
+                "version": 3,
+                "meta": {"id": "test.texture", "name": "Texture", "appearance": "both"},
+                "mobile": {"keyboard": keyboard}
+            })
+            .to_string(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn texture_fields_validate_and_clamp() {
+        for pattern in ["none", "grain", "dots", "grid", "scanlines"] {
+            let source = texture_source(json!({"backgroundTexture": pattern}));
+            assert!(source.report.unknown.is_empty(), "{pattern}");
+            assert!(source.report.dropped.is_empty(), "{pattern}");
+            assert_eq!(
+                source.value()["mobile"]["keyboard"]["backgroundTexture"],
+                pattern
+            );
+            let theme = resolve_theme_source(&source, EffectiveColorScheme::Light);
+            let resolved = theme.mobile["keyboard"].get("backgroundTexture");
+            if pattern == "none" {
+                assert!(resolved.is_none());
+            } else {
+                assert_eq!(resolved, Some(&json!(pattern)));
+            }
+        }
+        for value in [json!("fibre"), json!("hatch"), json!("Grain"), json!(3)] {
+            let source = texture_source(json!({"backgroundTexture": value}));
+            assert_eq!(
+                source.report.dropped,
+                ["mobile.keyboard.backgroundTexture"],
+                "{value}"
+            );
+            assert!(source.value()["mobile"]["keyboard"]
+                .get("backgroundTexture")
+                .is_none());
+        }
+        for (scale, expected, clamped) in [(0.1, 0.5, true), (9.0, 2.0, true), (1.5, 1.5, false)] {
+            let source = texture_source(json!({
+                "backgroundTexture": "dots",
+                "backgroundTextureScale": scale,
+                "backgroundTextureColor": "#11223344"
+            }));
+            assert!(source.report.dropped.is_empty());
+            assert!(source.report.unknown.is_empty());
+            assert_eq!(
+                source.report.clamped,
+                if clamped {
+                    vec!["mobile.keyboard.backgroundTextureScale".to_string()]
+                } else {
+                    vec![]
+                }
+            );
+            let theme = resolve_theme_source(&source, EffectiveColorScheme::Light);
+            let keyboard = &theme.mobile["keyboard"];
+            assert_eq!(keyboard["backgroundTextureScale"], expected);
+            assert_eq!(
+                keyboard["backgroundTextureColor"],
+                json!({"red": 17, "green": 34, "blue": 51, "alpha": 68})
+            );
+        }
+    }
+
+    #[test]
+    fn texture_resolution_defaults_variants_and_alpha_cap() {
+        const FIELDS: [&str; 3] = [
+            "backgroundTexture",
+            "backgroundTextureColor",
+            "backgroundTextureScale",
+        ];
+        fn renderer_keyboard(theme: &crate::ResolvedImeTheme) -> Value {
+            let resolved: Value =
+                serde_json::from_str(&crate::resolved_theme_json(theme).unwrap()).unwrap();
+            resolved["mobile"]["keyboard"].clone()
+        }
+        let rgba = |hex: &str| color(parse_color(hex).unwrap());
+
+        // Absent texture emits nothing, even when the other two fields are set.
+        for keyboard in [
+            json!({}),
+            json!({"backgroundTextureColor": "#FF0000", "backgroundTextureScale": 2}),
+            json!({"backgroundTexture": "none", "backgroundTextureColor": "#FF0000"}),
+        ] {
+            let source = texture_source(keyboard.clone());
+            for scheme in [EffectiveColorScheme::Light, EffectiveColorScheme::Dark] {
+                let theme = resolve_theme_source(&source, scheme);
+                for field in FIELDS {
+                    assert!(
+                        theme.mobile["keyboard"].get(field).is_none(),
+                        "{keyboard} {field}"
+                    );
+                }
+            }
+        }
+
+        // A dark-only `none` removes the texture in dark only, also after compilation.
+        let source = json!({
+            "version": 3,
+            "meta": {"id": "test.texture", "name": "Texture", "appearance": "both"},
+            "mobile": {"keyboard": {"backgroundTexture": "grain"}},
+            "dark": {"mobile": {"keyboard": {"backgroundTexture": "none"}}}
+        });
+        let parsed = parse_theme_source_json(&source.to_string()).unwrap();
+        let compiled = crate::source::compile_theme(&parsed, "").unwrap();
+        for (scheme, present) in [
+            (EffectiveColorScheme::Light, true),
+            (EffectiveColorScheme::Dark, false),
+        ] {
+            for theme in [
+                resolve_theme_source(&parsed, scheme),
+                crate::resolve_compiled_theme_yaml(&compiled, scheme),
+            ] {
+                let keyboard = renderer_keyboard(&theme);
+                for field in FIELDS {
+                    assert_eq!(keyboard.get(field).is_some(), present, "{scheme:?} {field}");
+                }
+                if present {
+                    assert_eq!(keyboard["backgroundTexture"], "grain");
+                    // Default scale is 1 and the default colour is black on a light keyboard.
+                    assert_eq!(keyboard["backgroundTextureScale"], 1.0);
+                    assert_eq!(keyboard["backgroundTextureColor"], rgba("#0000001F"));
+                }
+            }
+        }
+
+        // The default colour follows the keyboard background, including a gradient average.
+        let light_dark_gradient = texture_source(json!({
+            "backgroundTexture": "grid",
+            "backgroundGradient": ["#181818", "#282828"]
+        }));
+        let light_pale = texture_source(json!({
+            "backgroundTexture": "grid",
+            "background": "#F0F0F0"
+        }));
+        let plain = texture_source(json!({"backgroundTexture": "scanlines"}));
+        for (source, scheme, expected) in [
+            (&plain, EffectiveColorScheme::Light, "#0000001F"),
+            (&plain, EffectiveColorScheme::Dark, "#FFFFFF1F"),
+            (
+                &light_dark_gradient,
+                EffectiveColorScheme::Light,
+                "#FFFFFF1F",
+            ),
+            (&light_pale, EffectiveColorScheme::Light, "#0000001F"),
+            (&light_pale, EffectiveColorScheme::Dark, "#0000001F"),
+        ] {
+            let theme = resolve_theme_source(source, scheme);
+            assert_eq!(theme.mobile["isDark"], scheme == EffectiveColorScheme::Dark);
+            let keyboard = renderer_keyboard(&theme);
+            assert_eq!(
+                keyboard["backgroundTextureColor"],
+                rgba(expected),
+                "{scheme:?}"
+            );
+            assert_eq!(keyboard["backgroundTextureScale"], 1.0);
+        }
+
+        // Alpha caps at 0x80 for explicit colours, then `backgroundOpacity` halves it.
+        for (hex, opacity, resolved, rendered) in [
+            ("#102030CC", 1.0, 0x80, 0x80),
+            ("#102030CC", 0.5, 0x80, 0x40),
+            ("#10203060", 0.5, 0x60, 0x30),
+            ("#102030", 1.0, 0x80, 0x80),
+        ] {
+            let source = texture_source(json!({
+                "backgroundTexture": "dots",
+                "backgroundTextureColor": hex,
+                "backgroundOpacity": opacity
+            }));
+            let theme = resolve_theme_source(&source, EffectiveColorScheme::Light);
+            assert_eq!(
+                theme.mobile["keyboard"]["backgroundTextureColor"],
+                json!({"red": 16, "green": 32, "blue": 48, "alpha": resolved}),
+                "{hex}"
+            );
+            assert_eq!(
+                renderer_keyboard(&theme)["backgroundTextureColor"]["alpha"],
+                rendered,
+                "{hex} {opacity}"
+            );
         }
     }
 

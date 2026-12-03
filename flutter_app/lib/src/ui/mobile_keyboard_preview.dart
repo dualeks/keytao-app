@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../rust/api/types.dart';
 import 'app_icons.dart';
+import 'keyboard_texture.dart';
 import 'theme.dart';
 import 'theme_background_preview.dart';
 
@@ -1555,6 +1556,9 @@ class MobileKeyboardPreview extends StatelessWidget {
         Size(width, height),
       );
     }
+    final texture = candidateField == 'expandedBackground'
+        ? null
+        : keyboardTexturePainter(context, keyboard);
     Widget keyboardSurface = edit(
       Container(
         key: const ValueKey('mobile-keyboard-preview'),
@@ -1852,7 +1856,10 @@ class MobileKeyboardPreview extends StatelessWidget {
             else
               buildRowsSurface(),
           ],
-        ).withPressFx(fxActive).withThemeBackground(image),
+        )
+            .withPressFx(fxActive)
+            .withKeyboardTexture(texture)
+            .withThemeBackground(image),
       ),
       'mobile.keyboard.background',
       '键盘背景',
