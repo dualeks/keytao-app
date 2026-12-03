@@ -199,9 +199,14 @@ public struct KeyTaoImeTheme: Codable {
         public var borderWidth: CGFloat
         public var cornerRadius: CGFloat
         public var shadowColor: KeyTaoThemeColor
+        public var shadowOffsetX: CGFloat?
         public var shadowOffsetY: CGFloat
         public var shadowBlur: CGFloat?
         public var pressedShadowColor: KeyTaoThemeColor?
+        public var highlightColor: KeyTaoThemeColor?
+        public var highlightOffsetX: CGFloat?
+        public var highlightOffsetY: CGFloat?
+        public var highlightBlur: CGFloat?
         public var fontScale: CGFloat
         public var hintFontScale: CGFloat
         public var fontWeight: KeyTaoThemeFontWeight
@@ -237,9 +242,14 @@ public struct KeyTaoImeTheme: Codable {
             style.borderWidth = overlay.borderWidth ?? borderWidth
             style.cornerRadius = overlay.cornerRadius ?? cornerRadius
             style.shadowColor = overlay.shadowColor ?? shadowColor
+            style.shadowOffsetX = overlay.shadowOffsetX ?? shadowOffsetX
             style.shadowOffsetY = overlay.shadowOffsetY ?? shadowOffsetY
             style.shadowBlur = overlay.shadowBlur ?? shadowBlur
             style.pressedShadowColor = overlay.pressedShadowColor ?? pressedShadowColor
+            style.highlightColor = overlay.highlightColor ?? highlightColor
+            style.highlightOffsetX = overlay.highlightOffsetX ?? highlightOffsetX
+            style.highlightOffsetY = overlay.highlightOffsetY ?? highlightOffsetY
+            style.highlightBlur = overlay.highlightBlur ?? highlightBlur
             style.fontScale = overlay.fontScale ?? fontScale
             style.hintFontScale = overlay.hintFontScale ?? hintFontScale
             style.fontWeight = overlay.fontWeight ?? fontWeight
@@ -284,9 +294,14 @@ public struct KeyTaoImeTheme: Codable {
         public var borderWidth: CGFloat?
         public var cornerRadius: CGFloat?
         public var shadowColor: KeyTaoThemeColor?
+        public var shadowOffsetX: CGFloat?
         public var shadowOffsetY: CGFloat?
         public var shadowBlur: CGFloat?
         public var pressedShadowColor: KeyTaoThemeColor?
+        public var highlightColor: KeyTaoThemeColor?
+        public var highlightOffsetX: CGFloat?
+        public var highlightOffsetY: CGFloat?
+        public var highlightBlur: CGFloat?
         public var fontScale: CGFloat?
         public var hintFontScale: CGFloat?
         public var fontWeight: KeyTaoThemeFontWeight?

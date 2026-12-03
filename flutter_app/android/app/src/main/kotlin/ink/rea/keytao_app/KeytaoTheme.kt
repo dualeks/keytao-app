@@ -57,6 +57,10 @@ internal object KeyboardBackgroundImage {
 private fun JSONObject.toKeytaoColor(): KeytaoColor =
     KeytaoColor(getInt("red"), getInt("green"), getInt("blue"), getInt("alpha"))
 
+// Renderers re-clamp, because compiled mobile JSON is merged in verbatim.
+private fun JSONObject.clampedFloat(field: String, min: Double, max: Double): Float =
+    optDouble(field, 0.0).let { if (it.isNaN()) 0f else it.coerceIn(min, max).toFloat() }
+
 private val pressMotionFields = setOf("pressEffect", "pressOverlay", "pressNeighbors", "pressDuration")
 
 private fun JSONObject.hasPressMotionFields(): Boolean = pressMotionFields.any { has(it) }
@@ -102,6 +106,11 @@ data class KeytaoKeyStyle(
     val shadowOffsetY: Float,
     val shadowBlur: Float,
     val pressedShadowColor: KeytaoColor?,
+    val shadowOffsetX: Float = 0f,
+    val highlightColor: KeytaoColor? = null,
+    val highlightOffsetX: Float = 0f,
+    val highlightOffsetY: Float = 0f,
+    val highlightBlur: Float = 0f,
     val fontScale: Float,
     val hintFontScale: Float,
     val swipeHintForeground: KeytaoColor,
@@ -127,6 +136,11 @@ data class KeytaoKeyStyle(
         shadowOffsetY = json.getDouble("shadowOffsetY").toFloat(),
         shadowBlur = json.optDouble("shadowBlur", 0.0).toFloat(),
         pressedShadowColor = json.optJSONObject("pressedShadowColor")?.toKeytaoColor(),
+        shadowOffsetX = json.clampedFloat("shadowOffsetX", -4.0, 4.0),
+        highlightColor = json.optJSONObject("highlightColor")?.let { runCatching { it.toKeytaoColor() }.getOrNull() },
+        highlightOffsetX = json.clampedFloat("highlightOffsetX", -4.0, 4.0),
+        highlightOffsetY = json.clampedFloat("highlightOffsetY", -4.0, 4.0),
+        highlightBlur = json.clampedFloat("highlightBlur", 0.0, 8.0),
         fontScale = json.getDouble("fontScale").toFloat(),
         hintFontScale = json.getDouble("hintFontScale").toFloat(),
         swipeHintForeground = json.themeColor("swipeHintForeground"),

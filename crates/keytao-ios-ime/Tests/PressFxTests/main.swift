@@ -208,4 +208,40 @@ budget.release(bytes: 100)
 expect(budget.reserve(bytes: 100), "dropping an image frees its part of the byte budget")
 expect(!budget.reserve(bytes: Int.max), "oversized reservations cannot overflow the budget")
 
-print("Press FX parsing, body and overlay caps, neighbor timing and clamps, shake replacement and snapshot budget passed")
+func pads(_ layers: [(dx: CGFloat, dy: CGFloat, blur: CGFloat)], growth: CGFloat = 0,
+          width: CGFloat, height: CGFloat) -> Bool {
+    let padding = keyShadowPadding(layers, growth: growth)
+    return padding.width == width && padding.height == height
+}
+expect(pads([], width: 6, height: 5), "keys without shadows keep the minimum padding")
+expect(pads([(dx: 0, dy: 2, blur: 4)], width: 6, height: 7), "a legacy shadow keeps its padding")
+expect(pads([(dx: 0, dy: 1, blur: 2), (dx: 0, dy: 3, blur: 6)], growth: 6, width: 13, height: 16),
+       "lift padding adds the largest blur, the largest offset and the growth")
+expect(pads([(dx: -2, dy: -2, blur: 4), (dx: 2, dy: 2, blur: 4)], width: 7, height: 7),
+       "a highlight and a shadow pad by blur plus offset on both axes")
+expect(pads([(dx: 4, dy: 0, blur: 0), (dx: 0, dy: 0, blur: 8)], width: 13, height: 9),
+       "blur and offset from different layers both count")
+
+func pressFrame(_ effect: String, released: Bool = false) -> KeyTaoIOSPressFrame {
+    let slots = KeyTaoIOSPressSlots()
+    _ = slots.acquire(keyIndex: 0, fx: KeyTaoIOSPressFx(effect: effect, color: waveColor), origin: CGPoint(x: 0, y: 0),
+                      now: 20, pressCounter: 0)
+    slots.advance(now: 20.04) { _ in }
+    if released {
+        slots.enqueueRelease(keyIndex: 0, time: 20.05)
+        slots.drainReleases()
+    }
+    return slots.state(for: 0)!
+}
+for effect in ["sink", "scale", "none"] {
+    expect(!pressFrame(effect).showsHighlight, "a held \(effect) key swaps its fill and hides the highlight")
+    expect(pressFrame(effect, released: true).showsHighlight, "a released \(effect) key shows the highlight again")
+}
+for effect in ["lift", "glow", "bounce", "jelly", "flash", "ripple", "outline", "labelPop", "colorCycle"] {
+    let frame = pressFrame(effect)
+    expect(frame.showsHighlight, "a held \(effect) key keeps its fill and its highlight")
+}
+expect(pressFrame("lift").progress > 0 && pressFrame("glow").progress > 0,
+       "lift and glow keep the highlight while their progress is above zero")
+
+print("Press FX parsing, body and overlay caps, neighbor timing and clamps, shake replacement, snapshot budget, shadow padding and highlight rule passed")
