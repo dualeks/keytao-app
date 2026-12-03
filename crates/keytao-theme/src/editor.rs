@@ -69,6 +69,11 @@ const FIELDS: &[(&str, u8)] = &[
     ("mobile.keyboard.background", MOBILE),
     ("mobile.keyboard.backgroundImage", MOBILE),
     ("mobile.keyboard.backgroundOpacity", MOBILE),
+    ("mobile.keyboard.backgroundGradient", MOBILE),
+    ("mobile.keyboard.backgroundGradientAngle", MOBILE),
+    ("mobile.keyboard.backgroundTexture", MOBILE),
+    ("mobile.keyboard.backgroundTextureColor", MOBILE),
+    ("mobile.keyboard.backgroundTextureScale", MOBILE),
     ("mobile.keyboard.key.background", MOBILE),
     ("mobile.keyboard.key.pressedBackground", MOBILE),
     ("mobile.keyboard.key.foreground", MOBILE),
@@ -80,6 +85,20 @@ const FIELDS: &[(&str, u8)] = &[
     ("mobile.keyboard.key.shadowOffsetY", MOBILE),
     ("mobile.keyboard.key.fontScale", MOBILE),
     ("mobile.keyboard.key.hintFontScale", MOBILE),
+    ("mobile.keyboard.key.shadowBlur", MOBILE),
+    ("mobile.keyboard.key.pressedShadowColor", MOBILE),
+    ("mobile.keyboard.key.shadowOffsetX", MOBILE),
+    ("mobile.keyboard.key.highlightColor", MOBILE),
+    ("mobile.keyboard.key.highlightOffsetX", MOBILE),
+    ("mobile.keyboard.key.highlightOffsetY", MOBILE),
+    ("mobile.keyboard.key.highlightBlur", MOBILE),
+    ("mobile.keyboard.key.backgroundGradient", MOBILE),
+    ("mobile.keyboard.key.backgroundGradientAngle", MOBILE),
+    ("mobile.keyboard.key.pressEffect", MOBILE),
+    ("mobile.keyboard.key.pressOverlay", MOBILE),
+    ("mobile.keyboard.key.pressNeighbors", MOBILE),
+    ("mobile.keyboard.key.pressDuration", MOBILE),
+    ("mobile.keyboard.key.pressEffectColor", MOBILE),
     ("mobile.keyboard.keyTypes.function.background", MOBILE),
     ("mobile.keyboard.keyTypes.function.foreground", MOBILE),
     ("mobile.keyboard.keyTypes.function.borderColor", MOBILE),
@@ -371,6 +390,16 @@ mod tests {
             "borderWidth" | "selectedBorderWidth" | "buttonBorderWidth" | "shadowOffsetY" => {
                 json!(1)
             }
+            "shadowOffsetX" | "highlightOffsetX" | "highlightOffsetY" => json!(-2),
+            "shadowBlur" | "highlightBlur" => json!(4),
+            "backgroundGradient" => json!(["#11223344", "#55667788"]),
+            "backgroundGradientAngle" => json!(135),
+            "backgroundTexture" => json!("grain"),
+            "backgroundTextureScale" => json!(1.5),
+            "pressEffect" => json!("glow"),
+            "pressOverlay" => json!("ring"),
+            "pressNeighbors" => json!("shake"),
+            "pressDuration" => json!(120),
             _ => json!("#98765432"),
         }
     }
@@ -396,6 +425,26 @@ mod tests {
                     expected.as_object_mut().unwrap().remove("common");
                 }
                 assert_eq!(roundtrip.value, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn gradient_edits_accept_only_resolver_stop_counts() {
+        let original = source();
+        for path in [
+            "mobile.keyboard.backgroundGradient",
+            "mobile.keyboard.key.backgroundGradient",
+        ] {
+            for stops in [
+                json!([]),
+                json!(["#112233", "#445566"]),
+                json!(["#111", "#222", "#333"]),
+            ] {
+                assert!(edit_theme_source_field(&original, "dark", path, Some(stops)).is_ok());
+            }
+            for stops in [json!(["#112233"]), json!(["#111", "#222", "#333", "#444"])] {
+                assert!(edit_theme_source_field(&original, "dark", path, Some(stops)).is_err());
             }
         }
     }
