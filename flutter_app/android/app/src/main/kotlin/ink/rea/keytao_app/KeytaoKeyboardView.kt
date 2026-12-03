@@ -105,6 +105,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val rect: RectF,
         val sticky: Boolean = false,
     )
+    private class ShadowLayer(var color: Int, var offsetY: Float, var blur: Float)
     private data class ActiveRowSpan(val weight: Float, var remainingRows: Int)
     private data class KeyTouch(
         var key: KeyRect,
@@ -613,6 +614,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private val keyboardGradientPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha = 255 }
     private val keyboardOutline = Path()
     private val shadowCutout = Path()
+    private val shadowRect = RectF()
+    private val shadowLayers = listOf(ShadowLayer(Color.TRANSPARENT, 0f, 0f))
+    private val shadowBlurFilters = HashMap<Float, BlurMaskFilter>()
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
     }
@@ -846,17 +850,30 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             keyboardGradientPaint.shader = null
             return
         }
-        val angle = Math.toRadians(theme.backgroundGradientAngle)
-        val dx = sin(angle).toFloat()
-        val dy = -cos(angle).toFloat()
-        val centerX = width / 2f
-        val centerY = height / 2f
-        val halfLength = abs(centerX * dx) + abs(centerY * dy)
+        val rect = RectF(0f, 0f, width.toFloat(), height.toFloat())
+        val endpoints = floatArrayOf(0f, -1f, 0f, 1f)
+        gradientMatrix(theme.backgroundGradientAngle, rect).mapPoints(endpoints)
         keyboardGradientPaint.shader = LinearGradient(
-            centerX - dx * halfLength, centerY - dy * halfLength,
-            centerX + dx * halfLength, centerY + dy * halfLength,
+            endpoints[0], endpoints[1], endpoints[2], endpoints[3],
             colors, null, Shader.TileMode.CLAMP,
         )
+    }
+
+    private fun gradientMatrix(angle: Double, rect: RectF): Matrix {
+        val radians = Math.toRadians(angle)
+        val dx = sin(radians).toFloat()
+        val dy = -cos(radians).toFloat()
+        val halfLength = abs(rect.width() / 2f * dx) + abs(rect.height() / 2f * dy)
+        val x = dx * halfLength
+        val y = dy * halfLength
+        // Map the centered unit gradient from (0, -1) to (0, 1).
+        return Matrix().apply {
+            setValues(floatArrayOf(
+                y, x, rect.centerX(),
+                -x, y, rect.centerY(),
+                0f, 0f, 1f,
+            ))
+        }
     }
 
     fun updateLayoutPresentation(
@@ -4721,22 +4738,22 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private fun drawKeySurface(canvas: Canvas, rect: RectF, style: KeytaoKeyStyle, pressProgress: Float) {
-        drawKeyShadow(canvas, rect, style, pressed = pressProgress > 0f)
+        drawKeyShadow(canvas, rect, style, pressAmount = pressProgress)
         val radius = dp(style.cornerRadius)
         paint.style = Paint.Style.FILL
         paint.color = (if (pressProgress > 0f) style.pressedBackground else style.background).toArgb()
         canvas.drawRoundRect(rect, radius, radius, paint)
         if (theme.hasLiquidMaterial && rect.height() > 0f) {
-            drawKeyShader(canvas, rect, radius, keyGlassHighlight)
+            keyHighlightMatrix.setScale(rect.width(), rect.height())
+            keyHighlightMatrix.postTranslate(rect.left, rect.top)
+            drawKeyShader(canvas, rect, radius, keyGlassHighlight, keyHighlightMatrix)
         }
         drawKeyOutline(canvas, rect, style)
     }
 
-    private fun drawKeyShader(canvas: Canvas, rect: RectF, radius: Float, shader: Shader) {
+    private fun drawKeyShader(canvas: Canvas, rect: RectF, radius: Float, shader: Shader, matrix: Matrix) {
         if (rect.width() <= 0f || rect.height() <= 0f) return
-        keyHighlightMatrix.setScale(rect.width(), rect.height())
-        keyHighlightMatrix.postTranslate(rect.left, rect.top)
-        shader.setLocalMatrix(keyHighlightMatrix)
+        shader.setLocalMatrix(matrix)
         paint.style = Paint.Style.FILL
         paint.color = Color.WHITE
         paint.shader = shader
@@ -4914,7 +4931,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             .coerceIn(margin, width.toFloat() - margin - bubbleWidth)
         val top = (key.rect.top - bubbleHeight + dp(keyPreviewKeyOverlapDp)).coerceAtLeast(margin)
         val bubble = RectF(left, top, left + bubbleWidth, top + bubbleHeight)
-        drawKeyShadow(canvas, bubble, style, pressed = true)
+        drawKeyShadow(canvas, bubble, style, pressAmount = 1f)
         paint.style = Paint.Style.FILL
         paint.color = style.pressedBackground.toArgb()
         canvas.drawRoundRect(bubble, dp(style.cornerRadius), dp(style.cornerRadius), paint)
@@ -7415,28 +7432,52 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         isShiftKeyHighlighted(),
     )
 
-    private fun drawKeyShadow(canvas: Canvas, rect: RectF, style: KeytaoKeyStyle, pressed: Boolean) {
+    private fun keyShadowLayers(style: KeytaoKeyStyle, pressAmount: Float): List<ShadowLayer> {
         val blur = if (Build.VERSION.SDK_INT >= 28) dp(style.shadowBlur) else 0f
-        val color = if (pressed) style.pressedShadowColor ?: style.shadowColor else style.shadowColor
-        if ((style.shadowOffsetY == 0f && blur == 0f) || color.alpha == 0) return
-        val shadow = RectF(rect)
-        shadow.offset(0f, dp(style.shadowOffsetY))
-        paint.style = Paint.Style.FILL
-        paint.color = color.toArgb()
-        val radius = dp(style.cornerRadius)
+        val color = if (pressAmount > 0f) style.pressedShadowColor ?: style.shadowColor else style.shadowColor
+        if ((style.shadowOffsetY == 0f && blur == 0f) || color.alpha == 0) return emptyList()
+        // The caller consumes the layer immediately in the synchronous draw path.
+        val layer = shadowLayers[0]
+        layer.color = color.toArgb()
+        layer.offsetY = dp(style.shadowOffsetY)
+        layer.blur = blur
+        return shadowLayers
+    }
+
+    private fun drawShadowLayers(canvas: Canvas, rect: RectF, radius: Float, layers: List<ShadowLayer>) {
+        if (layers.isEmpty()) return
         shadowCutout.rewind()
         shadowCutout.addRoundRect(rect, radius, radius, Path.Direction.CW)
-        canvas.save()
-        @Suppress("DEPRECATION")
-        canvas.clipPath(shadowCutout, Region.Op.DIFFERENCE)
-        if (blur > 0f) paint.maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
-        canvas.drawRoundRect(shadow, radius, radius, paint)
-        if (blur > 0f) paint.maskFilter = null
-        canvas.restore()
+        val saveCount = canvas.save()
+        try {
+            @Suppress("DEPRECATION")
+            canvas.clipPath(shadowCutout, Region.Op.DIFFERENCE)
+            paint.style = Paint.Style.FILL
+            for (index in layers.indices) {
+                val layer = layers[index]
+                shadowRect.set(rect)
+                shadowRect.offset(0f, layer.offsetY)
+                paint.color = layer.color
+                paint.maskFilter = if (layer.blur > 0f) {
+                    shadowBlurFilters.getOrPut(layer.blur) { BlurMaskFilter(layer.blur, BlurMaskFilter.Blur.NORMAL) }
+                } else {
+                    null
+                }
+                canvas.drawRoundRect(shadowRect, radius, radius, paint)
+            }
+        } finally {
+            paint.maskFilter = null
+            paint.shader = null
+            canvas.restoreToCount(saveCount)
+        }
+    }
+
+    private fun drawKeyShadow(canvas: Canvas, rect: RectF, style: KeytaoKeyStyle, pressAmount: Float) {
+        drawShadowLayers(canvas, rect, dp(style.cornerRadius), keyShadowLayers(style, pressAmount))
     }
 
     private fun drawSurfaceShadow(canvas: Canvas, rect: RectF, pressed: Boolean = false) {
-        drawKeyShadow(canvas, rect, theme.key, pressed)
+        drawKeyShadow(canvas, rect, theme.key, pressAmount = if (pressed) 1f else 0f)
     }
 
     private fun drawKeyOutline(canvas: Canvas, rect: RectF, style: KeytaoKeyStyle) {
