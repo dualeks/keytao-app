@@ -220,7 +220,8 @@ fn source_schema(preserve_local_text: bool) -> Value {
     pc_schema["panel"]["backgroundImage"] = json!("imageId");
     pc_schema["panel"]["material"] = json!("panelMaterial");
     pc_schema["modeHint"]["textOutlineColor"] = json!("color");
-    let style = json!({"background":"color","foreground":"color","hintForeground":"color","pressedBackground":"color","pressedForeground":"color","borderColor":"color","borderWidth":0,"cornerRadius":0,"shadowColor":"color","shadowOffsetY":0,"shadowBlur":0,"pressedShadowColor":"color","fontScale":1,"hintFontScale":1,"fontWeight":"weight"});
+    let style = json!({"background":"color","foreground":"color","hintForeground":"color","pressedBackground":"color","pressedForeground":"color","borderColor":"color","borderWidth":0,"cornerRadius":0,"shadowColor":"color","shadowOffsetY":0,"shadowBlur":0,"pressedShadowColor":"color","fontScale":1,"hintFontScale":1,"fontWeight":"weight",
+        "pressEffect":"pressEffect","pressOverlay":"pressOverlay","pressNeighbors":"pressNeighbors","pressDuration":0,"pressEffectColor":"color"});
     let mut key = style.clone();
     key["swipeHintForeground"] = json!("color");
     key["swipeHintVisible"] = json!(true);
@@ -370,6 +371,44 @@ fn validate_leaf(
             .ok()
             .map(|_| value.clone()),
         "keySurface" => text.filter(|s| *s == "flat").map(|s| json!(s)),
+        "pressEffect" => text
+            .filter(|s| {
+                matches!(
+                    *s,
+                    "none"
+                        | "sink"
+                        | "scale"
+                        | "bounce"
+                        | "jelly"
+                        | "lift"
+                        | "glow"
+                        | "flash"
+                        | "ripple"
+                        | "outline"
+                        | "labelPop"
+                        | "colorCycle"
+                )
+            })
+            .map(|s| json!(s)),
+        "pressOverlay" => text
+            .filter(|s| {
+                matches!(
+                    *s,
+                    "none"
+                        | "ring"
+                        | "sparkle"
+                        | "confetti"
+                        | "stars"
+                        | "bubble"
+                        | "wave"
+                        | "ink"
+                        | "charFly"
+                )
+            })
+            .map(|s| json!(s)),
+        "pressNeighbors" => text
+            .filter(|s| matches!(*s, "none" | "avoid" | "shrink" | "domino" | "shake"))
+            .map(|s| json!(s)),
         "commentPosition" => serde_json::from_value::<CommentPosition>(value.clone())
             .ok()
             .map(|_| value.clone()),

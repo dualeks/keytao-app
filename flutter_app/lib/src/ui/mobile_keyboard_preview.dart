@@ -2,11 +2,14 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../rust/api/types.dart';
 import 'app_icons.dart';
 import 'theme.dart';
 import 'theme_background_preview.dart';
+
+part 'press_fx_preview.dart';
 
 Border? themePreviewBorder(bool highlighted) =>
     highlighted ? Border.all(color: const Color(0xFFE02020), width: 0.5) : null;
@@ -66,6 +69,7 @@ class _KeySurfaceDecoration extends BoxDecoration {
     required BorderRadius super.borderRadius,
     super.gradient,
     ({List<BoxShadow> layers, bool legacy})? shadows,
+    this.ripple,
   }) : _legacyShadows = shadows?.legacy ?? true,
        super(
          boxShadow: shadows == null || shadows.layers.isEmpty
@@ -74,17 +78,34 @@ class _KeySurfaceDecoration extends BoxDecoration {
        );
 
   final bool _legacyShadows;
+  final _PressRipple? ripple;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _KeySurfaceDecoration &&
+          super == other &&
+          _legacyShadows == other._legacyShadows &&
+          ripple == other.ripple;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, _legacyShadows, ripple);
 
   @override
   BoxPainter createBoxPainter([VoidCallback? onChanged]) {
-    if (_legacyShadows) {
-      return super.createBoxPainter(onChanged);
-    }
-    return _KeyGlowPainter(
-      borderRadius as BorderRadius,
-      boxShadow!,
-      copyWith(boxShadow: const []).createBoxPainter(onChanged),
-    );
+    final layers = boxShadow;
+    final glow = !_legacyShadows && layers != null && layers.isNotEmpty;
+    final effect = ripple;
+    if (!glow && effect == null) return super.createBoxPainter(onChanged);
+    final radius = borderRadius as BorderRadius;
+    final surface = copyWith(
+      border: effect == null ? border : const Border(),
+      boxShadow: glow ? const [] : layers,
+    ).createBoxPainter(onChanged);
+    final fill = glow ? _KeyGlowPainter(radius, layers, surface) : surface;
+    return effect == null
+        ? fill
+        : _PressRipplePainter(fill, radius, border, effect);
   }
 }
 
@@ -291,6 +312,7 @@ class MobileKeyboardPreview extends StatelessWidget {
   ({List<BoxShadow> layers, bool legacy}) _keyShadows(
     Map<String, dynamic> style, {
     bool pressed = false,
+    BoxShadow? extra,
   }) {
     final color = _color(
       style,
@@ -300,14 +322,14 @@ class MobileKeyboardPreview extends StatelessWidget {
     );
     final offset = math.max(0.0, _metric(style, 'shadowOffsetY'));
     final blur = (style['shadowBlur'] as num?)?.toDouble() ?? 0.0;
-    if ((offset == 0 && blur == 0) || color.a == 0) {
-      return const (layers: [], legacy: true);
-    }
+    final hasShadow = (offset != 0 || blur != 0) && color.a != 0;
     return (
       layers: [
-        BoxShadow(color: color, offset: Offset(0, offset), blurRadius: blur),
+        if (hasShadow)
+          BoxShadow(color: color, offset: Offset(0, offset), blurRadius: blur),
+        ?extra,
       ],
-      legacy: blur == 0,
+      legacy: extra == null && (!hasShadow || blur == 0),
     );
   }
 
@@ -558,6 +580,10 @@ class MobileKeyboardPreview extends StatelessWidget {
     final candidateField = path.startsWith(candidatePath)
         ? path.substring(candidatePath.length)
         : null;
+    final fxActive =
+        onKeyGesture != null &&
+        candidateField != 'expandedBackground' &&
+        _hasKeyboardPressFx(baseKey, types, classes);
     final surfaceShadow = _keyShadows(baseKey);
     Widget edit(Widget child, String field, String label) {
       final callback = onEditField;
@@ -596,17 +622,23 @@ class MobileKeyboardPreview extends StatelessWidget {
     }
 
     Widget wrapInteractiveKey(
-      Widget Function(bool) buildKey,
+      Widget Function(bool, [_PressFrame?]) buildKey,
       int? layerRow,
-      int? layerCol,
-    ) {
+      int? layerCol, {
+      bool pressFxKey = false,
+      _PressFx? fx,
+      String? glyph,
+      Map<String, dynamic>? keySource,
+      bool plainTap = false,
+      double pressRadius = 0,
+    }) {
       if (layerRow == null || layerCol == null) return buildKey(false);
       final isSelected =
           selectedKey != null &&
           selectedKey!.$1 == layerRow &&
           selectedKey!.$2 == layerCol;
-      Widget buildChild(bool pressed) {
-        final child = buildKey(pressed);
+      Widget buildChild(bool pressed, [_PressFrame? frame]) {
+        final child = buildKey(pressed, frame);
         if (!isSelected) return child;
         final highlight = selectedKeyColor ?? const Color(0xFF0A84FF);
         return DecoratedBox(
@@ -627,6 +659,13 @@ class MobileKeyboardPreview extends StatelessWidget {
           key: ValueKey('keyboard-interactive-key-$layerRow-$layerCol'),
           onGesture: (g) => onKeyGesture!(layerRow, layerCol, g),
           buildChild: buildChild,
+          pressFxKey: pressFxKey,
+          fx: fx,
+          glyph: glyph,
+          keySource: keySource,
+          plainTap: plainTap,
+          asciiMode: asciiMode,
+          pressRadius: pressRadius,
         );
       }
       final child = buildChild(false);
@@ -721,10 +760,10 @@ class MobileKeyboardPreview extends StatelessWidget {
           ? _color(style, 'pressedForeground')
           : _parseHexColor(groupStyle?['foreground'] as String?) ??
                 _color(style, 'foreground');
-      Widget drawIcon(double size) =>
+      Widget drawIcon(double size, Color color) =>
           action == 'shift' && (spec.icon == 'filled' || shiftOn)
-            ? Icon(AppIcons.arrowBigUpFilled, color: foreground, size: size)
-            : Icon(icon, color: foreground, size: size);
+            ? Icon(AppIcons.arrowBigUpFilled, color: color, size: size)
+            : Icon(icon, color: color, size: size);
       final hintColor =
           _parseHexColor(groupStyle?['hintForeground'] as String?) ??
           _color(style, 'hintForeground');
@@ -743,7 +782,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                   math.min(4, spec.stack.length),
             );
         return wrapInteractiveKey(
-          (touchPressed) => Container(
+          (touchPressed, [_]) => Container(
             key: ValueKey('keyboard-preview-key-${spec.label}'),
             width: width,
             height: effectiveHeight,
@@ -833,232 +872,252 @@ class MobileKeyboardPreview extends StatelessWidget {
           spec.label == 'q' && path.startsWith('common.font.');
       final hintHighlighted =
           field == 'hintForeground' || field == 'hintFontScale';
-      Widget body;
-      if (activeMnemonic != null && activeMnemonic.hasText) {
-        final topText = activeMnemonic.topText;
-        body = Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Expanded(
-                flex: 6,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          label,
-                          textScaler: TextScaler.noScaling,
-                          style: textStyle(
-                            15 * fontScale,
-                            foreground,
-                            _weight(style['fontWeight']),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (topText != null) ...[
-                      const SizedBox(width: 2),
-                      Flexible(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            topText,
-                            textScaler: TextScaler.noScaling,
-                            style: textStyle(
-                              9 * _metric(style, 'hintFontScale'),
-                              hintColor,
-                              _weight(style['fontWeight']),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              for (final line in activeMnemonic.bottomLines)
+      Widget buildBody(Color foreground, _PressFrame? frame) {
+        Widget legendMotion(Widget child) =>
+            frame?.label(child, width) ?? child;
+        if (activeMnemonic != null && activeMnemonic.hasText) {
+          final topText = activeMnemonic.topText;
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
                 Expanded(
-                  flex: 4,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      line,
-                      textScaler: TextScaler.noScaling,
-                      style: textStyle(
-                        8.5 * _metric(style, 'hintFontScale'),
-                        hintColor,
-                        _weight(style['fontWeight']),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        );
-      } else if (spec.slots != null && spec.slots!.hasContent) {
-        final slots = spec.slots!;
-        final mainText = slots.labelSub != null
-            ? '$label ${slots.labelSub}'
-            : label;
-        body = Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
-          child: Column(
-            children: [
-              if (slots.hasTop)
-                SizedBox(
-                  height: effectiveHeight * 0.24,
+                  flex: 6,
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      if (slots.topLeft != null)
-                        Flexible(
-                          child: FittedBox(
+                      Flexible(
+                        child: legendMotion(
+                          FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(
-                              slots.topLeft!,
-                              textScaler: TextScaler.noScaling,
-                              style: textStyle(8.5, hintColor, FontWeight.w500),
-                            ),
-                          ),
-                        ),
-                      if (slots.topCenter != null)
-                        Expanded(
-                          child: Center(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                slots.topCenter!,
-                                textScaler: TextScaler.noScaling,
-                                style: textStyle(
-                                  8.5,
-                                  hintColor,
-                                  FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      if (slots.topRight != null)
-                        Flexible(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              slots.topRight!,
-                              textScaler: TextScaler.noScaling,
-                              style: textStyle(8.5, hintColor, FontWeight.w500),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              Expanded(
-                child: Center(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: icon == null
-                        ? Text(
-                            mainText,
-                            textScaler: TextScaler.noScaling,
-                            style: textStyle(
-                              (mainText.length > 2 ? 13 : 17) * fontScale,
-                              foreground,
-                              _weight(style['fontWeight']),
-                            ),
-                          )
-                        : drawIcon(20 * fontScale),
-                  ),
-                ),
-              ),
-              if (slots.bottomLines.isNotEmpty)
-                SizedBox(
-                  height: effectiveHeight * 0.26,
-                  child: Center(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        slots.bottomLines.first,
-                        textScaler: TextScaler.noScaling,
-                        style: textStyle(8.5, hintColor, FontWeight.w400),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        );
-      } else {
-        body = Stack(
-          children: [
-            Center(
-              child: edit(
-                icon == null
-                    ? Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: themePreviewOutline(
-                            Text(
                               label,
                               textScaler: TextScaler.noScaling,
                               style: textStyle(
-                                (label.length > 2 || _cjk.hasMatch(label)
-                                        ? 15
-                                        : 20) *
-                                    fontScale,
+                                15 * fontScale,
                                 foreground,
                                 _weight(style['fontWeight']),
                               ),
                             ),
-                            legend,
                           ),
                         ),
-                      )
-                    : themePreviewOutline(
-                        drawIcon(24 * fontScale),
-                        legend,
                       ),
-                '${target}foreground',
-                '$label 字色',
-              ),
-            ),
-            if (action == 'space' && spaceVoiceAvailable && !showCandidates &&
-                !spec.hasLongPressBinding && width >= 72)
-              Positioned.fill(
-                right: 8,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Icon(AppIcons.microphone, size: 14, color: hintColor),
+                      if (topText != null) ...[
+                        const SizedBox(width: 2),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              topText,
+                              textScaler: TextScaler.noScaling,
+                              style: textStyle(
+                                9 * _metric(style, 'hintFontScale'),
+                                hintColor,
+                                _weight(style['fontWeight']),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-              ),
-            if (hint != null)
-              Positioned(
-                left: 4,
-                top: 2,
-                child: edit(
-                  themePreviewOutline(
-                    Text(
-                      hint,
-                      textScaler: TextScaler.noScaling,
-                      style: textStyle(
-                        10 * _metric(style, 'hintFontScale'),
-                        hintColor,
-                        _weight(style['fontWeight']),
+                for (final line in activeMnemonic.bottomLines)
+                  Expanded(
+                    flex: 4,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        line,
+                        textScaler: TextScaler.noScaling,
+                        style: textStyle(
+                          8.5 * _metric(style, 'hintFontScale'),
+                          hintColor,
+                          _weight(style['fontWeight']),
+                        ),
                       ),
                     ),
-                    hintHighlighted,
                   ),
-                  'mobile.keyboard.key.hintForeground',
-                  '$label 提示字色',
+              ],
+            ),
+          );
+        } else if (spec.slots != null && spec.slots!.hasContent) {
+          final slots = spec.slots!;
+          final mainText = slots.labelSub != null
+              ? '$label ${slots.labelSub}'
+              : label;
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+            child: Column(
+              children: [
+                if (slots.hasTop)
+                  SizedBox(
+                    height: effectiveHeight * 0.24,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        if (slots.topLeft != null)
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                slots.topLeft!,
+                                textScaler: TextScaler.noScaling,
+                                style: textStyle(8.5, hintColor, FontWeight.w500),
+                              ),
+                            ),
+                          ),
+                        if (slots.topCenter != null)
+                          Expanded(
+                            child: Center(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  slots.topCenter!,
+                                  textScaler: TextScaler.noScaling,
+                                  style: textStyle(
+                                    8.5,
+                                    hintColor,
+                                    FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (slots.topRight != null)
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                slots.topRight!,
+                                textScaler: TextScaler.noScaling,
+                                style: textStyle(8.5, hintColor, FontWeight.w500),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: Center(
+                    child: legendMotion(
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: icon == null
+                            ? Text(
+                                mainText,
+                                textScaler: TextScaler.noScaling,
+                                style: textStyle(
+                                  (mainText.length > 2 ? 13 : 17) * fontScale,
+                                  foreground,
+                                  _weight(style['fontWeight']),
+                                ),
+                              )
+                            : drawIcon(20 * fontScale, foreground),
+                      ),
+                    ),
+                  ),
+                ),
+                if (slots.bottomLines.isNotEmpty)
+                  SizedBox(
+                    height: effectiveHeight * 0.26,
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          slots.bottomLines.first,
+                          textScaler: TextScaler.noScaling,
+                          style: textStyle(8.5, hintColor, FontWeight.w400),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        } else {
+          return Stack(
+            children: [
+              Center(
+                child: legendMotion(
+                  edit(
+                    icon == null
+                        ? Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: themePreviewOutline(
+                                Text(
+                                  label,
+                                  textScaler: TextScaler.noScaling,
+                                  style: textStyle(
+                                    (label.length > 2 || _cjk.hasMatch(label)
+                                            ? 15
+                                            : 20) *
+                                        fontScale,
+                                    foreground,
+                                    _weight(style['fontWeight']),
+                                  ),
+                                ),
+                                legend,
+                              ),
+                            ),
+                          )
+                        : themePreviewOutline(
+                            drawIcon(24 * fontScale, foreground),
+                            legend,
+                          ),
+                    '${target}foreground',
+                    '$label 字色',
+                  ),
                 ),
               ),
-          ],
-        );
+              if (action == 'space' && spaceVoiceAvailable && !showCandidates &&
+                  !spec.hasLongPressBinding && width >= 72)
+                Positioned.fill(
+                  right: 8,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Icon(AppIcons.microphone, size: 14, color: hintColor),
+                  ),
+                ),
+              if (hint != null)
+                Positioned(
+                  left: 4,
+                  top: 2,
+                  child: edit(
+                    themePreviewOutline(
+                      Text(
+                        hint,
+                        textScaler: TextScaler.noScaling,
+                        style: textStyle(
+                          10 * _metric(style, 'hintFontScale'),
+                          hintColor,
+                          _weight(style['fontWeight']),
+                        ),
+                      ),
+                      hintHighlighted,
+                    ),
+                    'mobile.keyboard.key.hintForeground',
+                    '$label 提示字色',
+                  ),
+                ),
+            ],
+          );
+        }
       }
+
+      final idleBody = buildBody(foreground, null);
+      final fx = fxActive ? _PressFx.parse(style, _rgbaColor) : null;
+      final keySource =
+          fxActive &&
+              nativeRows != null &&
+              nativeRows.isNotEmpty &&
+              layerRow != null &&
+              layerCol != null
+          ? (nativeRows[layerRow] as List)[layerCol] as Map<String, dynamic>
+          : null;
       final highlightBorder = themePreviewBorder(
         field != null && !legend && !hintHighlighted ||
             pressed ||
@@ -1068,32 +1127,59 @@ class MobileKeyboardPreview extends StatelessWidget {
             spec.label == 'q' && path == 'common.cornerRadius',
       );
       return wrapInteractiveKey(
-        (touchPressed) => edit(
-          Container(
-            key: ValueKey('keyboard-preview-key-${spec.label}'),
-            width: width,
-            height: effectiveHeight,
-            decoration: _KeySurfaceDecoration(
-              color: bgColor,
-              gradient: glassHighlight,
-              borderRadius: BorderRadius.circular(
-                _metric(style, 'cornerRadius'),
+        (touchPressed, [frame]) {
+          final swap = frame?.swapFill ?? false;
+          final radius = BorderRadius.circular(_metric(style, 'cornerRadius'));
+          final child = edit(
+            Container(
+              key: ValueKey('keyboard-preview-key-${spec.label}'),
+              width: width,
+              height: effectiveHeight,
+              decoration: _KeySurfaceDecoration(
+                color: swap
+                    ? _color(style, 'pressedBackground')
+                    : frame?.fill(bgColor) ?? bgColor,
+                gradient: swap || frame?.tintsFill == true
+                    ? null
+                    : glassHighlight,
+                borderRadius: radius,
+                border: Border.all(
+                  color: borderColor,
+                  width: borderWidth,
+                  style: borderWidth > 0 ? BorderStyle.solid : BorderStyle.none,
+                ),
+                shadows: _keyShadows(
+                  style,
+                  pressed: pressed || (frame?.swapFill ?? touchPressed),
+                  extra: frame?.shadow,
+                ),
+                ripple: frame?.ripple(_color(style, 'pressedBackground')),
               ),
-              border: Border.all(
-                color: borderColor,
-                width: borderWidth,
-                style: borderWidth > 0 ? BorderStyle.solid : BorderStyle.none,
-              ),
-              shadows: _keyShadows(style, pressed: pressed || touchPressed),
+              foregroundDecoration: BoxDecoration(border: highlightBorder),
+              child: frame?.swapForeground == true || frame?.popsLabel == true
+                  ? buildBody(
+                      frame!.swapForeground
+                          ? _color(style, 'pressedForeground')
+                          : foreground,
+                      frame,
+                    )
+                  : idleBody,
             ),
-            foregroundDecoration: BoxDecoration(border: highlightBorder),
-            child: body,
-          ),
-          backgroundTarget,
-          '${spec.label} 底色',
-        ),
+            backgroundTarget,
+            '${spec.label} 底色',
+          );
+          return frame?.overKey(child, radius) ?? child;
+        },
         layerRow,
         layerCol,
+        pressFxKey: fxActive,
+        fx: fx,
+        glyph: fx == null ? null : label,
+        keySource: keySource,
+        plainTap:
+            fx != null &&
+            (action == null || _plainPressActions.contains(action)),
+        pressRadius: fxActive ? _metric(style, 'cornerRadius') : 0,
       );
     }
 
@@ -1442,7 +1528,7 @@ class MobileKeyboardPreview extends StatelessWidget {
         Size(width, height),
       );
     }
-    final keyboardSurface = edit(
+    Widget keyboardSurface = edit(
       Container(
         key: const ValueKey('mobile-keyboard-preview'),
         width: width,
@@ -1739,11 +1825,21 @@ class MobileKeyboardPreview extends StatelessWidget {
             else
               buildRowsSurface(),
           ],
-        ).withThemeBackground(image),
+        ).withPressFx(fxActive).withThemeBackground(image),
       ),
       'mobile.keyboard.background',
       '键盘背景',
     );
+    if (fxActive) {
+      keyboardSurface = _PressFxHost(
+        key: ValueKey((layerName, width, height, baseKey, types, classes)),
+        barHeight: showCandidates || candidateField != null ? barHeight : 0,
+        font: textStyle(18, Colors.black, FontWeight.w400),
+        allowsNeighbors:
+            !_isPressFxSymbolLayer(layerName) || letterRows.length < 3,
+        child: keyboardSurface,
+      );
+    }
     Widget content = AspectRatio(
       aspectRatio: width / visibleHeight,
       child: FittedBox(
@@ -1796,10 +1892,24 @@ class _InteractivePreviewKey extends StatefulWidget {
     super.key,
     required this.onGesture,
     required this.buildChild,
+    required this.pressFxKey,
+    this.fx,
+    this.glyph,
+    this.keySource,
+    required this.plainTap,
+    required this.asciiMode,
+    required this.pressRadius,
   });
 
   final ValueChanged<KeyboardPreviewGesture> onGesture;
-  final Widget Function(bool) buildChild;
+  final Widget Function(bool, [_PressFrame?]) buildChild;
+  final bool pressFxKey;
+  final _PressFx? fx;
+  final String? glyph;
+  final Map<String, dynamic>? keySource;
+  final bool plainTap;
+  final bool asciiMode;
+  final double pressRadius;
 
   @override
   State<_InteractivePreviewKey> createState() => _InteractivePreviewKeyState();
@@ -1809,6 +1919,49 @@ class _InteractivePreviewKeyState extends State<_InteractivePreviewKey> {
   bool _pressed = false;
   Offset _dragDelta = Offset.zero;
   bool _swiped = false;
+  _PressFxKeyBinding? _effect;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _bindEffect();
+  }
+
+  @override
+  void didUpdateWidget(_InteractivePreviewKey oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pressFxKey != widget.pressFxKey) _bindEffect();
+  }
+
+  void _bindEffect() {
+    final controller = widget.pressFxKey ? _PressFxScope.of(context) : null;
+    if (_effect?.controller == controller) return;
+    _effect?.dispose();
+    _effect = controller == null
+        ? null
+        : _PressFxKeyBinding(controller, context);
+  }
+
+  @override
+  void dispose() {
+    _effect?.dispose();
+    super.dispose();
+  }
+
+  void _gesture(KeyboardPreviewGesture gesture) {
+    final effect = _effect;
+    if (effect == null) {
+      widget.onGesture(gesture);
+      return;
+    }
+    effect.dispatch(widget, gesture);
+  }
+
+  void _setPressed(bool pressed) {
+    if (widget.fx == null && pressed != _pressed) {
+      setState(() => _pressed = pressed);
+    }
+  }
 
   void _finishDrag() {
     final dx = _dragDelta.dx;
@@ -1817,53 +1970,61 @@ class _InteractivePreviewKeyState extends State<_InteractivePreviewKey> {
     if (!_swiped && (dx.abs() >= threshold || dy.abs() >= threshold)) {
       _swiped = true;
       if (dy.abs() >= dx.abs()) {
-        widget.onGesture(
+        _gesture(
           dy < 0
               ? KeyboardPreviewGesture.swipeUp
               : KeyboardPreviewGesture.swipeDown,
         );
       } else {
-        widget.onGesture(
+        _gesture(
           dx < 0
               ? KeyboardPreviewGesture.swipeLeft
               : KeyboardPreviewGesture.swipeRight,
         );
       }
     }
-    if (_pressed) {
-      setState(() => _pressed = false);
-    }
+    _setPressed(false);
     _dragDelta = Offset.zero;
   }
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTapDown: (_) => setState(() => _pressed = true),
-    onTapCancel: () => setState(() => _pressed = false),
-    onTapUp: (_) => setState(() => _pressed = false),
-    onTap: () => widget.onGesture(KeyboardPreviewGesture.tap),
-    onLongPress: () {
-      setState(() => _pressed = false);
-      widget.onGesture(KeyboardPreviewGesture.longPress);
-    },
-    onPanStart: (_) {
-      _dragDelta = Offset.zero;
-      _swiped = false;
-      setState(() => _pressed = true);
-    },
-    onPanUpdate: (details) => _dragDelta += details.delta,
-    onPanEnd: (_) => _finishDrag(),
-    onPanCancel: () {
-      _dragDelta = Offset.zero;
-      if (_pressed) setState(() => _pressed = false);
-    },
-    child: AnimatedOpacity(
-      duration: const Duration(milliseconds: 60),
-      opacity: _pressed ? 0.65 : 1.0,
-      child: widget.buildChild(_pressed),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final fx = widget.fx;
+    final effect = _effect;
+    final idle = fx == null
+        ? AnimatedOpacity(
+            duration: const Duration(milliseconds: 60),
+            opacity: _pressed ? 0.65 : 1.0,
+            child: widget.buildChild(_pressed),
+          )
+        : widget.buildChild(false);
+    final detector = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => _setPressed(true),
+      onTapCancel: () => _setPressed(false),
+      onTapUp: (_) => _setPressed(false),
+      onTap: () => _gesture(KeyboardPreviewGesture.tap),
+      onLongPress: () {
+        _setPressed(false);
+        _gesture(KeyboardPreviewGesture.longPress);
+      },
+      onPanStart: (_) {
+        _dragDelta = Offset.zero;
+        _swiped = false;
+        _setPressed(true);
+      },
+      onPanUpdate: (details) => _dragDelta += details.delta,
+      onPanEnd: (_) => _finishDrag(),
+      onPanCancel: () {
+        _dragDelta = Offset.zero;
+        _setPressed(false);
+      },
+      child: effect?.buildKey(idle, widget.buildChild) ?? idle,
+    );
+    return effect == null
+        ? detector
+        : effect.listen(detector, fx, widget.pressRadius);
+  }
 }
 
 class _PreviewSlots {
