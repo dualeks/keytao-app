@@ -116,14 +116,9 @@ fn write_message(output: &mut impl Write, message: &Message) -> Result<(), Strin
 /// Atomically claim a Lua- or script-created `.keytao-redeploy` trigger file
 /// from either the active runtime directory (`rime_api.get_user_data_dir()`) or
 /// `control_root`. Rejects symlinks and returns `false` while disabled,
-/// migrating, or already deploying.
+/// migrating, or already deploying. The guards run only once a trigger exists,
+/// so an idle check is only the trigger lookup.
 pub fn claim_redeploy_request(control_root: &Path) -> bool {
-    if !crate::engine_choice::is_enabled(control_root)
-        || crate::deployment_in_progress(control_root)
-        || RuntimeDirs::needs_migration(control_root)
-    {
-        return false;
-    }
     let mut candidates = Vec::with_capacity(2);
     if let Some(dir) = RuntimeDirs::active_package_key(control_root)
         .and_then(|key| RuntimeDirs::isolated_user_data_dir(control_root, &key))
@@ -134,19 +129,29 @@ pub fn claim_redeploy_request(control_root: &Path) -> bool {
     if !candidates.contains(&root_request) {
         candidates.push(root_request);
     }
-    let mut claimed = false;
-    for path in candidates {
-        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if !metadata.is_file() || metadata.file_type().is_symlink() {
-            continue;
+    candidates.retain(|path| {
+        std::fs::symlink_metadata(path)
+            .is_ok_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
+    });
+    if candidates.is_empty() {
+        // Idle claims are the periodic refresher of a cached deployment, so
+        // re-check only while the cache still says deploying.
+        if crate::deployment_state::cached_deployment_in_progress(control_root) {
+            crate::deployment_in_progress(control_root);
         }
-        if std::fs::remove_file(&path).is_ok() {
-            claimed = true;
-        }
+        return false;
     }
-    claimed
+    if !crate::engine_choice::is_enabled(control_root)
+        || crate::deployment_in_progress(control_root)
+        || RuntimeDirs::needs_migration(control_root)
+    {
+        return false;
+    }
+    candidates
+        .iter()
+        .filter(|path| std::fs::remove_file(path).is_ok())
+        .count()
+        > 0
 }
 
 
@@ -1725,6 +1730,84 @@ printf '%s\n' '{"preview":{"candidates":[],"page_size":1}}' '{"ok":true}'
             assert!(!claim_redeploy_request(&root));
             assert!(target.is_file());
         }
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn claim_redeploy_request_checks_the_trigger_before_its_guards() {
+        use crate::deployment_state::cached_deployment_in_progress;
+        let root = std::env::temp_dir().join(format!(
+            "keytao-redeploy-guards-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        // A flat `build/` is legacy data (migration needed) and holds a live sentinel.
+        let sentinel = root.join("build").join(crate::DEPLOYING_FILE);
+        std::fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::fs::write(&sentinel, format!("{now}/{}\n", std::process::id())).unwrap();
+
+        // No trigger: no guard runs, so the deployment cache is never written.
+        assert!(!claim_redeploy_request(&root));
+        assert!(!cached_deployment_in_progress(&root));
+
+        // Deploying: the guard observed the deployment and the trigger stays.
+        let trigger = root.join(REDEPLOY_REQUEST_FILE);
+        std::fs::write(&trigger, "1\n").unwrap();
+        assert!(!claim_redeploy_request(&root));
+        assert!(cached_deployment_in_progress(&root));
+        assert!(trigger.is_file());
+
+        // Migration needed: not deploying any more, the trigger still stays.
+        std::fs::remove_file(&sentinel).unwrap();
+        assert!(!claim_redeploy_request(&root));
+        assert!(!cached_deployment_in_progress(&root));
+        assert!(trigger.is_file());
+
+        // Without legacy data every guard passes and the trigger is consumed.
+        std::fs::remove_dir(root.join("build")).unwrap();
+        assert!(claim_redeploy_request(&root));
+        assert!(!trigger.exists());
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn idle_claim_clears_a_deployment_cache_left_by_a_dead_deployer() {
+        use crate::deployment_state::cached_deployment_in_progress;
+        let root = std::env::temp_dir().join(format!(
+            "keytao-redeploy-stale-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let sentinel = root.join("build").join(crate::DEPLOYING_FILE);
+        std::fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::fs::write(&sentinel, format!("{now}/{}\n", std::process::id())).unwrap();
+        assert!(crate::deployment_in_progress(&root));
+        assert!(cached_deployment_in_progress(&root));
+
+        // The deployer dies without removing its sentinel; no trigger exists.
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let dead = child.id();
+        child.wait().unwrap();
+        std::fs::write(&sentinel, format!("{now}/{dead}\n")).unwrap();
+        assert!(!claim_redeploy_request(&root));
+        assert!(!cached_deployment_in_progress(&root));
 
         std::fs::remove_dir_all(&root).unwrap();
     }
