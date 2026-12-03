@@ -17,6 +17,7 @@ PC 列：M = macOS，W = Windows，Lp = Linux 自绘面板（`UiCapabilities::fu
 - Android 12+ 可选跟随系统壁纸的 [Material You](#material-you)。
 - 主题库分为[纯色、图片、DIY](#主题库分类)，新增 [13 款内置设计主题](themes/README.md#diy-设计主题)。
 - Android 和 iOS 可[直接在键盘里切换主题](#在键盘里切换主题)。
+- v3 主题支持在基础样式、键型和键类中配置[按键特效](#按键特效)，可在键盘编辑器的「效果测试」预览。
 
 ---
 
@@ -102,6 +103,11 @@ Lk 列全部为 —，表中省略。
 | 按键阴影 | `key.shadowColor`、`shadowOffsetY` | color、0–4 | `#1A222C1C`、1.6 | ✓ | ✓ | 彩色阴影与垂直偏移 | P1 |
 | 阴影模糊 | `key.shadowBlur` | 0–8 | 0 | ✓（API 28+） | ✓ | 垂直偏移为 0 时可绘制环绕键帽的发光 | P1 |
 | 按下阴影色 | `key.pressedShadowColor` | color | 沿用 `shadowColor` | ✓ | ✓ | 按住时切换为此阴影色 | P1 |
+| 键帽特效 | `pressEffect` | string，区分大小写，11 种效果及 `none`，见 B.7 | `sink` | ○ | ○ | `key`、`keyTypes.*`、`keyClasses.*` | P1 |
+| 叠加特效 | `pressOverlay` | string，区分大小写，8 种效果及 `none`，见 B.7 | `none` | ○ | ○ | `key`、`keyTypes.*`、`keyClasses.*` | P1 |
+| 邻键特效 | `pressNeighbors` | string，区分大小写，4 种效果及 `none`，见 B.7 | `none` | ○ | ○ | `key`、`keyTypes.*`、`keyClasses.*` | P1 |
+| 按压时长 | `pressDuration` | number，0–200 ms | 80 ms | ○ | ○ | `key`、`keyTypes.*`、`keyClasses.*` | P1 |
+| 特效色 | `pressEffectColor` | color，见 B.7 | 启用特效时取当前外观的强调色 | ○ | ○ | `key`、`keyTypes.*`、`keyClasses.*`、`keyStates.*` | P1 |
 | 字号缩放 | `key.fontScale`、`hintFontScale` | 0.8–1.3 | 1.0 | ✓ | ✓ | 分别缩放键字和提示字 | P1 |
 | 上下滑提示字 | `key.swipeHintForeground`、`swipeHintVisible` | color、bool | `hintForeground`、true | ◐ | ◐ | 新增（布局来源 `crates/keytao-theme/src/mobile_layout.rs:83,85`） | P1 |
 | 工具栏 | `mobile.keyboard.toolbar.background`、`foreground`、`selectedForeground` | color | transparent、`pc.candidate.foreground`、`pc.candidate.selectedForeground` | ✓ | ✓ | 工具栏按钮也绘制按键阴影（含光晕） | P1 |
@@ -263,8 +269,13 @@ dark:
 | `pressedShadowColor` | color，按压时使用，缺省沿用 `shadowColor` |
 | `fontScale`、`hintFontScale` | 0.8–1.3 |
 | `fontWeight` | 9 档字重 |
+| `pressEffect` | string，`none`、`sink`、`scale`、`bounce`、`jelly`、`lift`、`glow`、`flash`、`ripple`、`outline`、`labelPop`、`colorCycle`，默认 `sink`。可设在 `key`、`keyTypes.*`、`keyClasses.*` |
+| `pressOverlay` | string，`none`、`ring`、`sparkle`、`confetti`、`stars`、`bubble`、`wave`、`ink`、`charFly`，默认 `none`。可设在 `key`、`keyTypes.*`、`keyClasses.*` |
+| `pressNeighbors` | string，`none`、`avoid`、`shrink`、`domino`、`shake`，默认 `none`。可设在 `key`、`keyTypes.*`、`keyClasses.*` |
+| `pressDuration` | number，0–200 ms，默认 80 ms，超出范围时取最近边界。可设在 `key`、`keyTypes.*`、`keyClasses.*` |
+| `pressEffectColor` | color，采用 [B.8](#b8-颜色尺寸字体) 的颜色格式，解析为 RGBA。启用特效时默认取当前外观的强调色。可设在 `key`、`keyTypes.*`、`keyClasses.*`、`keyStates.*` |
 
-**叠加顺序（低 → 高）**：`key` → `keyTypes.<type>` → `keyClasses.<name>` → `keyStates.<state>`。高层只覆盖自己设置了的字段。每层都可以在 `light:` / `dark:` 中覆盖。
+**叠加顺序（低 → 高）**：`key` → `keyTypes.function` 或 `keyTypes.character` → `keyTypes.space/enter/backspace/shift` → `keyClasses.accent` → `keyClasses.accentPunctuation` → `keyStates.selected` → `keyStates.shiftOn`。高层只覆盖自己设置了的字段。每层都可以在 `light:` / `dark:` 中覆盖。
 
 `key`、`keyTypes` 和 `keyClasses` 都接受完整的阴影字段。`keyStates` 只覆盖颜色，支持 `shadowColor` 和 `pressedShadowColor`，偏移和模糊值沿用前面叠加出的样式。移动端候选项、工具栏按钮和按键预览气泡使用同一套阴影绘制逻辑。候选项和工具栏按钮绘制阴影时用基础 `key` 的阴影，气泡用对应键的样式及按下色。
 
@@ -283,7 +294,69 @@ dark:
 **状态**：
 - `keyStates.selected`：键处于选中态时。
 - `keyStates.shiftOn`：**只作用于 shift 键本身**。
-- 按下时使用 `pressedBackground`、`pressedForeground` 和 `pressedShadowColor`。
+- 原有按压反馈使用 `pressedBackground`、`pressedForeground` 和 `pressedShadowColor`。配置按键特效后的换色规则见下文。
+
+#### 按键特效规则与常量
+
+每个键可以同时使用一个键帽、一个叠加和一个邻键特效。将字段直接写在 `key`、`keyTypes.*` 或 `keyClasses.*` 里，根层、浅色和深色均可设置。省略字段会沿用前一层的值，使用 `none` 可关闭继承的对应特效。空格、回车、退格继承 `function`，Shift 继承 `character`，键类可再覆盖键型。`keyStates.*` 只能改特效色，后续加入的 `keyRows`、`keyIds` 也只支持这个颜色字段。
+
+三个枚举区分大小写，非法值从源移除并写入导入报告。缺少时长时使用 80 ms，导入时丢弃非数值和 NaN。编译后的样式如果包含未知特效值，绘制时键帽回退到 `sink`，叠加和邻键回退到 `none`。编译样式的时长也限制在 0–200 ms，缺省或 NaN 使用 80 ms。
+
+每个外观各自判断是否设置了 `pressEffect`、`pressOverlay`、`pressNeighbors` 或 `pressDuration`，其中任一字段生效且基础 `key.pressEffectColor` 缺省时，会补入该外观的强调色。键型、键类和状态仍可覆盖特效色，`shiftOn` 可继承 `keyClasses.accent` 的特效色。特效色保留自身 alpha，`backgroundOpacity` 不缩放它。缺少特效色时，依赖该颜色的特效跳过绘制。
+
+`none`、`sink` 和 `scale` 按住时切换到按下底色和前景色。`none` 只取消键帽动画，若希望按下时颜色也保持一致，可把按下色设为对应的原色。`ripple` 用 `pressedBackground` 绘制圆形涟漪并切换前景色，`colorCycle` 只给底色着色。其余键帽特效保留原底色（含渐变）和前景色。
+
+设置 `pressDuration: 0` 或开启系统「减少动态效果」时，已配置特效的键按住时即刻换色，全部动画停用。Android 动画时长缩放为 0 时行为相同，非零缩放乘到时长后仍受特效时长上限约束。没有配置四个动画字段的主题沿用原来的反馈。Flutter 只在键盘编辑器的测试模式播放特效。
+
+特效不作用于堆叠键、工具栏、候选、按键预览气泡或备用键面板。叠加特效画在键盘内容上方，包括预览气泡和备用键面板。分类符号层只禁用邻键特效和 `wave` 的键帽下沉，展开候选面板或打开功能面板时暂停全部特效。
+
+`bubble` 和 `charFly` 在普通输入命令派发后显示命令解析所得的单个字素簇，取值包含滑动等操作对键值的影响。它们不显示选中候选后由 Rime 上屏的文本，组合键和备用键面板也不触发。Flutter 测试模式使用松手时的单字素键面标签。`charFly` 需要可见的候选栏。
+
+iOS 26 玻璃键的绘制约定保留 `ripple`（玻璃着色强度乘 0.48）、`colorCycle`（玻璃着色）、`flash`、`outline`、`labelPop`、叠加特效和 `shake`。`sink`、`scale`、`bounce`、`jelly`、`lift`、`glow` 及邻键位移或缩放（包括 `wave` 下沉）在玻璃键上不生效。
+
+以下尺寸为逻辑像素，`D` 为按压时长，单位是毫秒。`p` 为按压进度，`r` 为释放进度，`t` 为对应特效的动画进度，三个进度均取 0–1。
+
+- 缓出函数为 `e(t) = 1 − (1 − t)³`，回弹函数为 `back(t) = 1 + 2.70158(t − 1)³ + 1.70158(t − 1)²`。
+- 单次动画通用时长为 `L(m) = clamp(m × D, 120, 600)`，`m ≤ 3`。`domino` 的下限为 160 ms，其他专用时长见表。零时长关闭动画，所有时长下限都不生效。
+- 固定抖动表 `J = [.12, .83, .45, .67, .29, .91, .05, .58, .36, .74, .18, .97]`，粒子 `i` 使用索引 `(i + pressCounter) % 12`。`pressCounter` 是该键盘视图的按压计数。
+- 原点是触点，滑到另一个键时取重新命中时的触点。`d` 是原点到目标键中心的距离，`R_kb` 是原点到键盘最远角的距离，`w`、`h` 是触发键的宽、高。键帽每侧最多扩张 6 个逻辑像素，附加阴影另计。
+
+| 键帽特效 | 绘制规则 |
+|---|---|
+| `none` | 保持几何尺寸和位置，按住时换色 |
+| `sink` | 向下移动 `1 × e(p)`，按下和恢复各用 `D` |
+| `scale` | 绕键心缩放至 `1 − 0.08 × e(p)`，可逆且无过冲，按下和恢复各用 `D` |
+| `bounce` | 按下时缩放至 `1 − 0.10 × e(p)`，松开后用 `back(r)` 从当前缩放值插值回 1，时长 `D`，约过冲 1% |
+| `jelly` | `clamp(2D, 200, 400)` 内依次到达 0%、30%、50%、70%、100% 的横纵缩放 `(1,1)`、`(1.18,.82)`、`(.9,1.1)`、`(1.05,.95)`、`(1,1)`。各轴缩放上限为 `1 + 12 / 该轴尺寸` |
+| `lift` | 上移 `3 × e(p)`，叠加 `#00000040` 阴影，向下偏移 `3 × e(p)`，模糊 6 |
+| `glow` | 叠加特效色阴影，偏移 0、模糊 8，alpha 乘 `e(p)`，松手后在 `D` 内淡出 |
+| `flash` | 从按下开始在标签之上绘制按键轮廓内的特效色，alpha 乘 `0.6 × (1 − t)`，时长 `L(1.6)` |
+| `ripple` | 以触点为圆心绘制按下底色，裁切到键帽轮廓。半径为 `R × e(p)`，`R` 为触点到键帽最远角的距离。松开后在 `D` 内扩张到 `R` 并淡出，再按会替换旧涟漪 |
+| `outline` | 特效色内描边宽 `2.5 × e(p)`，松手后在 `D` 内淡出 |
+| `labelPop` | 仅标签缩放 `1 + k × (min(1.45, 1 + 12/w) − 1)` 并上移 `3k`，`k = sin(πt)`，时长 `clamp(2D, 120, 400)` |
+| `colorCycle` | 按住时将特效色色相旋转 `47° × pressCounter` 后作为底色，松开后在 `clamp(3D, 300, 600)` 内插值回底色 |
+
+| 叠加特效 | 绘制规则 |
+|---|---|
+| `none` | 关闭叠加 |
+| `ring` | 键帽圆角矩形从 1 倍扩大到 1.7 倍，特效色描边保持 2，alpha 从 0.9 降到 0，时长 `L(1.8)` |
+| `sparkle` | 8 个半径为 3 的特效色圆点沿 `i × π/4 + 0.5J` 飞出 `(30 + 22J) × e(t)`，缩至 0.5 倍并淡出，时长 `L(2.2)` |
+| `confetti` | 12 个 5×9 的矩形径向飞出，再下落 18，旋转 `J × 360°`。固定调色板为 `#FF6FA5`、`#3CCFA8`、`#FFC93C`、`#6C8CFF`、`#B98CFF`，时长 `L(2.2)` |
+| `stars` | 5 颗四角星路径，横向偏移为 `(J[(i + c) % 12] − 0.5) × 1.8w`，纵向偏移为 `(J[(2i + c + 8) % 12] − 0.5) × 1.6h`，其中 `c` 为按压计数。尺寸为 `10 + 8 × J[(i + c) % 12]`。alpha 在各自进度 30% 时达到峰值，再淡出。缩放从 0.2 到 1，旋转 90°。每颗延迟 `40 × i`，各持续 `max(120, L(2.4) − 160)` |
+| `bubble` | 特效色字形以主题字体、字号 18 显示，上升 40，缩放从 1 到 1.4，逐渐淡出，时长 `L(3)` |
+| `wave` | 以触点为圆心，线宽 3，半径从 0 线性增至 `R_kb`，alpha 从 0.8 降到 0，时长 `L = L(3)`。其他键在 `(d/R_kb) × max(0, L − 180 ms)` 后开始缩至 0.94 倍，缩小与恢复各用 90 ms |
+| `ink` | 3 个旋转的椭圆，尺寸 `w × (0.9 + 0.7J)`，长宽比 0.8–1.2。缩放在 `L(2.4)` 内从 0.2 到 1.3，alpha 在 `L(3)` 内从 0.35 淡出 |
+| `charFly` | 特效色字形用 `e(t)` 从键心飞到候选栏固定位置 `(20, barH/2)`，其中 `barH` 是候选栏高度。缩至 0.6 倍并淡出，时长 `L(2.5)` |
+
+| 邻键特效 | 绘制规则 |
+|---|---|
+| `none` | 关闭邻键特效 |
+| `avoid` | 半径 `R = 2.1 × min(w,h)` 内的键沿原点到键心方向推出 `7f`，`f = 1 − d/R`。推出用 `max(D, 60)`，恢复用 `D`，按住不会延长动画。每键位移合计最多 7，Android 还受横向键距限制 |
+| `shrink` | 沿用 `avoid` 的范围、衰减和时间，绕各自键心缩至 `1 − 0.12f`，合成缩放至少为 0.88 |
+| `domino` | `L = clamp(3D, 160, 600)`，每个其他键延迟 `(d/R_kb) × 0.6L` 后开始，持续 `0.4L`。竖向偏移在起点、40%、终点依次为 0、−6、0 |
+| `shake` | 键盘内容横向偏移依次为 `[0, −4, 4, −3, 2, 0]`，时长 `clamp(1.6D, 180, 600)`。只在按下时启动，连发不触发 |
+
+预览中每个键最多一个键帽状态。平台的状态上限为 iOS 4 个、Android 8 个，满时结束最早进入释放阶段的状态，全部按住时新按键使用普通 `sink`。叠加特效同时最多 6 组、72 个图元，超出时移除最早的一组。`wave` 和 `domino` 各只保留最新一次，`shake` 从头重播且位移不叠加，`avoid` 和 `shrink` 每键最多叠加两个脉冲。全键盘动效适合放在回车、空格或退格，字符键也可配置。
 
 ### B.8 颜色、尺寸、字体
 
@@ -559,6 +632,43 @@ mobile:
       shadowBlur: 6
       shadowColor: "#267BFF99"
       pressedShadowColor: "#B437EECC"
+```
+
+### 按键特效
+
+在 `key` 配置基础特效，再用 `keyTypes` 给指定键型叠加不同特效。在键盘编辑器切到「效果测试」即可查看。下面的配方让键帽在按下时发光，并为回车额外画出扩散的圆角描边。
+
+```yaml
+version: 3
+meta: { id: example.press-glow, name: 发光键帽与回车光环, appearance: both }
+mobile:
+  keyboard:
+    key: { pressEffect: glow, pressDuration: 160, pressEffectColor: "#267BFFCC" }
+    keyTypes:
+      enter: { pressOverlay: ring }
+```
+
+糖果胶囊键帽可以用 `bounce` 做按下回弹，回车加上彩纸，退格单独使用果冻形变和横向晃动。
+
+```yaml
+version: 3
+meta: { id: example.press-candy, name: 糖果键帽特效, appearance: both }
+mobile:
+  keyboard:
+    key: { cornerRadius: 24, pressEffect: bounce, pressDuration: 160 }
+    keyTypes:
+      enter: { pressOverlay: confetti }
+      backspace: { pressEffect: jelly, pressNeighbors: shake }
+```
+
+墨水屏可以把 `pressDuration` 设为 0，保留按住时的换色并关闭所有动画。
+
+```yaml
+version: 3
+meta: { id: example.press-eink, name: 墨水屏按键反馈, appearance: both }
+mobile:
+  keyboard:
+    key: { pressDuration: 0 }
 ```
 
 ### 键盘背景渐变

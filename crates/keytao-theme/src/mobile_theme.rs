@@ -242,6 +242,26 @@ fn resolve_mobile_theme_for_platform(
     }
 
     merge(&mut mobile, &overrides);
+    let keyboard_overrides = &overrides["keyboard"];
+    if mobile.pointer("/keyboard/key/pressEffectColor").is_none()
+        && std::iter::once(&keyboard_overrides["key"])
+            .chain(
+                ["keyTypes", "keyClasses"]
+                    .into_iter()
+                    .filter_map(|group| keyboard_overrides[group].as_object())
+                    .flat_map(Map::values),
+            )
+            .filter_map(Value::as_object)
+            .flat_map(Map::keys)
+            .any(|field| {
+                matches!(
+                    field.as_str(),
+                    "pressEffect" | "pressOverlay" | "pressNeighbors" | "pressDuration"
+                )
+            })
+    {
+        mobile["keyboard"]["key"]["pressEffectColor"] = color(accent);
+    }
     let comment_position = overrides
         .pointer("/candidateBar/commentPosition")
         .and_then(|position| serde_json::from_value(position.clone()).ok())
@@ -624,6 +644,7 @@ pub(crate) fn sanitize_mobile_number(field: &str, value: f64) -> Option<f64> {
         "inlineGap" => (0.0, 18.0),
         "shadowOffsetY" => (0.0, 4.0),
         "shadowBlur" => (0.0, 8.0),
+        "pressDuration" => (0.0, 200.0),
         "fontScale" | "hintFontScale" => (0.8, 1.3),
         "commentFontSize" => (9.0, 24.0),
         _ => return None,
@@ -707,6 +728,7 @@ fn is_color_field(field: &str) -> bool {
             | "borderColor"
             | "shadowColor"
             | "pressedShadowColor"
+            | "pressEffectColor"
             | "swipeHintForeground"
             | "selectedForeground"
             | "selectedBackground"
@@ -936,6 +958,250 @@ mod tests {
             selected["pressedShadowColor"],
             json!({"red": 16, "green": 32, "blue": 48, "alpha": 64})
         );
+    }
+
+    fn press_fx_source(keyboard: Value) -> Value {
+        json!({
+            "version": 3,
+            "meta": {"id": "test.press-fx", "name": "Press effects", "appearance": "both"},
+            "mobile": {"keyboard": keyboard}
+        })
+    }
+
+    #[test]
+    fn press_fx_enum_fields_validate() {
+        for (field, accepted, cross_list) in [
+            (
+                "pressEffect",
+                "none sink scale bounce jelly lift glow flash ripple outline labelPop colorCycle",
+                "confetti",
+            ),
+            (
+                "pressOverlay",
+                "none ring sparkle confetti stars bubble wave ink charFly",
+                "sink",
+            ),
+            ("pressNeighbors", "none avoid shrink domino shake", "ring"),
+        ] {
+            for value in accepted.split_whitespace() {
+                let source = press_fx_source(json!({"key": {field: value}}));
+                let source = parse_theme_source_json(&source.to_string()).unwrap();
+                let theme = resolve_theme_source(&source, EffectiveColorScheme::Light);
+                assert_eq!(theme.mobile["keyboard"]["key"][field], value, "{field}");
+                assert!(source.report.unknown.is_empty());
+                assert!(source.report.dropped.is_empty());
+            }
+            for value in [json!(cross_list), json!("Scale"), json!(""), json!(3)] {
+                let source = press_fx_source(json!({"key": {field: value}}));
+                let source = parse_theme_source_json(&source.to_string()).unwrap();
+                assert_eq!(
+                    source.report.dropped,
+                    [format!("mobile.keyboard.key.{field}")]
+                );
+                assert!(source.value()["mobile"]["keyboard"]["key"]
+                    .get(field)
+                    .is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn press_fx_layers_per_key_type() {
+        let mut source = press_fx_source(json!({
+            "key": {"pressEffect": "scale", "pressOverlay": "sparkle"},
+            "keyTypes": {
+                "function": {"pressOverlay": "none"},
+                "enter": {"pressOverlay": "confetti", "pressDuration": 150},
+                "backspace": {"pressNeighbors": "shake"}
+            },
+            "keyClasses": {"accent": {"pressEffect": "bounce"}}
+        }));
+        source["dark"]["mobile"]["keyboard"]["key"]["pressOverlay"] = json!("none");
+        let source = parse_theme_source_json(&source.to_string()).unwrap();
+        let light = resolve_theme_source(&source, EffectiveColorScheme::Light);
+        let letter = style(&light.mobile, "input");
+        assert_eq!(letter["pressEffect"], "scale");
+        assert_eq!(letter["pressOverlay"], "sparkle");
+        assert!(letter.get("pressNeighbors").is_none());
+        let enter = style(&light.mobile, "enter");
+        assert_eq!(enter["pressEffect"], "scale");
+        assert_eq!(enter["pressOverlay"], "confetti");
+        assert_eq!(enter["pressDuration"], 150.0);
+        assert_eq!(style(&light.mobile, "space")["pressOverlay"], "none");
+        let backspace = style(&light.mobile, "backspace");
+        assert_eq!(backspace["pressOverlay"], "none");
+        assert_eq!(backspace["pressNeighbors"], "shake");
+        assert_eq!(style(&light.mobile, "shift")["pressOverlay"], "sparkle");
+        let accent = key(json!({"label": "a", "style": "accent"}));
+        assert_eq!(
+            resolve_mobile_key_style(&light.mobile, &accent, false, false, false)["pressEffect"],
+            "bounce"
+        );
+        let dark = resolve_theme_source(&source, EffectiveColorScheme::Dark);
+        assert_eq!(style(&dark.mobile, "input")["pressOverlay"], "none");
+    }
+
+    #[test]
+    fn press_fx_states_change_colors_only() {
+        let source = press_fx_source(json!({
+            "key": {"pressEffect": "scale", "pressOverlay": "sparkle"},
+            "keyStates": {
+                "selected": {"pressEffect": "jelly", "pressEffectColor": "#F0F"},
+                "shiftOn": {"pressOverlay": "ring"}
+            }
+        }));
+        let source = parse_theme_source_json(&source.to_string()).unwrap();
+        assert_eq!(
+            source.report.unknown,
+            [
+                "mobile.keyboard.keyStates.selected.pressEffect",
+                "mobile.keyboard.keyStates.shiftOn.pressOverlay"
+            ]
+        );
+        let theme = resolve_theme_source(&source, EffectiveColorScheme::Light);
+        let selected = resolve_mobile_key_style(
+            &theme.mobile,
+            &key(json!({"label": "a"})),
+            false,
+            true,
+            false,
+        );
+        assert_eq!(selected["pressEffect"], "scale");
+        assert_eq!(
+            selected["pressEffectColor"],
+            json!({"red": 255, "green": 0, "blue": 255, "alpha": 255})
+        );
+        let shift = key(json!({"label": "↑", "action": {"type": "shift"}}));
+        assert_eq!(
+            resolve_mobile_key_style(&theme.mobile, &shift, false, false, true)["pressOverlay"],
+            "sparkle"
+        );
+    }
+
+    #[test]
+    fn press_effect_color_is_a_color_field() {
+        let source = press_fx_source(json!({
+            "backgroundOpacity": 0.5,
+            "key": {"pressEffectColor": "#FF00FF88"},
+            "keyClasses": {"accent": {"pressEffectColor": "#123456"}}
+        }));
+        let source = parse_theme_source_json(&source.to_string()).unwrap();
+        let theme = resolve_theme_source(&source, EffectiveColorScheme::Light);
+        let expected = json!({"red": 255, "green": 0, "blue": 255, "alpha": 0x88});
+        assert_eq!(
+            theme.mobile["keyboard"]["key"]["pressEffectColor"],
+            expected
+        );
+        let resolved: Value =
+            serde_json::from_str(&crate::resolved_theme_json(&theme).unwrap()).unwrap();
+        assert_eq!(
+            resolved["mobile"]["keyboard"]["key"]["pressEffectColor"],
+            expected
+        );
+        assert_eq!(
+            theme.mobile["keyboard"]["keyStates"]["shiftOn"]["pressEffectColor"],
+            json!({"red": 18, "green": 52, "blue": 86, "alpha": 255})
+        );
+    }
+
+    #[test]
+    fn press_fx_default_color_only_when_opted_in() {
+        for keyboard in [
+            json!({"key": {"pressOverlay": "ring"}}),
+            json!({"keyTypes": {"enter": {"pressOverlay": "ring"}}}),
+            json!({"keyClasses": {"accent": {"pressOverlay": "ring"}}}),
+        ] {
+            let mut source = press_fx_source(keyboard);
+            source["common"]["accentColor"] = json!("#123456");
+            source["dark"]["common"]["accentColor"] = json!("#ABCDEF");
+            let source = parse_theme_source_json(&source.to_string()).unwrap();
+            for (scheme, expected) in [
+                (
+                    EffectiveColorScheme::Light,
+                    json!({"red": 18, "green": 52, "blue": 86, "alpha": 255}),
+                ),
+                (
+                    EffectiveColorScheme::Dark,
+                    json!({"red": 171, "green": 205, "blue": 239, "alpha": 255}),
+                ),
+            ] {
+                let theme = resolve_theme_source(&source, scheme);
+                assert_eq!(
+                    theme.mobile["keyboard"]["key"]["pressEffectColor"],
+                    expected
+                );
+            }
+        }
+
+        fn assert_no_press_fx(value: &Value) {
+            if let Some(fields) = value.as_object() {
+                for (field, value) in fields {
+                    assert!(
+                        ![
+                            "pressEffect",
+                            "pressOverlay",
+                            "pressNeighbors",
+                            "pressDuration",
+                            "pressEffectColor"
+                        ]
+                        .contains(&field.as_str()),
+                        "unexpected field {field}"
+                    );
+                    assert_no_press_fx(value);
+                }
+            } else if let Some(values) = value.as_array() {
+                values.iter().for_each(assert_no_press_fx);
+            }
+        }
+        for keyboard in [
+            json!({}),
+            json!({"key": {"pressedBackground": "#123", "pressedShadowColor": "#456"}}),
+        ] {
+            let source = parse_theme_source_json(&press_fx_source(keyboard).to_string()).unwrap();
+            for scheme in [EffectiveColorScheme::Light, EffectiveColorScheme::Dark] {
+                assert_no_press_fx(&resolve_theme_source(&source, scheme).mobile);
+            }
+        }
+    }
+
+    #[test]
+    fn press_fx_survive_compilation() {
+        let mut source = press_fx_source(json!({"key": {
+            "pressEffect": "scale", "pressOverlay": "wave", "pressNeighbors": "avoid",
+            "pressDuration": 170, "pressEffectColor": "#FEDCBA90"
+        }}));
+        source["dark"]["mobile"]["keyboard"]["key"] = json!({
+            "pressEffect": "lift", "pressOverlay": "ring", "pressNeighbors": "shrink",
+            "pressDuration": 130, "pressEffectColor": "#01234567"
+        });
+        let source = parse_theme_source_json(&source.to_string()).unwrap();
+        let compiled = crate::source::compile_theme(&source, "").unwrap();
+        for (scheme, body, overlay, neighbors, duration, rgba) in [
+            (
+                EffectiveColorScheme::Light,
+                "scale",
+                "wave",
+                "avoid",
+                170.0,
+                json!({"red": 254, "green": 220, "blue": 186, "alpha": 144}),
+            ),
+            (
+                EffectiveColorScheme::Dark,
+                "lift",
+                "ring",
+                "shrink",
+                130.0,
+                json!({"red": 1, "green": 35, "blue": 69, "alpha": 103}),
+            ),
+        ] {
+            let theme = crate::resolve_compiled_theme_yaml(&compiled, scheme);
+            let key = &theme.mobile["keyboard"]["key"];
+            assert_eq!(key["pressEffect"], body);
+            assert_eq!(key["pressOverlay"], overlay);
+            assert_eq!(key["pressNeighbors"], neighbors);
+            assert_eq!(key["pressDuration"], duration);
+            assert_eq!(key["pressEffectColor"], rgba);
+        }
     }
 
     fn theme(dark: bool, overrides: Value) -> Value {
@@ -1443,6 +1709,7 @@ mod tests {
             ("shadowOffsetY", 0.0, 4.0),
             ("fontScale", 0.8, 1.3),
             ("hintFontScale", 0.8, 1.3),
+            ("pressDuration", 0.0, 200.0),
         ] {
             assert_eq!(sanitize_mobile_number(field, -1.0), Some(low));
             assert_eq!(sanitize_mobile_number(field, high + 1.0), Some(high));
@@ -1450,9 +1717,10 @@ mod tests {
         }
         let mobile = theme(
             false,
-            json!({"keyboard":{"key":{"cornerRadius":100,"fontScale":0}}}),
+            json!({"keyboard":{"key":{"cornerRadius":100,"fontScale":0,"pressDuration":999}}}),
         );
         assert_eq!(mobile["keyboard"]["key"]["cornerRadius"], 24.0);
         assert_eq!(mobile["keyboard"]["key"]["fontScale"], 0.8);
+        assert_eq!(mobile["keyboard"]["key"]["pressDuration"], 200.0);
     }
 }
