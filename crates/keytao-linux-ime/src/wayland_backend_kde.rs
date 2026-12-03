@@ -248,6 +248,7 @@ impl App {
             return;
         };
         self.handle_key_event(key, wl_keyboard::KeyState::Pressed, qh);
+        crate::request_claim();
         self.key_repeat.advance(key);
     }
 
@@ -1020,6 +1021,7 @@ impl Dispatch<WlKeyboard, ()> for App {
                 state.last_key_serial = serial;
                 if let WEnum::Value(key_state) = ks {
                     state.handle_key_event(key, key_state, qh);
+                    crate::request_claim();
                 }
             }
             wl_keyboard::Event::RepeatInfo { rate, delay } => {

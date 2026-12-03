@@ -525,6 +525,7 @@ impl App {
             return;
         };
         self.handle_key_event(key, wl_keyboard::KeyState::Pressed, qh);
+        crate::request_claim();
         self.key_repeat.advance(key);
     }
 
@@ -1190,6 +1191,7 @@ impl Dispatch<ZwpInputMethodKeyboardGrabV2, ()> for App {
                 state.last_key_time = time;
                 if let WEnum::Value(key_state) = ks {
                     state.handle_key_event(key, key_state, qh);
+                    crate::request_claim();
                 }
             }
             zwp_input_method_keyboard_grab_v2::Event::Modifiers {
