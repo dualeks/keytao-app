@@ -115,4 +115,97 @@ var releasedLayers = 0
 pool.release(burstID: 1) { _ in releasedLayers += 1 }
 expect(releasedLayers == 79, "eviction releases only the corresponding burst's layers")
 
-print("Press FX parsing, body cap, release ring, bounce timeline, burst caps, wave replacement and layer pool passed")
+func close(_ actual: CGFloat, _ expected: CGFloat) -> Bool {
+    abs(actual - expected) < 0.000_001
+}
+
+var neighbors = KeyTaoIOSNeighborTimelines()
+let rectOrigin = CGPoint(x: -60, y: -50)
+let source = CGRect(origin: rectOrigin, size: CGSize(width: 100, height: 100))
+let keyboard = CGRect(origin: rectOrigin, size: CGSize(width: 180, height: 100))
+let origin = CGPoint(x: -10, y: 0)
+let center = CGPoint(x: 0, y: 0)
+let avoid = KeyTaoIOSPressFx(neighbors: "avoid", duration: 40)
+for key in 0..<3 {
+    neighbors.start(avoid, keyIndex: key, origin: origin, keyRect: source, keyboardRect: keyboard, now: 10)
+}
+expect(neighbors.near.map(\.sourceKey) == [1, 2], "near motion retains only the most recent two pulses")
+let pushes = neighbors.near.compactMap { $0.target(at: center) }
+expect(pushes.count == 2 && close(pushes[0].duration, 0.10) && close(pushes[0].peakTime - 10, 0.06),
+       "avoid uses a 60 ms outward floor plus the original duration to return")
+expect(close(KeyTaoIOSNeighborTimelines.transform(for: pushes, at: 10.06).x, 7),
+       "the combined avoid displacement is clamped to seven points")
+expect(close(pushes[0].sample(at: 10.03).x, 7 * (1 - 10 / 210.0) * 0.875), "avoid uses cubic ease-out")
+expect(close(pushes[0].sample(at: 10.08).x, 7 * (1 - 10 / 210.0) * 0.125), "avoid uses cubic ease-out to return")
+expect(neighbors.near[0].target(at: CGPoint(x: 201, y: 0)) == nil, "avoid excludes keys outside its radius")
+
+neighbors.clearSnapshots()
+let shrink = KeyTaoIOSPressFx(neighbors: "shrink", duration: 90)
+for key in 0..<2 {
+    neighbors.start(shrink, keyIndex: key, origin: origin, keyRect: source, keyboardRect: keyboard, now: 11)
+}
+let shrinks = neighbors.near.compactMap { $0.target(at: center) }
+expect(close(shrinks[0].sample(at: 11.09).scale, 1 - 0.12 * (1 - 10 / 210.0)),
+       "a single shrink follows the linear distance falloff")
+expect(close(KeyTaoIOSNeighborTimelines.transform(for: shrinks, at: 11.09).scale, 0.88),
+       "two overlapping shrink effects stay at or above 0.88")
+
+let waveColor = KeyTaoIOSPressFx.Color(red: 0, green: 0, blue: 0, alpha: 1)
+let shortWave = KeyTaoIOSPressFx(overlay: "wave", duration: 20, color: waveColor)
+let longWave = KeyTaoIOSPressFx(overlay: "wave", duration: 200, color: waveColor)
+neighbors.start(shortWave, keyIndex: 0, origin: origin, keyRect: source, keyboardRect: keyboard, now: 11)
+let originalWave = neighbors.wave!
+let shortDip = originalWave.target(at: center)!
+expect(shortDip.beginTime == 11 && close(shortDip.duration, 0.18)
+       && close(shortDip.sample(at: 11.045).scale, 0.97) && close(shortDip.sample(at: 11.09).scale, 0.94),
+       "a wave with D below 60 ms has no negative delay and still takes 90 ms out and back")
+expect(close(KeyTaoIOSNeighborTimelines.transform(for: shrinks + [shortDip], at: 11.09).scale, 0.88),
+       "the final scale floor includes wave dips")
+neighbors.start(longWave, keyIndex: 1, origin: origin, keyRect: source, keyboardRect: keyboard, now: 11.01)
+let longDip = neighbors.wave!.target(at: center)!
+expect(neighbors.wave?.sourceKey == 1 && neighbors.wave?.id != originalWave.id && neighbors.near.count == 2,
+       "a new dip replaces the previous wave without displacing nearby shrink pulses")
+let proportion = 10 / hypot(130.0, 50.0)
+expect(close(longDip.beginTime - 11.01, 0.42 * proportion), "wave delay is proportional to the farthest keyboard corner")
+
+let domino = KeyTaoIOSPressFx(neighbors: "domino", duration: 20)
+neighbors.start(domino, keyIndex: 0, origin: origin, keyRect: source, keyboardRect: keyboard, now: 11.02)
+let originalDomino = neighbors.domino
+neighbors.start(domino, keyIndex: 1, origin: origin, keyRect: source, keyboardRect: keyboard, now: 11.03)
+let bob = neighbors.domino!.target(at: center)!
+expect(neighbors.domino?.sourceKey == 1 && neighbors.domino?.id != originalDomino?.id && neighbors.wave != nil,
+       "a domino replaces only the previous domino")
+expect(close(bob.beginTime - 11.03, 0.096 * proportion) && close(bob.duration, 0.064)
+       && close(bob.peakTime - bob.beginTime, 0.064 * 0.4) && close(bob.sample(at: bob.peakTime).y, -6),
+       "domino uses a 160 ms lifetime floor with a 40 percent bob peaking at minus six points")
+
+let shake = KeyTaoIOSPressFx(neighbors: "shake", duration: 80)
+neighbors.start(shake, keyIndex: 0, origin: origin, keyRect: source, keyboardRect: keyboard, now: 12, allowsSnapshots: false)
+let originalShake = neighbors.shake
+neighbors.start(shake, keyIndex: 1, origin: origin, keyRect: source, keyboardRect: keyboard, now: 12.01, allowsSnapshots: false)
+expect(neighbors.shake?.started == 12.01 && neighbors.shake?.id != originalShake?.id
+       && neighbors.shake?.duration == 0.18 && KeyTaoIOSNeighborTimelines.shakeOffsets == [0, -4, 4, -3, 2, 0],
+       "shake restarts at the latest press with one fixed sequence and a duration floor")
+neighbors.start(KeyTaoIOSPressFx(neighbors: "shake", duration: 0), keyIndex: 0, origin: origin,
+                keyRect: source, keyboardRect: keyboard, now: 12.02)
+expect(neighbors.shake?.started == 12.01, "zero duration does not restart shake")
+neighbors.start(shake, keyIndex: 0, origin: origin, keyRect: source, keyboardRect: keyboard, now: 12.03,
+                allowsShake: false)
+expect(neighbors.shake?.started == 12.01, "slide retarget does not restart shake")
+neighbors.clearSnapshots()
+expect(neighbors.snapshotExpiry == nil && neighbors.shake != nil, "snapshot teardown leaves shake live")
+neighbors.prune(now: 13)
+expect(neighbors.shake == nil, "the finished shake leaves no live timeline")
+
+var budget = KeyTaoIOSSnapshotBudget()
+expect(KeyTaoIOSSnapshotBudget.byteLimit == 4 * 1_024 * 1_024, "snapshot cap is four MiB")
+for _ in 0..<8 { expect(budget.reserve(bytes: 100), "the first eight renders fit in a tick") }
+expect(!budget.reserve(bytes: 100) && budget.bytes == 800, "a ninth render cannot charge the budget in the same tick")
+budget.beginTick()
+expect(budget.reserve(bytes: KeyTaoIOSSnapshotBudget.byteLimit - 800), "budget allows exactly the four MiB cap")
+expect(!budget.reserve(bytes: 1), "a new tick does not reset the session's live bytes")
+budget.release(bytes: 100)
+expect(budget.reserve(bytes: 100), "dropping an image frees its part of the byte budget")
+expect(!budget.reserve(bytes: Int.max), "oversized reservations cannot overflow the budget")
+
+print("Press FX parsing, body and overlay caps, neighbor timing and clamps, shake replacement and snapshot budget passed")

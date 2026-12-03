@@ -1268,19 +1268,19 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             if (keyboardLayoutMode != KeyboardLayoutMode.FULL) {
                 canvas.clipPath(keyboardOutline)
             }
+            val fx = pressFx?.takeUnless { candidatePanelExpanded || showCandidateStrip || functionPanelActive }
+            if (fx != null) {
+                fx.onDraw()
+                val shakeX = fx.shakeX()
+                if (shakeX != 0f) canvas.translate(shakeX, 0f)
+            }
             drawCandidateBar(canvas)
-            val fx = if (candidatePanelExpanded) {
+            if (candidatePanelExpanded) {
                 drawExpandedCandidatePanel(canvas)
-                null
             } else if (!showCandidateStrip) {
-                val fx = pressFx?.takeUnless { functionPanelActive }
-                fx?.onDraw()
                 drawKeyboard(canvas, fx)
                 textPaint.typeface = theme.typeface
                 drawKeyFeedbackOverlays(canvas)
-                fx
-            } else {
-                null
             }
             textPaint.typeface = theme.typeface
             drawFloatingInteractionHints(canvas)
@@ -4495,8 +4495,20 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             if (sticky != null && key.sticky != sticky) continue
             val slot = fx.state.slotFor(index)
             if (slot?.drawOnTop == true) continue
-            val progress = if (slot == null) keyPressProgress(index, fx.state.isHeld(index)) else 0f
-            drawKey(canvas, index, key, progress, fx, slot?.takeIf { it.visible })
+            val held = slot == null && fx.state.isHeld(index)
+            val progress = if (slot == null) keyPressProgress(index, held) else 0f
+            val matrix = if (slot == null && !held && sticky == null) fx.neighborMatrix(index, key.rect) else null
+            if (matrix == null) {
+                drawKey(canvas, index, key, progress, fx, slot?.takeIf { it.visible })
+            } else {
+                val checkpoint = canvas.save()
+                try {
+                    canvas.concat(matrix)
+                    drawKey(canvas, index, key, progress, fx)
+                } finally {
+                    canvas.restoreToCount(checkpoint)
+                }
+            }
         }
         for (slot in fx.state.slots) {
             if (slot.keyIndex < 0 || !slot.drawOnTop) continue
@@ -4943,6 +4955,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         y: Float,
         eventTime: Long,
         command: KeyCommand = actionForMode(touch.key.spec),
+        touchDown: Boolean = true,
     ) {
         val fx = pressFx
         val index = touch.keyIndex
@@ -4963,8 +4976,14 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             touch.pressFxWidth = width
             touch.pressFxHeight = height
             touch.pressFxSeed = fx.nextBurstSeed()
-            KeytaoPressOverlay.parse(style.pressOverlay)?.let { overlay ->
-                fx.spawnOverlay(overlay, style, touch.key.rect, x, y, eventTime, touch.pressFxSeed)
+            val overlay = KeytaoPressOverlay.parse(style.pressOverlay)
+            val spawned = overlay != null && fx.spawnOverlay(overlay, style, touch.key.rect, x, y, eventTime, touch.pressFxSeed)
+            val wave = overlay == KeytaoPressOverlay.WAVE && spawned
+            if ((style.pressNeighbors != "none" || wave) && !usesCategorizedSymbolKeyboard()) {
+                fx.startNeighbors(style, touch.key.rect, x, y, eventTime, wave, touchDown, keyboardHorizontalGap(), keyRects.size) { targetIndex ->
+                    val target = keyRects[targetIndex]
+                    target.rect.takeIf { targetIndex != index && target.spec.stack.isEmpty() && !fx.state.isHeld(targetIndex) }
+                }
             }
         }
         if (!fx.state.hold(index, legacy = !optedIn)) return
@@ -7327,7 +7346,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         releaseKeyFeedback(touch, eventTime)
         touch.key = key
         touch.keyIndex = keyIndex
-        pressKeyFeedback(touch, x, y, eventTime)
+        pressKeyFeedback(touch, x, y, eventTime, touchDown = false)
     }
 
     private fun activateKey(

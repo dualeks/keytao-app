@@ -425,6 +425,8 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var pressFxBounds = CGRect.zero
     private var pressFxCounter = 0
     private var pressFxLayer: KeyTaoIOSPressFxLayer?
+    private var observesPressFxMemoryWarnings = false
+    private var pressFxMemoryWarningReceived = false
     private var pressFxGlyphTouches: [ObjectIdentifier: KeyTaoIOSPressFx] = [:]
     private var pressFxGlyphQueue: [PressFxGlyph] = []
     private var fxHistogram: KeyTaoDurationHistogram?
@@ -602,6 +604,13 @@ final class KeyTaoIOSKeyboardView: UIView {
         let keyboard = theme.mobile.keyboard
         hasPressFx = theme.hasPressFx
         pressFxBounds = bounds
+        if hasPressFx, !observesPressFxMemoryWarnings {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(pressFxMemoryWarning(_:)),
+                name: UIApplication.didReceiveMemoryWarningNotification, object: nil
+            )
+            observesPressFxMemoryWarnings = true
+        }
         if let stops = keyboard.backgroundGradient, (2...3).contains(stops.count) {
             keyboardBackgroundGradient = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceRGB(),
@@ -687,6 +696,8 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         self.state = state
         invalidateLayoutAndDisplay()
+        prunePressFxSnapshots()
+        if pressFxLayer?.markSnapshotsStale() == true { startPressFxDisplayLink() }
     }
 
     func updateAvailability(message: String?) {
@@ -940,6 +951,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             shiftState = .off
         }
         invalidateLayoutAndDisplay()
+        if pressFxLayer?.markSnapshotsStale() == true { startPressFxDisplayLink() }
     }
 
     func clearOneShotShift(after command: KeyTaoKeyCommand) {
@@ -2241,6 +2253,9 @@ final class KeyTaoIOSKeyboardView: UIView {
                 }
                 let updatedPreview = previewText(for: updatedTouch)
                 if keyChanged || previousPreview != updatedPreview {
+                    #if canImport(UIKit)
+                    prunePressFxSnapshots()
+                    #endif
                     if previousPreview != nil {
                         setNeedsDisplay(keyDrawingBounds(keyPreviewRect(for: currentTouch.key)))
                     }
@@ -2443,7 +2458,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         #if canImport(UIKit)
         if hasPressFx {
-            pressKey(targetIndex, at: point, identifier: identifier)
+            pressKey(targetIndex, at: point, identifier: identifier, isTouchDown: false)
             wakePressFxReleases()
             return
         }
@@ -2650,6 +2665,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     func clearActiveTouches() {
         let removedTouches = activeTouches.removeAll()
         let chordReleases = chordTouches.releaseAll()
+        pressFxLayer?.clearNeighbors()
         if hasPressFx { pressFxGlyphTouches.removeAll(keepingCapacity: true) }
         if usesSelectionBackspaceGesture(), removedTouches.contains(where: { $0.backspaceGestureConsumed }) {
             delegate?.keyboardView(self, didTrigger: backspaceGestureCommand("cancelSelection"))
@@ -2689,8 +2705,13 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func rebuildInteractiveRects() {
-        let previousKeys = pressFxSlots == nil ? [] : keyRects
+        let snapshots = pressFxLayer?.hasSnapshotSession == true
+        let previousKeys = pressFxSlots == nil && !snapshots ? [] : keyRects
         (keyRects, keyRectsCategorized) = keyboardLayout()
+        if snapshots, keyRectsCategorized || previousKeys.count != keyRects.count
+            || zip(previousKeys, keyRects).contains(where: { $0.spec != $1.spec || $0.rect != $1.rect }) {
+            pressFxLayer?.clearNeighbors()
+        }
         if hasPressFx, pressFxSlots != nil || pressFxLayer != nil || !pressFxGlyphQueue.isEmpty {
             reconcilePressFxLayout(previousKeys)
         }
@@ -3314,7 +3335,8 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func drawKeyboard(in dirtyRect: CGRect) {
         let activeTouchSnapshot = activeTouches.values
         let slots = pressFxSlots?.hasSlots == true ? pressFxSlots : nil
-        let drawsPressFx = slots != nil || !motionlessPressFx.isEmpty
+        let snapshots = pressFxLayer?.hasSnapshotSession == true ? pressFxLayer : nil
+        let drawsPressFx = slots != nil || !motionlessPressFx.isEmpty || snapshots != nil
         func draw(_ key: KeyRect, index: Int, fx: KeyTaoIOSPressFrame?, motionless: MotionlessPressFx?) {
             let touchState = activeTouchState(forKeyAt: index, in: activeTouchSnapshot)
             let progress: CGFloat
@@ -3336,7 +3358,8 @@ final class KeyTaoIOSKeyboardView: UIView {
                 return
             }
             for (index, key) in keyRects.enumerated() where sticky == nil || key.sticky == sticky {
-                guard keyDrawingBounds(key.rect).intersects(rect) else { continue }
+                guard keyDrawingBounds(key.rect).intersects(rect),
+                      snapshots?.isKeySuppressed(index) != true else { continue }
                 let fx = slots?.state(for: index)
                 if fx?.drawOnTop != true { draw(key, index: index, fx: fx, motionless: motionlessPressFx[index]) }
             }
@@ -7637,8 +7660,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         keyPressAnimations[keyIndex]?.progress ?? (pressed ? 1 : 0)
     }
 
-    private func pressKey(_ index: Int, at point: CGPoint, identifier: ObjectIdentifier) {
+    private func pressKey(_ index: Int, at point: CGPoint, identifier: ObjectIdentifier, isTouchDown: Bool = true) {
         pressFxGlyphTouches.removeValue(forKey: identifier)
+        prunePressFxSnapshots()
         guard keyRects.indices.contains(index), !candidatePanelExpanded, !functionPanelActive,
               keyRects[index].spec.stack?.isEmpty != false else {
             animateKeyPress(keyIndex: index, pressed: true)
@@ -7653,17 +7677,22 @@ final class KeyTaoIOSKeyboardView: UIView {
         guard let slots = pressFxSlots else { return }
         pressFxCounter = (pressFxCounter + 1) % 360
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        let pressTime = CACurrentMediaTime()
         if !reduceMotion, fx.duration > 0, fx.color != nil, fx.overlay != .none, window != nil {
             if fx.overlay == .bubble || fx.overlay == .charFly {
                 pressFxGlyphTouches[identifier] = fx
             } else {
                 let started = runtimeMetricsEnabled ? KeyTaoLog.now() : nil
-                overlayLayer().spawn(fx, rect: keyRects[index].rect, origin: point, radius: style.radius, seed: pressFxCounter)
+                overlayLayer().spawn(fx, rect: keyRects[index].rect, origin: point, radius: style.radius,
+                                     seed: pressFxCounter, now: pressTime)
                 recordPressFxWork(since: started)
             }
         }
         let instant = fx.duration == 0 || fx.body == .none || reduceMotion
         let glass = keyGlassGroup?.isHidden == false
+        if !reduceMotion, fx.duration > 0, window != nil, !keyRectsCategorized {
+            startPressFxNeighbors(fx, keyIndex: index, origin: point, glass: glass, isTouchDown: isTouchDown, now: pressTime)
+        }
         let glassBodyOverride: MotionlessPressFx?
         switch fx.body {
         case .sink, .scale:
@@ -7678,8 +7707,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             motionlessPressFx[index] = motionless
         } else {
             motionlessPressFx.removeValue(forKey: index)
-            let result = slots.acquire(keyIndex: index, fx: fx, origin: point,
-                                       now: CACurrentMediaTime(), pressCounter: pressFxCounter)
+            let result = slots.acquire(keyIndex: index, fx: fx, origin: point, now: pressTime, pressCounter: pressFxCounter)
             if result.acquired {
                 if let index = result.evicted { invalidatePressFxKey(index) }
                 startPressFxDisplayLink()
@@ -7715,6 +7743,64 @@ final class KeyTaoIOSKeyboardView: UIView {
         let effects = KeyTaoIOSPressFxLayer(parent: layer)
         pressFxLayer = effects
         return effects
+    }
+
+    @objc private func pressFxMemoryWarning(_ notification: Notification) {
+        pressFxMemoryWarningReceived = true
+        pressFxLayer?.memoryWarning()
+    }
+
+    private func startPressFxNeighbors(
+        _ fx: KeyTaoIOSPressFx, keyIndex: Int, origin: CGPoint, glass: Bool, isTouchDown: Bool, now: TimeInterval
+    ) {
+        let wave = fx.overlay == .wave && fx.color != nil
+        let shakeLayer = fx.neighbors == .shake && isTouchDown ? superview?.layer : nil
+        let allowsSnapshots = !glass && !pressFxMemoryWarningReceived
+            && (wave || fx.neighbors == .avoid || fx.neighbors == .shrink || fx.neighbors == .domino)
+        guard allowsSnapshots || shakeLayer != nil else { return }
+        let started = runtimeMetricsEnabled ? KeyTaoLog.now() : nil
+        defer { recordPressFxWork(since: started) }
+        var targets: [Int: CGRect] = [:]
+        if allowsSnapshots {
+            let blockers = snapshotBlockers()
+            for (index, key) in keyRects.enumerated() where index != keyIndex {
+                if allowsPressFxSnapshot(index, blockers: blockers) { targets[index] = key.rect }
+            }
+        }
+        let needsTick = overlayLayer().startNeighbors(
+            fx, keyIndex: keyIndex, origin: origin, rect: keyRects[keyIndex].rect, keyboardBounds: bounds,
+            targets: targets, allowsSnapshots: allowsSnapshots, shakeLayer: shakeLayer, now: now
+        ) { [weak self] rect in
+            self?.setNeedsDisplay(rect)
+        }
+        if needsTick { startPressFxDisplayLink() }
+    }
+
+    private func snapshotBlockers() -> (pressed: [Int], overlays: [CGRect]) {
+        let touches = activeTouches.values
+        return (touches.map(\.keyIndex), touches.compactMap { touch in
+            if let panel = touch.alternatePanel { return panel.rect }
+            return previewText(for: touch) == nil ? nil : keyPreviewRect(for: touch.key)
+        })
+    }
+
+    private func allowsPressFxSnapshot(_ index: Int, blockers: (pressed: [Int], overlays: [CGRect])) -> Bool {
+        guard keyRects.indices.contains(index), keyRects[index].spec.stack?.isEmpty != false,
+              keyPressAnimations[index] == nil, pressFxSlots?.state(for: index) == nil,
+              !blockers.pressed.contains(index) else { return false }
+        let rect = keyRects[index].rect
+        guard !rect.isEmpty else { return false }
+        if blockers.overlays.isEmpty { return true }
+        // The snapshot layer sits above the CG-drawn previews and panels.
+        let drawingBounds = keyDrawingBounds(rect).insetBy(dx: -7, dy: -7)
+        let footprint = drawingBounds.union(drawingBounds.offsetBy(dx: 0, dy: -6))
+        return !blockers.overlays.contains { $0.intersects(footprint) }
+    }
+
+    private func prunePressFxSnapshots() {
+        guard let effects = pressFxLayer, effects.hasSnapshotSession else { return }
+        let blockers = snapshotBlockers()
+        effects.pruneSnapshots { !allowsPressFxSnapshot($0, blockers: blockers) }
     }
 
     private func enqueuePressFxGlyph(_ command: KeyTaoKeyCommand, fx: KeyTaoIOSPressFx, rect: CGRect) {
@@ -7773,12 +7859,25 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func stepPressEffects() -> Bool {
         let slots = pressFxSlots
-        guard slots?.hasPendingReleases == true || slots?.hasSlots == true || !pressFxGlyphQueue.isEmpty else { return false }
+        let effects = pressFxLayer
+        guard slots?.hasPendingReleases == true || slots?.hasSlots == true || !pressFxGlyphQueue.isEmpty
+            || effects?.hasPendingSnapshots == true else { return false }
         let started = runtimeMetricsEnabled ? KeyTaoLog.now() : nil
         defer { recordPressFxWork(since: started) }
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
         drainPressFxGlyphs(reduceMotion: reduceMotion)
-        guard let slots else { return false }
+        if reduceMotion { effects?.clearNeighbors() }
+        var snapshotsPending = false
+        if !reduceMotion, let effects, effects.hasPendingSnapshots, let window {
+            let blockers = snapshotBlockers()
+            snapshotsPending = effects.drainSnapshots(scale: window.screen.scale, drawingBounds: { index in
+                guard allowsPressFxSnapshot(index, blockers: blockers) else { return nil }
+                return keyDrawingBounds(keyRects[index].rect)
+            }, draw: { index in
+                drawKey(keyRects[index], keyIndex: index, pressProgress: 0)
+            })
+        }
+        guard let slots else { return snapshotsPending }
         var touches: [ActiveTouch]?
         func isHeld(_ index: Int) -> Bool {
             if touches == nil { touches = activeTouches.values }
@@ -7802,7 +7901,8 @@ final class KeyTaoIOSKeyboardView: UIView {
             slots.clear()
             return false
         }
-        return slots.advance(now: CACurrentMediaTime(), invalidate: invalidatePressFxKey)
+        let bodyLive = slots.advance(now: CACurrentMediaTime(), invalidate: invalidatePressFxKey)
+        return bodyLive || snapshotsPending
     }
 
     private func recordPressFxWork(since started: TimeInterval?) {
@@ -7832,6 +7932,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         guard slots != nil || pressFxLayer != nil || !pressFxGlyphQueue.isEmpty else { return }
         pressFxGlyphTouches.removeAll()
         pressFxGlyphQueue.removeAll()
+        pressFxLayer?.clearNeighbors()
         pressFxLayer = nil
         let needsDisplay = slots?.hasSlots == true || !motionlessPressFx.isEmpty
         pressFxSlots = nil
@@ -7995,6 +8096,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                     currentX: activeTouch.currentTouchPoint.x
                 )
                 self.activeTouches[identifier] = activeTouch
+                self.prunePressFxSnapshots()
             } else if self.isRepeatableKey(activeTouch.key.spec) {
                 self.activeTouches[identifier] = activeTouch
                 self.startRepeating(identifier: identifier)

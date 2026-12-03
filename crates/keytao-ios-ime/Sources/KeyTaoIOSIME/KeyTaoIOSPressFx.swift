@@ -147,6 +147,195 @@ struct KeyTaoIOSOverlayLayerSlots {
     }
 }
 
+struct KeyTaoIOSNeighborTimelines {
+    enum Kind { case avoid, shrink, domino, wave, shake }
+
+    struct Transform {
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var scale: CGFloat = 1
+    }
+
+    struct Target {
+        let beginTime: TimeInterval
+        let duration: TimeInterval
+        fileprivate let outward: TimeInterval
+        fileprivate let peak: Transform
+        fileprivate let eased: Bool
+
+        var peakTime: TimeInterval { beginTime + outward }
+        var expiry: TimeInterval { beginTime + duration }
+
+        func sample(at now: TimeInterval) -> Transform {
+            guard now > beginTime, now < expiry else { return Transform() }
+            let returning = now >= peakTime
+            let progress = returning ? (now - peakTime) / (duration - outward) : (now - beginTime) / outward
+            let t = CGFloat(min(max(progress, 0), 1))
+            let motion = eased ? KeyTaoIOSPressFx.ease(t) : t
+            let amount = returning ? 1 - motion : motion
+            return Transform(x: peak.x * amount, y: peak.y * amount, scale: mix(1, peak.scale, amount))
+        }
+    }
+
+    struct Pulse {
+        let id: Int
+        let kind: Kind
+        let sourceKey: Int
+        let origin: CGPoint
+        let started: TimeInterval
+        let duration: TimeInterval
+        fileprivate let range: CGFloat
+        fileprivate let outward: TimeInterval
+
+        var expiry: TimeInterval { started + duration }
+
+        func target(at center: CGPoint) -> Target? {
+            let dx = center.x - origin.x
+            let dy = center.y - origin.y
+            let distance = hypot(dx, dy)
+            switch kind {
+            case .avoid, .shrink:
+                guard distance > 0, distance < range else { return nil }
+                let falloff = 1 - distance / range
+                let peak = kind == .avoid
+                    ? Transform(x: dx / distance * 7 * falloff, y: dy / distance * 7 * falloff)
+                    : Transform(scale: 1 - 0.12 * falloff)
+                return Target(beginTime: started, duration: duration, outward: outward, peak: peak, eased: true)
+            case .wave, .domino:
+                guard range > 0 else { return nil }
+                let wave = kind == .wave
+                let motionDuration = wave ? 0.18 : 0.4 * duration
+                let delay = TimeInterval(distance / range) * max(0, duration - motionDuration)
+                return Target(beginTime: started + delay, duration: motionDuration,
+                              outward: wave ? 0.09 : 0.4 * motionDuration,
+                              peak: wave ? Transform(scale: 0.94) : Transform(y: -6), eased: false)
+            case .shake:
+                return nil
+            }
+        }
+    }
+
+    static let shakeOffsets: [CGFloat] = [0, -4, 4, -3, 2, 0]
+    static let shakeAnimationKey = "keytao.fx.shake"
+
+    private(set) var near: [Pulse] = []
+    private(set) var wave: Pulse?
+    private(set) var domino: Pulse?
+    private(set) var shake: Pulse?
+    private var nextID = 0
+
+    var snapshotExpiry: TimeInterval? {
+        let nearExpiry = near.reduce(0) { max($0, $1.expiry) }
+        let expiry = max(nearExpiry, wave?.expiry ?? 0, domino?.expiry ?? 0)
+        return expiry > 0 ? expiry : nil
+    }
+
+    mutating func start(
+        _ fx: KeyTaoIOSPressFx, keyIndex: Int, origin: CGPoint, keyRect: CGRect, keyboardRect: CGRect,
+        now: TimeInterval, allowsSnapshots: Bool = true, allowsShake: Bool = true
+    ) {
+        guard fx.duration > 0 else { return }
+        prune(now: now)
+        let seconds = TimeInterval(fx.duration) / 1_000
+        if allowsShake && fx.neighbors == .shake {
+            shake = makePulse(kind: .shake, keyIndex: keyIndex, origin: origin, now: now,
+                              duration: min(max(1.6 * seconds, 0.18), 0.6))
+        }
+        guard allowsSnapshots else { return }
+        let startsWave = fx.overlay == .wave && fx.color != nil
+        if startsWave || fx.neighbors == .domino {
+            let dx = keyboardRect.origin.x - origin.x
+            let dy = keyboardRect.origin.y - origin.y
+            let radius = hypot(max(abs(dx), abs(dx + keyboardRect.size.width)),
+                               max(abs(dy), abs(dy + keyboardRect.size.height)))
+            if startsWave {
+                wave = makePulse(kind: .wave, keyIndex: keyIndex, origin: origin, now: now,
+                                 duration: max(0.18, TimeInterval(fx.lifetime(3)) / 1_000), range: radius)
+            }
+            if fx.neighbors == .domino {
+                domino = makePulse(kind: .domino, keyIndex: keyIndex, origin: origin, now: now,
+                                   duration: min(max(3 * seconds, 0.16), 0.6), range: radius)
+            }
+        }
+        if fx.neighbors == .avoid || fx.neighbors == .shrink {
+            let outward = max(seconds, 0.06)
+            let range = 2.1 * min(keyRect.size.width, keyRect.size.height)
+            if near.count == 2 { near.removeFirst() }
+            near.append(makePulse(kind: fx.neighbors == .avoid ? .avoid : .shrink,
+                                  keyIndex: keyIndex, origin: origin, now: now,
+                                  duration: outward + seconds, range: range, outward: outward))
+        }
+    }
+
+    mutating func prune(now: TimeInterval) {
+        near.removeAll { $0.expiry <= now }
+        if let wave, wave.expiry <= now { self.wave = nil }
+        if let domino, domino.expiry <= now { self.domino = nil }
+        if let shake, shake.expiry <= now { self.shake = nil }
+    }
+
+    mutating func clearSnapshots() {
+        near.removeAll(keepingCapacity: true)
+        wave = nil
+        domino = nil
+    }
+
+    mutating func clearWave() { wave = nil }
+
+    static func transform(for targets: [Target], at now: TimeInterval) -> Transform {
+        var result = Transform()
+        var dominoOffset: CGFloat = 0
+        for target in targets {
+            let sample = target.sample(at: now)
+            result.scale *= sample.scale
+            if target.eased {
+                result.x += sample.x
+                result.y += sample.y
+            } else {
+                dominoOffset += sample.y
+            }
+        }
+        let distance = hypot(result.x, result.y)
+        if distance > 7 {
+            result.x *= 7 / distance
+            result.y *= 7 / distance
+        }
+        result.y += dominoOffset
+        result.scale = max(0.88, result.scale)
+        return result
+    }
+
+    private mutating func makePulse(
+        kind: Kind, keyIndex: Int, origin: CGPoint, now: TimeInterval, duration: TimeInterval,
+        range: CGFloat = 0, outward: TimeInterval = 0
+    ) -> Pulse {
+        nextID += 1
+        return Pulse(id: nextID, kind: kind, sourceKey: keyIndex, origin: origin, started: now,
+                     duration: duration, range: range, outward: outward)
+    }
+}
+
+struct KeyTaoIOSSnapshotBudget {
+    static let renderLimit = 8
+    static let byteLimit = 4 * 1_024 * 1_024
+
+    private(set) var renders = 0
+    private(set) var bytes = 0
+
+    mutating func beginTick() { renders = 0 }
+
+    mutating func reserve(bytes cost: Int) -> Bool {
+        guard cost > 0, cost <= Self.byteLimit - bytes, renders < Self.renderLimit else { return false }
+        bytes += cost
+        renders += 1
+        return true
+    }
+
+    mutating func release(bytes cost: Int) {
+        bytes -= cost
+    }
+}
+
 struct KeyPressAnimationState {
     private(set) var progress: CGFloat
     private(set) var target: CGFloat = 1

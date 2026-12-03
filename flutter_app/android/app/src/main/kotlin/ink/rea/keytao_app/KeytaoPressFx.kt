@@ -298,6 +298,14 @@ internal class KeytaoPressBursts {
         }
     }
 
+    fun hasLiveWave(now: Long): Boolean {
+        for (index in 0 until count) {
+            val slot = slots[index]
+            if (slot.overlay == KeytaoPressOverlay.WAVE && now - slot.started < slot.lifetime) return true
+        }
+        return false
+    }
+
     fun clear() {
         for (index in 0 until count) slots[index].glyph = null
         count = 0
@@ -335,9 +343,205 @@ internal class KeytaoPressBursts {
     }
 }
 
+internal class KeytaoPressNeighbors {
+    enum class Effect { AVOID, SHRINK, DOMINO, WAVE }
+
+    private val near = Array(2) { Pulse() }
+    private var nextNear = 0
+    private val domino = Pulse()
+    private val wave = Pulse()
+    private var shakeStarted = 0L
+    private var shakeDuration = 0f
+    private var now = 0L
+    var shakeOffset = 0f
+        private set
+    var translationX = 0f
+        private set
+    var translationY = 0f
+        private set
+    var scale = 1f
+        private set
+
+    val hasKeyMotion: Boolean get() = near[0].active || near[1].active || domino.active || wave.active
+    val active: Boolean get() = hasKeyMotion || shakeDuration > 0f
+
+    fun start(effect: Effect, at: Long, duration: Float, range: Float, diagonal: Float, keyCount: Int): Pulse {
+        val pulse = when (effect) {
+            Effect.AVOID, Effect.SHRINK -> {
+                for (candidate in near) candidate.advance(at)
+                val other = (nextNear + 1) % near.size
+                val index = if (near[nextNear].active && !near[other].active) other else nextNear
+                nextNear = (index + 1) % near.size
+                near[index]
+            }
+            Effect.DOMINO -> domino
+            Effect.WAVE -> wave
+        }
+        pulse.start(effect, at, duration, range, diagonal, keyCount)
+        return pulse
+    }
+
+    fun startShake(at: Long, duration: Float) {
+        shakeStarted = at
+        shakeDuration = (1.6f * duration).coerceIn(180f, 600f)
+        shakeOffset = 0f
+    }
+
+    fun advance(at: Long) {
+        now = at
+        for (pulse in near) pulse.advance(at)
+        domino.advance(at)
+        wave.advance(at)
+        if (shakeDuration > 0f) {
+            val t = pressProgress(at - shakeStarted, shakeDuration)
+            val position = t * (SHAKE.size - 1)
+            val index = position.toInt()
+            shakeOffset = if (index < SHAKE.lastIndex) {
+                pressMix(SHAKE[index], SHAKE[index + 1], position - index)
+            } else {
+                shakeDuration = 0f
+                0f
+            }
+        }
+    }
+
+    fun sample(keyIndex: Int, density: Float, horizontalGap: Float): Boolean {
+        var x = 0f
+        var y = 0f
+        var s = 1f
+        for (pulse in near) {
+            val amount = pulse.sample(keyIndex, now)
+            if (amount == 0f) continue
+            if (pulse.effect == Effect.AVOID) {
+                x += pulse.directionX(keyIndex) * (7f * density * amount)
+                y += pulse.directionY(keyIndex) * (7f * density * amount)
+            } else {
+                s *= 1f - .12f * amount
+            }
+        }
+        val limit = minOf(7f * density, horizontalGap)
+        val distanceSquared = x * x + y * y
+        if (distanceSquared > limit * limit) {
+            val shrink = limit / sqrt(distanceSquared)
+            x *= shrink
+            y *= shrink
+        }
+        translationX = x
+        translationY = y - 6f * density * domino.sample(keyIndex, now)
+        scale = (s * (1f - .06f * wave.sample(keyIndex, now))).coerceAtLeast(.88f)
+        return translationX != 0f || translationY != 0f || scale != 1f
+    }
+
+    fun clearWave() = wave.clear()
+
+    fun clear() {
+        for (pulse in near) pulse.clear()
+        nextNear = 0
+        domino.clear()
+        wave.clear()
+        shakeOffset = 0f
+        shakeDuration = 0f
+    }
+
+    class Pulse {
+        var effect = Effect.AVOID
+            private set
+        var active = false
+            private set
+        private var started = 0L
+        private var lifetime = 0f
+        private var out = 0f
+        private var duration = 0f
+        private var range = 0f
+        private var delayPerPixel = 0f
+        private var falloffOrDelay = FloatArray(0)
+        private var dx = FloatArray(0)
+        private var dy = FloatArray(0)
+
+        fun start(effect: Effect, at: Long, duration: Float, range: Float, diagonal: Float, keyCount: Int) {
+            this.effect = effect
+            started = at
+            active = false
+            this.range = range
+            this.duration = if (effect == Effect.AVOID || effect == Effect.SHRINK) duration.coerceAtMost(300f) else duration
+            out = this.duration.coerceAtLeast(60f)
+            var delay = 0f
+            lifetime = when (effect) {
+                Effect.AVOID, Effect.SHRINK -> out + this.duration
+                Effect.DOMINO -> (3f * duration).coerceIn(160f, 600f).also { delay = .6f * it }
+                Effect.WAVE -> pressLifetime(duration, 3f).let {
+                    delay = (it - 180f).coerceAtLeast(0f)
+                    it.coerceAtLeast(180f)
+                }
+            }
+            delayPerPixel = if (diagonal > 0f) delay / diagonal else 0f
+            if (falloffOrDelay.size != keyCount) {
+                falloffOrDelay = FloatArray(keyCount)
+                dx = FloatArray(keyCount)
+                dy = FloatArray(keyCount)
+            }
+            falloffOrDelay.fill(-1f)
+        }
+
+        fun addTarget(index: Int, x: Float, y: Float) {
+            val distance = sqrt(x * x + y * y)
+            if (effect == Effect.AVOID || effect == Effect.SHRINK) {
+                if (distance <= 0f || distance >= range) return
+                falloffOrDelay[index] = 1f - distance / range
+                dx[index] = x / distance
+                dy[index] = y / distance
+            } else {
+                falloffOrDelay[index] = distance * delayPerPixel
+            }
+            active = true
+        }
+
+        fun directionX(keyIndex: Int): Float = dx[keyIndex]
+        fun directionY(keyIndex: Int): Float = dy[keyIndex]
+
+        fun advance(now: Long) {
+            if (active && now - started >= lifetime) active = false
+        }
+
+        fun sample(keyIndex: Int, now: Long): Float {
+            if (!active) return 0f
+            val falloffOrDelay = falloffOrDelay[keyIndex]
+            if (falloffOrDelay < 0f) return 0f
+            val elapsed = (now - started).toFloat()
+            if (elapsed <= 0f) return 0f
+            return when (effect) {
+                Effect.AVOID, Effect.SHRINK -> {
+                    val amount = if (elapsed < out) pressEase(elapsed / out) else {
+                        1f - pressEase(((elapsed - out) / duration).coerceIn(0f, 1f))
+                    }
+                    amount * falloffOrDelay
+                }
+                Effect.DOMINO -> {
+                    val t = ((elapsed - falloffOrDelay) / (.4f * lifetime)).coerceIn(0f, 1f)
+                    if (t < .4f) t / .4f else (1f - t) / .6f
+                }
+                Effect.WAVE -> {
+                    val t = (elapsed - falloffOrDelay) / 90f
+                    minOf(t, 2f - t).coerceIn(0f, 1f)
+                }
+            }
+        }
+
+        fun clear() { active = false }
+    }
+
+    companion object {
+        private val SHAKE = floatArrayOf(0f, -4f, 4f, -3f, 2f, 0f)
+    }
+}
+
 internal class KeytaoPressFx(private val view: View) {
     val state = KeytaoPressSlots()
     private val bursts = KeytaoPressBursts()
+    private val neighbors = KeytaoPressNeighbors()
+    private val neighborMatrix = Matrix()
+    private var neighborDensity = 1f
+    private var neighborGap = 0f
     private val fxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fxTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private var overlayFontSource: Typeface? = null
@@ -382,12 +586,14 @@ internal class KeytaoPressFx(private val view: View) {
         durationScale = runCatching {
             Settings.Global.getFloat(view.context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         }.getOrDefault(1f).takeIf { it.isFinite() && it >= 0f } ?: 1f
+        if (durationScale == 0f) neighbors.clear()
     }
 
     fun clear(keyCount: Int, keyLayoutChanged: Boolean = false) {
         if (!keyLayoutChanged) lifecycleGeneration++
         state.clear(keyCount)
         bursts.clear()
+        neighbors.clear()
         fxNow = 0L
         cancelFrame()
     }
@@ -424,7 +630,7 @@ internal class KeytaoPressFx(private val view: View) {
     }
 
     fun onDraw() {
-        if (state.activeCount == 0 && bursts.count == 0) {
+        if (state.activeCount == 0 && bursts.count == 0 && !neighbors.active) {
             cancelFrame()
             fxNow = 0L
             return
@@ -432,7 +638,8 @@ internal class KeytaoPressFx(private val view: View) {
         val now = SystemClock.uptimeMillis()
         if (now - fxNow >= FRAME_INTERVAL_MS) fxNow = now
         bursts.advance(fxNow)
-        if (state.advance(fxNow) || bursts.count > 0) {
+        if (neighbors.active) neighbors.advance(fxNow)
+        if (state.advance(fxNow) || bursts.count > 0 || neighbors.active) {
             if (!framePosted) {
                 framePosted = true
                 view.postOnAnimationDelayed(frame, (fxNow + FRAME_INTERVAL_MS - now).coerceAtLeast(0L))
@@ -440,6 +647,62 @@ internal class KeytaoPressFx(private val view: View) {
         } else {
             cancelFrame()
         }
+    }
+
+    fun startNeighbors(
+        style: KeytaoKeyStyle,
+        source: RectF,
+        x: Float,
+        y: Float,
+        now: Long,
+        wave: Boolean,
+        touchDown: Boolean,
+        horizontalGap: Float,
+        keyCount: Int,
+        eligibleRect: (Int) -> RectF?,
+    ) {
+        val duration = (style.pressDuration * durationScale).coerceAtMost(600f)
+        if (duration == 0f) return
+        val effect = when (style.pressNeighbors) {
+            "avoid" -> KeytaoPressNeighbors.Effect.AVOID
+            "shrink" -> KeytaoPressNeighbors.Effect.SHRINK
+            "domino" -> KeytaoPressNeighbors.Effect.DOMINO
+            "shake" -> {
+                if (touchDown) neighbors.startShake(now, duration)
+                null
+            }
+            else -> null
+        }
+        if (effect != null || wave) {
+            val range = 2.1f * minOf(source.width(), source.height())
+            val diagonal = keyboardDiagonal(x, y)
+            val pulse = effect?.let { neighbors.start(it, now, duration, range, diagonal, keyCount) }
+            val dip = if (wave) {
+                neighbors.start(KeytaoPressNeighbors.Effect.WAVE, now, duration, range, diagonal, keyCount)
+            } else {
+                null
+            }
+            neighborDensity = view.resources.displayMetrics.density
+            neighborGap = horizontalGap.coerceAtLeast(0f)
+            for (index in 0 until keyCount) {
+                val target = eligibleRect(index) ?: continue
+                val dx = target.centerX() - x
+                val dy = target.centerY() - y
+                pulse?.addTarget(index, dx, dy)
+                dip?.addTarget(index, dx, dy)
+            }
+        }
+        if (neighbors.active) view.invalidate()
+    }
+
+    fun shakeX(): Float = if (neighbors.shakeOffset != 0f) dp(neighbors.shakeOffset) else 0f
+
+    fun neighborMatrix(index: Int, rect: RectF): Matrix? {
+        if (!neighbors.hasKeyMotion || !neighbors.sample(index, neighborDensity, neighborGap)) return null
+        val scale = neighbors.scale
+        neighborMatrix.setScale(scale, scale, rect.centerX(), rect.centerY())
+        neighborMatrix.postTranslate(neighbors.translationX, neighbors.translationY)
+        return neighborMatrix
     }
 
     fun nextBurstSeed(): Int {
@@ -457,14 +720,16 @@ internal class KeytaoPressFx(private val view: View) {
         seed: Int,
         glyph: String? = null,
         barHeight: Float = 0f,
-    ) {
-        if (overlay.usesGlyph != (glyph != null)) return
+    ): Boolean {
+        if (overlay.usesGlyph != (glyph != null)) return false
         val duration = (style.pressDuration * durationScale).coerceAtMost(600f)
-        if (duration == 0f || (overlay == KeytaoPressOverlay.CHAR_FLY && barHeight <= 0f)) return
-        val color = style.pressEffectColor?.toArgb() ?: return
-        if (glyph != null && !isSingleGrapheme(glyph)) return
+        if (duration == 0f || (overlay == KeytaoPressOverlay.CHAR_FLY && barHeight <= 0f)) return false
+        val color = style.pressEffectColor?.toArgb() ?: return false
+        if (glyph != null && !isSingleGrapheme(glyph)) return false
 
+        val hadWave = overlay != KeytaoPressOverlay.WAVE && bursts.hasLiveWave(now)
         val burst = bursts.acquire(overlay, now, duration, seed)
+        if (hadWave && !bursts.hasLiveWave(now)) neighbors.clearWave()
         burst.centerX = bounds.centerX()
         burst.centerY = bounds.centerY()
         burst.width = bounds.width()
@@ -476,6 +741,7 @@ internal class KeytaoPressFx(private val view: View) {
         burst.glyph = glyph
         burst.barHeight = barHeight
         view.invalidate()
+        return true
     }
 
     private fun isSingleGrapheme(glyph: String): Boolean {
@@ -569,12 +835,10 @@ internal class KeytaoPressFx(private val view: View) {
                 canvas, burst, burst.centerX, burst.centerY - 40f * t * density, pressMix(1f, 1.4f, t),
             )
             KeytaoPressOverlay.WAVE -> {
-                val x = maxOf(abs(burst.originX), abs(view.width - burst.originX))
-                val y = maxOf(abs(burst.originY), abs(view.height - burst.originY))
                 fxPaint.style = Paint.Style.STROKE
                 fxPaint.strokeWidth = 3f * density
                 fxPaint.color = pressFade(color, .8f * (1f - t))
-                canvas.drawCircle(burst.originX, burst.originY, sqrt(x * x + y * y) * t, fxPaint)
+                canvas.drawCircle(burst.originX, burst.originY, keyboardDiagonal(burst.originX, burst.originY) * t, fxPaint)
             }
             KeytaoPressOverlay.INK -> {
                 val scale = pressMix(.2f, 1.3f, pressProgress(age, pressLifetime(burst.duration, 2.4f)))
@@ -690,6 +954,12 @@ internal class KeytaoPressFx(private val view: View) {
             }
             else -> Unit
         }
+    }
+
+    private fun keyboardDiagonal(x: Float, y: Float): Float {
+        val dx = maxOf(abs(x), abs(view.width - x))
+        val dy = maxOf(abs(y), abs(view.height - y))
+        return sqrt(dx * dx + dy * dy)
     }
 
     private fun dp(value: Float): Float = value * view.resources.displayMetrics.density
