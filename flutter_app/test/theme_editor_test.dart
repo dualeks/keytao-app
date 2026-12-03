@@ -402,7 +402,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('keyboard-preview-key-空格')));
     await tester.pumpAndSettle();
     expectFocused('mobile.keyboard.keyTypes.space.foreground');
-    await tester.drag(scroll, const Offset(0, 800));
+    await tester.drag(scroll, const Offset(0, 1200));
     await tester.pumpAndSettle();
     await tester.tap(find.text('PC'));
     await tester.pumpAndSettle();

@@ -611,13 +611,16 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     bool scale = false,
     bool compact = false,
     bool colorAlpha = false,
+    num fallback = 0,
+    bool enabled = true,
   }) {
     final pending = _pendingValue(path, _queuedPreview);
     final color = colorAlpha ? (pending as String? ?? _colorValue(path)) : null;
     final selected = colorAlpha
         ? parseAccentColor(color!).a
-        : pending ?? _value(path);
+        : pending ?? _value(path) ?? fallback;
     var value = (selected as num).toDouble() * (scale ? 100 : 1);
+    final active = enabled && _enabled && _supported(path);
     Object fieldValue(double value) {
       final scaled = value.clamp(min, max) / (scale ? 100 : 1);
       return color == null ? scaled : themeColorWithOpacity(color, scaled);
@@ -633,7 +636,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
         children: [
           Expanded(
             child: FSlider(
-              enabled: _enabled && _supported(path),
+              enabled: active,
               // A disabled thumb can leave a queued tooltip layout; use the value tooltip.
               tooltipControls: const FSliderTooltipControls.disabled(),
               control: FSliderControl.liftedContinuous(
@@ -646,9 +649,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
                   _schedulePreview(path, fieldValue(value));
                 },
               ),
-              onEnd: _enabled && _supported(path)
-                  ? (_) => _save(path, fieldValue(value))
-                  : null,
+              onEnd: active ? (_) => _save(path, fieldValue(value)) : null,
               semanticValueFormatterCallback: (value) =>
                   '$label ${display(number(value))}',
             ),
@@ -1088,6 +1089,123 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     );
   }
 
+  Widget _gradient(
+    String label,
+    String angleLabel,
+    String path, {
+    bool enabled = true,
+  }) {
+    final gradientPath = '$path.backgroundGradient';
+    final active = enabled && _enabled && _supported(gradientPath);
+    // Stops come from the source layer: resolved JSON carries injected `[]` pins.
+    final stops = [
+      for (final stop
+          in ((_draft != null
+                          ? _pendingValue(gradientPath, _previewField)
+                          : null) ??
+                      _at(_source, '$_target.$gradientPath') ??
+                      _at(_source, gradientPath))
+                  as List? ??
+              const [])
+        stop as String,
+    ];
+    List<String> seeded(int count) {
+      final from = stops.isNotEmpty
+          ? stops
+          : [
+              for (final color in [
+                _colorValue('$path.background'),
+                _colorValue('common.accentColor'),
+              ])
+                if (color.isNotEmpty) color,
+            ];
+      return [from.first, if (count == 3) from[from.length ~/ 2], from.last];
+    }
+
+    Widget swatch(int index, VoidCallback? open) => FButton(
+      variant: FButtonVariant.ghost,
+      mainAxisSize: MainAxisSize.min,
+      style: const FButtonStyleDelta.delta(
+        contentStyle: FButtonContentStyleDelta.delta(
+          constraints: BoxConstraints.tightFor(width: 44, height: 44),
+          padding: EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
+        ),
+      ),
+      onPress: open,
+      child: Semantics(
+        label: '选择$label ${index + 1}',
+        value: stops[index],
+        child: ThemeColorSwatch(value: stops[index], size: 20),
+      ),
+    );
+    List<String> withStop(int index, String color) =>
+        [...stops]..[index] = color;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 2,
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) => _field(
+            label,
+            gradientPath,
+            Row(
+              spacing: 4,
+              children: [
+                Expanded(
+                  child: _select<int>(
+                    label,
+                    stops.length,
+                    const {0: '无', 2: '双色', 3: '三色'},
+                    active
+                        ? (count) => _save(
+                            gradientPath,
+                            count == 0 ? <String>[] : seeded(count),
+                          )
+                        : null,
+                  ),
+                ),
+                for (var index = 0; index < stops.length; index++)
+                  active
+                      ? ThemeColorPicker(
+                          initial: stops[index],
+                          title: '$label ${index + 1}',
+                          builder: (open) => swatch(index, open),
+                          onPreview: (color) => _schedulePreview(
+                            gradientPath,
+                            withStop(index, color),
+                          ),
+                          onApply: (color) =>
+                              _save(gradientPath, withStop(index, color)),
+                          onCancel: () {
+                            if (_queuedPreview?.$1 == gradientPath) {
+                              _cancelPreview();
+                            }
+                            if (_previewField?.$1 == gradientPath &&
+                                _draft != null) {
+                              setState(() => _draft = null);
+                            }
+                          },
+                        )
+                      : swatch(index, null),
+              ],
+            ),
+            compact: constraints.maxWidth < 420,
+          ),
+        ),
+        if (stops.isNotEmpty)
+          _slider(
+            angleLabel,
+            '$path.backgroundGradientAngle',
+            0,
+            360,
+            72,
+            fallback: 180,
+            enabled: enabled,
+          ),
+      ],
+    );
+  }
+
   Widget _colors(Map<String, String> fields) => LayoutBuilder(
     builder: (context, constraints) {
       final columns = constraints.maxWidth >= 300 ? 2 : 1;
@@ -1338,6 +1456,37 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           100,
           scale: true,
         ),
+        _color('键盘背景', 'mobile.keyboard.background', showValue: true),
+        _gradient(
+          '键盘渐变',
+          '键盘渐变方向',
+          'mobile.keyboard',
+          enabled: (_value('mobile.keyboard.backgroundImage') as String? ?? '')
+              .isEmpty,
+        ),
+        _choice('键盘纹理', 'mobile.keyboard.backgroundTexture', const {
+          'none': '无',
+          'grain': '颗粒',
+          'dots': '点阵',
+          'grid': '方格',
+          'scanlines': '横纹',
+        }),
+        if (_value('mobile.keyboard.backgroundTexture') != null) ...[
+          _color(
+            '纹理颜色',
+            'mobile.keyboard.backgroundTextureColor',
+            showValue: true,
+          ),
+          _slider(
+            '纹理缩放',
+            'mobile.keyboard.backgroundTextureScale',
+            50,
+            200,
+            15,
+            scale: true,
+            fallback: 1,
+          ),
+        ],
       ] else ...[
         _choice('背景材质', 'pc.panel.material', const {
           'flat': '普通',
@@ -1442,7 +1591,6 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
         ]),
       ] else ...[
         _colors(const {
-          'mobile.keyboard.background': '键盘背景',
           'mobile.keyboard.key.background': '按键底色',
           'mobile.keyboard.key.foreground': '按键字色',
           'mobile.keyboard.key.hintForeground': '提示字色',
@@ -1487,10 +1635,18 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
             'mobile.keyboard.key.shadowColor': '阴影',
             'mobile.keyboard.key.pressedBackground': '按下底色',
             'mobile.keyboard.keyStates.selected.background': '选中底色',
+            'mobile.keyboard.key.pressedShadowColor': '按下阴影',
+            'mobile.keyboard.key.highlightColor': '高光',
           }),
+          _gradient('按键渐变', '按键渐变方向', 'mobile.keyboard.key'),
           _compactRows([
             _slider('边框宽度', 'mobile.keyboard.key.borderWidth', 0, 2, 4),
             _slider('阴影偏移', 'mobile.keyboard.key.shadowOffsetY', 0, 4, 8),
+            _slider('阴影横移', 'mobile.keyboard.key.shadowOffsetX', -4, 4, 16),
+            _slider('阴影模糊', 'mobile.keyboard.key.shadowBlur', 0, 8, 16),
+            _slider('高光横移', 'mobile.keyboard.key.highlightOffsetX', -4, 4, 16),
+            _slider('高光纵移', 'mobile.keyboard.key.highlightOffsetY', -4, 4, 16),
+            _slider('高光模糊', 'mobile.keyboard.key.highlightBlur', 0, 8, 16),
             _slider(
               '提示字号',
               'mobile.keyboard.key.hintFontScale',
@@ -1500,6 +1656,49 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
               scale: true,
             ),
           ]),
+        ]),
+        _group('mobile.keyEffects', '按键特效', [
+          _choice('键帽特效', 'mobile.keyboard.key.pressEffect', const {
+            'sink': '下沉',
+            'none': '无',
+            'scale': '缩放',
+            'bounce': '回弹',
+            'jelly': '果冻',
+            'lift': '上浮',
+            'glow': '光晕',
+            'flash': '闪光',
+            'ripple': '涟漪',
+            'outline': '描边',
+            'labelPop': '字符弹出',
+            'colorCycle': '变色',
+          }),
+          _choice('叠加特效', 'mobile.keyboard.key.pressOverlay', const {
+            'none': '无',
+            'ring': '光环',
+            'sparkle': '火花',
+            'confetti': '彩纸',
+            'stars': '星星',
+            'bubble': '气泡',
+            'wave': '波纹',
+            'ink': '墨迹',
+            'charFly': '飞字',
+          }),
+          _choice('邻键特效', 'mobile.keyboard.key.pressNeighbors', const {
+            'none': '无',
+            'avoid': '避让',
+            'shrink': '收缩',
+            'domino': '多米诺',
+            'shake': '晃动',
+          }),
+          _slider(
+            '按压时长',
+            'mobile.keyboard.key.pressDuration',
+            0,
+            200,
+            40,
+            fallback: 80,
+          ),
+          _colors(const {'mobile.keyboard.key.pressEffectColor': '特效色'}),
         ]),
         _group('mobile.candidateBar', '候选栏', [
           _choice(
