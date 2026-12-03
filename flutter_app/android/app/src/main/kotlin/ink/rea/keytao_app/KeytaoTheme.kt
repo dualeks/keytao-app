@@ -5,6 +5,8 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -122,6 +124,10 @@ data class KeytaoKeyStyle(
     val pressDuration: Float = 80f,
     val pressEffectColor: KeytaoColor? = null,
     val hasPressFx: Boolean = false,
+    @Suppress("ArrayInDataClass") val backgroundGradient: IntArray? = null,
+    val backgroundGradientAngle: Float = 180f,
+    // The theme's unit vertical shader for these stops, from (0, -0.5) to (0, 0.5).
+    val backgroundGradientShader: LinearGradient? = null,
 ) {
     constructor(json: JSONObject, family: Typeface, hasPressFx: Boolean) : this(
         background = json.themeColor("background"),
@@ -162,11 +168,18 @@ data class KeytaoKeyStyle(
             runCatching { it.toKeytaoColor() }.getOrNull()
         } else null,
         hasPressFx = hasPressFx,
+        backgroundGradient = json.optJSONArray("backgroundGradient")?.takeIf { it.length() in 2..3 }?.let { stops ->
+            runCatching { IntArray(stops.length()) { stops.getJSONObject(it).toKeytaoColor().toArgb() } }.getOrNull()
+        },
+        backgroundGradientAngle = json.optDouble("backgroundGradientAngle", 180.0).let {
+            if (it.isNaN()) 180f else it.coerceIn(0.0, 360.0).toFloat()
+        },
     )
 
     fun withGroupStyle(group: KeyGroupStyle?, backgroundOpacity: Double): KeytaoKeyStyle {
         if (group == null) return this
-        val bg = group.background?.let(KeytaoColor::fromHex)?.let {
+        val groupBackground = group.background?.let(KeytaoColor::fromHex)
+        val bg = groupBackground?.let {
             it.copy(alpha = (it.alpha * backgroundOpacity).roundToInt())
         } ?: background
         val fg = group.foreground?.let(KeytaoColor::fromHex) ?: foreground
@@ -179,6 +192,9 @@ data class KeytaoKeyStyle(
             hintForeground = hint,
             borderColor = border,
             borderWidth = nextBorderWidth,
+            // A group background replaces the whole fill, as in the preview.
+            backgroundGradient = backgroundGradient.takeIf { groupBackground == null },
+            backgroundGradientShader = backgroundGradientShader.takeIf { groupBackground == null },
         )
     }
 }
@@ -262,9 +278,14 @@ class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
         var selected: Boolean,
         var shiftOn: Boolean,
         var group: KeyGroupStyle? = null,
+        var row: Int? = null,
+        var id: String? = null,
     )
 
     private val keyStyleCache = mutableMapOf<KeyStyleCacheKey, KeytaoKeyStyle>()
+    private val keyGradientShaders = HashMap<List<Int>, LinearGradient>()
+    private val keyRowStyles = keyboard.optJSONObject("keyRows")?.let { rows -> Array(8) { rows.optJSONObject(it.toString()) } }
+    private val keyIdStyles = keyboard.optJSONObject("keyIds")
     private val pressFxLookupKey = if (hasPressFx) KeyStyleCacheKey("", false, false, false, false) else null
 
     fun keyStyle(
@@ -274,10 +295,20 @@ class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
         selected: Boolean,
         shiftOn: Boolean,
         group: KeyGroupStyle? = null,
+        row: Int? = null,
+        id: String? = null,
     ): KeytaoKeyStyle {
+        // D11: rows tint the keyIds domain only (one a-z or 0-9), never function keys.
+        val rowStyle = if (
+            row != null && id != null && id.length == 1 && (id[0] in 'a'..'z' || id[0] in '0'..'9') &&
+            when (type) { "mode", "keyboardMode", "space", "enter", "backspace" -> false else -> true }
+        ) keyRowStyles?.getOrNull(row) else null
+        val idStyle = if (id != null) keyIdStyles?.optJSONObject(id) else null
+        val rowKey = row.takeIf { rowStyle != null }
+        val idKey = id.takeIf { idStyle != null }
         val lookup = pressFxLookupKey
         val cacheKey = if (lookup == null) {
-            KeyStyleCacheKey(type, accent, punctuation, selected, shiftOn)
+            KeyStyleCacheKey(type, accent, punctuation, selected, shiftOn, row = rowKey, id = idKey)
         } else {
             lookup.type = type
             lookup.accent = accent
@@ -285,6 +316,8 @@ class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
             lookup.selected = selected
             lookup.shiftOn = shiftOn
             lookup.group = group
+            lookup.row = rowKey
+            lookup.id = idKey
             keyStyleCache[lookup]?.let { return it }
             // Only the lookup key is mutable after insertion.
             lookup.copy()
@@ -294,7 +327,8 @@ class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
             fun overlay(source: JSONObject, colorsOnly: Boolean = false) {
                 source.keys().forEach { field ->
                     if (!colorsOnly ||
-                        (source.opt(field) is JSONObject && (!hasPressFx || field !in pressMotionFields))
+                        (source.opt(field) is JSONObject && (!hasPressFx || field !in pressMotionFields)) ||
+                        field == "backgroundGradient"
                     ) {
                         style.put(field, if (hasPressFx) source.opt(field) else source.get(field))
                     }
@@ -305,16 +339,24 @@ class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
             val classes = keyboard.getJSONObject("keyClasses")
             val states = keyboard.getJSONObject("keyStates")
             overlay(types.getJSONObject(if (function) "function" else "character"))
+            rowStyle?.let { overlay(it, colorsOnly = true) }
             if (type in setOf("space", "enter", "backspace", "shift")) overlay(types.getJSONObject(type))
             if (accent) overlay(classes.getJSONObject("accent"))
             if (punctuation) overlay(classes.getJSONObject("accentPunctuation"))
+            idStyle?.let { overlay(it, colorsOnly = true) }
             if (selected) {
                 val state = states.getJSONObject("selected")
                 overlay(state, colorsOnly = true)
                 if (function || accent || punctuation) style.put("background", state.getJSONObject("softBackground"))
             }
             if (shiftOn && type == "shift") overlay(states.getJSONObject("shiftOn"), colorsOnly = true)
-            val resolved = KeytaoKeyStyle(style, fontFamily, hasPressFx && style.hasPressMotionFields())
+            val parsed = KeytaoKeyStyle(style, fontFamily, hasPressFx && style.hasPressMotionFields())
+            val stops = parsed.backgroundGradient
+            val resolved = if (stops == null) parsed else parsed.copy(
+                backgroundGradientShader = keyGradientShaders.getOrPut(stops.asList()) {
+                    LinearGradient(0f, -0.5f, 0f, 0.5f, stops, null, Shader.TileMode.CLAMP)
+                },
+            )
             if (hasPressFx && group != null) resolved.withGroupStyle(group, backgroundOpacity) else resolved
         }
     }
