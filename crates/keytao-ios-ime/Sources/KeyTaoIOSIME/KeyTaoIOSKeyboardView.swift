@@ -301,6 +301,9 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var backgroundImageSignature: String?
     private var keyboardBackgroundImage: UIImage?
     private var keyboardBackgroundGradient: CGGradient?
+    private var keyGradients: [[KeyTaoThemeColor]: CGGradient] = [:]
+    private var keyboardTexture: UIColor?
+    private var keyboardTextureScale: CGFloat = 0
     private var keyDrawingPadding = CGSize(width: 6, height: 5)
     private var candidateBackdrop: UIVisualEffectView?
     private var candidateBackdropMaterial: String?
@@ -622,20 +625,48 @@ final class KeyTaoIOSKeyboardView: UIView {
             keyboardBackgroundGradient = nil
         }
 
-        let overrides = Array(keyboard.keyTypes.values) + Array(keyboard.keyClasses.values) + Array(keyboard.keyStates.values)
+        var overrides = Array(keyboard.keyTypes.values) + Array(keyboard.keyClasses.values) + Array(keyboard.keyStates.values)
+        overrides += Array((keyboard.keyRows ?? [:]).values) + Array((keyboard.keyIds ?? [:]).values)
         let styles = [keyboard.key] + overrides.map { keyboard.key.applying($0) }
-        var layers = styles.flatMap { keyShadowLayers(style: $0, pressAmount: 0, highlight: true) }
-        var growth: CGFloat = 0
-        if hasPressFx {
-            let paddingColor = styles.compactMap(\.pressEffectColor).first
-            for var style in styles {
-                style.pressEffectColor = style.pressEffectColor ?? paddingColor
-                guard let fx = style.pressFx, fx.body != .sink else { continue }
-                growth = 6
-                layers += keyShadowLayers(style: style, pressAmount: 1, fx: fx, highlight: true)
+        let pressFx = hasPressFx
+        keyDrawingPadding = keyShadowPadding(styles: styles.map { (style: KeyTaoImeTheme.KeyStyle) -> KeyShadowGeometry in
+            KeyShadowGeometry(
+                shadowOffsetX: style.shadowOffsetX, shadowOffsetY: style.shadowOffsetY, shadowBlur: style.shadowBlur,
+                highlightOffsetX: style.highlightOffsetX, highlightOffsetY: style.highlightOffsetY,
+                highlightBlur: style.highlightBlur, body: pressFx ? style.pressFx?.body : nil
+            )
+        })
+        // Like the preview, liquid material keeps solid key faces.
+        keyGradients = [:]
+        if theme.mobile.candidateBar.material != "liquid" {
+            for stops in styles.compactMap(\.backgroundGradient) where (2...3).contains(stops.count) && keyGradients[stops] == nil {
+                keyGradients[stops] = CGGradient(
+                    colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: stops.map { $0.uiColor.cgColor } as CFArray, locations: nil
+                )
             }
         }
-        keyDrawingPadding = keyShadowPadding(layers.map { (dx: $0.offsetX, dy: $0.offsetY, blur: $0.blur) }, growth: growth)
+        refreshKeyboardTexture()
+    }
+
+    /// The texture tile at the display scale, premultiplied once.
+    private func refreshKeyboardTexture() {
+        let keyboard = theme.mobile.keyboard
+        let scale = max(traitCollection.displayScale, 1)
+        keyboardTextureScale = scale
+        keyboardTexture = nil
+        guard let pattern = keyboard.backgroundTexture, let color = keyboard.backgroundTextureColor,
+              let tile = KeyTaoIOSTexture.tile(
+                  pattern: pattern, scale: keyboard.backgroundTextureScale.map { Double($0) }, density: Double(scale),
+                  red: color.red, green: color.green, blue: color.blue, alpha: color.alpha
+              ),
+              let provider = CGDataProvider(data: Data(KeyTaoIOSTexture.premultiplied(tile.pixels)) as CFData),
+              let image = CGImage(
+                  width: tile.size, height: tile.size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: tile.size * 4,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+              ) else { return }
+        keyboardTexture = UIColor(patternImage: UIImage(cgImage: image, scale: scale, orientation: .up))
     }
 
     func refreshBackgroundImage() {
@@ -3057,6 +3088,14 @@ final class KeyTaoIOSKeyboardView: UIView {
             theme.mobile.keyboard.background.uiColor.setFill()
             path.fill()
         }
+        if !candidatePanelExpanded, theme.mobile.keyboard.backgroundTexture != nil {
+            if keyboardTextureScale != max(traitCollection.displayScale, 1) { refreshKeyboardTexture() }
+            if let texture = keyboardTexture {
+                context.interpolationQuality = .none
+                texture.setFill()
+                path.fill()
+            }
+        }
         context.restoreGState()
         guard layoutPresentation.isCompact else { return }
         theme.mobile.keyboard.floating.borderColor.uiColor.setStroke()
@@ -4826,9 +4865,25 @@ final class KeyTaoIOSKeyboardView: UIView {
             return
         }
         drawSurfaceShadow(rect, pressed: pressProgress > 0, style: style)
+        fillKeyFace(path, rect: rect, style: style, pressProgress: pressProgress)
+        drawKeyOutline(style, rect: rect)
+    }
+
+    /// A raised key may show a cached gradient face; a pressed key stays solid (D2).
+    private func fillKeyFace(_ path: UIBezierPath, rect: CGRect, style: KeyTaoImeTheme.KeyStyle, pressProgress: CGFloat) {
+        if pressProgress <= 0, let stops = style.backgroundGradient, let gradient = keyGradients[stops],
+           let context = UIGraphicsGetCurrentContext() {
+            let angle = style.backgroundGradientAngle.map { $0.isNaN ? 180 : min(max($0, 0), 360) } ?? 180
+            let (start, end) = gradientEndpoints(angle: angle, rect: rect)
+            context.saveGState()
+            path.addClip()
+            context.drawLinearGradient(gradient, start: start, end: end,
+                                       options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            context.restoreGState()
+            return
+        }
         keySurfaceColor(style, pressProgress: pressProgress).setFill()
         path.fill()
-        drawKeyOutline(style, rect: rect)
     }
 
     private func drawPressFxSurface(_ rect: CGRect, path: UIBezierPath, style: KeyTaoImeTheme.KeyStyle, fx: KeyTaoIOSPressFrame) {
@@ -4848,8 +4903,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             colorCycleFill(tint, background: style.background.pressFxColor, fx: fx, glass: glass).setFill()
             path.fill()
         } else if !glass {
-            keySurfaceColor(style, pressProgress: fillProgress).setFill()
-            path.fill()
+            fillKeyFace(path, rect: rect, style: style, pressProgress: fillProgress)
         }
         switch fx.fx.body {
         case .ripple:
@@ -8611,6 +8665,13 @@ final class KeyTaoIOSKeyboardView: UIView {
             KeyTaoCommandType.enter, KeyTaoCommandType.backspace,
         ].contains(command)
         var style = keyboard.key.applying(keyboard.keyTypes[function ? "function" : "character"])
+        // D11: rows tint letters-layer character keys (not shift) whose id is one a-z or 0-9.
+        let id = keyboard.keyRows == nil && keyboard.keyIds == nil ? "" : valueForMode(key)
+        if let rows = keyboard.keyRows, let row = key.row, layerMode == .letters, !function,
+           command != KeyTaoCommandType.shift, id.utf8.count == 1, let byte = id.utf8.first,
+           (97...122).contains(byte) || (48...57).contains(byte) {
+            style = style.applying(rows[String(row)])
+        }
         if [KeyTaoCommandType.space, KeyTaoCommandType.enter, KeyTaoCommandType.backspace, KeyTaoCommandType.shift].contains(command) {
             style = style.applying(keyboard.keyTypes[command])
         }
@@ -8618,6 +8679,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         let punctuation = isSoftAccentPunctuationKey(key)
         if accent { style = style.applying(keyboard.keyClasses["accent"]) }
         if punctuation { style = style.applying(keyboard.keyClasses["accentPunctuation"]) }
+        if let ids = keyboard.keyIds { style = style.applying(ids[id]) }
         if selected, var state = keyboard.keyStates["selected"] {
             if function || accent || punctuation {
                 state.background = state.softBackground ?? state.background
