@@ -19,6 +19,7 @@ PC 列：M = macOS，W = Windows，Lp = Linux 自绘面板（`UiCapabilities::fu
 - Android 和 iOS 可[直接在键盘里切换主题](#在键盘里切换主题)。
 - v3 主题支持在基础样式、键型和键类中配置[按键特效](#按键特效)，可在键盘编辑器的「效果测试」预览。
 - 按键阴影支持横向偏移，并可叠加一层[键帽高光](#新拟态与键帽高光)，做出新拟态和立体键帽。
+- 可用 `keyRows` 按行、`keyIds` 按单键覆盖按键颜色，见 [B.7](#b7-按键样式与选择器)。
 
 ---
 
@@ -100,6 +101,8 @@ Lk 列全部为 —，表中省略。
 | 强调标点类 | `keyClasses.accentPunctuation.*` | KeyStyle | 柔和强调底色，见 B.6 | ✓ | ✓ | 应用于 `，。,.`，可覆盖 `accent` | P0 |
 | 选中态 | `keyStates.selected.*` | KeyStyle 颜色子集 | B.6 | ✓ | ✓ | 可覆盖颜色，包括阴影色 | P1 |
 | Shift 开 | `keyStates.shiftOn.*` | KeyStyle 颜色子集，仅作用于 shift 键 | 继承强调键类颜色；底色取 `key.background`，边框色取 `pc.candidate.selectedBorderColor` | ✓ | ✓ | 可覆盖颜色，包括阴影色 | P1 |
+| 按行配色 | `keyRows."0"`–`"7"`.* | KeyStyle 颜色子集 | 无 | ○ | ○ | 字母层的字符键（不含 Shift），见 B.7 | P1 |
+| 单键配色 | `keyIds.<键值>`.* | KeyStyle 颜色子集，键值为 `a`–`z`、`0`–`9` | 无 | ○ | ○ | 按当前模式的键值匹配，见 B.7 | P1 |
 | 按键边框 | `key.borderColor`、`borderWidth` | color、0–2 | light `#1A222C1C`，dark `#FFFFFF16`（iOS `#FFFFFF17`）；宽 1 | ✓ | ✓ | 随按键样式叠加 | P1 |
 | 按键阴影 | `key.shadowColor`、`shadowOffsetX`、`shadowOffsetY` | color、-4–4、0–4 | `#1A222C1C`、0、1.6 | ◐ | ◐ | 彩色阴影，正值向右、向下。原生端暂未绘制 `shadowOffsetX` | P1 |
 | 阴影模糊 | `key.shadowBlur` | 0–8 | 0 | ✓（API 28+） | ✓ | 垂直偏移为 0 时可绘制环绕键帽的发光 | P1 |
@@ -281,7 +284,7 @@ dark:
 | `pressDuration` | number，0–200 ms，默认 80 ms，超出范围时取最近边界。可设在 `key`、`keyTypes.*`、`keyClasses.*` |
 | `pressEffectColor` | color，采用 [B.8](#b8-颜色尺寸字体) 的颜色格式，解析为 RGBA。启用特效时默认取当前外观的强调色。可设在 `key`、`keyTypes.*`、`keyClasses.*`、`keyStates.*` |
 
-**叠加顺序（低 → 高）**：`key` → `keyTypes.function` 或 `keyTypes.character` → `keyTypes.space/enter/backspace/shift` → `keyClasses.accent` → `keyClasses.accentPunctuation` → `keyStates.selected` → `keyStates.shiftOn`。高层只覆盖自己设置了的字段。每层都可以在 `light:` / `dark:` 中覆盖。
+**叠加顺序（低 → 高）**：`key` → `keyTypes.function` 或 `keyTypes.character` → `keyRows.<行号>` → `keyTypes.space/enter/backspace/shift` → `keyClasses.accent` → `keyClasses.accentPunctuation` → `keyIds.<键值>` → `keyStates.selected` → `keyStates.shiftOn`。高层只覆盖自己设置了的字段。每层都可以在 `light:` / `dark:` 中覆盖。布局 `keyGroups` 的配色仍在最后叠加。
 
 `key`、`keyTypes` 和 `keyClasses` 都接受完整的阴影字段。`keyStates` 只覆盖颜色，支持 `shadowColor`、`pressedShadowColor` 和 `highlightColor`，偏移和模糊值沿用前面叠加出的样式。移动端候选项、工具栏按钮和按键预览气泡使用同一套阴影绘制逻辑。候选项和工具栏按钮绘制阴影时用基础 `key` 的阴影，气泡用对应键的样式及按下色。
 
@@ -297,6 +300,11 @@ dark:
 
 同时命中两个键类时，`accentPunctuation` 最后叠加。
 
+**行与单键（只覆盖颜色，字段同 `keyStates`）**：
+- `keyRows."0"`–`"7"`：行号是布局 JSON 中 `rows` 的下标，只作用于字母层的字符键，不含 Shift。功能键、自动加入的数字行和其他层不受影响。
+- `keyIds.<键值>`：键值取当前模式下的 value（英文模式优先 `asciiValue`），缺省时取 label。只接受 `a`–`z` 和 `0`–`9`。
+- 其他行号、键值和非颜色字段都会忽略并写入导入报告。
+
 **状态**：
 - `keyStates.selected`：键处于选中态时。
 - `keyStates.shiftOn`：**只作用于 shift 键本身**。
@@ -304,7 +312,7 @@ dark:
 
 #### 按键特效规则与常量
 
-每个键可以同时使用一个键帽、一个叠加和一个邻键特效。将字段直接写在 `key`、`keyTypes.*` 或 `keyClasses.*` 里，根层、浅色和深色均可设置。省略字段会沿用前一层的值，使用 `none` 可关闭继承的对应特效。空格、回车、退格继承 `function`，Shift 继承 `character`，键类可再覆盖键型。`keyStates.*` 只能改特效色，后续加入的 `keyRows`、`keyIds` 也只支持这个颜色字段。
+每个键可以同时使用一个键帽、一个叠加和一个邻键特效。将字段直接写在 `key`、`keyTypes.*` 或 `keyClasses.*` 里，根层、浅色和深色均可设置。省略字段会沿用前一层的值，使用 `none` 可关闭继承的对应特效。空格、回车、退格继承 `function`，Shift 继承 `character`，键类可再覆盖键型。`keyStates.*`、`keyRows`、`keyIds` 只能改特效色。
 
 三个枚举区分大小写，非法值从源移除并写入导入报告。缺少时长时使用 80 ms，导入时丢弃非数值和 NaN。编译后的样式如果包含未知特效值，绘制时键帽回退到 `sink`，叠加和邻键回退到 `none`。编译样式的时长也限制在 0–200 ms，缺省或 NaN 使用 80 ms。
 
@@ -940,7 +948,7 @@ theme.yaml 的 `ui:` 本机设置、`themeId`/`themeHash`、keyboard.yaml 的布
 | P0 | v3 源解析（Value 逐字段校验）；`compile_theme`；B.4 迁移与 golden 测试；写回函数改造；派生收敛到 Rust，resolved JSON 追加 `mobile`；移动端读 `mobile` 并删除 `style=="accent"` 死代码；回退改调 Rust（B.9） |
 | P1 | 主题库、分享串、粘贴导入、导入报告、真源冲突提示；键盘和候选栏 P0/P1 控件；能力表；分享串长度实测 |
 | P2 | 分隔线可在编辑器调整，按下态等细项见 A 表 |
-| 后续设计 | 带资源的 zip 包、内嵌字体、单键覆盖 `keyOverrides`、自定义键类、`keyStates.capsLock`、从 Squirrel/Weasel/Trime/fcitx5 导入 |
+| 后续设计 | 带资源的 zip 包、内嵌字体、自定义键类、`keyStates.capsLock`、从 Squirrel/Weasel/Trime/fcitx5 导入 |
 
 ---
 

@@ -400,6 +400,8 @@ class MobileKeyboardPreview extends StatelessWidget {
     final types = keyboard['keyTypes'] as Map<String, dynamic>;
     final classes = keyboard['keyClasses'] as Map<String, dynamic>;
     final states = keyboard['keyStates'] as Map<String, dynamic>;
+    final keyRows = keyboard['keyRows'];
+    final keyIds = keyboard['keyIds'];
     final baseKey = keyboard['key'] as Map<String, dynamic>;
     final glassHighlight = candidateBar['material'] == 'liquid'
         ? const LinearGradient(
@@ -764,15 +766,30 @@ class MobileKeyboardPreview extends StatelessWidget {
         ('shift', _) => AppIcons.arrowBigUp,
         _ => null,
       };
+      final rowStyle =
+          keyRows is Map<String, dynamic> &&
+              layerRow != null &&
+              layerName == 'letters' &&
+              !function &&
+              action != 'shift'
+          ? keyRows['$layerRow']
+          : null;
+      final idStyle = keyIds is Map<String, dynamic>
+          ? keyIds[asciiMode
+                ? spec.asciiValue ?? spec.value ?? spec.label
+                : spec.value ?? spec.label]
+          : null;
       final style = {
         ...baseKey,
         ...types[function ? 'function' : 'character'] as Map<String, dynamic>,
+        if (rowStyle is Map<String, dynamic>) ...rowStyle,
         if (const {'space', 'enter', 'backspace', 'shift'}.contains(action))
           ...types[action] as Map<String, dynamic>,
         if (spec.accent || accentSample)
           ...classes['accent'] as Map<String, dynamic>,
         if (punctuation && !accentSample)
           ...classes['accentPunctuation'] as Map<String, dynamic>,
+        if (idStyle is Map<String, dynamic>) ...idStyle,
         if (selected) ...states['selected'] as Map<String, dynamic>,
         if (shiftOn) ...states['shiftOn'] as Map<String, dynamic>,
       };
@@ -2142,7 +2159,9 @@ class _PreviewMnemonic {
 class _PreviewKey {
   const _PreviewKey(
     this.label, {
+    this.value,
     this.asciiLabel,
+    this.asciiValue,
     this.hint,
     this.action,
     this.asciiAction,
@@ -2160,6 +2179,8 @@ class _PreviewKey {
 
   factory _PreviewKey.fromJson(Map<String, dynamic> key) => _PreviewKey(
     (key['label'] as String?) ?? '',
+    value: key['value'] as String?,
+    asciiValue: key['asciiValue'] as String?,
     asciiLabel: (key['asciiLabel'] as String?)?.isNotEmpty == true
         ? key['asciiLabel'] as String
         : null,
@@ -2198,7 +2219,9 @@ class _PreviewKey {
   );
 
   final String label;
+  final String? value;
   final String? asciiLabel;
+  final String? asciiValue;
   final String? hint;
   final String? action;
   final String? asciiAction;
