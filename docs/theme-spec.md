@@ -107,7 +107,7 @@ Lk 列全部为 —，表中省略。
 | 强调标点类 | `keyClasses.accentPunctuation.*` | KeyStyle | 柔和强调底色，见 B.6 | ✓ | ✓ | 应用于 `，。,.`，可覆盖 `accent` | P0 |
 | 选中态 | `keyStates.selected.*` | KeyStyle 颜色子集 | B.6 | ✓ | ✓ | 可覆盖颜色，包括阴影色 | P1 |
 | Shift 开 | `keyStates.shiftOn.*` | KeyStyle 颜色子集，仅作用于 shift 键 | 继承强调键类颜色；底色取 `key.background`，边框色取 `pc.candidate.selectedBorderColor` | ✓ | ✓ | 可覆盖颜色，包括阴影色 | P1 |
-| 按行配色 | `keyRows."0"`–`"7"`.* | KeyStyle 颜色子集 | 无 | ○ | ○ | 字母层的字符键（不含 Shift），见 B.7 | P1 |
+| 按行配色 | `keyRows."0"`–`"7"`.* | KeyStyle 颜色子集 | 无 | ○ | ○ | 字母层中键值为单个 `a`–`z`、`0`–`9` 的字符键（不含 Shift），见 B.7 | P1 |
 | 单键配色 | `keyIds.<键值>`.* | KeyStyle 颜色子集，键值为 `a`–`z`、`0`–`9` | 无 | ○ | ○ | 按当前模式的键值匹配，见 B.7 | P1 |
 | 按键边框 | `key.borderColor`、`borderWidth` | color、0–2 | light `#1A222C1C`，dark `#FFFFFF16`（iOS `#FFFFFF17`）；宽 1 | ✓ | ✓ | 随按键样式叠加 | P1 |
 | 按键阴影 | `key.shadowColor`、`shadowOffsetX`、`shadowOffsetY` | color、-4–4、0–4 | `#1A222C1C`、0、1.6 | ◐ | ◐ | 彩色阴影，正值向右、向下。原生端暂未绘制 `shadowOffsetX` | P1 |
@@ -130,11 +130,12 @@ Lk 列全部为 —，表中省略。
 
 纹理图块（各端使用同一套整数运算）：
 
-- `cell = max(1, floor(scale·density+0.5))`，单位为设备像素；
-- grain：每个单元取 lowbias32(`((cy<<16)|cx)^0x9E3779B9`)，图块边长 `n = min(64, 256/cell)` 个单元；
-- dots：周期 8 个单元，4×4 超采样；
-- grid：周期 16 个单元。scanlines：周期 3 个单元；
-- alpha 按非预乘计算，只预乘一次。
+- `cell = max(1, floor(scale·density+0.5))`，单位为设备像素。之后全用整数运算，`/` 为向下取整的整除，A 为渲染 JSON 中 `backgroundTextureColor` 的 alpha；
+- 图块为正方形，边长：grain `n·cell`（`n = min(64, 256/cell)`），dots `8·cell`，grid `16·cell`，scanlines `3·cell`；
+- grain：像素 (x, y) 所在单元 `cx = x/cell`、`cy = y/cell`，alpha = `(A·(lowbias32(((cy<<16)|cx)^0x9E3779B9) >> 24) + 127) / 255`。lowbias32 按 uint32 运算、逻辑右移：`x ^= x>>16; x *= 0x7FEB352D; x ^= x>>15; x *= 0x846CA68B; x ^= x>>16`；
+- dots：圆心在 (4, 4) 个单元，半径 1.5 个单元。每个像素取 4×4 个采样点，以 1/8 像素为单位 `dx = 8x+2i+1−32·cell`、`dy = 8y+2j+1−32·cell`（i, j = 0..3），`dx²+dy² ≤ (12·cell)²` 时计入 inside；alpha = `(A·inside + 8) / 16`；
+- grid：`x < cell` 或 `y < cell` 的像素 alpha 为 A，其余为 0。scanlines：`y < cell` 的像素 alpha 为 A，其余为 0；
+- 像素按非预乘存储，RGB 取纹理颜色，alpha 为 0 的像素 RGB 也为 0。绘制时只预乘一次：`round(c·a/255)`。
 
 ### A.4 Mobile 候选栏（`mobile.candidateBar`）
 
@@ -278,7 +279,7 @@ dark:
 | 字段 | 类型 |
 |---|---|
 | `background`、`foreground`、`hintForeground` | color |
-| `backgroundGradient` | 2–3 个 color，等距排列，`[]` 关闭。同一层里渐变优先于 `background`；跨层时，最后叠加且设置了其中任一项的层生效，所以 `keyTypes.function` 的纯色会盖住 `key` 的渐变。未设 `background` 时取色标平均色。可设在 `key`、`keyTypes.*`、`keyClasses.*` |
+| `backgroundGradient` | 2–3 个 color，等距排列，`[]` 关闭。同一层里渐变优先于 `background`；跨层时，最后叠加且设置了其中任一项的层生效，所以 `keyTypes.function`、`keyRows`、`keyIds` 的纯色会盖住 `key` 的渐变。未设 `background` 时取色标平均色。可设在 `key`、`keyTypes.*`、`keyClasses.*` |
 | `backgroundGradientAngle` | 0–360°，CSS 约定，0° 向上，默认 180° |
 | `pressedBackground`、`pressedForeground` | color |
 | `borderColor` | color |
@@ -317,7 +318,7 @@ dark:
 同时命中两个键类时，`accentPunctuation` 最后叠加。
 
 **行与单键（只覆盖颜色，字段同 `keyStates`）**：
-- `keyRows."0"`–`"7"`：行号是布局 JSON 中 `rows` 的下标，只作用于字母层的字符键，不含 Shift。功能键、自动加入的数字行和其他层不受影响。
+- `keyRows."0"`–`"7"`：行号是布局 JSON 中 `rows` 的下标，只作用于字母层中键值为单个 `a`–`z` 或 `0`–`9` 的字符键（键值取法同 `keyIds`），不含 Shift。`，`、`。`、方向键等其他字符键，功能键、自动加入的数字行和其他层都不受影响。
 - `keyIds.<键值>`：键值取当前模式下的 value（英文模式优先 `asciiValue`），缺省时取 label。只接受 `a`–`z` 和 `0`–`9`。
 - 其他行号、键值和非颜色字段都会忽略并写入导入报告。
 

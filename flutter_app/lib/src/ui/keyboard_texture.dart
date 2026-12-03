@@ -3,8 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 
-/// Keyboard background texture tiles (theme-spec A.3), ported verbatim from
-/// texture_ref.py. Everything after `cell` is integer math.
+/// Keyboard background texture tiles, ported verbatim from the tile contract
+/// in docs/theme-spec.md (A.3, 纹理图块). Everything after `cell` is integer math.
 const keyboardTexturePatterns = {'grain', 'dots', 'grid', 'scanlines'};
 
 int _lowbias32(int x) {

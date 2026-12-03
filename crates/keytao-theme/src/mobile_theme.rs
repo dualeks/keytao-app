@@ -373,7 +373,7 @@ fn pin_key_fills(keyboard: &mut Value, overrides: &Value) {
         .flatten();
     keyboard["keyStates"]["shiftOn"]["backgroundGradient"] =
         shift_on_fill.unwrap_or_else(|| json!([]));
-    for group in ["keyTypes", "keyClasses", "keyStates"] {
+    for group in ["keyTypes", "keyClasses", "keyStates", "keyRows", "keyIds"] {
         for layer in keyboard
             .get_mut(group)
             .and_then(Value::as_object_mut)
@@ -702,8 +702,9 @@ pub fn resolve_mobile_key_style(
 }
 
 /// [`resolve_mobile_key_style`] plus the color-only selectors: `keyRows.<row>`
-/// after the base key type (non-shift character keys only) and `keyIds.<value>`
-/// after the classes. `row` is the authored row on the letters layer, else None.
+/// after the base key type (non-shift character keys whose value is one a-z or
+/// 0-9 character) and `keyIds.<value>` after the classes. `row` is the authored
+/// row on the letters layer, else None.
 pub fn resolve_mobile_key_style_at(
     mobile: &Value,
     key: &crate::mobile_layout::MobileKey,
@@ -718,12 +719,21 @@ pub fn resolve_mobile_key_style_at(
         command,
         "mode" | "keyboardMode" | "space" | "enter" | "backspace"
     );
+    let value = if ascii_mode {
+        key.ascii_value.as_deref()
+    } else {
+        None
+    }
+    .or(key.value.as_deref())
+    .unwrap_or(&key.label);
     let mut style = keyboard["key"].clone();
     merge(
         &mut style,
         &keyboard["keyTypes"][if function { "function" } else { "character" }],
     );
-    if let Some(row) = row.filter(|_| !function && command != "shift") {
+    // D11: rows tint the keyIds domain only, so ，。 and arrows keep their look.
+    let id_key = matches!(value.as_bytes(), [b'a'..=b'z' | b'0'..=b'9']);
+    if let Some(row) = row.filter(|_| id_key && !function && command != "shift") {
         merge_colors(&mut style, &keyboard["keyRows"][row.to_string().as_str()]);
     }
     if matches!(command, "space" | "enter" | "backspace" | "shift") {
@@ -738,13 +748,6 @@ pub fn resolve_mobile_key_style_at(
     } else {
         &key.label
     };
-    let value = if ascii_mode {
-        key.ascii_value.as_deref()
-    } else {
-        None
-    }
-    .or(key.value.as_deref())
-    .unwrap_or(&key.label);
     let punctuation = ["，", "。", ",", "."]
         .iter()
         .any(|item| *item == label || *item == value);
@@ -2599,5 +2602,102 @@ mod tests {
         );
         assert_eq!(row(EffectiveColorScheme::Light, "0")["background"], root);
         assert!(row(EffectiveColorScheme::Light, "2").is_null());
+    }
+
+    #[test]
+    fn key_gradient_yields_to_row_and_id_backgrounds() {
+        let selectors = json!({
+            "keyRows": {"1": {"background": "#FFD6D6"}, "2": {"foreground": "#B0201A"}},
+            "keyIds": {"w": {"background": "#2F5BFF"}}
+        });
+        let fill = |mobile: &Value, label: &str, row: usize| {
+            resolve_mobile_key_style_at(
+                mobile,
+                &key(json!({"label": label})),
+                Some(row),
+                false,
+                false,
+                false,
+            )
+            .get("backgroundGradient")
+            .cloned()
+        };
+        let mut keyboard = selectors.clone();
+        keyboard["key"] = json!({"backgroundGradient": ["#FFFFFF", "#7F98C8"]});
+        let source = parse_theme_source_json(&press_fx_source(keyboard).to_string()).unwrap();
+        for scheme in [EffectiveColorScheme::Light, EffectiveColorScheme::Dark] {
+            let mobile = resolve_theme_source(&source, scheme).mobile;
+            let keyboard = &mobile["keyboard"];
+            let key_fill = keyboard["key"].get("backgroundGradient").cloned();
+            assert!(key_fill.is_some(), "{scheme:?}");
+            assert_eq!(keyboard["keyRows"]["1"]["backgroundGradient"], json!([]));
+            assert_eq!(keyboard["keyIds"]["w"]["backgroundGradient"], json!([]));
+            assert!(keyboard["keyRows"]["2"].get("backgroundGradient").is_none());
+            assert_eq!(fill(&mobile, "a", 1), Some(json!([])), "{scheme:?}");
+            assert_eq!(fill(&mobile, "w", 2), Some(json!([])), "{scheme:?}");
+            assert_eq!(fill(&mobile, "a", 2), key_fill, "{scheme:?}");
+        }
+
+        // Without key stops nothing is pinned.
+        let source = parse_theme_source_json(&press_fx_source(selectors).to_string()).unwrap();
+        for scheme in [EffectiveColorScheme::Light, EffectiveColorScheme::Dark] {
+            let keyboard = &resolve_theme_source(&source, scheme).mobile["keyboard"];
+            for group in ["keyRows", "keyIds"] {
+                for (name, layer) in keyboard[group].as_object().unwrap() {
+                    assert!(
+                        layer.get("backgroundGradient").is_none(),
+                        "{scheme:?} {group}.{name}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn background_opacity_scales_texture_and_key_stops_once() {
+        let source = texture_source(json!({
+            "backgroundOpacity": 0.5,
+            "backgroundTexture": "grain",
+            "backgroundTextureColor": "#10203080",
+            "key": {"backgroundGradient": ["#FFFFFFFF", "#00000080"]}
+        }));
+        let theme = resolve_theme_source(&source, EffectiveColorScheme::Light);
+        let resolved: Value =
+            serde_json::from_str(&crate::resolved_theme_json(&theme).unwrap()).unwrap();
+        let keyboard = &resolved["mobile"]["keyboard"];
+        assert_eq!(keyboard["backgroundTextureColor"]["alpha"], 0x40);
+        let stops: Vec<_> = keyboard["key"]["backgroundGradient"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|stop| stop["alpha"].as_u64().unwrap())
+            .collect();
+        assert_eq!(stops, [0x80, 0x40]);
+    }
+
+    #[test]
+    fn key_rows_tint_only_single_letter_or_digit_values() {
+        let mobile = theme(
+            false,
+            json!({"keyboard": {"keyRows": {
+                "1": {"highlightColor": "#010101"},
+                "3": {"highlightColor": "#030303"}
+            }}}),
+        );
+        let highlight = |spec: Value, row: usize| {
+            resolve_mobile_key_style_at(&mobile, &key(spec), Some(row), false, false, false)
+                .get("highlightColor")
+                .cloned()
+        };
+        let row = |hex: &str| Some(color(parse_color(hex).unwrap()));
+        assert_eq!(highlight(json!({"label": "，"}), 3), None);
+        assert_eq!(highlight(json!({"label": "。", "value": "。"}), 3), None);
+        let arrow = json!({"label": "←", "action": {"type": "edit", "value": "cursorLeft"}});
+        assert_eq!(highlight(arrow, 3), None);
+        assert_eq!(highlight(json!({"label": "w"}), 1), row("#010101"));
+        assert_eq!(
+            highlight(json!({"label": "ABC", "value": "2"}), 3),
+            row("#030303")
+        );
     }
 }

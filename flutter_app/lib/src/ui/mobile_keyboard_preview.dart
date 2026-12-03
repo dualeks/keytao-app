@@ -767,19 +767,20 @@ class MobileKeyboardPreview extends StatelessWidget {
         ('shift', _) => AppIcons.arrowBigUp,
         _ => null,
       };
+      final keyId = asciiMode
+          ? spec.asciiValue ?? spec.value ?? spec.label
+          : spec.value ?? spec.label;
+      // D11: rows tint the keyIds domain only, so ，。 and arrows keep their look.
       final rowStyle =
           keyRows is Map<String, dynamic> &&
               layerRow != null &&
               layerName == 'letters' &&
               !function &&
-              action != 'shift'
+              action != 'shift' &&
+              RegExp(r'^[a-z0-9]$').hasMatch(keyId)
           ? keyRows['$layerRow']
           : null;
-      final idStyle = keyIds is Map<String, dynamic>
-          ? keyIds[asciiMode
-                ? spec.asciiValue ?? spec.value ?? spec.label
-                : spec.value ?? spec.label]
-          : null;
+      final idStyle = keyIds is Map<String, dynamic> ? keyIds[keyId] : null;
       final style = {
         ...baseKey,
         ...types[function ? 'function' : 'character'] as Map<String, dynamic>,
