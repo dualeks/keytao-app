@@ -147,6 +147,9 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     private var inputDocumentIdentifier: UUID?
     private var inputContextGeneration: UInt64 = 0
     private var markedTextOwnership = KeyTaoMarkedTextOwnership()
+    private var hostMarkedTextDeferred = false
+    private var hostInsertGeneration: UInt64 = 0
+    private var pendingHostInsert: (text: String, document: UUID)?
     private var hostTextMutationDepth = 0
     private var runtimeStarting = false
     private var runtimeReleased = false
@@ -2254,6 +2257,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     /// turn because the proxy notifies back asynchronously for some hosts.
     @discardableResult
     private func withHostTextMutation<Result>(_ body: () -> Result) -> Result {
+        // No write may overtake a commit that is still waiting for its turn.
+        flushPendingHostInsert()
         hostTextMutationDepth += 1
         let result = body()
         DispatchQueue.main.async { [weak self] in
@@ -2274,12 +2279,63 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         let generation = inputContextGeneration
         let documentIdentifier = currentDocumentIdentifier()
         backspaceRestoreStack.removeAll()
-        clearHostMarkedText()
-        guard inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return false }
-        withHostTextMutation {
-            textDocumentProxy.insertText(text)
+        let code = markedTextOwnership.text
+        if let pending = pendingHostInsert, pending.document == documentIdentifier {
+            pendingHostInsert = (pending.text + text, pending.document)
+        } else if !code.isEmpty, let documentIdentifier, markedTextOwnership.release(for: documentIdentifier) {
+            // Select the code now and insert over it a turn later. Hosts can keep a code
+            // set to "" or apply a turn's insertText before its marked text, so only a
+            // selection made in an earlier turn is sure to be what the commit replaces.
+            withHostTextMutation {
+                textDocumentProxy.setMarkedText(code, selectedRange: NSRange(location: 0, length: code.utf16.count))
+            }
+            guard inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return false }
+            pendingHostInsert = (text, documentIdentifier)
+        } else {
+            clearHostMarkedText()
+            guard inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return false }
+            withHostTextMutation {
+                textDocumentProxy.insertText(text)
+            }
+            hostInsertGeneration &+= 1
         }
+        scheduleHostMarkedText()
         return inputContextIsCurrent(generation, documentIdentifier: documentIdentifier)
+    }
+
+    /// Inserts the commit that waited a turn for its code to be selected, unless the
+    /// field has changed since. A context reset in the same field does not drop it.
+    private func flushPendingHostInsert() {
+        guard let pending = pendingHostInsert else { return }
+        pendingHostInsert = nil
+        guard currentDocumentIdentifier() == pending.document else { return }
+        withHostTextMutation {
+            textDocumentProxy.insertText(pending.text)
+        }
+        hostInsertGeneration &+= 1
+    }
+
+    /// Marks the preedit a turn after the last insertText: some hosts finalise marked
+    /// text set in the same turn as an insert, which strands a 顶功 trigger letter as
+    /// plain text. A waiting commit goes in first, and anything inserted after this was
+    /// queued (a key handled before it ran) pushes the mark one more turn. The pushed
+    /// mark keeps the first context, so a field switch in between cannot mark the new field.
+    private func scheduleHostMarkedText(in context: (generation: UInt64, document: UUID?)? = nil) {
+        guard !hostMarkedTextDeferred else { return }
+        hostMarkedTextDeferred = true
+        let insertGeneration = hostInsertGeneration
+        let (generation, documentIdentifier) = context ?? (inputContextGeneration, currentDocumentIdentifier())
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.hostMarkedTextDeferred = false
+            guard self.pendingHostInsert == nil, insertGeneration == self.hostInsertGeneration else {
+                self.flushPendingHostInsert()
+                self.scheduleHostMarkedText(in: (generation, documentIdentifier))
+                return
+            }
+            guard self.inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return }
+            self.updateHostMarkedText()
+        }
     }
 
     /// iOS 13+ lets a keyboard extension show the pending composition inside the
@@ -2287,7 +2343,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     /// suppresses autocorrect over it and groups undo around it. When host marked
     /// text is disabled, the candidate bar renders the preedit instead.
     private func updateHostMarkedText() {
-        guard !currentState.isPackageSwitcher else { return }
+        guard !currentState.isPackageSwitcher, !hostMarkedTextDeferred else { return }
         let preedit = currentState.candidatePanel.preedit ?? currentState.preedit
         guard keyboardView?.isEmojiSearching != true, hostMarkedTextEnabled, !preedit.isEmpty,
               let documentIdentifier = currentDocumentIdentifier() else {
@@ -2295,7 +2351,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             return
         }
         let selected = keyTaoMarkedTextSelectedRange(preedit: preedit, cursor: currentState.cursor)
-        markedTextOwnership.claim(documentIdentifier)
+        markedTextOwnership.claim(documentIdentifier, text: preedit)
         withHostTextMutation {
             textDocumentProxy.setMarkedText(preedit, selectedRange: selected)
         }

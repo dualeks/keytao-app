@@ -190,3 +190,4 @@ jobs:
           bash crates/keytao-ios-ime/test-floating-layout.sh
           bash crates/keytao-ios-ime/test-touch-rollover.sh
           bash crates/keytao-ios-ime/test-deployment-state.sh
+          bash crates/keytao-ios-ime/test-marked-text.sh

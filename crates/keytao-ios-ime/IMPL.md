@@ -160,20 +160,33 @@ iOS 不走 Android JNI，而是复用 `keytao-core-ffi` per-session C ABI。
 
 `UITextDocumentProxy` 自 iOS 13 起提供 `setMarkedText(_:selectedRange:)` 与 `unmarkText()`，这是 CJK 输入法在宿主输入框内展示未上屏编码的标准通道（宿主据此抑制自动更正、分组撤销）。当前应用顺序：
 
-1. FFI 返回 `committed` 非空时，先清掉 marked text，再 `textDocumentProxy.insertText(committed)`。
-2. `preedit` 非空时调 `setMarkedText(preedit, selectedRange:)`；selectedRange 恒为 `cursor` 处零长插入点（UTF-16）；`selStart`/`selEnd` 是 librime 活动段而非光标，与 macOS/Android 一致。
-3. `preedit` 为空时清 marked text。
-4. `preedit` 和候选同时仍显示在键盘顶部候选栏，作为宿主 proxy 对 marked text 支持不佳时的降级显示。
-5. `preedit` 为空且无候选时，候选栏恢复为空闲 toolbar。
-6. 光标移动、宿主文本变化、键盘收起时统一走 `resetInputContextCaches()`：清 marked text、清 composition、清退格恢复栈与剪贴板快照。
+1. FFI 返回 `committed` 非空、且宿主里有本键盘标记的编码时，本轮只把整段编码重新 `setMarkedText` 并全选，提交文本留到下一轮主队列再 `insertText`，覆盖选中的编码。这条路径不发空的 `setMarkedText`，也不调 `unmarkText()`。设备上 `nkhz` + `w` 得到 `nkhz你好w`：要么空的 `setMarkedText` 被忽略或就地定稿，`unmarkText()` 把编码定稿，提交落在它后面；要么宿主把一轮的调用合并，先在选区插入、最后才应用本轮最后一个 marked text。只有前一轮已经选中的编码，才在两种情况下都会被提交替换。
+2. 没有本键盘标记的编码时（无组字、`hostMarkedText: false`、退格选删会话），照旧先清 marked text 再立即 `insertText`。
+3. 每次 `insertText` 之后，新的 marked text 都推迟到之后的一轮主队列：部分宿主会把同一轮里紧跟 `insertText` 的 marked text 定稿，顶功首字母会被留在原处。延迟块只在插入代数（每次 `insertText` 递增）与排队时一致时标记当前 preedit。代数变了，说明延迟块运行前又有按键插入了文本，这时再推迟一轮。再推迟时沿用第一次排队时的 generation 与文档身份，不按 proxy 当时的状态重取，所以输入框切换后不会把旧 preedit 标记进新框。
+4. 提交等待期间，后续提交接在等待文本之后。其他宿主写入（退格、移动光标等）经 `withHostTextMutation` 时先把等待的提交插入，顺序不会颠倒。延迟块运行时只要还是同一个输入框就插入等待的提交，即使期间发生了上下文重置；输入框已切换则丢弃。
+5. `preedit` 非空时调 `setMarkedText(preedit, selectedRange:)`；selectedRange 恒为 `cursor` 处零长插入点（UTF-16）；`selStart`/`selEnd` 是 librime 活动段而非光标，与 macOS/Android 一致。
+6. `preedit` 为空时清 marked text。
+7. `preedit` 和候选同时仍显示在键盘顶部候选栏，作为宿主 proxy 对 marked text 支持不佳时的降级显示。
+8. `preedit` 为空且无候选时，候选栏恢复为空闲 toolbar。
+9. 光标移动、宿主文本变化、键盘收起时统一走 `resetInputContextCaches()`：清 marked text、清 composition、清退格恢复栈与剪贴板快照。
 
-清 marked text 必须是「先 `setMarkedText("")` 再 `unmarkText()`」：`unmarkText()` 只是把 marked text 定稿成普通文本，不会删掉它，直接 unmark 会让 preedit 和 Rime 提交的文本同时留在输入框里。
+不伴随提交的清除（退格删到编码为空、undo、切框重置、退格选删提交）仍是「先 `setMarkedText("")` 再 `unmarkText()`」：`unmarkText()` 只是把 marked text 定稿成普通文本，不会删掉它，直接 unmark 会让 preedit 和 Rime 提交的文本同时留在输入框里。提交路径不走这个顺序（见第 1 条）。
+
+已知残留：
+- 宿主忽略空的 `setMarkedText`，或把它就地定稿时，输入 `n` 再按 ⌫ 会留下 `n`。
+- 修复依赖「一次主队列跳转就是宿主的新一轮」，模型测试只能假定这一点，需真机确认。
+- 提交要等一轮主队列。同一轮里在它之前读到的 `documentContextBeforeInput` 不含这段提交（例如快速连按、冷启动重放）。
+- 输入框在这一轮内切换时，等待的提交被丢弃，旧输入框里的编码保持标记并全选，键盘不再持有它；新输入框不会被延迟块写入 marked text。同一输入框里光标在这一轮内移动时，提交落在新光标处。
+- 延迟块运行前发生上下文重置，紧接着处理的按键，其 preedit 要到下一次按键才写成 marked text，候选栏照常显示。
+- 合并调用的宿主上，同一轮内的其他写入会提前插入提交，这时编码仍会留下。
+
+`test-marked-text.sh` 用 10 种宿主模型（含 xplat 的合并模型和无 marked text 宿主）驱动控制器的真实提交路径。每次主队列跳转结束一轮宿主调用。
 
 宿主 marked text 和退格选删会话都绑定 `UITextDocumentProxy.documentIdentifier`，通过 Objective-C 可空读取避免 Swift 桥接 nil 崩溃；标识为 nil 时视为未知文档，清除旧缓存与所有权，不复用 marked text、退格会话或排队按键。输入框已切换时，只释放旧所有权，不对新文档清标记或恢复旧文档的选中文字；释放发生在宿主调用之前，避免同步重入重复处理。`setMarkedText` 清空与后续 `unmarkText` 之间也复核文档身份。
 
 普通按键、undo、选词/删除用户词、展开候选和剪贴板入口也复核文档身份；宿主 focus 通知延迟或遗漏时先清旧输入上下文并刷新新宿主策略，旧候选/媒体操作直接失效，不能把旧退格恢复栈或排队按键写进新框。
 
-上下文重置还递增 generation。清标记→插入提交→写入新 preedit、批量删除/恢复以及已复制到本地的启动队列，都在宿主调用之间复核 generation 与文档身份；任何一步同步切框或取消后，旧操作立即停止，不能继续写新框或恢复旧 UI。启动队列重放的纯策略回归覆盖首条命令触发重置后丢弃其余快照。
+上下文重置还递增 generation。选中编码→插入提交→写入新 preedit、批量删除/恢复以及已复制到本地的启动队列，都在宿主调用之间复核 generation 与文档身份；任何一步同步切框或取消后，旧操作立即停止，不能继续写新框或恢复旧 UI。启动队列重放的纯策略回归覆盖首条命令触发重置后丢弃其余快照。
 
 「删除全部」以 Unicode 字符为单位，单次最多删除 4096 个；删除调用和退格恢复栈使用同一份有界 batch，预算中途耗尽时不能把仍留在宿主的前缀也记入恢复栈。纯策略测试覆盖超长上下文、组合字符、Emoji 以及跨文档 marked-text 所有权释放。
 

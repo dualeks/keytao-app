@@ -759,11 +759,14 @@ func keyTaoMarkedTextSelectedRange(preedit: String, cursor: Int) -> NSRange {
 /// the host so a synchronous callback cannot clear the same region twice.
 struct KeyTaoMarkedTextOwnership {
     private var documentIdentifier: UUID?
+    /// The marked string, so a commit can select it before replacing it.
+    private(set) var text = ""
 
     init() {}
 
-    mutating func claim(_ documentIdentifier: UUID?) {
+    mutating func claim(_ documentIdentifier: UUID?, text: String = "") {
         self.documentIdentifier = documentIdentifier
+        self.text = text
     }
 
     func belongs(to currentDocument: UUID?) -> Bool {
@@ -775,6 +778,7 @@ struct KeyTaoMarkedTextOwnership {
     mutating func release(for currentDocument: UUID?) -> Bool {
         let ownedCurrentDocument = belongs(to: currentDocument)
         documentIdentifier = nil
+        text = ""
         return ownedCurrentDocument
     }
 }
