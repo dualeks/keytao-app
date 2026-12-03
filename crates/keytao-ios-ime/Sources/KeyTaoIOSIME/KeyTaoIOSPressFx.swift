@@ -55,6 +55,98 @@ struct KeyTaoIOSPressFx {
     }
 }
 
+struct KeyTaoIOSOverlayBursts {
+    struct Burst {
+        let id: Int
+        let overlay: KeyTaoIOSPressFx.Overlay
+        let primitiveCount: Int
+        let duration: TimeInterval
+        let expiry: TimeInterval
+    }
+
+    struct Insertion {
+        let burst: Burst
+        let evicted: Burst?
+    }
+
+    private var active: [Burst] = []
+    private var nextID = 0
+
+    init() { active.reserveCapacity(6) }
+
+    var count: Int { active.count }
+    var primitiveCount: Int { active.reduce(0) { $0 + $1.primitiveCount } }
+
+    mutating func insert(_ fx: KeyTaoIOSPressFx, now: TimeInterval) -> Insertion? {
+        guard fx.duration > 0 else { return nil }
+        let count: Int
+        let milliseconds: CGFloat
+        switch fx.overlay {
+        case .none: return nil
+        case .ring: (count, milliseconds) = (1, fx.lifetime(1.8))
+        case .sparkle: (count, milliseconds) = (8, fx.lifetime(2.2))
+        case .confetti: (count, milliseconds) = (12, fx.lifetime(2.2))
+        case .stars: (count, milliseconds) = (5, max(120, fx.lifetime(2.4) - 160) + 160)
+        case .bubble, .wave: (count, milliseconds) = (1, fx.lifetime(3))
+        case .ink: (count, milliseconds) = (3, fx.lifetime(3))
+        case .charFly: (count, milliseconds) = (1, fx.lifetime(2.5))
+        }
+        active.removeAll { $0.expiry <= now }
+        var evicted: Burst?
+        if fx.overlay == .wave, let index = active.firstIndex(where: { $0.overlay == .wave }) {
+            evicted = active.remove(at: index)
+        }
+        if active.count == 6 || primitiveCount + count > 72 { evicted = active.removeFirst() }
+        let duration = TimeInterval(milliseconds) / 1_000
+        nextID += 1
+        let burst = Burst(id: nextID, overlay: fx.overlay, primitiveCount: count,
+                          duration: duration, expiry: now + duration)
+        active.append(burst)
+        return Insertion(burst: burst, evicted: evicted)
+    }
+
+    mutating func clear() { active.removeAll(keepingCapacity: true) }
+}
+
+struct KeyTaoIOSOverlayLayerSlots {
+    enum Kind { case plain, shape, text }
+
+    private struct Slot {
+        let kind: Kind
+        let burstID: Int
+        var expiry: TimeInterval
+    }
+
+    private var slots = [Slot?](repeating: nil, count: 80)
+
+    mutating func acquire(kind: Kind, burstID: Int, expiry: TimeInterval, now: TimeInterval) -> Int? {
+        var firstFree: Int?
+        for index in slots.indices {
+            guard let slot = slots[index] else {
+                if firstFree == nil { firstFree = index }
+                break
+            }
+            if slot.expiry <= now {
+                if firstFree == nil { firstFree = index }
+                if slot.kind == kind {
+                    firstFree = index
+                    break
+                }
+            }
+        }
+        guard let index = firstFree else { return nil }
+        slots[index] = Slot(kind: kind, burstID: burstID, expiry: expiry)
+        return index
+    }
+
+    mutating func release(burstID: Int, hide: (Int) -> Void) {
+        for index in slots.indices where slots[index]?.burstID == burstID {
+            slots[index]?.expiry = 0
+            hide(index)
+        }
+    }
+}
+
 struct KeyPressAnimationState {
     private(set) var progress: CGFloat
     private(set) var target: CGFloat = 1

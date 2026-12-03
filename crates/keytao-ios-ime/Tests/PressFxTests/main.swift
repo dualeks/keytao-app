@@ -83,4 +83,36 @@ slots.drainReleases()
 slots.advance(now: 3.37, invalidate: { _ in })
 expect((slots.state(for: 0)?.scale(horizontal: true) ?? 1) > 1, "bounce overshoots on release")
 
-print("Press FX parsing, lifetime, body cap, release ring and bounce timeline passed")
+var bursts = KeyTaoIOSOverlayBursts()
+let confetti = KeyTaoIOSPressFx(overlay: "confetti", duration: 200)
+func addBurst(_ fx: KeyTaoIOSPressFx, at now: TimeInterval) -> KeyTaoIOSOverlayBursts.Insertion {
+    bursts.insert(fx, now: now)!
+}
+let first = addBurst(confetti, at: 4).burst
+for index in 1..<6 { _ = addBurst(confetti, at: 4 + Double(index) / 100) }
+expect(bursts.count == 6 && bursts.primitiveCount == 72, "six confetti bursts fill the primitive budget")
+let seventh = addBurst(confetti, at: 4.06)
+expect(seventh.evicted?.id == first.id && bursts.count == 6 && bursts.primitiveCount == 72,
+       "the seventh burst evicts the oldest, keeping both caps")
+
+bursts.clear()
+let wave = KeyTaoIOSPressFx(overlay: "wave", duration: 200)
+let oldWave = addBurst(wave, at: 5).burst
+_ = addBurst(confetti, at: 5.01)
+let newWave = addBurst(wave, at: 5.02)
+expect(newWave.evicted?.id == oldWave.id && bursts.count == 2 && bursts.primitiveCount == 13,
+       "a wave replaces the old wave and leaves other bursts live")
+let afterExpiry = addBurst(wave, at: 6)
+expect(afterExpiry.evicted == nil && bursts.count == 1, "expired bursts do not count against either cap")
+
+var pool = KeyTaoIOSOverlayLayerSlots()
+for index in 0..<80 {
+    expect(pool.acquire(kind: .shape, burstID: 1, expiry: 8, now: 7) == index, "pool allocates up to 80 slots")
+}
+expect(pool.acquire(kind: .shape, burstID: 2, expiry: 9, now: 7) == nil, "pool has a hard cap of 80 slots")
+expect(pool.acquire(kind: .text, burstID: 2, expiry: 9, now: 8) == 0, "an expired slot can be reused across layer kinds")
+var releasedLayers = 0
+pool.release(burstID: 1) { _ in releasedLayers += 1 }
+expect(releasedLayers == 79, "eviction releases only the corresponding burst's layers")
+
+print("Press FX parsing, body cap, release ring, bounce timeline, burst caps, wave replacement and layer pool passed")

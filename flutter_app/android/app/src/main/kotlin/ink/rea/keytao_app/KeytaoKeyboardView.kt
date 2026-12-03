@@ -126,6 +126,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         var stackDragged: Boolean = false,
         var pressFxOwner: KeytaoPressFx? = null,
         var pressFxGeneration: Long = 0L,
+        var pressFxLifecycleGeneration: Long = 0L,
+        var pressFxStyle: KeytaoKeyStyle? = null,
+        var pressFxSeed: Int = 0,
+        var pressFxWidth: Int = 0,
+        var pressFxHeight: Int = 0,
     )
     private data class AlternateOption(val label: String, val command: KeyCommand)
     private data class AlternatePanel(
@@ -366,7 +371,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private var keyRects: List<KeyRect>
         get() = keyHitLayout.items
         set(value) {
-            if (pressFx != null && value !== keyHitLayout.items) clearPressFx(value.size)
+            if (pressFx != null && value !== keyHitLayout.items) clearPressFx(value.size, keyLayoutChanged = true)
             keyHitLayout.rebuild(value)
         }
     private var candidateRects: List<CandidateRect> = emptyList()
@@ -1264,17 +1269,22 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 canvas.clipPath(keyboardOutline)
             }
             drawCandidateBar(canvas)
-            if (candidatePanelExpanded) {
+            val fx = if (candidatePanelExpanded) {
                 drawExpandedCandidatePanel(canvas)
+                null
             } else if (!showCandidateStrip) {
                 val fx = pressFx?.takeUnless { functionPanelActive }
                 fx?.onDraw()
                 drawKeyboard(canvas, fx)
                 textPaint.typeface = theme.typeface
                 drawKeyFeedbackOverlays(canvas)
+                fx
+            } else {
+                null
             }
             textPaint.typeface = theme.typeface
             drawFloatingInteractionHints(canvas)
+            fx?.drawPressFx(canvas, theme.typeface)
             canvas.restoreToCount(contentClip)
             refreshAccessibilityNodes()
             if (
@@ -4947,6 +4957,16 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val optedIn = style?.hasPressFx == true
         touch.pressFxOwner = fx
         touch.pressFxGeneration = fx.state.generation
+        touch.pressFxStyle = style
+        if (optedIn && style != null) {
+            touch.pressFxLifecycleGeneration = fx.lifecycleGeneration
+            touch.pressFxWidth = width
+            touch.pressFxHeight = height
+            touch.pressFxSeed = fx.nextBurstSeed()
+            KeytaoPressOverlay.parse(style.pressOverlay)?.let { overlay ->
+                fx.spawnOverlay(overlay, style, touch.key.rect, x, y, eventTime, touch.pressFxSeed)
+            }
+        }
         if (!fx.state.hold(index, legacy = !optedIn)) return
         if (optedIn && style != null) {
             fx.press(index, style, x, y, eventTime)
@@ -4968,8 +4988,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun clearPressFx(keyCount: Int) {
-        pressFx?.clear(keyCount)
+    private fun clearPressFx(keyCount: Int, keyLayoutChanged: Boolean = false) {
+        pressFx?.clear(keyCount, keyLayoutChanged)
         clearLegacyPressFeedback()
     }
 
@@ -7139,7 +7159,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                             startRepeatingKey(pointerId, activeTouch.key)
                         } else {
                             val command = resolveLongPressCommand(activeTouch.key.spec)
+                            val fxTouch = currentPressFxTouch(activeTouch)
                             dispatchKeyCommand(command)
+                            showKeyCommandOverlay(command, fxTouch)
                         }
                     }
                     if (activeTouch.longPressConsumed) performConfiguredHaptic(strong = true, playSound = false)
@@ -7201,6 +7223,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         // Do not reintroduce release-time duration filtering; bounce suppression happens only on DOWN.
         stopLongPressAndRepeat(pointerId)
         val touch = activeKeyTouches.finish(pointerId) ?: return false
+        val fxTouch = currentPressFxTouch(touch)
         releaseKeyFeedback(touch, releasedAt)
         if (touch.key.spec.stack.isNotEmpty()) {
             updateStackDrag(touch, x, y)
@@ -7245,6 +7268,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 touch.key,
                 deltaY = if (composingSpace) 0f else y - touch.downY,
                 feedbackAlreadyDelivered = true,
+                touch = fxTouch,
             )
         }
         return true
@@ -7310,6 +7334,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         key: KeyRect,
         deltaY: Float = 0f,
         feedbackAlreadyDelivered: Boolean = false,
+        touch: KeyTouch? = null,
     ) {
         val command = resolveCommand(key.spec, deltaY)
         if (!feedbackAlreadyDelivered) {
@@ -7318,6 +7343,36 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             performConfiguredSelectionFeedback(playSound = false)
         }
         dispatchKeyCommand(command)
+        showKeyCommandOverlay(command, touch)
+    }
+
+    private fun currentPressFxTouch(touch: KeyTouch): KeyTouch? {
+        val fx = touch.pressFxOwner ?: return null
+        return touch.takeIf { fx === pressFx && it.pressFxGeneration == fx.state.generation }
+    }
+
+    private fun showKeyCommandOverlay(command: KeyCommand, touch: KeyTouch?) {
+        val fx = touch?.pressFxOwner ?: return
+        val style = touch.pressFxStyle ?: return
+        // Dispatch can rebuild the key layout while leaving the overlay's view coordinates valid.
+        if (fx !== pressFx || touch.pressFxLifecycleGeneration != fx.lifecycleGeneration || candidatePanelExpanded ||
+            windowVisibility != VISIBLE || !isShown || width != touch.pressFxWidth || height != touch.pressFxHeight
+        ) return
+        if (!command.isTextInputCommand()) return
+        val overlay = KeytaoPressOverlay.parse(style.pressOverlay)?.takeIf { it.usesGlyph } ?: return
+        val glyph = command.value ?: return
+        val barHeight = if (overlay == KeytaoPressOverlay.CHAR_FLY) {
+            if (voiceState != KeytaoVoiceInput.State.IDLE ||
+                candidateBarContent() == CandidateBarContent.FULL_HEIGHT_SYMBOL_KEYBOARD
+            ) return
+            minOf(height.toFloat(), dp(config.candidateBarHeightDp))
+        } else {
+            0f
+        }
+        fx.spawnOverlay(
+            overlay, style, touch.key.rect, touch.currentX, touch.currentY,
+            SystemClock.uptimeMillis(), touch.pressFxSeed, glyph, barHeight,
+        )
     }
 
     private fun dispatchKeyCommand(command: KeyCommand) {
