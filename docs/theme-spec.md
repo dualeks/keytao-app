@@ -11,11 +11,18 @@
 图例：✓ 已渲染；◐ 部分渲染或借用别的字段；○ 本规范新增，尚未实现；— 不适用/无法控制。
 PC 列：M = macOS，W = Windows，Lp = Linux 自绘面板（`UiCapabilities::full_custom()`，`crates/keytao-linux-ime/src/panel.rs:674`），Lk = Linux kimpanel（`UiCapabilities::system_lookup_table()`，`crates/keytao-linux-ime/src/kimpanel.rs:194`，所有样式字段均不生效）。
 
+## 2.4.0 新增
+
+- 移动端按键支持[彩色发光和按下阴影色](#按键发光)，键盘可用[两色或三色背景渐变](#键盘背景渐变)。
+- Android 12+ 可选跟随系统壁纸的 [Material You](#material-you)。
+- 主题库分为[纯色、图片、DIY](#主题库分类)，新增 [13 款内置设计主题](themes/README.md#diy-设计主题)。
+- Android 和 iOS 可[直接在键盘里切换主题](#在键盘里切换主题)。
+
 ---
 
 ## A. 支持项罗列
 
-所有数值范围**直接取自 `sanitized()`（`lib.rs:1097-1131`）**，那里是唯一来源；新增字段的范围以本表为准，实现时加进 `sanitized()`。超出范围一律 clamp，不拒绝。
+数值范围以 Rust 校验为准，移动端见 [`mobile_theme.rs` 的 `sanitize_mobile_number()`](../crates/keytao-theme/src/mobile_theme.rs)，桌面字段见 `source.rs` 和 `lib.rs`。超出范围会被限制到最近的边界，并写入导入报告。
 
 ### A.1 通用（`common`）
 
@@ -24,13 +31,13 @@ PC 列：M = macOS，W = Windows，Lp = Linux 自绘面板（`UiCapabilities::fu
 | 强调色 | `common.accentColor` | color | 未设 | M W Lp ✓，Lk — | ✓ | ✓ | 已有（`ui.accentColor`） | P0 |
 | 全局圆角 | `common.cornerRadius` | 0–28（`lib.rs:243-247`） | 未设 | M W Lp ✓ | ✓ | ✓ | 已有（`ui.cornerRadius`） | P0 |
 | 主背景色 | `common.backgroundColor` | color | 未设 | M W Lp ✓ | ✓ | ✓ | 已有（`ui.backgroundColor`），派生规则见 B.6 | P1 |
-| 字体族 | `common.font.family` | 逗号分隔字符串（回退链） | 未设（系统字体） | M✓ W○ Lp○ | — | — | 已有，`Option<String>`（`lib.rs:1212`）；macOS 已支持逗号回退链（`crates/keytao-macos-ime/Sources/KeyTaoIME/ImeTheme.swift:459`） | P1 |
-| 字重 | `common.font.weight` | ultralight\|thin\|light\|regular\|medium\|semibold\|bold\|heavy\|black | semibold | M✓ W○ Lp○ | ○ | ○ | 已有 9 档（`lib.rs:292-302`，`ImeTheme.swift:9-19`） | P1 |
+| 字体族 | `common.font.family` | 逗号分隔字符串（回退链） | 未设（系统字体） | M W Lp ✓ | ✓ | ✓ | 格式见 B.8；按回退链取设备上第一款可用字体，链中都不可用时用同类字体或系统默认（见「衬线字体回退链」配方） | P1 |
+| 字重 | `common.font.weight` | ultralight\|thin\|light\|regular\|medium\|semibold\|bold\|heavy\|black | semibold | M✓ W○ Lp○ | ◐ | ◐ | 移动键帽继承此字重，但 semibold 在键帽上按 regular 绘制，其他档位原样生效；可用键帽的 `fontWeight` 覆盖。Android API 28 以下映射为普通或粗体 | P1 |
 | 主题身份 | `meta.id`、`name`、`author` | string | 必填 id、name | — | — | — | 新增 | P0 |
 | 外观适配 | `meta.appearance` | both\|light\|dark | 见 B.5 推断规则 | ✓ | ✓ | ✓ | 新增 | P0 |
 | 明暗变体 | `light:` / `dark:` 块 | 子树覆盖 | 无 | ✓ | ✓ | ✓ | 已有，作用范围扩大到 mobile | P0 |
 
-移动端不支持字体族：Android IME 现在只用 `Typeface.MONOSPACE`（`flutter_app/android/app/src/main/kotlin/ink/rea/keytao_app/KeytaoKeyboardView.kt:3035`），`Typeface.create` 只能解析系统字体族；iOS 键盘扩展无法使用用户安装的字体。需要时放到 v2 的内嵌字体。
+移动键盘使用解析后的字体族。可用字体取决于设备及键盘可访问的字体，详见[衬线字体回退链](#衬线字体回退链)。
 
 ### A.2 PC 候选面板（`pc`）
 
@@ -73,28 +80,31 @@ Lk 列全部为 —，表中省略。
 
 | 项 | 字段 | 类型/取值 | 默认（派生见 B.6） | Android | iOS | 现状 | 优先级 |
 |---|---|---|---|---|---|---|---|
-| 键盘背景色 | `mobile.keyboard.background` | color | `pc.panel.background` 混 accent 7% | ◐ | ◐ | 新增（现在借用 panel，`flutter_app/lib/src/ui/mobile_keyboard_preview.dart:58`） | P0 |
+| 键盘背景色 | `mobile.keyboard.background` | color | 渐变色标的平均色；无渐变时取 `pc.panel.background` 混 accent 7% | ✓ | ✓ | 纯色背景，也是渐变的回退色 | P0 |
 | 键盘背景图 | `mobile.keyboard.backgroundImage` | 本地图片 ID | 无 | ✓ | ✓ | 图片铺在键帽和候选栏下面 | P1 |
 | 键盘背景渐变 | `mobile.keyboard.backgroundGradient` | 2–3 个 color，等距排列 | 无 | ✓ | ✓ | Android、iOS 和 Flutter 预览按图片、渐变、纯色的顺序选择。变体可用 `[]` 关闭。未设 `background` 时以色标平均色作为纯色回退，色标 alpha 随 `backgroundOpacity` 缩放。旧版可使用显式 `background` 回退。 | P1 |
 | 键盘渐变方向 | `mobile.keyboard.backgroundGradientAngle` | 0–360°（CSS 约定） | 180°，从上到下 | ✓ | ✓ | 0° 向上，90° 向右 | P1 |
 | 背景整体不透明度 | `mobile.keyboard.backgroundOpacity` | 0–1 | 1 | ✓ | ✓ | 与各层背景色的 alpha 相乘 | P1 |
-| 按键底色 | `key.background` | color | B.6 | ◐ | ◐ | 新增（现借 `candidate.background`，`KeytaoKeyboardView.kt:6979`，`crates/keytao-ios-ime/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift:7133-7134`） | P0 |
-| 按键文字色 | `key.foreground` | color | `pc.candidate.foreground` | ◐ | ◐ | 新增 | P0 |
-| 按键提示字色 | `key.hintForeground` | color | `pc.candidate.commentColor` | ◐ | ◐ | 新增 | P0 |
-| 按键圆角 | `key.cornerRadius` | 0–24 | `pc.candidate.cornerRadius × 10/11` | ◐ | ◐ | 新增（`mobile_keyboard_preview.dart:61`） | P0 |
-| 按下底色、文字 | `key.pressedBackground`、`pressedForeground` | color | `pc.candidate.selectedBackground`、`pressedForeground` | ◐ | ◐ | 新增 | P0 |
-| 功能键 | `keyTypes.function.*` | KeyStyle | 底色 = `pc.panel.background` 混 accent 22%（柔和强调） | ◐ | ◐ | 新增（`KeytaoKeyboardView.kt:7000-7011,7073-7078`） | P0 |
-| 空格、回车、退格 | `keyTypes.space/enter/backspace.*` | KeyStyle | 继承 function | ◐ | ◐ | 新增 | P1 |
-| Shift | `keyTypes.shift.*` | KeyStyle | 继承 character | ◐ | ◐ | 新增 | P1 |
-| 强调键类 | `keyClasses.accent.*` | KeyStyle | 同 function 的柔和强调 | ◐ | ◐ | 已有，但 `style=="accent"` 先被柔和强调分支截走（`KeytaoKeyboardView.kt:6975-6978`，`KeyTaoIOSKeyboardView.swift:7127-7131`） | P0 |
-| 强调标点类 | `keyClasses.accentPunctuation.*` | KeyStyle | 同 function 的柔和强调 | ◐ | ◐ | 已有，写死 `，。,.`（`KeytaoKeyboardView.kt:7351`，`KeyTaoIOSKeyboardView.swift:7403`） | P0 |
-| 选中态 | `keyStates.selected.*` | KeyStyle 颜色子集 | B.6 | ◐ | ◐ | 新增（iOS `KeyTaoIOSKeyboardView.swift:7121-7125`） | P1 |
-| Shift 开 | `keyStates.shiftOn.*` | KeyStyle 颜色子集，仅作用于 shift 键 | 继承 `keyClasses.accent` | ◐ | ◐ | 新增 | P1 |
-| 按键边框 | `key.borderColor`、`borderWidth` | color、0–2 | light `#1A222C1C`，dark `#FFFFFF16`；宽 1 | ◐ | ◐ | 新增（现写死，`KeytaoKeyboardView.kt:6965-6969`） | P1 |
-| 按键阴影 | `key.shadowColor`、`shadowOffsetY` | color、0–4 | transparent、1 | ○ | ○ | 阴影颜色与垂直偏移 | P1 |
-| 字号缩放 | `key.fontScale`、`hintFontScale` | 0.8–1.3 | 1.0 | ◐ | ◐ | 新增，乘在现行布局算出的字号上 | P1 |
+| 按键底色 | `key.background` | color | B.6 | ✓ | ✓ | 支持半透明底色 | P0 |
+| 按键文字色 | `key.foreground` | color | `pc.candidate.foreground` | ✓ | ✓ | 随按键样式叠加 | P0 |
+| 按键提示字色 | `key.hintForeground` | color | `pc.candidate.commentColor` | ✓ | ✓ | 随按键样式叠加 | P0 |
+| 按键圆角 | `key.cornerRadius` | 0–24 | `pc.candidate.cornerRadius × 10/11` | ✓ | ✓ | 可做方角、圆角和胶囊键帽 | P0 |
+| 按下底色、文字 | `key.pressedBackground`、`pressedForeground` | color | `pc.candidate.pressedBackground`、`pressedForeground` | ✓ | ✓ | 按住时使用，可按类型、键类和状态覆盖 | P0 |
+| 字符键 | `keyTypes.character.*` | KeyStyle | 继承 `key` | ✓ | ✓ | 作用于字符键等，见 B.7 | P0 |
+| 功能键 | `keyTypes.function.*` | KeyStyle | 柔和强调底色，见 B.6 | ✓ | ✓ | 按当前 action 类型取样式 | P0 |
+| 空格、回车、退格 | `keyTypes.space/enter/backspace.*` | KeyStyle | 继承 function | ✓ | ✓ | 可各自设置键帽样式 | P1 |
+| Shift | `keyTypes.shift.*` | KeyStyle | 继承 character | ✓ | ✓ | 可独立设置 Shift 样式 | P1 |
+| 强调键类 | `keyClasses.accent.*` | KeyStyle | 柔和强调底色，见 B.6 | ✓ | ✓ | 应用于 `style: accent` 的键 | P0 |
+| 强调标点类 | `keyClasses.accentPunctuation.*` | KeyStyle | 柔和强调底色，见 B.6 | ✓ | ✓ | 应用于 `，。,.`，可覆盖 `accent` | P0 |
+| 选中态 | `keyStates.selected.*` | KeyStyle 颜色子集 | B.6 | ✓ | ✓ | 可覆盖颜色，包括阴影色 | P1 |
+| Shift 开 | `keyStates.shiftOn.*` | KeyStyle 颜色子集，仅作用于 shift 键 | 继承强调键类颜色；底色取 `key.background`，边框色取 `pc.candidate.selectedBorderColor` | ✓ | ✓ | 可覆盖颜色，包括阴影色 | P1 |
+| 按键边框 | `key.borderColor`、`borderWidth` | color、0–2 | light `#1A222C1C`，dark `#FFFFFF16`（iOS `#FFFFFF17`）；宽 1 | ✓ | ✓ | 随按键样式叠加 | P1 |
+| 按键阴影 | `key.shadowColor`、`shadowOffsetY` | color、0–4 | `#1A222C1C`、1.6 | ✓ | ✓ | 彩色阴影与垂直偏移 | P1 |
+| 阴影模糊 | `key.shadowBlur` | 0–8 | 0 | ✓（API 28+） | ✓ | 垂直偏移为 0 时可绘制环绕键帽的发光 | P1 |
+| 按下阴影色 | `key.pressedShadowColor` | color | 沿用 `shadowColor` | ✓ | ✓ | 按住时切换为此阴影色 | P1 |
+| 字号缩放 | `key.fontScale`、`hintFontScale` | 0.8–1.3 | 1.0 | ✓ | ✓ | 分别缩放键字和提示字 | P1 |
 | 上下滑提示字 | `key.swipeHintForeground`、`swipeHintVisible` | color、bool | `hintForeground`、true | ◐ | ◐ | 新增（布局来源 `crates/keytao-theme/src/mobile_layout.rs:83,85`） | P1 |
-| 工具栏 | `mobile.keyboard.toolbar.background`、`foreground`、`selectedForeground` | color | transparent、`pc.navigation.foreground`、accent | ◐ | ◐ | 新增 | P1 |
+| 工具栏 | `mobile.keyboard.toolbar.background`、`foreground`、`selectedForeground` | color | transparent、`pc.candidate.foreground`、`pc.candidate.selectedForeground` | ✓ | ✓ | 工具栏按钮也绘制按键阴影（含光晕） | P1 |
 | 扩展页面背景 | `mobile.keyboard.pageBackground` | color | `mobile.keyboard.background` | ◐ | ◐ | 新增（openPage：剪贴板、更多面板） | P1 |
 | 浮动键盘外框 | `mobile.keyboard.floating.borderColor`、`shadowColor` | color | 同 `key.borderColor`、transparent | ◐ | ◐ | 新增 | P1 |
 | Android 导航栏区域 | 无字段 | — | 取 `mobile.keyboard.background` | ◐ | — | 行为约定 | P1 |
@@ -153,23 +163,23 @@ App 版本升级后在启动时重新编译一次当前主题，让新版内置�
 ```yaml
 version: 3
 meta:
-  id: "rea.mint-glass"
-  name: "薄荷玻璃"
-  author: "rea"                  # optional
-  appearance: both               # optional, both | light | dark
-common: { accentColor, cornerRadius, backgroundColor, font: { family, weight } }
+  id: example.structure
+  name: 主题结构示例
+  author: example
+  appearance: both
+common: { accentColor: "#315FA0" }
 pc:
-  font: { size, labelSize, commentSize, preeditSize }
-  panel: { ... }
-  candidate: { ... }
-  navigation: { ... }
-  modeHint: { ... }
+  panel: { orientation: horizontal }
 mobile:
-  keyboard: { background, backgroundImage, backgroundOpacity, pageBackground, keySurface, key, keyTypes, keyClasses, keyStates, toolbar, floating }
-  candidateBar: { ... }
-light: { common?, pc?, mobile? }   # partial overrides
-dark:  { common?, pc?, mobile? }
+  keyboard: { backgroundGradientAngle: 180 }
+  candidateBar: { showComment: true }
+light:
+  common: { accentColor: "#315FA0" }
+dark:
+  common: { accentColor: "#92B8F5" }
 ```
+
+`pc` 可包含 `font`、`panel`、`candidate`、`navigation`、`modeHint`。`mobile` 可包含 `keyboard` 和 `candidateBar`，字段见 A.3、A.4 和 B.7。`light` 与 `dark` 可分别覆盖 `common`、`pc`、`mobile`。
 
 `THEME_SCHEMA_VERSION`（`lib.rs:38`）保持 2，它描述的是 theme.yaml 与 resolved JSON；新增常量 `THEME_SOURCE_VERSION = 3`，用于源文件和分享串前缀。
 
@@ -227,14 +237,14 @@ dark:  { common?, pc?, mobile? }
 | `pc.candidate.selectedLabelColor`、`selectedBorderColor`、`selected/pressed/hoverBackground`，`pc.modeHint.borderColor`、`foreground` | `common.accentColor`，公式同 `lib.rs:1077-1094` |
 | `pc.panel` / `candidate` / `navigation` / `modeHint` 的圆角 | `common.cornerRadius` × 1、11/16、10/16、14/16 |
 | `pc.panel.background` | `common.backgroundColor`（保留原 alpha）。若该外观下源未设置 `pc.candidate.foreground`，按对比度选用内置 light 或 dark 的整套前景与交互色，规则同 `lib.rs:852-884` |
-| `mobile.keyboard.background` | `pc.panel.background` 混 accent 7% |
-| `mobile.keyboard.key.background` | `pc.candidate.background`（alpha > 0 时原样）；否则 light `#FFFFFFD2`、dark `#2A303AAA` |
-| `keyTypes.function.background`、`keyClasses.accent/accentPunctuation.background` | `pc.panel.background` 混 accent 22%（与 Android/iOS IME 一致，`KeytaoKeyboardView.kt:7073-7078`；Flutter 预览现在用键盘背景混合，`mobile_keyboard_preview.dart:68`，改为对齐） |
-| `keyStates.selected.background` | 柔和强调键：`pc.panel.background` 混 accent 24%；其他键：`pc.candidate.selectedBackground` 乘 alpha 0.62（light）/ 0.48（dark） |
+| `mobile.keyboard.background` | 渐变色标的 RGBA 平均值；未设渐变或用 `[]` 关闭时取 `pc.panel.background` 混 accent 7% |
+| `mobile.keyboard.key.background` | 优先取非透明的 `pc.candidate.background`（iOS 调整 alpha）；否则浅色 `#FFFFFFD2`、深色 `#2A303AAA`，iOS 分别为 `#FFFFFF94`、`#1C222A61` |
+| `keyTypes.function.background`、`keyClasses.accent/accentPunctuation.background` | Rust 从背景与强调色派生柔和底色，并检查派生颜色的对比度，见 [`mobile_theme.rs`](../crates/keytao-theme/src/mobile_theme.rs) |
+| `keyStates.selected.background` | 默认沿用 `pc.candidate.selectedBackground` |
 | `mobile.keyboard.key.cornerRadius` | `pc.candidate.cornerRadius` × 10/11 |
 | `mobile.candidateBar.*` 颜色 | `pc.candidate.*` 同名字段 |
 
-**alpha 规则**：源中**显式设置的颜色按原值渲染**，平台不得再改 alpha。iOS 现有的 `withAlphaComponent`（`KeyTaoIOSKeyboardView.swift:7125,7131,7134`）只保留在派生默认值里，由 Rust 算好写进 resolved JSON。
+**alpha 规则**：显式配色保留自己的 alpha。输出时，`mobile.keyboard.backgroundOpacity` 统一缩放移动端各层底色和渐变色标的 alpha，文字与阴影色保持原值。
 
 ### B.7 按键样式与选择器
 
@@ -247,14 +257,16 @@ dark:  { common?, pc?, mobile? }
 | `borderColor` | color |
 | `borderWidth` | 0–2 |
 | `cornerRadius` | 0–24 |
-| `shadowColor` | color |
-| `shadowOffsetY` | 0–4 |
+| `shadowColor` | color，基础样式默认 `#1A222C1C` |
+| `shadowOffsetY` | 0–4 dp/pt，基础样式默认 1.6 |
 | `shadowBlur` | 0–8 dp/pt，默认 0。Android 需 API 28 或更高版本才绘制模糊 |
 | `pressedShadowColor` | color，按压时使用，缺省沿用 `shadowColor` |
 | `fontScale`、`hintFontScale` | 0.8–1.3 |
 | `fontWeight` | 9 档字重 |
 
 **叠加顺序（低 → 高）**：`key` → `keyTypes.<type>` → `keyClasses.<name>` → `keyStates.<state>`。高层只覆盖自己设置了的字段。每层都可以在 `light:` / `dark:` 中覆盖。
+
+`key`、`keyTypes` 和 `keyClasses` 都接受完整的阴影字段。`keyStates` 只覆盖颜色，支持 `shadowColor` 和 `pressedShadowColor`，偏移和模糊值沿用前面叠加出的样式。移动端候选项、工具栏按钮和按键预览气泡使用同一套阴影绘制逻辑。候选项和工具栏按钮绘制阴影时用基础 `key` 的阴影，气泡用对应键的样式及按下色。
 
 **按键类型**：按**当前模式下生效的 action** 决定（与 `actionForMode` 一致，`KeytaoKeyboardView.kt:6999`；字段来源 `action`/`ascii_action`，`mobile_layout.rs:67-70,81`）。`MobileCommand.type` 是自由字符串（`mobile_layout.rs:132-139`），映射：
 - `function`：`mode`、`keyboardMode`、`space`、`enter`、`backspace`（即现行柔和强调集合，`KeytaoKeyboardView.kt:7000-7011`，`KeyTaoIOSKeyboardView.swift:6816-6828`）
@@ -266,12 +278,12 @@ dark:  { common?, pc?, mobile? }
 - `accent`：键的 `style == "accent"`（`mobile_layout.rs:77`）。
 - `accentPunctuation`：当前模式下的 label 或 value 属于 `，。,.`。
 
-现行代码里 `style=="accent"` 走 `selectedBackground` 的分支（`KeytaoKeyboardView.kt:6978`，`KeyTaoIOSKeyboardView.swift:7130-7131`）在柔和强调分支之后，是死代码。P0 删除它，以柔和混色为准（即现在用户实际看到的效果）。
+同时命中两个键类时，`accentPunctuation` 最后叠加。
 
 **状态**：
 - `keyStates.selected`：键处于选中态时。
 - `keyStates.shiftOn`：**只作用于 shift 键本身**。
-- 按下态只用 `pressedBackground`/`pressedForeground`，没有 `keyStates.pressed`。
+- 按下时使用 `pressedBackground`、`pressedForeground` 和 `pressedShadowColor`。
 
 ### B.8 颜色、尺寸、字体
 
@@ -289,6 +301,8 @@ dark:  { common?, pc?, mobile? }
 横排候选之间的细竖线、竖排候选之间的细横线，均由 `pc.candidate.separatorVisible` 控制。带背景图的示例配方默认关闭分隔线，靠间距和选中底色区分词条。需要显示时可单独打开，并用八位颜色指定线条透明度。下面的片段将重新开启时的线色设为大约 13% 不透明度。
 
 ```yaml
+version: 3
+meta: { id: example.image-separators, name: 背景图与候选分隔线 }
 pc:
   panel:
     backgroundImage: dune-light
@@ -324,7 +338,7 @@ dark:
 
 ### B.11 校验上限
 
-- 数值：按 `sanitized()` 的范围 clamp 并报告（A 表）。
+- 数值：按 Rust 校验范围 clamp 并报告（A 表）。
 - 字符串：`meta.name`、`meta.author` 最多 64 个字素簇；`labelSuffix`、`chineseText`、`englishText` 最多 4 个字素簇。
 - 结构：canonical JSON 最多 64 KiB，嵌套深度最多 8。
 - 可读性：前景与背景对比度低于 3:1 时只警告。按键底色 alpha 为 0 允许（命中区域由几何决定）。
@@ -394,6 +408,8 @@ Schema 只描述类型和结构，**不写数值上下限**（范围由 `sanitiz
         "cornerRadius": { "type": "number" },
         "shadowColor": { "$ref": "#/$defs/color" },
         "shadowOffsetY": { "type": "number" },
+        "shadowBlur": { "type": "number" },
+        "pressedShadowColor": { "$ref": "#/$defs/color" },
         "fontScale": { "type": "number" },
         "hintFontScale": { "type": "number" },
         "fontWeight": { "$ref": "#/$defs/weight" }
@@ -407,6 +423,9 @@ Schema 只描述类型和结构，**不写数值上下限**（范围由 `sanitiz
           "properties": {
             "background": { "$ref": "#/$defs/color" },
             "backgroundImage": { "$ref": "#/$defs/imageId" },
+            "backgroundGradient": { "type": "array", "items": { "$ref": "#/$defs/color" }, "oneOf": [
+              { "maxItems": 0 }, { "minItems": 2, "maxItems": 3 } ] },
+            "backgroundGradientAngle": { "type": "number" },
             "backgroundOpacity": { "type": "number" },
             "pageBackground": { "$ref": "#/$defs/color" },
             "key": { "allOf": [ { "$ref": "#/$defs/keyStyle" }, { "properties": {
@@ -420,7 +439,9 @@ Schema 只描述类型和结构，**不写数值上下限**（范围由 `sanitiz
               "additionalProperties": { "$ref": "#/$defs/keyStyle" } },
             "keyStates": { "type": "object",
               "propertyNames": { "enum": ["selected", "shiftOn"] },
-              "additionalProperties": { "$ref": "#/$defs/keyStyle" } },
+              "additionalProperties": { "type": "object",
+                "propertyNames": { "enum": ["background", "foreground", "hintForeground", "pressedBackground", "pressedForeground", "borderColor", "shadowColor", "pressedShadowColor"] },
+                "additionalProperties": { "$ref": "#/$defs/color" } } },
             "toolbar": { "type": "object" },
             "floating": { "type": "object" }
           }
@@ -520,6 +541,167 @@ dark:
 
 ---
 
+## 使用说明
+
+每段 YAML 都可以保存为用户数据目录下的 `themes/<meta.id>.yaml`，再从主题库的「DIY」选用。每个主题使用独立的 `meta.id`。
+
+### 按键发光
+
+把 `shadowOffsetY` 设为 0，并搭配非零的 `shadowBlur` 和带颜色的 `shadowColor`，即可在键帽周围画出光晕。按住时使用 `pressedShadowColor`，Android 仅在 API 28 及以上支持模糊。
+
+```yaml
+version: 3
+meta: { id: example.glow, name: 蓝紫光晕, appearance: both }
+mobile:
+  keyboard:
+    key:
+      shadowOffsetY: 0
+      shadowBlur: 6
+      shadowColor: "#267BFF99"
+      pressedShadowColor: "#B437EECC"
+```
+
+### 键盘背景渐变
+
+`backgroundGradient` 接受两到三个等距色标，示例用 135° 斜向渐变。显式设置 `background`，让不识别渐变的旧版本也能使用合适的底色。
+
+```yaml
+version: 3
+meta: { id: example.gradient, name: 蓝紫渐变, appearance: both }
+mobile:
+  keyboard:
+    background: "#D7DDF8"
+    backgroundGradient: ["#D6E9FF", "#D7DDF8", "#EDD9FF"]
+    backgroundGradientAngle: 135
+```
+
+### 渐变上的半透明键帽
+
+用 `#RRGGBBAA` 控制键帽底色的透明度，让渐变透出来。示例的 `B3` 约为 70% 不透明度，搭配深色键字。
+
+```yaml
+version: 3
+meta: { id: example.translucent-keys, name: 半透明键帽, appearance: both }
+mobile:
+  keyboard:
+    background: "#CAD9F3"
+    backgroundGradient: ["#D5F2F0", "#BFC9F6"]
+    key: { background: "#FFFFFFB3", foreground: "#1A2943", hintForeground: "#435576" }
+```
+
+### 按类型和键类分色
+
+用 `keyTypes` 给字符、功能、空格和回车键分配键帽颜色，再用 `keyClasses` 单独强调标点或布局中标为 `accent` 的键。键类样式可覆盖类型样式，顺序见 [B.7](#b7-按键样式与选择器)。
+
+```yaml
+version: 3
+meta: { id: example.keycap-colors, name: 奶咖键帽配色, appearance: both }
+mobile:
+  keyboard:
+    key: { background: "#FFF7ED", foreground: "#32261F", hintForeground: "#604736" }
+    keyTypes:
+      character: { background: "#FFF7ED" }
+      function: { background: "#E5C7AD" }
+      space: { background: "#F4DFCB" }
+      enter: { background: "#67442E", foreground: "#FFFFFF", hintForeground: "#FFF1D9" }
+    keyClasses:
+      accent: { background: "#F0C479", foreground: "#32261F" }
+      accentPunctuation: { background: "#EAD9F6", foreground: "#32261F" }
+```
+
+### 衬线字体回退链
+
+在 `common.font.family` 中按优先顺序列出字体，用逗号分隔。解析器依序寻找设备上可用的字体，找不到时尝试等价字体，再回到平台默认字体。
+
+```yaml
+version: 3
+meta: { id: example.serif, name: 衬线字样 }
+common:
+  font:
+    family: "Noto Serif SC, Songti SC, STSong, Georgia, serif"
+    weight: regular
+```
+
+### 胶囊键帽与彩色柔影
+
+将 `cornerRadius` 设为 24，短边较窄的键帽会呈胶囊形。给阴影少量向下偏移和模糊，得到贴近键帽的彩色柔影。
+
+```yaml
+version: 3
+meta: { id: example.pill-keys, name: 糖果胶囊键帽, appearance: both }
+mobile:
+  keyboard:
+    key:
+      cornerRadius: 24
+      borderWidth: 0
+      shadowOffsetY: 2
+      shadowBlur: 4
+      shadowColor: "#DE529866"
+```
+
+### 在一个外观中关闭渐变
+
+基础层放浅色渐变，深色变体用 `[]` 清除继承的色标并设置深色底色。在 App 将「外观」设为「自动」，即可随系统在两版之间切换。
+
+```yaml
+version: 3
+meta: { id: example.day-night-gradient, name: 日渐变与夜纯色, appearance: both }
+mobile:
+  keyboard:
+    background: "#DCE7FA"
+    backgroundGradient: ["#D7F1FD", "#EBDDF8"]
+dark:
+  mobile:
+    keyboard:
+      background: "#162137"
+      backgroundGradient: []
+```
+
+### 检查明暗对比度
+
+文字与实际底色的对比度建议至少为 4.5:1，半透明键帽应在叠加背景后检查。在预览中分别切到浅色和深色，核对键字、提示字、候选文字和选中项。
+
+```yaml
+version: 3
+meta: { id: example.readable-keys, name: 明暗清晰键帽, appearance: both }
+light:
+  mobile:
+    keyboard:
+      key: { background: "#FFFFFF", foreground: "#202020", hintForeground: "#505050" }
+dark:
+  mobile:
+    keyboard:
+      key: { background: "#242424", foreground: "#FAFAFA", hintForeground: "#C4C4C4" }
+```
+
+### 分享与导入主题
+
+在 App 的「皮肤与键盘 → 主题库」选中主题，点「复制分享串」或「导出文件」。接收方用「粘贴导入」读取分享串或 JSON，也可以用「导入文件」选择 `.keytao-theme.json`，导入后到「DIY」选用。[分享格式与自选配图规则](#c-分享与导入)
+
+### 在键盘里切换主题
+
+在手机键盘点工具栏的功能面板键（默认在左上角，可在工具栏设置里调整顺序或隐藏）打开功能面板，在「键盘切换」下方的「主题 · 纯色」「主题 · 图片」「主题 · DIY」中点选，当前键盘立即应用。iOS 需要开启「允许完全访问」，未开启时会显示提示行。
+
+列表沿用 App 主题库的分类和隐藏设置，当前主题即使已移出仍会显示。内置图片主题可直接使用 App 安装的配图。
+
+### Material You
+
+Material You（`keytao.material-you`）在 Android 12+ 的有效系统调色板可用时出现在「纯色」。App 和输入法把系统从壁纸提取的颜色写入 `themes/.system-palette.json`，主题由它生成浅色和深色配色。更换壁纸使系统调色板更新后，选中的主题随之重新编译，键盘按新配色重绘。
+
+使用 Material You 时，App 的强调色覆盖暂停生效。iOS 和桌面端不列出此主题。
+
+### 主题库分类
+
+| 分类 | 收录规则 |
+| --- | --- |
+| 纯色 | 其余内置主题，包括调色板可用时的 Material You |
+| 图片 | 任一外观下，桌面候选面板或手机键盘带背景图的内置主题 |
+| DIY | `DIY_BUILT_IN_IDS` 中的 13 款内置设计主题，以及所有用户主题 |
+
+分类优先识别 DIY，再判断是否带图。DIY 中的内置主题可用「移出主题库」隐藏，再用「恢复内置主题」找回。删除和改名仅适用于用户主题，可先把预设复制为自己的 DIY 主题。[13 款设计主题日夜图鉴](themes/README.md#diy-设计主题)
+
+---
+
 ## C. 分享与导入
 
 ### C.1 分享串
@@ -581,8 +763,8 @@ theme.yaml 的 `ui:` 本机设置、`themeId`/`themeHash`、keyboard.yaml 的布
 
 | 区块 | 控件 | 字段 |
 |---|---|---|
-| 主题库 | 卡片网格：内置 + 已安装；长按复制、导出、删除 | `themes/*.yaml`、`themeId` |
-| 顶部操作 | 粘贴导入、复制分享串、导出文件 | C.1、C.3 |
+| 主题库 | 纯色、图片、DIY；卡片菜单提供复制、导出、移出内置主题或删除用户主题 | `themes/*.yaml`、`themeId` |
+| 顶部操作 | 粘贴导入、复制分享串、导出文件、导入文件；有隐藏预设时可恢复内置主题 | C.1、C.3 |
 | 外观 | 分段控件：自动 / 浅色 / 深色 | theme.yaml `ui.colorScheme`（本机） |
 | 编辑目标 | 分段控件：编辑浅色或深色，决定写 `light:` 还是 `dark:` | B.5 |
 | 通用 | 现有 `AccentPicker`、`BackgroundPicker`（`flutter_app/lib/src/ui/color_picker.dart:19,195`）、圆角滑块、字体族输入、字重分段 | `common.*` |
