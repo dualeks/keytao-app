@@ -118,6 +118,7 @@ struct TouchKeySpec {
     var command: KeyTaoKeyCommand
     var stack: [Int]? = nil
 }
+typealias KeyTaoKeySpec = TouchKeySpec
 struct KeyRect {
     var spec: TouchKeySpec
     var rect = CGRect(x: 0, y: 0, width: 40, height: 40)
@@ -136,7 +137,26 @@ struct ActiveTouch {
     var stackDrag: KeyTaoSymbolStackDrag? = nil
     var cursorGesture: KeyTaoCursorGestureTracker?
     var backspaceGestureConsumed = false
+    var alternatePanel: AlternatePanel? = nil
 }
+struct AlternateOption {
+    var label: String
+    var command: KeyTaoKeyCommand
+}
+struct AlternatePanel {
+    var options: [AlternateOption]
+    var rect: CGRect
+    var selectionRect: CGRect
+    var selectedIndex: Int?
+}
+enum UIAccessibility { static var isReduceMotionEnabled = false }
+final class CADisplayLink: NSObject {
+    var timestamp: CFTimeInterval = 0
+    init(target: Any, selector: Selector) {}
+    func add(to runLoop: RunLoop, forMode mode: RunLoop.Mode) {}
+    func invalidate() {}
+}
+struct HarnessConfig { var swipeThresholdDp: CGFloat = 34 }
 enum TouchNavigationDestination { case reset(String?) }
 final class TouchDelegate {
     var events: [KeyTaoChordKeyEvent] = []
@@ -144,7 +164,7 @@ final class TouchDelegate {
     func keyboardView(_ view: KeyTaoIOSKeyboardView, didTriggerChordKey event: KeyTaoChordKeyEvent) { events.append(event) }
     func keyboardView(_ view: KeyTaoIOSKeyboardView, didTrigger command: KeyTaoKeyCommand) {}
 }
-final class KeyTaoIOSKeyboardView {
+final class KeyTaoIOSKeyboardView: NSObject {
     var state = KeyTaoImeState.empty
     var shiftState = KeyTaoShiftState.off
     var hostTraits = ChordGateHostTraits()
@@ -160,6 +180,38 @@ final class KeyTaoIOSKeyboardView {
     var pressedToolbar: Int?
     var stackOffsets: [Int: CGFloat] = [:]
     var hasActiveComposition = false
+    var config = HarnessConfig()
+    let keyHitLayout = KeyTaoImmediateHitLayout<KeyRect>()
+    var keyRects: [KeyRect] {
+        get { keyHitLayout.items }
+        set { keyHitLayout.rebuild(newValue) }
+    }
+    var keyPressAnimations: [Int: KeyPressAnimationState] = [:]
+    var keyPressDisplayLink: CADisplayLink?
+    var keyPressLastTimestamp: CFTimeInterval = 0
+    var accessibilityElementsDirty = false
+    var dispatched: [KeyTaoKeyCommand] = []
+    func setNeedsDisplay() {}
+    func setNeedsDisplay(_ rect: CGRect) {}
+    func layoutKeyGlass() {}
+    func keyDrawingBounds(_ rect: CGRect) -> CGRect { rect }
+    func keyPreviewRect(for key: KeyRect) -> CGRect { key.rect }
+    func previewText(for touch: ActiveTouch) -> String? { nil }
+    func invalidateKeyTouchFeedback(_ touch: ActiveTouch) {}
+    func updateAlternateSelection(identifier: ObjectIdentifier, at point: CGPoint) {}
+    func alternateIndex(in panel: inout AlternatePanel, at point: CGPoint) -> Int? { nil }
+    func handleBackspaceDrag(identifier: ObjectIdentifier, at point: CGPoint) -> Bool { false }
+    func handleBackspaceRelease(for touch: ActiveTouch, at point: CGPoint) -> Bool { false }
+    func handleSpaceCursorDrag(identifier: ObjectIdentifier, at point: CGPoint) -> Bool { false }
+    func backspaceGestureMode() -> KeyTaoBackspaceGestureMode { .immediate }
+    func settleBackspaceDeletionPreview() {}
+    func isVisibleKey(_ key: KeyRect, at point: CGPoint) -> Bool { true }
+    func activateStackItem(_ item: Int) {}
+    func isConfirmationCommand(_ command: KeyTaoKeyCommand) -> Bool { false }
+    func performSelectionFeedback(playSound: Bool) {}
+    func performMediumFeedback(playSound: Bool) {}
+    func dispatchKeyCommand(_ command: KeyTaoKeyCommand) { dispatched.append(command) }
+    func recordRuntimeDisplayFrame(_ timestamp: CFTimeInterval, previous: CFTimeInterval) {}
     func invalidateLayoutAndDisplay() {}
     func update(state: KeyTaoImeState) { self.state = state }
     func resolveCommand(_ key: TouchKeySpec, deltaY: CGFloat, rect: CGRect? = nil, releaseY: CGFloat? = nil) -> KeyTaoKeyCommand { applyShift(key.command) }
@@ -171,9 +223,8 @@ final class KeyTaoIOSKeyboardView {
     func stackLayout(_ key: KeyRect) -> KeyTaoSymbolStackLayout {
         KeyTaoSymbolStackLayout(height: key.rect.height, count: key.spec.stack?.count ?? 0, requested: nil, gap: 0)
     }
-    func animateKeyPress(keyIndex: Int, pressed: Bool) {}
     func performPressFeedback() {}
-    func backspaceGestureCommand(_ action: String) -> KeyTaoKeyCommand { .input(action) }
+    func backspaceGestureCommand(_ action: String, count: Int = 1) -> KeyTaoKeyCommand { .input(action) }
     func scheduleBackspaceRepeat(for identifier: ObjectIdentifier) {}
     func scheduleLongPressIfNeeded(for identifier: ObjectIdentifier) { longPressPending.insert(identifier) }
     func stopLongPressAndRepeat(for identifier: ObjectIdentifier) { longPressPending.remove(identifier) }
@@ -337,6 +388,111 @@ expect(!gate.keyboardViewWillBeginChord(KeyTaoIOSKeyboardView()), "a refreshed n
 gate.currentState.chordComposer = true
 gate.hostTraits.bypassesRime = true
 expect(!gate.keyboardViewWillBeginChord(KeyTaoIOSKeyboardView()), "a refreshed direct-input host must retain ordinary taps")
+
+
+// Press-state release: whatever drawKeyboard would draw pressed must be cleared once every finger is up.
+func pressKey(_ label: String, _ x: CGFloat, _ y: CGFloat, type: String = KeyTaoCommandType.input, stack: [Int]? = nil) -> KeyRect {
+    KeyRect(spec: TouchKeySpec(command: KeyTaoKeyCommand(type: type, value: label, fallbackValue: nil), stack: stack),
+            rect: CGRect(x: x, y: y, width: 40, height: 46))
+}
+let pressLayout = [
+    pressKey("q", 0, 0), pressKey("w", 44, 0), pressKey("e", 88, 0),
+    pressKey("a", 0, 56), pressKey("s", 44, 56), pressKey("d", 88, 56),
+    pressKey("shift", 0, 112, type: KeyTaoCommandType.shift), pressKey("z", 44, 112),
+    pressKey("enter", 88, 112, type: KeyTaoCommandType.enter), pressKey("stack", 132, 56, stack: [1, 2, 3]),
+]
+var pressClock: CFTimeInterval = 1_000
+func pumpPress(_ view: KeyTaoIOSKeyboardView, frames: Int) {
+    for _ in 0..<frames {
+        guard let link = view.keyPressDisplayLink else { return }
+        pressClock += 1.0 / 60
+        link.timestamp = pressClock
+        view.stepKeyPressAnimations(link)
+    }
+}
+func drawnPressed(_ view: KeyTaoIOSKeyboardView) -> [String] {
+    view.keyRects.indices.filter { index in
+        view.keyPressProgress(for: index, pressed: view.activeTouchState(forKeyAt: index, in: view.activeTouches.values).pressed) > 0
+    }.map { view.keyRects[$0].spec.command.value ?? "?" }
+}
+enum PressStep {
+    case down(NSObject, CGFloat, CGFloat)
+    case move(NSObject, CGFloat, CGFloat)
+    case up(NSObject, CGFloat, CGFloat)
+    case cancel(NSObject)
+    case threshold(CGFloat)
+    case layout([KeyRect])
+}
+func runPress(_ steps: [PressStep], framesBetween: Int) -> [String] {
+    let view = KeyTaoIOSKeyboardView()
+    view.keyRects = pressLayout
+    for step in steps {
+        switch step {
+        case let .down(touch, x, y):
+            let point = CGPoint(x: x, y: y)
+            if let index = view.keyHitLayout.firstIndex(where: { $0.rect.contains(point) }) {
+                view.beginKeyTouch(identifier: ObjectIdentifier(touch), key: view.keyRects[index], keyIndex: index, point: point)
+            }
+        case let .move(touch, x, y):
+            view.updateKeyTouchMove(identifier: ObjectIdentifier(touch), point: CGPoint(x: x, y: y))
+        case let .up(touch, x, y):
+            view.finishKeyTouch(identifier: ObjectIdentifier(touch), point: CGPoint(x: x, y: y))
+        case let .cancel(touch):
+            view.cancelActiveTouch(ObjectIdentifier(touch))
+        case let .threshold(value):
+            view.config.swipeThresholdDp = value
+        case let .layout(keys):
+            view.keyRects = keys
+        }
+        pumpPress(view, frames: framesBetween)
+    }
+    pumpPress(view, frames: 600)
+    expect(view.keyPressDisplayLink == nil, "press animation link must stop once every key settles")
+    return drawnPressed(view)
+}
+let finger1 = NSObject()
+let finger2 = NSObject()
+let pressScenarios: [(String, [PressStep])] = [
+    ("letter slides into empty space", [.down(finger1, 108, 79), .move(finger1, 180, 79), .move(finger1, 220, 79), .up(finger1, 220, 79)]),
+    ("letter slides onto the next letter", [.down(finger1, 20, 79), .move(finger1, 50, 79), .move(finger1, 64, 79), .up(finger1, 64, 79)]),
+    ("letter slides above the keyboard", [.down(finger1, 20, 79), .move(finger1, 20, 30), .move(finger1, 20, -200), .up(finger1, 20, -200)]),
+    ("letter slides left off the keyboard", [.down(finger1, 20, 79), .move(finger1, -60, 79), .up(finger1, -60, 79)]),
+    ("letter slides below the keyboard", [.down(finger1, 64, 135), .move(finger1, 64, 300), .up(finger1, 64, 300)]),
+    ("letter slides up into the row above and beyond the swipe threshold",
+     [.down(finger1, 20, 58), .move(finger1, 20, 40), .move(finger1, 20, 10), .up(finger1, 20, 10)]),
+    ("letter retargets sideways then drifts past the swipe threshold",
+     [.down(finger1, 20, 79), .move(finger1, 64, 79), .move(finger1, 64, 40), .up(finger1, 64, 40)]),
+    ("small swipe threshold: sideways slide with vertical drift",
+     [.threshold(12), .down(finger1, 20, 79), .move(finger1, 64, 79), .move(finger1, 64, 92), .up(finger1, 64, 92)]),
+    ("retarget then threshold revert then cancel",
+     [.down(finger1, 20, 79), .move(finger1, 64, 79), .move(finger1, 64, 40), .cancel(finger1)]),
+    ("function key slides off sideways onto a letter", [.down(finger1, 20, 135), .move(finger1, 64, 135), .up(finger1, 64, 135)]),
+    ("function key slides above the keyboard", [.down(finger1, 108, 135), .move(finger1, 108, -100), .up(finger1, 108, -100)]),
+    ("stack key drags off", [.down(finger1, 152, 79), .move(finger1, 152, 200), .move(finger1, 220, 79), .up(finger1, 220, 79)]),
+    ("rollover: second finger holds the retarget key, first lifts last",
+     [.down(finger2, 64, 79), .down(finger1, 20, 79), .move(finger1, 64, 79), .move(finger1, 64, 40),
+      .up(finger2, 64, 79), .up(finger1, 64, 40)]),
+    ("rollover: first finger slides off and lifts before the second",
+     [.down(finger1, 20, 79), .down(finger2, 64, 79), .move(finger1, -60, 79), .up(finger1, -60, 79), .up(finger2, 64, 79)]),
+    ("rollover: first finger retargets, reverts and lifts while the second holds",
+     [.down(finger2, 108, 79), .down(finger1, 20, 79), .move(finger1, 64, 79), .move(finger1, 64, 40),
+      .up(finger1, 64, 40), .up(finger2, 108, 79)]),
+]
+for reduceMotion in [false, true] {
+    UIAccessibility.isReduceMotionEnabled = reduceMotion
+    for framesBetween in [0, 1, 100] {
+        for (name, steps) in pressScenarios {
+            let stuck = runPress(steps, framesBetween: framesBetween)
+            expect(stuck.isEmpty, "\(name) (reduceMotion=\(reduceMotion), frames=\(framesBetween)): still drawn pressed \(stuck)")
+        }
+    }
+}
+UIAccessibility.isReduceMotionEnabled = false
+let stuckAfterLayoutShrink = runPress([
+    .down(finger1, 64, 135), .layout(Array(pressLayout.prefix(6))), .up(finger1, 64, 135),
+    .layout(pressLayout), // Restore the layout to expose a stale press at the old index.
+], framesBetween: 100)
+expect(stuckAfterLayoutShrink.isEmpty, "H3: key released outside the shorter layout is still drawn pressed \(stuckAfterLayoutShrink)")
 
 if failures.isEmpty {
     print("touch rollover tests passed (\(assertions) assertions)")

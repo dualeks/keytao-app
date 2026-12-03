@@ -4980,7 +4980,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private fun animateKeyPress(keyIndex: Int, pressed: Boolean) {
-        val keyRect = keyRects.getOrNull(keyIndex)?.rect ?: return
+        val keyRect = keyRects.getOrNull(keyIndex)?.rect
+        if (keyRect == null) {
+            keyPressAnimatorsByIndex.remove(keyIndex)?.cancel()
+            keyPressProgressByIndex.remove(keyIndex)
+            return
+        }
         val target = if (pressed) 1f else 0f
         val current = keyPressProgressByIndex[keyIndex] ?: (1f - target)
         keyPressAnimatorsByIndex.remove(keyIndex)?.cancel()
@@ -7172,11 +7177,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             val deltaY = y - touch.downY
             if (abs(deltaY) >= dp(config.swipeThresholdDp)) {
                 if (touch.keyIndex != touch.originKeyIndex) {
-                    val retargetFx = touch.pressFxOwner != null
-                    if (retargetFx) releaseKeyFeedback(touch, event.eventTime)
-                    touch.key = touch.originKey
-                    touch.keyIndex = touch.originKeyIndex
-                    if (retargetFx) pressKeyFeedback(touch, x, y, event.eventTime)
+                    moveKeyTouch(touch, touch.originKey, touch.originKeyIndex, x, y, event.eventTime)
                 }
                 stopLongPressAndRepeat(pointerId)
                 continue
@@ -7291,22 +7292,18 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         if (targetIndex == touch.keyIndex) return false
         val target = keyRects[targetIndex]
         if (!isCharacterKey(target.spec)) return false
-        val previousIndex = touch.keyIndex
-        val retargetFx = pressFx != null
-        if (retargetFx) releaseKeyFeedback(touch, eventTime)
-        touch.key = target
-        touch.keyIndex = targetIndex
         touch.alternatePanel = null
-        if (retargetFx) {
-            pressKeyFeedback(touch, x, y, eventTime)
-        } else {
-            if (activeKeyTouches.values.none { it !== touch && it.keyIndex == previousIndex }) {
-                animateKeyPress(previousIndex, pressed = false)
-            }
-            animateKeyPress(targetIndex, pressed = true)
-        }
+        moveKeyTouch(touch, target, targetIndex, x, y, eventTime)
         registerLongPress(pointerId, touch)
         return true
+    }
+
+    // The only place a live touch changes key: its press feedback must move with it.
+    private fun moveKeyTouch(touch: KeyTouch, key: KeyRect, keyIndex: Int, x: Float, y: Float, eventTime: Long) {
+        releaseKeyFeedback(touch, eventTime)
+        touch.key = key
+        touch.keyIndex = keyIndex
+        pressKeyFeedback(touch, x, y, eventTime)
     }
 
     private fun activateKey(
