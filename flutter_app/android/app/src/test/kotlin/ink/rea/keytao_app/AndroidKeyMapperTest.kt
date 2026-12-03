@@ -206,6 +206,8 @@ class AndroidKeyMapperTest {
                 hardwareKeyboardActive = true,
                 readiness = Readiness.READY,
                 retryCount = 0,
+                deploymentHintShown = false,
+                rimePanelOpen = false,
             ),
         )
         assertTrue(
@@ -215,6 +217,8 @@ class AndroidKeyMapperTest {
                 hardwareKeyboardActive = true,
                 readiness = Readiness.DEPLOYING,
                 retryCount = 0,
+                deploymentHintShown = false,
+                rimePanelOpen = false,
             ),
         )
         assertFalse(
@@ -224,16 +228,56 @@ class AndroidKeyMapperTest {
                 hardwareKeyboardActive = true,
                 readiness = Readiness.ENGINE_DISABLED,
                 retryCount = 0,
+                deploymentHintShown = false,
+                rimePanelOpen = false,
             ),
         )
-        assertTrue(
+    }
+
+    @Test
+    fun `shown keyboard polls in READY only while a hint or the Rime panel is on screen`() {
+        fun shown(readiness: Readiness?, hint: Boolean = false, panel: Boolean = false) =
             AndroidKeyMapper.shouldScheduleReloadStampTimer(
                 serviceDestroyed = false,
                 inputViewShown = true,
                 hardwareKeyboardActive = false,
-                readiness = Readiness.READY,
+                readiness = readiness,
                 retryCount = 0,
-            ),
-        )
+                deploymentHintShown = hint,
+                rimePanelOpen = panel,
+            )
+        assertFalse(shown(Readiness.READY))
+        assertTrue(shown(Readiness.READY, hint = true))
+        assertTrue(shown(Readiness.READY, panel = true))
+        assertTrue(shown(Readiness.DEPLOYING))
+        assertTrue(shown(Readiness.NOT_DEPLOYED))
+        assertTrue(shown(Readiness.ENGINE_DISABLED))
+        assertTrue(shown(null))
+    }
+
+    @Test
+    fun `READY retry drops to the 5 s safety net while no status is on screen`() {
+        assertEquals(5_000L, AndroidKeyMapper.readinessRetryDelayMs(Readiness.READY, 500L, statusShown = false))
+        assertEquals(500L, AndroidKeyMapper.readinessRetryDelayMs(Readiness.READY, 500L, statusShown = true))
+        assertEquals(500L, AndroidKeyMapper.readinessRetryDelayMs(Readiness.DEPLOYING, 500L, statusShown = false))
+        assertEquals(2_000L, AndroidKeyMapper.readinessRetryDelayMs(Readiness.NOT_DEPLOYED, 2_000L, statusShown = false))
+    }
+
+    @Test
+    fun `a hidden 正在部署中 keeps the hint pending until core resolves it`() {
+        assertEquals("正在部署中", AndroidKeyMapper.pendingDeploymentHint("正在部署中", null))
+        assertEquals("部署成功", AndroidKeyMapper.pendingDeploymentHint("正在部署中", "部署成功"))
+        assertEquals("部署失败", AndroidKeyMapper.pendingDeploymentHint("正在部署中", "部署失败"))
+        assertNull(AndroidKeyMapper.pendingDeploymentHint("部署成功", null))
+        assertNull(AndroidKeyMapper.pendingDeploymentHint("部署失败", null))
+        assertNull(AndroidKeyMapper.pendingDeploymentHint(null, null))
+    }
+
+    @Test
+    fun `a hidden deploy progress hint keeps the hint pending until core resolves it`() {
+        val progress = "正在部署 键道6（1/1）"
+        assertEquals(progress, AndroidKeyMapper.pendingDeploymentHint(progress, null))
+        assertEquals("部署成功", AndroidKeyMapper.pendingDeploymentHint(progress, "部署成功"))
+        assertEquals("部署失败", AndroidKeyMapper.pendingDeploymentHint(progress, "部署失败"))
     }
 }

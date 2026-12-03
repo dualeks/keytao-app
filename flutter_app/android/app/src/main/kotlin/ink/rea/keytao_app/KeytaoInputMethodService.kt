@@ -232,6 +232,8 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     private val deferredDeploymentKeys = ArrayDeque<() -> Unit>()
     private var readinessRetryCount = 0
     private var readinessRetryDelayMs = 500L
+    private var pendingDeploymentHint: String? = null
+    private var schemeProgressShown = false
     private var lastReloadStampSignature: String? = null
     private var lastHardwareStampCheckMs = -1_000L
     private var reloadStampObserver: FileObserver? = null
@@ -430,7 +432,6 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         super.onStartInputView(info, restarting)
         onEvaluateInputViewShown()
         inputViewShown = true
-        stopReloadStampObserver()
         readinessRetryCount = 0
         readinessRetryDelayMs = 500L
         mainHandler.removeCallbacks(readinessRetry)
@@ -2389,6 +2390,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             applyState(engine.processKey(AndroidKeyMapper.XK_ESCAPE, 0))
         }
         refreshRimeOptions(inBackground = true)
+        scheduleReadinessRetry() // The open panel shows scheme-operation progress from the retry.
     }
 
     private fun selectRimePackageSchema(packageKey: String, schemaId: String) {
@@ -2599,7 +2601,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                         }
                     }
                 }
-                if (refreshPackages) keyboardView?.updateSchemeOperationProgress(schemeProgress)
+                if (refreshPackages) keyboardView?.let { showSchemeProgress(it, schemeProgress) }
             }
             if (inBackground) mainHandler.post { publish() } else publish()
         }
@@ -3216,8 +3218,26 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
      */
     private fun applyAvailability(): Boolean {
         keyboardView?.updateAvailability(inputAvailable, unavailableMessage)
-        keyboardView?.updateDeploymentHint(engine.deploymentHint)
+        showDeploymentHint()
         return inputAvailable
+    }
+
+    private fun showDeploymentHint(hint: String? = engine.deploymentHint) {
+        keyboardView?.updateDeploymentHint(hint)
+        val appeared = hint != null && pendingDeploymentHint == null
+        // ponytail: if core drops 正在部署中 without a result, this polls at 500 ms (as base did) until the next field reset.
+        pendingDeploymentHint = AndroidKeyMapper.pendingDeploymentHint(pendingDeploymentHint, hint)
+        // READY stops the retry while no hint is shown; restart it so this hint can update and expire.
+        if (appeared && lastReadiness == Readiness.READY) scheduleReadinessRetry()
+    }
+
+    private fun showSchemeProgress(view: KeytaoKeyboardView, progress: String?): Boolean {
+        val finished = view.updateSchemeOperationProgress(progress)
+        val appeared = progress != null && !schemeProgressShown
+        schemeProgressShown = progress != null
+        // An idle open panel polls every 5 s; speed up so progress updates and completion show promptly.
+        if (appeared && lastReadiness == Readiness.READY) scheduleReadinessRetry()
+        return finished
     }
 
     private fun shouldRetryReadiness(): Boolean = when (lastReadiness) {
@@ -3283,10 +3303,10 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                 }
                 theme?.let { keyboardView?.updateTheme(it) }
                 if (config != null && theme != null) presentationLoadedWithoutRoot = false
-                keyboardView?.updateDeploymentHint(engine.deploymentHint)
+                showDeploymentHint()
                 val schemeWorkFinished = optionsView != null && optionsView === keyboardView &&
                     optionsGeneration == rimeOptionsGeneration && inputViewShown &&
-                    optionsView.updateSchemeOperationProgress(schemeProgress)
+                    showSchemeProgress(optionsView, schemeProgress)
                 if (readiness != null && (!pollReloadStamp || readiness != Readiness.READY ||
                         readiness != lastReadiness || stampChanged)) {
                     if (engine.nativeReady && !editorUpdatePending && resumedState != null) {
@@ -3346,7 +3366,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         inputAvailable = readiness == Readiness.READY && !editorUpdatePending && engine.nativeReady
         unavailableMessage = if (readiness == Readiness.DEPLOYING) "" else message.ifEmpty { preparingMessage }
         keyboardView?.updateAvailability(inputAvailable, unavailableMessage)
-        keyboardView?.updateDeploymentHint(engine.deploymentHint)
+        showDeploymentHint()
         if (inputAvailable) refreshRimeOptions(inBackground = true)
         updateReloadStampObserver()
         scheduleReadinessRetry()
@@ -3359,7 +3379,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             resources.configuration.keyboard > Configuration.KEYBOARD_NOKEYS
 
     private fun shouldObserveReloadStamp(): Boolean =
-        !serviceDestroyed && !inputViewShown && (engine.nativeReady || hardwareKeyboardActive())
+        !serviceDestroyed && (engine.nativeReady || hardwareKeyboardActive())
 
     private fun updateReloadStampObserver() {
         if (!shouldObserveReloadStamp()) {
@@ -3413,7 +3433,8 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             val delayMs = if (lastReadiness == Readiness.READY || lastReadiness == Readiness.DEPLOYING) {
                 500L
             } else readinessRetryDelayMs
-            mainHandler.postDelayed(readinessRetry, delayMs)
+            val statusShown = pendingDeploymentHint != null || schemeProgressShown
+            mainHandler.postDelayed(readinessRetry, AndroidKeyMapper.readinessRetryDelayMs(lastReadiness, delayMs, statusShown))
             readinessRetryDelayMs = (delayMs * 2).coerceAtMost(5_000L)
         }
     }
@@ -3424,6 +3445,8 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         hardwareKeyboardActive = hardwareKeyboardActive(),
         readiness = lastReadiness,
         retryCount = readinessRetryCount,
+        deploymentHintShown = pendingDeploymentHint != null,
+        rimePanelOpen = keyboardView?.rimePanelOpen == true,
     )
 
     private fun configuredEnglishMode(): String {
@@ -3441,7 +3464,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     private fun showUnavailableMessage(refresh: Boolean = true) {
         engine.deploymentKeyPressed()
         if (refresh) scheduleAvailabilityRefresh()
-        keyboardView?.updateDeploymentHint(engine.deploymentHint)
+        showDeploymentHint()
         keyboardView?.showMessage(unavailableMessage)
     }
 
@@ -3450,13 +3473,14 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         deferredDeploymentKeys.clear()
         deploymentKeyScheduled = false
         engine.resetDeploymentInput()
-        keyboardView?.updateDeploymentHint(null)
+        pendingDeploymentHint = null
+        showDeploymentHint(null)
     }
 
     private fun deferDeploymentKey(markPressed: Boolean = true, action: () -> Unit): Boolean {
         if (runningDeferredDeploymentKey || (!markPressed && !deploymentKeyScheduled)) return false
         if (markPressed) engine.deploymentKeyPressed()
-        keyboardView?.updateDeploymentHint(engine.deploymentHint)
+        showDeploymentHint()
         if (!deploymentKeyScheduled && !engine.deploymentBlocksInput()) return false
         val view = keyboardView?.takeIf { it.isAttachedToWindow && it.isShown } ?: return false
         deferredDeploymentKeys.addLast(action)
@@ -3477,7 +3501,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                     runningDeferredDeploymentKey = false
                     if (generation == deploymentInputGeneration) {
                         engine.refreshDeploymentHint()
-                        keyboardView?.updateDeploymentHint(engine.deploymentHint)
+                        showDeploymentHint()
                     }
                 }
             }
