@@ -34,10 +34,17 @@ fi
     printf 'extension KeyTaoIOSKeyboardView {\n'
     sed -n '/^    private var isEnglishMode: Bool {/,/^    }/p' \
         "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift"
+    sed -n '/^    private struct KeyPressAnimationState {/,/^    }/p' \
+        "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift" | sed 's/^    private struct /    struct /'
+    sed -n '/^    private static let keyPressAnimationDuration:/p' \
+        "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift" | sed 's/^    private static /    static /'
     for method in 'func resetNavigation(' 'func clearOneShotShift(' 'private func applyShift(' \
-        'private func beginKeyTouch(' 'private func cancelActiveTouch(' 'func releaseChordTouches('; do
+        'private func beginKeyTouch(' 'private func cancelActiveTouch(' 'func releaseChordTouches(' \
+        'private func updateKeyTouchMove(' 'private func finishKeyTouch(' 'private func retargetKeyIfNeeded(' \
+        'private func shouldAcceptKeyRelease(' 'private func isCharacterKey(' 'private func activeTouchState(' \
+        'private func keyPressProgress(' 'private func animateKeyPress(' 'private func moveKeyPress(' '@objc private func stepKeyPressAnimations('; do
         sed -n "/^    $method/,/^    }/p" \
-            "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift" | sed 's/^    private func /    func /'
+            "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift" | sed -E 's/^    (@objc )?private /    \1/'
     done
     printf 'func navigate(to destination: TouchNavigationDestination) {\n'
     printf 'let action: KeyTaoNavigationAction; switch destination { case .reset: action = .reset(.letters) }\n'

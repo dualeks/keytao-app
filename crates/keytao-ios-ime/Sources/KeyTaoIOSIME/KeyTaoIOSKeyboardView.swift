@@ -2206,6 +2206,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                     touch.key = touch.originKey
                     touch.keyIndex = touch.originKeyIndex
                 }
+                moveKeyPress(from: currentTouch.keyIndex, to: currentTouch.originKeyIndex)
             } else {
                 stopLongPressAndRepeat(for: identifier)
             }
@@ -2352,12 +2353,17 @@ final class KeyTaoIOSKeyboardView: UIView {
             activeTouch.pressedStackIndex = nil
             activeTouch.alternatePanel = nil
         }
-        if !activeTouches.values.contains(where: { $0.keyIndex == previousIndex && $0.keyIndex != targetIndex }) {
+        moveKeyPress(from: previousIndex, to: targetIndex)
+        scheduleLongPressIfNeeded(for: identifier)
+        return true
+    }
+
+    /// Call after the touch's keyIndex changed; releases the old key unless another finger still holds it.
+    private func moveKeyPress(from previousIndex: Int, to targetIndex: Int) {
+        if !activeTouches.values.contains(where: { $0.keyIndex == previousIndex }) {
             animateKeyPress(keyIndex: previousIndex, pressed: false)
         }
         animateKeyPress(keyIndex: targetIndex, pressed: true)
-        scheduleLongPressIfNeeded(for: identifier)
-        return true
     }
 
     private func handleSpaceCursorDrag(identifier: ObjectIdentifier, at point: CGPoint) -> Bool {
@@ -7390,7 +7396,10 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func animateKeyPress(keyIndex: Int, pressed: Bool) {
-        guard keyRects.indices.contains(keyIndex) else { return }
+        guard keyRects.indices.contains(keyIndex) else {
+            keyPressAnimations.removeValue(forKey: keyIndex)
+            return
+        }
         let rect = keyRects[keyIndex].rect
         let target: CGFloat = pressed ? 1 : 0
         let current = keyPressAnimations[keyIndex]?.progress ?? (1 - target)
