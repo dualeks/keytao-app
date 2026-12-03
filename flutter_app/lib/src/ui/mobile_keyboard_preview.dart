@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../rust/api/types.dart';
 import 'app_icons.dart';
+import 'keyboard_texture.dart';
 import 'theme.dart';
 import 'theme_background_preview.dart';
 
@@ -400,6 +401,8 @@ class MobileKeyboardPreview extends StatelessWidget {
     final types = keyboard['keyTypes'] as Map<String, dynamic>;
     final classes = keyboard['keyClasses'] as Map<String, dynamic>;
     final states = keyboard['keyStates'] as Map<String, dynamic>;
+    final keyRows = keyboard['keyRows'];
+    final keyIds = keyboard['keyIds'];
     final baseKey = keyboard['key'] as Map<String, dynamic>;
     final glassHighlight = candidateBar['material'] == 'liquid'
         ? const LinearGradient(
@@ -764,15 +767,31 @@ class MobileKeyboardPreview extends StatelessWidget {
         ('shift', _) => AppIcons.arrowBigUp,
         _ => null,
       };
+      final keyId = asciiMode
+          ? spec.asciiValue ?? spec.value ?? spec.label
+          : spec.value ?? spec.label;
+      // D11: rows tint the keyIds domain only, so ，。 and arrows keep their look.
+      final rowStyle =
+          keyRows is Map<String, dynamic> &&
+              layerRow != null &&
+              layerName == 'letters' &&
+              !function &&
+              action != 'shift' &&
+              RegExp(r'^[a-z0-9]$').hasMatch(keyId)
+          ? keyRows['$layerRow']
+          : null;
+      final idStyle = keyIds is Map<String, dynamic> ? keyIds[keyId] : null;
       final style = {
         ...baseKey,
         ...types[function ? 'function' : 'character'] as Map<String, dynamic>,
+        if (rowStyle is Map<String, dynamic>) ...rowStyle,
         if (const {'space', 'enter', 'backspace', 'shift'}.contains(action))
           ...types[action] as Map<String, dynamic>,
         if (spec.accent || accentSample)
           ...classes['accent'] as Map<String, dynamic>,
         if (punctuation && !accentSample)
           ...classes['accentPunctuation'] as Map<String, dynamic>,
+        if (idStyle is Map<String, dynamic>) ...idStyle,
         if (selected) ...states['selected'] as Map<String, dynamic>,
         if (shiftOn) ...states['shiftOn'] as Map<String, dynamic>,
       };
@@ -783,6 +802,21 @@ class MobileKeyboardPreview extends StatelessWidget {
           ? _color(style, 'pressedBackground')
           : groupBg?.withValues(alpha: groupBg.a * groupOpacity) ??
                 _color(style, 'background');
+      // A raised key may show a gradient face; a pressed key stays solid (D2).
+      final stops = style['backgroundGradient'];
+      final keyGradient =
+          !pressed &&
+              groupBg == null &&
+              glassHighlight == null &&
+              stops is List &&
+              stops.length >= 2 &&
+              stops.length <= 3
+          ? _linearGradient(
+              stops,
+              (style['backgroundGradientAngle'] as num?) ?? 180,
+              Size(width, effectiveHeight),
+            )
+          : null;
       final foreground = pressed
           ? _color(style, 'pressedForeground')
           : _parseHexColor(groupStyle?['foreground'] as String?) ??
@@ -815,8 +849,10 @@ class MobileKeyboardPreview extends StatelessWidget {
             height: effectiveHeight,
             clipBehavior: Clip.antiAlias,
             decoration: _KeySurfaceDecoration(
-              color: bgColor,
-              gradient: glassHighlight,
+              color: keyGradient == null || touchPressed ? bgColor : null,
+              gradient: touchPressed
+                  ? glassHighlight
+                  : keyGradient ?? glassHighlight,
               borderRadius: BorderRadius.circular(
                 _metric(style, 'cornerRadius'),
               ),
@@ -1156,6 +1192,10 @@ class MobileKeyboardPreview extends StatelessWidget {
       return wrapInteractiveKey(
         (touchPressed, [frame]) {
           final swap = frame?.swapFill ?? false;
+          final face =
+              (frame?.swapFill ?? touchPressed) || frame?.tintsFill == true
+              ? null
+              : keyGradient;
           final radius = BorderRadius.circular(_metric(style, 'cornerRadius'));
           final child = edit(
             Container(
@@ -1165,10 +1205,12 @@ class MobileKeyboardPreview extends StatelessWidget {
               decoration: _KeySurfaceDecoration(
                 color: swap
                     ? _color(style, 'pressedBackground')
+                    : face != null
+                    ? null
                     : frame?.fill(bgColor) ?? bgColor,
                 gradient: swap || frame?.tintsFill == true
                     ? null
-                    : glassHighlight,
+                    : face ?? glassHighlight,
                 borderRadius: radius,
                 border: Border.all(
                   color: borderColor,
@@ -1555,6 +1597,9 @@ class MobileKeyboardPreview extends StatelessWidget {
         Size(width, height),
       );
     }
+    final texture = candidateField == 'expandedBackground'
+        ? null
+        : keyboardTexturePainter(context, keyboard);
     Widget keyboardSurface = edit(
       Container(
         key: const ValueKey('mobile-keyboard-preview'),
@@ -1852,7 +1897,10 @@ class MobileKeyboardPreview extends StatelessWidget {
             else
               buildRowsSurface(),
           ],
-        ).withPressFx(fxActive).withThemeBackground(image),
+        )
+            .withPressFx(fxActive)
+            .withKeyboardTexture(texture)
+            .withThemeBackground(image),
       ),
       'mobile.keyboard.background',
       '键盘背景',
@@ -2142,7 +2190,9 @@ class _PreviewMnemonic {
 class _PreviewKey {
   const _PreviewKey(
     this.label, {
+    this.value,
     this.asciiLabel,
+    this.asciiValue,
     this.hint,
     this.action,
     this.asciiAction,
@@ -2160,6 +2210,8 @@ class _PreviewKey {
 
   factory _PreviewKey.fromJson(Map<String, dynamic> key) => _PreviewKey(
     (key['label'] as String?) ?? '',
+    value: key['value'] as String?,
+    asciiValue: key['asciiValue'] as String?,
     asciiLabel: (key['asciiLabel'] as String?)?.isNotEmpty == true
         ? key['asciiLabel'] as String
         : null,
@@ -2198,7 +2250,9 @@ class _PreviewKey {
   );
 
   final String label;
+  final String? value;
   final String? asciiLabel;
+  final String? asciiValue;
   final String? hint;
   final String? action;
   final String? asciiAction;

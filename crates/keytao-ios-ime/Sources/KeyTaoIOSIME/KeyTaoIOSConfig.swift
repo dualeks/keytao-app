@@ -175,6 +175,8 @@ public struct KeyTaoKeySpec: Codable, Equatable {
     public var rowSpan: CGFloat?
     public var stack: [KeyTaoKeyStackItem]?
     public var stackItemHeight: CGFloat?
+    /// The authored row index, stamped while parsing; nil on synthetic rows.
+    public var row: Int?
 
     public init(
         label: String,
@@ -1075,8 +1077,10 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
     }
 
     private static func normalizeRows(_ rows: [[KeyTaoKeySpec]]) -> [[KeyTaoKeySpec]] {
-        rows.map { row in
-            row.map { key in
+        rows.enumerated().map { index, row in
+            row.map { source in
+                var key = source
+                key.row = index
                 switch key.label {
                 case "，":
                     return key.withAsciiVariant(label: ",", value: ",")

@@ -622,6 +622,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private val keyboardImagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val keyboardImageMatrix = Matrix()
     private val keyboardGradientPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha = 255 }
+    private val keyGradientMatrix = Matrix()
+    // Tiles stay crisp: device-pixel cells, never bilinear-filtered.
+    private val keyboardTexturePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = false }
+    private var keyboardTextureTheme: KeytaoImeTheme? = null
+    private var keyboardTextureDensity = 0f
     private val keyboardOutline = Path()
     private val shadowCutout = Path()
     private val shadowRect = RectF()
@@ -832,6 +837,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         }
         theme = next
         if (themeChanged) updateBackgroundGradient()
+        updateKeyboardTexture()
         updateBackgroundImage()
         accentPreviewColor = null
         candidateWidthCache.clear()
@@ -877,6 +883,30 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             endpoints[0], endpoints[1], endpoints[2], endpoints[3],
             colors, null, Shader.TileMode.CLAMP,
         )
+    }
+
+    private fun updateKeyboardTexture() {
+        val density = resources.displayMetrics.density
+        if (keyboardTextureTheme === theme && keyboardTextureDensity == density) return
+        keyboardTextureTheme = theme
+        keyboardTextureDensity = density
+        keyboardTexturePaint.shader = null
+        val keyboard = theme.keyboard
+        val pattern = keyboard.optString("backgroundTexture")
+        val rgba = keyboard.optJSONObject("backgroundTextureColor")
+        if (pattern !in KeytaoTexture.patterns || rgba == null) return
+        fun channel(name: String) = (rgba.opt(name) as? Int)?.takeIf { it in 0..255 }
+        val alpha = min(channel("alpha") ?: return, 0x80)
+        val red = channel("red") ?: return
+        val green = channel("green") ?: return
+        val blue = channel("blue") ?: return
+        if (alpha == 0) return
+        val scale = keyboard.optDouble("backgroundTextureScale", 1.0).let { if (it.isNaN()) 1.0 else it.coerceIn(0.5, 2.0) }
+        val cell = KeytaoTexture.cellSize(scale, density.toDouble())
+        val size = KeytaoTexture.tileSize(pattern, cell)
+        // Unpremultiplied ARGB; createBitmap premultiplies exactly once.
+        val tile = Bitmap.createBitmap(KeytaoTexture.tile(pattern, cell, alpha, red, green, blue), size, size, Bitmap.Config.ARGB_8888)
+        keyboardTexturePaint.shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
     }
 
     private fun gradientMatrix(angle: Double, rect: RectF): Matrix {
@@ -1248,6 +1278,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         updateBackgroundGradient()
+        updateKeyboardTexture()
         updateKeyboardOutline()
         invalidateKeyboardLayoutCache()
         coerceCandidateScroll()
@@ -2151,6 +2182,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             canvas.drawRoundRect(shadow, radius, radius, paint)
             canvas.restore()
             canvas.drawRoundRect(panelRect, radius, radius, basePaint())
+            if (!candidatePanelExpanded && keyboardTexturePaint.shader != null) {
+                canvas.drawRoundRect(panelRect, radius, radius, keyboardTexturePaint)
+            }
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = strokeWidth
             paint.color = theme.floating.themeColor("borderColor").toArgb()
@@ -2158,6 +2192,10 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             return
         }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), basePaint())
+        // candidatePanelExpanded also covers the function pages.
+        if (!candidatePanelExpanded && keyboardTexturePaint.shader != null) {
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), keyboardTexturePaint)
+        }
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = max(1f, dp(1f))
         paint.color = theme.panelBorder.toArgb()
@@ -4875,7 +4913,18 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         paint.style = Paint.Style.FILL
         val fill = (if (swap) style.pressedBackground else style.background).toArgb()
         paint.color = if (slot != null && tint != null) pressColorMix(tint, fill, slot.decay) else fill
-        canvas.drawRoundRect(rect, radius, radius, paint)
+        val gradient = style.backgroundGradientShader
+        if (gradient != null && !swap && tint == null && !theme.hasLiquidMaterial) {
+            // CSS angle: stretch the unit vertical shader to 2L, then turn it from "to bottom" (180°).
+            val radians = Math.toRadians(style.backgroundGradientAngle.toDouble())
+            val half = (abs(rect.width() / 2f * sin(radians)) + abs(rect.height() / 2f * cos(radians))).toFloat()
+            keyGradientMatrix.setScale(2f * half, 2f * half)
+            keyGradientMatrix.postRotate(style.backgroundGradientAngle - 180f)
+            keyGradientMatrix.postTranslate(rect.centerX(), rect.centerY())
+            drawKeyShader(canvas, rect, radius, gradient, keyGradientMatrix)
+        } else {
+            canvas.drawRoundRect(rect, radius, radius, paint)
+        }
         if (theme.hasLiquidMaterial && rect.height() > 0f && (slot == null || (!swap && tint == null))) {
             keyHighlightMatrix.setScale(rect.width(), rect.height())
             keyHighlightMatrix.postTranslate(rect.left, rect.top)
@@ -7702,6 +7751,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         isActiveKey(command),
         isShiftKeyHighlighted(),
         group,
+        key.row.takeIf { keyboardLayer == "letters" && command.type != KeyCommandTypes.SHIFT },
+        valueForMode(key),
     )
 
     private fun keyShadowLayers(style: KeytaoKeyStyle, pressAmount: Float): List<ShadowLayer> {

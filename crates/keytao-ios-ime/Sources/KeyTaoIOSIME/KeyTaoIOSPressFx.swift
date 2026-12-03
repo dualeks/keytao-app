@@ -643,6 +643,51 @@ func keyShadowPadding(_ layers: [(dx: CGFloat, dy: CGFloat, blur: CGFloat)], gro
     return CGSize(width: max(6, blur + 1 + dx) + growth, height: max(5, blur + 1 + dy) + growth)
 }
 
+/// One resolved key style's shadow geometry; nil is unset.
+struct KeyShadowGeometry {
+    var shadowOffsetX: CGFloat?
+    var shadowOffsetY: CGFloat?
+    var shadowBlur: CGFloat?
+    var highlightOffsetX: CGFloat?
+    var highlightOffsetY: CGFloat?
+    var highlightBlur: CGFloat?
+    var body: KeyTaoIOSPressFx.Body?
+
+    init(shadowOffsetX: CGFloat? = nil, shadowOffsetY: CGFloat? = nil, shadowBlur: CGFloat? = nil,
+         highlightOffsetX: CGFloat? = nil, highlightOffsetY: CGFloat? = nil, highlightBlur: CGFloat? = nil,
+         body: KeyTaoIOSPressFx.Body? = nil) {
+        self.shadowOffsetX = shadowOffsetX
+        self.shadowOffsetY = shadowOffsetY
+        self.shadowBlur = shadowBlur
+        self.highlightOffsetX = highlightOffsetX
+        self.highlightOffsetY = highlightOffsetY
+        self.highlightBlur = highlightBlur
+        self.body = body
+    }
+}
+
+/// Folds every style per axis, with the renderer's clamps. Highlight extents
+/// count with or without a colour: keyStates, keyRows and keyIds may add
+/// highlightColor on top of another layer's offsets and blur.
+func keyShadowPadding(styles: [KeyShadowGeometry]) -> CGSize {
+    func clamp(_ value: CGFloat?, _ range: ClosedRange<CGFloat>) -> CGFloat {
+        guard let value, !value.isNaN else { return 0 }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+    var layers: [(dx: CGFloat, dy: CGFloat, blur: CGFloat)] = []
+    var growth: CGFloat = 0
+    for style in styles {
+        layers.append((dx: clamp(style.shadowOffsetX, -4...4), dy: style.shadowOffsetY ?? 0, blur: style.shadowBlur ?? 0))
+        layers.append((dx: clamp(style.highlightOffsetX, -4...4), dy: clamp(style.highlightOffsetY, -4...4),
+                       blur: clamp(style.highlightBlur, 0...8)))
+        guard let body = style.body, body != .sink else { continue }
+        growth = 6
+        if body == .lift { layers.append((dx: 0, dy: 3, blur: 6)) }
+        if body == .glow { layers.append((dx: 0, dy: 0, blur: 8)) }
+    }
+    return keyShadowPadding(layers, growth: growth)
+}
+
 private func fraction(_ time: TimeInterval, _ duration: CGFloat) -> CGFloat {
     duration > 0 ? min(max(CGFloat(time * 1000) / duration, 0), 1) : 1
 }

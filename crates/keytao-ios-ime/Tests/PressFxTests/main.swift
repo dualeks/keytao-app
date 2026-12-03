@@ -221,6 +221,23 @@ expect(pads([(dx: -2, dy: -2, blur: 4), (dx: 2, dy: 2, blur: 4)], width: 7, heig
        "a highlight and a shadow pad by blur plus offset on both axes")
 expect(pads([(dx: 4, dy: 0, blur: 0), (dx: 0, dy: 0, blur: 8)], width: 13, height: 9),
        "blur and offset from different layers both count")
+expect(pads([(dx: -4, dy: 0, blur: 4)], width: 9, height: 5), "a negative-only offset pads by its magnitude")
+
+// key has no highlightColor, keyTypes.function sets {highlightOffsetY: -4, highlightBlur: 8} and
+// keyStates.selected sets only {highlightColor: #FFFFFF}: an active function key draws the highlight.
+let litFunctionKey = keyShadowPadding(styles: [
+    KeyShadowGeometry(), KeyShadowGeometry(highlightOffsetY: -4, highlightBlur: 8), KeyShadowGeometry(),
+])
+expect(litFunctionKey.width == 9 && litFunctionKey.height == 13,
+       "highlight extents pad without their colour (got \(litFunctionKey))")
+let reclampedPadding = keyShadowPadding(styles: [
+    KeyShadowGeometry(shadowOffsetX: -9, highlightOffsetX: .nan, highlightOffsetY: 9, highlightBlur: 20),
+])
+expect(reclampedPadding.width == 13 && reclampedPadding.height == 13, "the fold re-clamps like the renderer")
+let liftPadding = keyShadowPadding(styles: [KeyShadowGeometry(shadowOffsetY: 1, shadowBlur: 2, body: .lift)])
+expect(liftPadding.width == 13 && liftPadding.height == 16, "lift adds its layer and the growth")
+let glowPadding = keyShadowPadding(styles: [KeyShadowGeometry(), KeyShadowGeometry(body: .glow)])
+expect(glowPadding.width == 15 && glowPadding.height == 15, "glow pads its blur without a colour")
 
 func pressFrame(_ effect: String, released: Bool = false) -> KeyTaoIOSPressFrame {
     let slots = KeyTaoIOSPressSlots()

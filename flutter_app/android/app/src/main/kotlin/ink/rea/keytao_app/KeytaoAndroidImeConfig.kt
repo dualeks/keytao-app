@@ -152,6 +152,8 @@ data class KeySpec(
     val stack: List<KeyStackItem> = emptyList(),
     val icon: String? = null,
     val stackItemHeightDp: Float? = null,
+    // The authored JSON row index, for keyRows; synthetic rows keep null.
+    val row: Int? = null,
 )
 
 data class FloatingKeyboardProfile(
@@ -1286,7 +1288,7 @@ data class KeytaoAndroidImeConfig(
                     val keys = buildList {
                         for (keyIndex in 0 until row.length()) {
                             val key = row.optJSONObject(keyIndex) ?: continue
-                            add(parseKey(key))
+                            add(parseKey(key, rowIndex))
                         }
                     }
                     if (keys.isNotEmpty()) add(keys)
@@ -1294,7 +1296,7 @@ data class KeytaoAndroidImeConfig(
             }
         }
 
-        private fun parseKey(json: JSONObject): KeySpec {
+        private fun parseKey(json: JSONObject, row: Int): KeySpec {
             val label = json.optString("label", "")
             val value = json.optString("value", label)
             return KeySpec(
@@ -1324,6 +1326,7 @@ data class KeytaoAndroidImeConfig(
                 stackItemHeightDp = (json.opt("stackItemHeight") as? Number)?.toFloat()
                     ?.takeIf { it.isFinite() }?.coerceIn(24f, 96f),
                 icon = json.optString("icon").takeIf { it.isNotBlank() && it != "null" },
+                row = row,
             )
         }
 

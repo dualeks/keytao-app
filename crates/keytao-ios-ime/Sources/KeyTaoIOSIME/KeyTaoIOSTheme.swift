@@ -61,7 +61,7 @@ public enum KeyTaoThemeFontWeight: String, Codable {
     }
 }
 
-public struct KeyTaoThemeColor: Codable, Equatable {
+public struct KeyTaoThemeColor: Codable, Hashable {
     public var red: Int
     public var green: Int
     public var blue: Int
@@ -217,6 +217,8 @@ public struct KeyTaoImeTheme: Codable {
         public var pressNeighbors: String?
         public var pressDuration: CGFloat?
         public var pressEffectColor: KeyTaoThemeColor?
+        public var backgroundGradient: [KeyTaoThemeColor]?
+        public var backgroundGradientAngle: CGFloat?
 
         var hasPressFx: Bool {
             pressEffect != nil || pressOverlay != nil || pressNeighbors != nil || pressDuration != nil
@@ -258,6 +260,8 @@ public struct KeyTaoImeTheme: Codable {
             style.pressNeighbors = overlay.pressNeighbors ?? pressNeighbors
             style.pressDuration = overlay.pressDuration ?? pressDuration
             style.pressEffectColor = overlay.pressEffectColor ?? pressEffectColor
+            style.backgroundGradient = overlay.backgroundGradient ?? backgroundGradient
+            style.backgroundGradientAngle = overlay.backgroundGradientAngle ?? backgroundGradientAngle
             return style
         }
 
@@ -267,6 +271,8 @@ public struct KeyTaoImeTheme: Codable {
             if let hex = groupStyle.background, var color = KeyTaoThemeColor.from(hex: hex) {
                 color.alpha = Int((CGFloat(color.alpha) * backgroundOpacity).rounded())
                 style.background = color
+                style.backgroundGradient = nil
+                style.backgroundGradientAngle = nil
             }
             if let hex = groupStyle.foreground, let color = KeyTaoThemeColor.from(hex: hex) {
                 style.foreground = color
@@ -311,6 +317,8 @@ public struct KeyTaoImeTheme: Codable {
         public var pressNeighbors: String?
         public var pressDuration: CGFloat?
         public var pressEffectColor: KeyTaoThemeColor?
+        public var backgroundGradient: [KeyTaoThemeColor]?
+        public var backgroundGradientAngle: CGFloat?
 
         var hasPressFx: Bool {
             pressEffect != nil || pressOverlay != nil || pressNeighbors != nil || pressDuration != nil
@@ -350,6 +358,11 @@ public struct KeyTaoImeTheme: Codable {
             public var keyStates: [String: KeyStyleOverride]
             public var toolbar: Toolbar
             public var floating: Floating
+            public var keyRows: [String: KeyStyleOverride]?
+            public var keyIds: [String: KeyStyleOverride]?
+            public var backgroundTexture: String?
+            public var backgroundTextureColor: KeyTaoThemeColor?
+            public var backgroundTextureScale: CGFloat?
         }
 
         public struct CandidateBar: Codable {

@@ -222,19 +222,27 @@ fn source_schema(preserve_local_text: bool) -> Value {
     pc_schema["modeHint"]["textOutlineColor"] = json!("color");
     let style = json!({"background":"color","foreground":"color","hintForeground":"color","pressedBackground":"color","pressedForeground":"color","borderColor":"color","borderWidth":0,"cornerRadius":0,"shadowColor":"color","shadowOffsetX":0,"shadowOffsetY":0,"shadowBlur":0,"pressedShadowColor":"color",
         "highlightColor":"color","highlightOffsetX":0,"highlightOffsetY":0,"highlightBlur":0,"fontScale":1,"hintFontScale":1,"fontWeight":"weight",
+        "backgroundGradient":"colorList","backgroundGradientAngle":0,
         "pressEffect":"pressEffect","pressOverlay":"pressOverlay","pressNeighbors":"pressNeighbors","pressDuration":0,"pressEffectColor":"color"});
     let mut key = style.clone();
     key["swipeHintForeground"] = json!("color");
     key["swipeHintVisible"] = json!(true);
     let mut colors = style.clone();
     colors.as_object_mut().unwrap().retain(|_, v| v == "color");
-    let mobile = json!({"keyboard": {"background":"color","backgroundImage":"imageId","backgroundGradient":"colorList","backgroundGradientAngle":0,"backgroundOpacity":1,"pageBackground":"color","keySurface":"keySurface","key":key,
+    let mut mobile = json!({"keyboard": {"background":"color","backgroundImage":"imageId","backgroundGradient":"colorList","backgroundGradientAngle":0,"backgroundOpacity":1,"pageBackground":"color","keySurface":"keySurface","backgroundTexture":"texture","backgroundTextureColor":"color","backgroundTextureScale":1,"key":key,
         "keyTypes":{"character":style,"function":style,"space":style,"enter":style,"backspace":style,"shift":style},
         "keyClasses":{"accent":style,"accentPunctuation":style},"keyStates":{"selected":colors,"shiftOn":colors},
         "toolbar":{"background":"color","foreground":"color","selectedForeground":"color",
             "buttonBackground":"color","buttonBorderColor":"color","activeBackground":"color","selectedBackground":"color","pressedBackground":"color","activeBorderColor":"color","buttonBorderWidth":0,"buttonCornerRadius":0},"floating":{"borderColor":"color","shadowColor":"color"}},
         "candidateBar":{"material":"panelMaterial","background":"color","foreground":"color","selectedForeground":"color","selectedBackground":"color","commentColor":"color","fontScale":1,"commentFontSize":12,"showComment":true,"commentPosition":"commentPosition","preeditForeground":"color","preeditBackground":"color","expandedBackground":"color",
             "itemBackground":"color","borderColor":"color","selectedBorderColor":"color","selectedIndicatorColor":"color","labelColor":"color","selectedLabelColor":"color","selectedCommentColor":"color","borderWidth":0,"selectedBorderWidth":0,"cornerRadius":0,"paddingX":0,"inlineGap":0}});
+    mobile["keyboard"]["keyRows"] = (0..8)
+        .map(|row| (row.to_string(), colors.clone()))
+        .collect();
+    mobile["keyboard"]["keyIds"] = ('a'..='z')
+        .chain('0'..='9')
+        .map(|id| (id.to_string(), colors.clone()))
+        .collect();
     let variant = json!({"common":common,"pc":pc_schema,"mobile":mobile});
     json!({"version":3,"meta":{"id":"id","name":"text64","author":"text64","appearance":"appearance"},"common":common,"pc":pc_schema,"mobile":mobile,"light":variant,"dark":variant})
 }
@@ -372,6 +380,9 @@ fn validate_leaf(
             .ok()
             .map(|_| value.clone()),
         "keySurface" => text.filter(|s| *s == "flat").map(|s| json!(s)),
+        "texture" => text
+            .filter(|s| matches!(*s, "none" | "grain" | "dots" | "grid" | "scanlines"))
+            .map(|s| json!(s)),
         "pressEffect" => text
             .filter(|s| {
                 matches!(

@@ -19,6 +19,9 @@ PC 列：M = macOS，W = Windows，Lp = Linux 自绘面板（`UiCapabilities::fu
 - Android 和 iOS 可[直接在键盘里切换主题](#在键盘里切换主题)。
 - v3 主题支持在基础样式、键型和键类中配置[按键特效](#按键特效)，可在键盘编辑器的「效果测试」预览。
 - 按键阴影支持横向偏移，并可叠加一层[键帽高光](#新拟态与键帽高光)，做出新拟态和立体键帽。
+- 按键支持[两色或三色渐变底色](#渐变键帽)。
+- 可用 `keyRows` 按行、`keyIds` 按单键覆盖按键颜色，见 [B.7](#b7-按键样式与选择器)。
+- 键盘背景可叠加程序生成的[颗粒、点阵、方格或横纹纹理](#a3-mobile-键盘mobilekeyboard)，无需图片。
 
 ---
 
@@ -87,7 +90,11 @@ Lk 列全部为 —，表中省略。
 | 键盘背景渐变 | `mobile.keyboard.backgroundGradient` | 2–3 个 color，等距排列 | 无 | ✓ | ✓ | Android、iOS 和 Flutter 预览按图片、渐变、纯色的顺序选择。变体可用 `[]` 关闭。未设 `background` 时以色标平均色作为纯色回退，色标 alpha 随 `backgroundOpacity` 缩放。旧版可使用显式 `background` 回退。 | P1 |
 | 键盘渐变方向 | `mobile.keyboard.backgroundGradientAngle` | 0–360°（CSS 约定） | 180°，从上到下 | ✓ | ✓ | 0° 向上，90° 向右 | P1 |
 | 背景整体不透明度 | `mobile.keyboard.backgroundOpacity` | 0–1 | 1 | ✓ | ✓ | 与各层背景色的 alpha 相乘 | P1 |
+| 键盘背景纹理 | `mobile.keyboard.backgroundTexture` | string，区分大小写：`none`、`grain`（颗粒）、`dots`（点阵）、`grid`（方格）、`scanlines`（横纹） | 无 | ○ | ○ | 程序生成，画在图片、渐变或纯色之上、按键之下。按键、扩展页面和候选栏不继承。变体可用 `none` 关闭。未知取值导入时丢弃 | P1 |
+| 纹理颜色 | `mobile.keyboard.backgroundTextureColor` | color，alpha 上限 `0x80` | 键盘背景（含渐变平均色）叠在外观底色上，亮度 ≥ 0.45 取 `#0000001F`，否则 `#FFFFFF1F` | ○ | ○ | alpha 随 `backgroundOpacity` 缩放 | P1 |
+| 纹理缩放 | `mobile.keyboard.backgroundTextureScale` | 0.5–2 | 1 | ○ | ○ | 缩放纹理单元 | P1 |
 | 按键底色 | `key.background` | color | B.6 | ✓ | ✓ | 支持半透明底色 | P0 |
+| 按键渐变 | `key.backgroundGradient`、`backgroundGradientAngle` | 2–3 个 color，等距排列；0–360°（CSS 约定） | 无；180° | ○ | ○ | 未按下时绘制，按下时用纯色 `pressedBackground`。未设 `background` 时取色标平均色。可设在 `key`、`keyTypes.*`、`keyClasses.*`，见 B.7 | P1 |
 | 按键文字色 | `key.foreground` | color | `pc.candidate.foreground` | ✓ | ✓ | 随按键样式叠加 | P0 |
 | 按键提示字色 | `key.hintForeground` | color | `pc.candidate.commentColor` | ✓ | ✓ | 随按键样式叠加 | P0 |
 | 按键圆角 | `key.cornerRadius` | 0–24 | `pc.candidate.cornerRadius × 10/11` | ✓ | ✓ | 可做方角、圆角和胶囊键帽 | P0 |
@@ -100,6 +107,8 @@ Lk 列全部为 —，表中省略。
 | 强调标点类 | `keyClasses.accentPunctuation.*` | KeyStyle | 柔和强调底色，见 B.6 | ✓ | ✓ | 应用于 `，。,.`，可覆盖 `accent` | P0 |
 | 选中态 | `keyStates.selected.*` | KeyStyle 颜色子集 | B.6 | ✓ | ✓ | 可覆盖颜色，包括阴影色 | P1 |
 | Shift 开 | `keyStates.shiftOn.*` | KeyStyle 颜色子集，仅作用于 shift 键 | 继承强调键类颜色；底色取 `key.background`，边框色取 `pc.candidate.selectedBorderColor` | ✓ | ✓ | 可覆盖颜色，包括阴影色 | P1 |
+| 按行配色 | `keyRows."0"`–`"7"`.* | KeyStyle 颜色子集 | 无 | ○ | ○ | 字母层中键值为单个 `a`–`z`、`0`–`9` 的字符键（不含 Shift），见 B.7 | P1 |
+| 单键配色 | `keyIds.<键值>`.* | KeyStyle 颜色子集，键值为 `a`–`z`、`0`–`9` | 无 | ○ | ○ | 按当前模式的键值匹配，见 B.7 | P1 |
 | 按键边框 | `key.borderColor`、`borderWidth` | color、0–2 | light `#1A222C1C`，dark `#FFFFFF16`（iOS `#FFFFFF17`）；宽 1 | ✓ | ✓ | 随按键样式叠加 | P1 |
 | 按键阴影 | `key.shadowColor`、`shadowOffsetX`、`shadowOffsetY` | color、-4–4、0–4 | `#1A222C1C`、0、1.6 | ◐ | ◐ | 彩色阴影，正值向右、向下。原生端暂未绘制 `shadowOffsetX` | P1 |
 | 阴影模糊 | `key.shadowBlur` | 0–8 | 0 | ✓（API 28+） | ✓ | 垂直偏移为 0 时可绘制环绕键帽的发光 | P1 |
@@ -118,6 +127,15 @@ Lk 列全部为 —，表中省略。
 | Android 导航栏区域 | 无字段 | — | 取 `mobile.keyboard.background` | ◐ | — | 行为约定 | P1 |
 | iOS 地球、麦克风区域 | 无字段 | — | 系统绘制 | — | — | 主题无法控制 | — |
 | 键盘几何 | `height`、`horizontalGap`、`verticalGap`、`outerInset`、`maxKeyHeight` | — | — | ✓ | ✓ | 已有，**留在 keyboard.yaml，不进主题** | — |
+
+纹理图块（各端使用同一套整数运算）：
+
+- `cell = max(1, floor(scale·density+0.5))`，单位为设备像素。之后全用整数运算，`/` 为向下取整的整除，A 为渲染 JSON 中 `backgroundTextureColor` 的 alpha；
+- 图块为正方形，边长：grain `n·cell`（`n = min(64, 256/cell)`），dots `8·cell`，grid `16·cell`，scanlines `3·cell`；
+- grain：像素 (x, y) 所在单元 `cx = x/cell`、`cy = y/cell`，alpha = `(A·(lowbias32(((cy<<16)|cx)^0x9E3779B9) >> 24) + 127) / 255`。lowbias32 按 uint32 运算、逻辑右移：`x ^= x>>16; x *= 0x7FEB352D; x ^= x>>15; x *= 0x846CA68B; x ^= x>>16`；
+- dots：圆心在 (4, 4) 个单元，半径 1.5 个单元。每个像素取 4×4 个采样点，以 1/8 像素为单位 `dx = 8x+2i+1−32·cell`、`dy = 8y+2j+1−32·cell`（i, j = 0..3），`dx²+dy² ≤ (12·cell)²` 时计入 inside；alpha = `(A·inside + 8) / 16`；
+- grid：`x < cell` 或 `y < cell` 的像素 alpha 为 A，其余为 0。scanlines：`y < cell` 的像素 alpha 为 A，其余为 0；
+- 像素按非预乘存储，RGB 取纹理颜色，alpha 为 0 的像素 RGB 也为 0。绘制时只预乘一次：`round(c·a/255)`。
 
 ### A.4 Mobile 候选栏（`mobile.candidateBar`）
 
@@ -261,6 +279,8 @@ dark:
 | 字段 | 类型 |
 |---|---|
 | `background`、`foreground`、`hintForeground` | color |
+| `backgroundGradient` | 2–3 个 color，等距排列，`[]` 关闭。同一层里渐变优先于 `background`；跨层时，最后叠加且设置了其中任一项的层生效，所以 `keyTypes.function`、`keyRows`、`keyIds` 的纯色会盖住 `key` 的渐变。未设 `background` 时取色标平均色。可设在 `key`、`keyTypes.*`、`keyClasses.*` |
+| `backgroundGradientAngle` | 0–360°，CSS 约定，0° 向上，默认 180° |
 | `pressedBackground`、`pressedForeground` | color |
 | `borderColor` | color |
 | `borderWidth` | 0–2 |
@@ -281,7 +301,7 @@ dark:
 | `pressDuration` | number，0–200 ms，默认 80 ms，超出范围时取最近边界。可设在 `key`、`keyTypes.*`、`keyClasses.*` |
 | `pressEffectColor` | color，采用 [B.8](#b8-颜色尺寸字体) 的颜色格式，解析为 RGBA。启用特效时默认取当前外观的强调色。可设在 `key`、`keyTypes.*`、`keyClasses.*`、`keyStates.*` |
 
-**叠加顺序（低 → 高）**：`key` → `keyTypes.function` 或 `keyTypes.character` → `keyTypes.space/enter/backspace/shift` → `keyClasses.accent` → `keyClasses.accentPunctuation` → `keyStates.selected` → `keyStates.shiftOn`。高层只覆盖自己设置了的字段。每层都可以在 `light:` / `dark:` 中覆盖。
+**叠加顺序（低 → 高）**：`key` → `keyTypes.function` 或 `keyTypes.character` → `keyRows.<行号>` → `keyTypes.space/enter/backspace/shift` → `keyClasses.accent` → `keyClasses.accentPunctuation` → `keyIds.<键值>` → `keyStates.selected` → `keyStates.shiftOn`。高层只覆盖自己设置了的字段。每层都可以在 `light:` / `dark:` 中覆盖。布局 `keyGroups` 的配色仍在最后叠加。
 
 `key`、`keyTypes` 和 `keyClasses` 都接受完整的阴影字段。`keyStates` 只覆盖颜色，支持 `shadowColor`、`pressedShadowColor` 和 `highlightColor`，偏移和模糊值沿用前面叠加出的样式。移动端候选项、工具栏按钮和按键预览气泡使用同一套阴影绘制逻辑。候选项和工具栏按钮绘制阴影时用基础 `key` 的阴影，气泡用对应键的样式及按下色。
 
@@ -297,6 +317,11 @@ dark:
 
 同时命中两个键类时，`accentPunctuation` 最后叠加。
 
+**行与单键（只覆盖颜色，字段同 `keyStates`）**：
+- `keyRows."0"`–`"7"`：行号是布局 JSON 中 `rows` 的下标，只作用于字母层中键值为单个 `a`–`z` 或 `0`–`9` 的字符键（键值取法同 `keyIds`），不含 Shift。`，`、`。`、方向键等其他字符键，功能键、自动加入的数字行和其他层都不受影响。
+- `keyIds.<键值>`：键值取当前模式下的 value（英文模式优先 `asciiValue`），缺省时取 label。只接受 `a`–`z` 和 `0`–`9`。
+- 其他行号、键值和非颜色字段都会忽略并写入导入报告。
+
 **状态**：
 - `keyStates.selected`：键处于选中态时。
 - `keyStates.shiftOn`：**只作用于 shift 键本身**。
@@ -304,7 +329,7 @@ dark:
 
 #### 按键特效规则与常量
 
-每个键可以同时使用一个键帽、一个叠加和一个邻键特效。将字段直接写在 `key`、`keyTypes.*` 或 `keyClasses.*` 里，根层、浅色和深色均可设置。省略字段会沿用前一层的值，使用 `none` 可关闭继承的对应特效。空格、回车、退格继承 `function`，Shift 继承 `character`，键类可再覆盖键型。`keyStates.*` 只能改特效色，后续加入的 `keyRows`、`keyIds` 也只支持这个颜色字段。
+每个键可以同时使用一个键帽、一个叠加和一个邻键特效。将字段直接写在 `key`、`keyTypes.*` 或 `keyClasses.*` 里，根层、浅色和深色均可设置。省略字段会沿用前一层的值，使用 `none` 可关闭继承的对应特效。空格、回车、退格继承 `function`，Shift 继承 `character`，键类可再覆盖键型。`keyStates.*`、`keyRows`、`keyIds` 只能改特效色。
 
 三个枚举区分大小写，非法值从源移除并写入导入报告。缺少时长时使用 80 ms，导入时丢弃非数值和 NaN。编译后的样式如果包含未知特效值，绘制时键帽回退到 `sink`，叠加和邻键回退到 `none`。编译样式的时长也限制在 0–200 ms，缺省或 NaN 使用 80 ms。
 
@@ -725,6 +750,32 @@ mobile:
       accentPunctuation: { background: "#EAD9F6", foreground: "#32261F" }
 ```
 
+### 渐变键帽
+
+给 `key` 设置 `backgroundGradient`，按键未按下时显示渐变。同时设置 `background`，不识别渐变的旧版本会用它作为纯色。功能键和强调键默认有自己的纯色底色，会盖住 `key` 的渐变，可在对应的 `keyTypes` 或 `keyClasses` 中单独设置渐变。
+
+```yaml
+version: 3
+meta: { id: example.gradient-keys, name: 渐变键帽, appearance: both }
+mobile:
+  keyboard:
+    key:
+      background: "#E9EEF7"
+      backgroundGradient: ["#FFFFFF", "#D3DCEC"]
+    keyTypes:
+      enter:
+        background: "#3E5E9C"
+        backgroundGradient: ["#5B7FC4", "#2F4A80"]
+        backgroundGradientAngle: 135
+        foreground: "#FFFFFF"
+dark:
+  mobile:
+    keyboard:
+      key:
+        background: "#2B323D"
+        backgroundGradient: ["#414B5B", "#1C2129"]
+```
+
 ### 衬线字体回退链
 
 在 `common.font.family` 中按优先顺序列出字体，用逗号分隔。解析器依序寻找设备上可用的字体，找不到时尝试等价字体，再回到平台默认字体。
@@ -940,7 +991,7 @@ theme.yaml 的 `ui:` 本机设置、`themeId`/`themeHash`、keyboard.yaml 的布
 | P0 | v3 源解析（Value 逐字段校验）；`compile_theme`；B.4 迁移与 golden 测试；写回函数改造；派生收敛到 Rust，resolved JSON 追加 `mobile`；移动端读 `mobile` 并删除 `style=="accent"` 死代码；回退改调 Rust（B.9） |
 | P1 | 主题库、分享串、粘贴导入、导入报告、真源冲突提示；键盘和候选栏 P0/P1 控件；能力表；分享串长度实测 |
 | P2 | 分隔线可在编辑器调整，按下态等细项见 A 表 |
-| 后续设计 | 带资源的 zip 包、内嵌字体、单键覆盖 `keyOverrides`、自定义键类、`keyStates.capsLock`、从 Squirrel/Weasel/Trime/fcitx5 导入 |
+| 后续设计 | 带资源的 zip 包、内嵌字体、自定义键类、`keyStates.capsLock`、从 Squirrel/Weasel/Trime/fcitx5 导入 |
 
 ---
 
