@@ -320,16 +320,43 @@ class MobileKeyboardPreview extends StatelessWidget {
           ? 'pressedShadowColor'
           : 'shadowColor',
     );
+    double number(String name) => (style[name] as num?)?.toDouble() ?? 0.0;
+    final dx = number('shadowOffsetX');
     final offset = math.max(0.0, _metric(style, 'shadowOffsetY'));
-    final blur = (style['shadowBlur'] as num?)?.toDouble() ?? 0.0;
-    final hasShadow = (offset != 0 || blur != 0) && color.a != 0;
+    final blur = number('shadowBlur');
+    final hasShadow = (dx != 0 || offset != 0 || blur != 0) && color.a != 0;
+    final highlightValue = style['highlightColor'] as Map<String, dynamic>?;
+    final highlightColor = highlightValue == null
+        ? null
+        : _rgbaColor(highlightValue);
+    final highlightOffset = Offset(
+      number('highlightOffsetX'),
+      number('highlightOffsetY'),
+    );
+    final highlightBlur = number('highlightBlur');
+    // The highlight sits on the raised key only (D2).
+    final highlight =
+        !pressed &&
+            highlightColor != null &&
+            highlightColor.a != 0 &&
+            (highlightOffset != Offset.zero || highlightBlur != 0)
+        ? BoxShadow(
+            color: highlightColor,
+            offset: highlightOffset,
+            blurRadius: highlightBlur,
+          )
+        : null;
     return (
       layers: [
+        ?highlight,
         if (hasShadow)
-          BoxShadow(color: color, offset: Offset(0, offset), blurRadius: blur),
+          BoxShadow(color: color, offset: Offset(dx, offset), blurRadius: blur),
         ?extra,
       ],
-      legacy: extra == null && (!hasShadow || blur == 0),
+      legacy:
+          extra == null &&
+          highlight == null &&
+          (!hasShadow || blur == 0 && dx == 0),
     );
   }
 

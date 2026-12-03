@@ -18,6 +18,7 @@ PC 列：M = macOS，W = Windows，Lp = Linux 自绘面板（`UiCapabilities::fu
 - 主题库分为[纯色、图片、DIY](#主题库分类)，新增 [13 款内置设计主题](themes/README.md#diy-设计主题)。
 - Android 和 iOS 可[直接在键盘里切换主题](#在键盘里切换主题)。
 - v3 主题支持在基础样式、键型和键类中配置[按键特效](#按键特效)，可在键盘编辑器的「效果测试」预览。
+- 按键阴影支持横向偏移，并可叠加一层[键帽高光](#新拟态与键帽高光)，做出新拟态和立体键帽。
 
 ---
 
@@ -100,9 +101,10 @@ Lk 列全部为 —，表中省略。
 | 选中态 | `keyStates.selected.*` | KeyStyle 颜色子集 | B.6 | ✓ | ✓ | 可覆盖颜色，包括阴影色 | P1 |
 | Shift 开 | `keyStates.shiftOn.*` | KeyStyle 颜色子集，仅作用于 shift 键 | 继承强调键类颜色；底色取 `key.background`，边框色取 `pc.candidate.selectedBorderColor` | ✓ | ✓ | 可覆盖颜色，包括阴影色 | P1 |
 | 按键边框 | `key.borderColor`、`borderWidth` | color、0–2 | light `#1A222C1C`，dark `#FFFFFF16`（iOS `#FFFFFF17`）；宽 1 | ✓ | ✓ | 随按键样式叠加 | P1 |
-| 按键阴影 | `key.shadowColor`、`shadowOffsetY` | color、0–4 | `#1A222C1C`、1.6 | ✓ | ✓ | 彩色阴影与垂直偏移 | P1 |
+| 按键阴影 | `key.shadowColor`、`shadowOffsetX`、`shadowOffsetY` | color、-4–4、0–4 | `#1A222C1C`、0、1.6 | ◐ | ◐ | 彩色阴影，正值向右、向下。原生端暂未绘制 `shadowOffsetX` | P1 |
 | 阴影模糊 | `key.shadowBlur` | 0–8 | 0 | ✓（API 28+） | ✓ | 垂直偏移为 0 时可绘制环绕键帽的发光 | P1 |
 | 按下阴影色 | `key.pressedShadowColor` | color | 沿用 `shadowColor` | ✓ | ✓ | 按住时切换为此阴影色 | P1 |
+| 键帽高光 | `key.highlightColor`、`highlightOffsetX`、`highlightOffsetY`、`highlightBlur` | color、-4–4、-4–4、0–8 | 无高光 | ○ | ○ | 按下换色时不绘制（含下沉、缩放）；上浮、光晕等不换色的按键特效保留高光，见 B.7 | P1 |
 | 键帽特效 | `pressEffect` | string，区分大小写，11 种效果及 `none`，见 B.7 | `sink` | ○ | ○ | `key`、`keyTypes.*`、`keyClasses.*` | P1 |
 | 叠加特效 | `pressOverlay` | string，区分大小写，8 种效果及 `none`，见 B.7 | `none` | ○ | ○ | `key`、`keyTypes.*`、`keyClasses.*` | P1 |
 | 邻键特效 | `pressNeighbors` | string，区分大小写，4 种效果及 `none`，见 B.7 | `none` | ○ | ○ | `key`、`keyTypes.*`、`keyClasses.*` | P1 |
@@ -264,9 +266,13 @@ dark:
 | `borderWidth` | 0–2 |
 | `cornerRadius` | 0–24 |
 | `shadowColor` | color，基础样式默认 `#1A222C1C` |
+| `shadowOffsetX` | -4–4 dp/pt，默认 0，正值向右 |
 | `shadowOffsetY` | 0–4 dp/pt，基础样式默认 1.6 |
 | `shadowBlur` | 0–8 dp/pt，默认 0。Android 需 API 28 或更高版本才绘制模糊 |
 | `pressedShadowColor` | color，按压时使用，缺省沿用 `shadowColor` |
+| `highlightColor` | color，解析为 RGBA。缺省或 alpha 为 0 时不画高光。按下且换成按下配色时不画（默认的下沉、`scale` 等）；`lift`、`glow`、`bounce` 等不换色的按键特效在按住时保留高光。`backgroundOpacity` 不缩放它。可设在 `key`、`keyTypes.*`、`keyClasses.*`、`keyStates.*` |
+| `highlightOffsetX`、`highlightOffsetY` | -4–4 dp/pt，默认 0，正值向右、向下 |
+| `highlightBlur` | 0–8 dp/pt，默认 0。Android 需 API 28 或更高版本才绘制模糊 |
 | `fontScale`、`hintFontScale` | 0.8–1.3 |
 | `fontWeight` | 9 档字重 |
 | `pressEffect` | string，`none`、`sink`、`scale`、`bounce`、`jelly`、`lift`、`glow`、`flash`、`ripple`、`outline`、`labelPop`、`colorCycle`，默认 `sink`。可设在 `key`、`keyTypes.*`、`keyClasses.*` |
@@ -277,7 +283,7 @@ dark:
 
 **叠加顺序（低 → 高）**：`key` → `keyTypes.function` 或 `keyTypes.character` → `keyTypes.space/enter/backspace/shift` → `keyClasses.accent` → `keyClasses.accentPunctuation` → `keyStates.selected` → `keyStates.shiftOn`。高层只覆盖自己设置了的字段。每层都可以在 `light:` / `dark:` 中覆盖。
 
-`key`、`keyTypes` 和 `keyClasses` 都接受完整的阴影字段。`keyStates` 只覆盖颜色，支持 `shadowColor` 和 `pressedShadowColor`，偏移和模糊值沿用前面叠加出的样式。移动端候选项、工具栏按钮和按键预览气泡使用同一套阴影绘制逻辑。候选项和工具栏按钮绘制阴影时用基础 `key` 的阴影，气泡用对应键的样式及按下色。
+`key`、`keyTypes` 和 `keyClasses` 都接受完整的阴影字段。`keyStates` 只覆盖颜色，支持 `shadowColor`、`pressedShadowColor` 和 `highlightColor`，偏移和模糊值沿用前面叠加出的样式。移动端候选项、工具栏按钮和按键预览气泡使用同一套阴影绘制逻辑。候选项和工具栏按钮绘制阴影时用基础 `key` 的阴影，气泡用对应键的样式及按下色。
 
 **按键类型**：按**当前模式下生效的 action** 决定（与 `actionForMode` 一致，`KeytaoKeyboardView.kt:6999`；字段来源 `action`/`ascii_action`，`mobile_layout.rs:67-70,81`）。`MobileCommand.type` 是自由字符串（`mobile_layout.rs:132-139`），映射：
 - `function`：`mode`、`keyboardMode`、`space`、`enter`、`backspace`（即现行柔和强调集合，`KeytaoKeyboardView.kt:7000-7011`，`KeyTaoIOSKeyboardView.swift:6816-6828`）
@@ -747,6 +753,45 @@ mobile:
       shadowOffsetY: 2
       shadowBlur: 4
       shadowColor: "#DE529866"
+```
+
+### 新拟态与键帽高光
+
+让键帽与键盘同色，阴影投向右下，高光投向左上，键帽就像从面板里浮起。功能键和强调键默认有派生的柔和底色，示例一并改为键盘色。`pressedShadowColor` 设为 `transparent` 后，按下的键既无阴影也无高光，看起来像被按进面板。
+
+```yaml
+version: 3
+meta: { id: example.softui, name: 新拟态键帽, appearance: both }
+mobile:
+  keyboard:
+    background: "#E4E9F0"
+    key:
+      background: "#E4E9F0"
+      borderWidth: 0
+      shadowColor: "#A3B1C6B3"
+      shadowOffsetX: 2
+      shadowOffsetY: 2
+      shadowBlur: 4
+      pressedShadowColor: transparent
+      highlightColor: "#FFFFFFCC"
+      highlightOffsetX: -2
+      highlightOffsetY: -2
+      highlightBlur: 4
+    keyTypes:
+      function: { background: "#E4E9F0" }
+    keyClasses:
+      accent: { background: "#E4E9F0" }
+      accentPunctuation: { background: "#E4E9F0" }
+dark:
+  mobile:
+    keyboard:
+      background: "#2B3038"
+      key: { background: "#2B3038", shadowColor: "#111418CC", highlightColor: "#FFFFFF1F" }
+      keyTypes:
+        function: { background: "#2B3038" }
+      keyClasses:
+        accent: { background: "#2B3038" }
+        accentPunctuation: { background: "#2B3038" }
 ```
 
 ### 在一个外观中关闭渐变

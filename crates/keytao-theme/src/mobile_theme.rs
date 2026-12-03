@@ -643,7 +643,8 @@ pub(crate) fn sanitize_mobile_number(field: &str, value: f64) -> Option<f64> {
         "paddingX" => (0.0, 28.0),
         "inlineGap" => (0.0, 18.0),
         "shadowOffsetY" => (0.0, 4.0),
-        "shadowBlur" => (0.0, 8.0),
+        "shadowOffsetX" | "highlightOffsetX" | "highlightOffsetY" => (-4.0, 4.0),
+        "shadowBlur" | "highlightBlur" => (0.0, 8.0),
         "pressDuration" => (0.0, 200.0),
         "fontScale" | "hintFontScale" => (0.8, 1.3),
         "commentFontSize" => (9.0, 24.0),
@@ -728,6 +729,7 @@ fn is_color_field(field: &str) -> bool {
             | "borderColor"
             | "shadowColor"
             | "pressedShadowColor"
+            | "highlightColor"
             | "pressEffectColor"
             | "swipeHintForeground"
             | "selectedForeground"
@@ -1102,6 +1104,68 @@ mod tests {
             theme.mobile["keyboard"]["keyStates"]["shiftOn"]["pressEffectColor"],
             json!({"red": 18, "green": 52, "blue": 86, "alpha": 255})
         );
+    }
+
+    #[test]
+    fn highlight_color_resolves_to_rgba_in_key_and_states() {
+        let source = press_fx_source(json!({
+            "key": {"highlightColor": "#FFFFFFCC"},
+            "keyStates": {"selected": {"highlightColor": "#123456"}}
+        }));
+        let source = parse_theme_source_json(&source.to_string()).unwrap();
+        assert!(source.report.unknown.is_empty(), "{:?}", source.report);
+        let theme = resolve_theme_source(&source, EffectiveColorScheme::Light);
+        let key = json!({"red": 255, "green": 255, "blue": 255, "alpha": 0xCC});
+        assert_eq!(theme.mobile["keyboard"]["key"]["highlightColor"], key);
+        let style = |selected| {
+            resolve_mobile_key_style(
+                &theme.mobile,
+                &self::key(json!({"label": "a"})),
+                false,
+                selected,
+                false,
+            )["highlightColor"]
+                .clone()
+        };
+        assert_eq!(style(false), key);
+        assert_eq!(
+            style(true),
+            json!({"red": 18, "green": 52, "blue": 86, "alpha": 255})
+        );
+    }
+
+    #[test]
+    fn shadow_stack_numbers_clamp_through_the_source() {
+        let source = press_fx_source(json!({
+            "key": {
+                "shadowOffsetX": 5, "shadowOffsetY": -1,
+                "highlightOffsetY": -9, "highlightBlur": 9
+            },
+            "keyTypes": {"function": {"highlightOffsetX": -2.5}}
+        }));
+        let source = parse_theme_source_json(&source.to_string()).unwrap();
+        let report = &source.report;
+        assert!(
+            report.unknown.is_empty() && report.dropped.is_empty(),
+            "{report:?}"
+        );
+        for field in [
+            "shadowOffsetX",
+            "shadowOffsetY",
+            "highlightOffsetY",
+            "highlightBlur",
+        ] {
+            assert!(report
+                .clamped
+                .contains(&format!("mobile.keyboard.key.{field}")));
+        }
+        let keyboard =
+            &resolve_theme_source(&source, EffectiveColorScheme::Light).mobile["keyboard"];
+        assert_eq!(keyboard["key"]["shadowOffsetX"], 4.0);
+        assert_eq!(keyboard["key"]["shadowOffsetY"], 0.0);
+        assert_eq!(keyboard["key"]["highlightOffsetY"], -4.0);
+        assert_eq!(keyboard["key"]["highlightBlur"], 8.0);
+        assert_eq!(keyboard["keyTypes"]["function"]["highlightOffsetX"], -2.5);
     }
 
     #[test]
@@ -1710,9 +1774,16 @@ mod tests {
             ("fontScale", 0.8, 1.3),
             ("hintFontScale", 0.8, 1.3),
             ("pressDuration", 0.0, 200.0),
+            ("highlightBlur", 0.0, 8.0),
         ] {
             assert_eq!(sanitize_mobile_number(field, -1.0), Some(low));
             assert_eq!(sanitize_mobile_number(field, high + 1.0), Some(high));
+            assert_eq!(sanitize_mobile_number(field, f64::NAN), None);
+        }
+        for field in ["shadowOffsetX", "highlightOffsetX", "highlightOffsetY"] {
+            assert_eq!(sanitize_mobile_number(field, -5.0), Some(-4.0));
+            assert_eq!(sanitize_mobile_number(field, -3.0), Some(-3.0));
+            assert_eq!(sanitize_mobile_number(field, 5.0), Some(4.0));
             assert_eq!(sanitize_mobile_number(field, f64::NAN), None);
         }
         let mobile = theme(
