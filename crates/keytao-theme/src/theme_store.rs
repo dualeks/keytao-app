@@ -51,6 +51,10 @@ const BUILT_IN_THEMES: &[(&str, &str)] = &[
     ("keytao.neon", include_str!("../presets/neon.yaml")),
     ("keytao.sunset", include_str!("../presets/sunset.yaml")),
     ("keytao.dunhuang", include_str!("../presets/dunhuang.yaml")),
+    ("keytao.nebula", include_str!("../presets/nebula.yaml")),
+    ("keytao.keycap-latte", include_str!("../presets/keycap-latte.yaml")),
+    ("keytao.candy-pill", include_str!("../presets/candy-pill.yaml")),
+    ("keytao.eink", include_str!("../presets/eink.yaml")),
     ("keytao.art-ink", include_str!("../../../docs/themes/recipes/ink.json")),
     ("keytao.art-tide", include_str!("../../../docs/themes/recipes/tide.json")),
     ("keytao.art-dune", include_str!("../../../docs/themes/recipes/dune.json")),
@@ -58,6 +62,23 @@ const BUILT_IN_THEMES: &[(&str, &str)] = &[
     ("keytao.art-pearl", include_str!("../../../docs/themes/recipes/pearl.json")),
     ("keytao.art-amethyst", include_str!("../../../docs/themes/recipes/amethyst.json")),
     ("keytao.art-cyanotype", include_str!("../../../docs/themes/recipes/cyanotype.json")),
+];
+
+// These designer built-ins are listed under the DIY tab.
+const DIY_BUILT_IN_IDS: &[&str] = &[
+    "keytao.qinghua",
+    "keytao.mojin",
+    "keytao.sakura-plum",
+    "keytao.handheld",
+    "keytao.terminal",
+    "keytao.high-contrast",
+    "keytao.neon",
+    "keytao.sunset",
+    "keytao.dunhuang",
+    "keytao.nebula",
+    "keytao.keycap-latte",
+    "keytao.candy-pill",
+    "keytao.eink",
 ];
 
 static STORE_LOCK: Mutex<()> = Mutex::new(());
@@ -357,7 +378,7 @@ fn preview_colors(source: &ThemeSource, scheme: EffectiveColorScheme) -> ThemePr
 }
 
 fn theme_category(source: &ThemeSource, built_in: bool) -> &'static str {
-    if !built_in {
+    if !built_in || DIY_BUILT_IN_IDS.contains(&source.id()) {
         return "diy";
     }
     let has_image = [EffectiveColorScheme::Light, EffectiveColorScheme::Dark]
@@ -3206,9 +3227,9 @@ pub(crate) mod tests {
         let solid_count = listed.iter().filter(|t| t.category == "solid").count();
         let image_count = listed.iter().filter(|t| t.category == "image").count();
         let diy_count = listed.iter().filter(|t| t.category == "diy").count();
-        assert_eq!(solid_count, 22);
+        assert_eq!(solid_count, 13);
         assert_eq!(image_count, 7);
-        assert_eq!(diy_count, 1);
+        assert_eq!(diy_count, 14);
         assert_eq!(
             listed.iter().find(|t| t.id == "keytao.art-ink").unwrap().category,
             "image"
@@ -3217,6 +3238,17 @@ pub(crate) mod tests {
             listed.iter().find(|t| t.id == "keytao.default").unwrap().category,
             "solid"
         );
+        for (id, category) in [
+            ("keytao.neon", "diy"),
+            ("keytao.nebula", "diy"),
+            ("keytao.celadon", "solid"),
+        ] {
+            assert_eq!(
+                listed.iter().find(|t| t.id == id).unwrap().category,
+                category,
+                "{id}"
+            );
+        }
         assert_eq!(
             listed.iter().find(|t| t.id == copy_id).unwrap().category,
             "diy"
