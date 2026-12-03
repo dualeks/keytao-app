@@ -395,6 +395,9 @@ impl KeyOutcome {
     /// A session without a usable engine must not swallow the key: the client
     /// keeps it rather than losing it to an input method that cannot compose.
     fn from_result(result: Option<KeyProcessResult>) -> Self {
+        // Every engine-processed key funnels here; a Lua processor may have
+        // written a request file.
+        crate::request_claim();
         match result {
             Some(result) => KeyOutcome::Publish {
                 state: Box::new(result.state),

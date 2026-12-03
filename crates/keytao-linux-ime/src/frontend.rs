@@ -6,13 +6,19 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub enum Event {
+    Frontend(&'static str, bool),
+    /// Re-check `stopping` without changing readiness.
+    Wake,
+}
+
 pub struct Frontend {
     name: &'static str,
-    events: Sender<(&'static str, bool)>,
+    events: Sender<Event>,
 }
 
 impl Frontend {
-    pub fn new(name: &'static str, events: &Sender<(&'static str, bool)>) -> Self {
+    pub fn new(name: &'static str, events: &Sender<Event>) -> Self {
         Self {
             name,
             events: events.clone(),
@@ -20,13 +26,13 @@ impl Frontend {
     }
 
     pub fn connected(&self) {
-        let _ = self.events.send((self.name, true));
+        let _ = self.events.send(Event::Frontend(self.name, true));
     }
 }
 
 impl Drop for Frontend {
     fn drop(&mut self) {
-        let _ = self.events.send((self.name, false));
+        let _ = self.events.send(Event::Frontend(self.name, false));
     }
 }
 
@@ -71,8 +77,10 @@ impl Drop for ReadyFile {
 
 pub fn wait_for_frontends(
     path: PathBuf,
-    events: Receiver<(&'static str, bool)>,
+    events: Receiver<Event>,
     mut remaining: usize,
+    // `Some` when no stop wake arrives on `events`: re-check `stopping` this often.
+    stop_poll: Option<Duration>,
     stopping: impl Fn() -> bool,
 ) -> Result<(), String> {
     let mut ready = ReadyFile {
@@ -88,10 +96,21 @@ pub fn wait_for_frontends(
         if stopping() {
             return Ok(());
         }
-        match events.recv_timeout(Duration::from_millis(50)) {
+        // Block until an event, a stop wake or the last sender closing; only
+        // the startup deadline and a missing stop wake need a timeout.
+        let until_deadline = deadline.checked_duration_since(Instant::now());
+        let event = match [until_deadline, stop_poll].into_iter().flatten().min() {
+            Some(timeout) => events.recv_timeout(timeout),
+            None => events.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match event {
+            Ok(Event::Wake) => {}
             Ok(event) => {
                 let mut last_stopped = None;
-                for (name, connected) in std::iter::once(event).chain(events.try_iter()) {
+                for event in std::iter::once(event).chain(events.try_iter()) {
+                    let Event::Frontend(name, connected) = event else {
+                        continue;
+                    };
                     if connected {
                         ready.active.insert(name);
                     } else {
@@ -122,7 +141,7 @@ pub fn wait_for_frontends(
     }
 }
 
-pub fn channel() -> (Sender<(&'static str, bool)>, Receiver<(&'static str, bool)>) {
+pub fn channel() -> (Sender<Event>, Receiver<Event>) {
     mpsc::channel()
 }
 
@@ -144,7 +163,7 @@ mod tests {
         let (tx, rx) = channel();
         drop(Frontend::new("wayland", &tx));
         drop(tx);
-        let result = wait_for_frontends(path.clone(), rx, 1, || false);
+        let result = wait_for_frontends(path.clone(), rx, 1, None, || false);
         assert!(result.unwrap_err().contains("last stopped: wayland"));
         assert!(!path.exists());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -174,7 +193,7 @@ mod tests {
         drop(Frontend::new("wayland", &tx));
         drop(xim);
         drop(tx);
-        let result = wait_for_frontends(path.clone(), rx, 2, || false);
+        let result = wait_for_frontends(path.clone(), rx, 2, None, || false);
         assert!(result.unwrap_err().contains("last stopped: xim"));
         assert!(!path.exists());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -191,7 +210,7 @@ mod tests {
         ibus.connected();
         drop(ibus);
         drop(tx);
-        let result = wait_for_frontends(path.clone(), rx, 2, || false);
+        let result = wait_for_frontends(path.clone(), rx, 2, None, || false);
         assert!(result.unwrap_err().contains("last stopped: ibus"));
         assert!(!path.exists());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -210,7 +229,7 @@ mod tests {
         let stop = stopping.clone();
         let ready_path = path.clone();
         let monitor = std::thread::spawn(move || {
-            wait_for_frontends(ready_path, rx, 1, || stop.load(Ordering::Relaxed))
+            wait_for_frontends(ready_path, rx, 1, None, || stop.load(Ordering::Relaxed))
         });
         frontend.connected();
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -219,9 +238,69 @@ mod tests {
         }
         let record = fs::read_to_string(&path);
         stopping.store(true, Ordering::Relaxed);
+        tx.send(Event::Wake).unwrap();
         assert!(monitor.join().unwrap().is_ok());
         assert_eq!(record.unwrap(), format!("{} wayland\n", std::process::id()));
         assert!(!path.exists());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_idle_daemon_does_not_poll_for_shutdown() {
+        use std::sync::{
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+            Arc,
+        };
+        let path = path("idle");
+        let (tx, rx) = channel();
+        let frontend = Frontend::new("wayland", &tx);
+        let stopping = Arc::new(AtomicBool::new(false));
+        let checks = Arc::new(AtomicUsize::new(0));
+        let (stop, counted) = (stopping.clone(), checks.clone());
+        let ready_path = path.clone();
+        let monitor = std::thread::spawn(move || {
+            wait_for_frontends(ready_path, rx, 1, None, || {
+                counted.fetch_add(1, Ordering::Relaxed);
+                stop.load(Ordering::Relaxed)
+            })
+        });
+        frontend.connected();
+        std::thread::sleep(Duration::from_millis(300));
+        let idle_checks = checks.load(Ordering::Relaxed);
+        stopping.store(true, Ordering::Relaxed);
+        tx.send(Event::Wake).unwrap();
+        assert!(monitor.join().unwrap().is_ok());
+        assert!(idle_checks <= 3, "woke {idle_checks} times in 300 ms idle");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_stop_without_a_wake_is_seen_on_the_stop_poll() {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+        let path = path("stop-poll");
+        let (tx, rx) = channel();
+        let frontend = Frontend::new("wayland", &tx);
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stop = stopping.clone();
+        let ready_path = path.clone();
+        let (done_tx, done_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result =
+                wait_for_frontends(ready_path, rx, 1, Some(Duration::from_millis(50)), || {
+                    stop.load(Ordering::Relaxed)
+                });
+            let _ = done_tx.send(result);
+        });
+        frontend.connected();
+        // Let the monitor handle the event and block again before the stop.
+        std::thread::sleep(Duration::from_millis(100));
+        stopping.store(true, Ordering::Relaxed);
+        let result = done_rx.recv_timeout(Duration::from_secs(1));
+        assert!(matches!(result, Ok(Ok(()))), "stop not seen within 1 s");
+        drop(frontend);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -230,7 +309,7 @@ mod tests {
         let path = path("disconnected");
         let (tx, rx) = channel();
         drop(tx);
-        assert!(wait_for_frontends(path.clone(), rx, 0, || false).is_err());
+        assert!(wait_for_frontends(path.clone(), rx, 0, None, || false).is_err());
         assert!(!path.exists());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }

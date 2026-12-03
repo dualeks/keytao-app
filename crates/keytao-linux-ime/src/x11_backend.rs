@@ -941,6 +941,7 @@ impl ServerHandler<MyServer> for KeyTaoHandler {
                 ) {
                     self.apply_ime_state(server, user_ic, result.state)?;
                     runtime_log::record_keystroke(started.elapsed().as_secs_f64() * 1000.0);
+                    crate::request_claim();
                 } else if is_shift_key(keysym) {
                     if let Some(result) = user_ic
                         .user_data
@@ -949,6 +950,7 @@ impl ServerHandler<MyServer> for KeyTaoHandler {
                     {
                         let applied = self.apply_ime_state(server, user_ic, result.state);
                         runtime_log::record_keystroke(started.elapsed().as_secs_f64() * 1000.0);
+                        crate::request_claim();
                         applied?;
                     }
                 } else if key_policy::should_forward_chord_release(
@@ -970,6 +972,7 @@ impl ServerHandler<MyServer> for KeyTaoHandler {
                         let consumed = result.accepted;
                         self.apply_ime_state(server, user_ic, result.state)?;
                         runtime_log::record_keystroke(started.elapsed().as_secs_f64() * 1000.0);
+                        crate::request_claim();
                         return Ok(consumed);
                     }
                 }
@@ -1052,6 +1055,7 @@ impl ServerHandler<MyServer> for KeyTaoHandler {
         let consumed = result.accepted;
         let applied = self.apply_ime_state(server, user_ic, result.state);
         runtime_log::record_keystroke(started.elapsed().as_secs_f64() * 1000.0);
+        crate::request_claim();
         applied?;
         Ok(consumed)
     }

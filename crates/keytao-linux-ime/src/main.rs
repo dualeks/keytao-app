@@ -177,10 +177,153 @@ const LOG_RETENTION_DAYS: usize = 3;
 
 #[cfg(target_os = "linux")]
 static STOP_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// eventfd the signal handler writes so the blocked main loop notices a stop.
+#[cfg(target_os = "linux")]
+static STOP_WAKE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
 #[cfg(target_os = "linux")]
 extern "C" fn request_stop(_: libc::c_int) {
     STOP_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    let fd = STOP_WAKE_FD.load(std::sync::atomic::Ordering::Relaxed);
+    if fd >= 0 {
+        // write(2) is async-signal-safe; keep the interrupted thread's errno.
+        unsafe {
+            let errno = *libc::__errno_location();
+            let one = 1u64;
+            libc::write(fd, std::ptr::addr_of!(one).cast(), 8);
+            *libc::__errno_location() = errno;
+        }
+    }
+}
+
+/// Turn a stop signal into a frontend-channel wake so `wait_for_frontends`
+/// can block. Returns false when no forwarder runs; the caller must then poll
+/// `STOP_REQUESTED`.
+#[cfg(target_os = "linux")]
+fn forward_stop_signal(events: std::sync::mpsc::Sender<frontend::Event>) -> bool {
+    let fd = STOP_WAKE_FD.load(std::sync::atomic::Ordering::Relaxed);
+    if fd < 0 {
+        return false;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("stop-signal".into())
+        .spawn(move || {
+            let mut counter = 0u64;
+            while !STOP_REQUESTED.load(std::sync::atomic::Ordering::Relaxed) {
+                let read = unsafe { libc::read(fd, std::ptr::addr_of_mut!(counter).cast(), 8) };
+                let error = std::io::Error::last_os_error();
+                if read < 0 && error.kind() != std::io::ErrorKind::Interrupted {
+                    tracing::warn!("stop-signal forwarder stopped: {error}");
+                    return;
+                }
+            }
+            let _ = events.send(frontend::Event::Wake);
+        });
+    if let Err(error) = &spawned {
+        tracing::warn!(
+            "cannot start stop-signal forwarder ({error}); checking for stop every second"
+        );
+    }
+    spawned.is_ok()
+}
+
+/// Wakes the reload watcher to claim Lua-action and redeploy requests.
+#[cfg(target_os = "linux")]
+static CLAIM_REQUEST: std::sync::OnceLock<std::sync::mpsc::SyncSender<()>> =
+    std::sync::OnceLock::new();
+
+/// Call after the engine handled a key: an in-process Lua may have written a
+/// request. Never blocks and never does I/O; at most one claim is pending.
+#[cfg(target_os = "linux")]
+pub(crate) fn request_claim() {
+    if let Some(requests) = CLAIM_REQUEST.get() {
+        let _ = requests.try_send(());
+    }
+}
+
+/// Idle safety net for request writers the stamp-directory watch cannot see:
+/// request files under runtime/<package>/ and the runtime/ migration marker.
+#[cfg(any(target_os = "linux", test))]
+const RELOAD_SAFETY_NET: std::time::Duration = std::time::Duration::from_secs(5);
+/// The previous poll cadence, kept only while a package switch retry is pending.
+#[cfg(any(target_os = "linux", test))]
+const RELOAD_RETRY_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+#[cfg(any(target_os = "linux", test))]
+fn reload_wait(retry_pending: bool) -> std::time::Duration {
+    if retry_pending {
+        RELOAD_RETRY_WAIT
+    } else {
+        RELOAD_SAFETY_NET
+    }
+}
+
+/// Nudge the reload watcher whenever an entry in `dir` (the stamp's directory)
+/// is written, created, renamed in or re-attributed. A spurious wake costs one
+/// claim and one `gate.pending()`.
+// ponytail: a deleted or replaced `dir` drops the watch silently; the 5 s
+// safety net then covers the stamp until the daemon restarts.
+#[cfg(target_os = "linux")]
+fn watch_stamp_dir(
+    dir: &std::path::Path,
+    wake: std::sync::mpsc::SyncSender<()>,
+) -> Result<(), String> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    // CLOEXEC: deploy, redeploy and xdg-open children must not inherit it.
+    let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+    if raw < 0 {
+        return Err(format!(
+            "inotify_init1: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    let mask = libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE | libc::IN_ATTRIB;
+    if unsafe { libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), mask) } < 0 {
+        return Err(format!(
+            "inotify_add_watch: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    std::thread::Builder::new()
+        .name("reload-stamp-watch".into())
+        .spawn(move || {
+            // Events are wake-ups only; names are not parsed. The buffer must
+            // hold one event with a full name or read() fails with EINVAL.
+            let mut events = [0u8; 4096];
+            loop {
+                let read =
+                    unsafe { libc::read(fd.as_raw_fd(), events.as_mut_ptr().cast(), events.len()) };
+                if read <= 0 {
+                    let error = std::io::Error::last_os_error();
+                    if read < 0 && error.kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    tracing::warn!("reload stamp watch stopped ({error}); checking every 5 s");
+                    return;
+                }
+                if let Err(std::sync::mpsc::TrySendError::Disconnected(())) = wake.try_send(()) {
+                    return;
+                }
+            }
+        })
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod reload_wait_tests {
+    #[test]
+    fn only_a_pending_package_switch_polls_before_the_safety_net() {
+        assert_eq!(
+            super::reload_wait(true),
+            std::time::Duration::from_millis(500)
+        );
+        assert_eq!(super::reload_wait(false), std::time::Duration::from_secs(5));
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -242,12 +385,27 @@ fn install_reload_watcher(
         tracing::warn!("cannot determine reload stamp path; engine reload watcher disabled");
         return false;
     };
+    let (claim_tx, claim_rx) = std::sync::mpsc::sync_channel(1);
+    // Watch before the first pass so no stamp write can fall between them.
+    if let Some(dir) = gate.path().parent() {
+        if let Err(error) = watch_stamp_dir(dir, claim_tx.clone()) {
+            tracing::warn!(
+                "cannot watch {} ({error}); reload stamp checked every 5 s",
+                dir.display()
+            );
+        }
+    }
+    // The first pass runs at once: a stamp written during startup has no event.
+    let _ = claim_tx.try_send(());
+    let _ = CLAIM_REQUEST.set(claim_tx);
 
     if let Err(e) = std::thread::Builder::new()
         .name("reload-watcher".into())
         .spawn(move || {
+            let mut retry_pending = false;
             loop {
-                std::thread::sleep(std::time::Duration::from_millis(500));
+                // A handled key, a stamp-directory change, a retry or the safety net.
+                let _ = claim_rx.recv_timeout(reload_wait(std::mem::take(&mut retry_pending)));
                 if let Some(root) = gate.path().parent() {
                     if let Some(action) = keytao_core::deploy_child::claim_lua_action(root) {
                         open_word_window(root, &action);
@@ -289,8 +447,8 @@ fn install_reload_watcher(
                             }
                         }
                     }
-                    // The request stays pending: the next tick retries it.
-                    Err(e) if e == keytao_core::PACKAGE_SWITCH_PENDING => {}
+                    // The request stays pending: retry on the old 500 ms cadence.
+                    Err(e) if e == keytao_core::PACKAGE_SWITCH_PENDING => retry_pending = true,
                     Err(e) => tracing::error!("input engine reload failed: {e}"),
                 }
             }
@@ -404,6 +562,14 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        let stop_wake = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC) };
+        if stop_wake < 0 {
+            tracing::warn!(
+                "cannot create stop eventfd ({}); checking for stop every second",
+                std::io::Error::last_os_error()
+            );
+        }
+        STOP_WAKE_FD.store(stop_wake, std::sync::atomic::Ordering::Relaxed);
         unsafe {
             libc::signal(libc::SIGTERM, request_stop as libc::sighandler_t);
             libc::signal(libc::SIGINT, request_stop as libc::sighandler_t);
@@ -491,6 +657,8 @@ fn main() {
         }
 
         let (frontend_tx, frontend_rx) = frontend::channel();
+        let stop_poll = (!forward_stop_signal(frontend_tx.clone()))
+            .then_some(std::time::Duration::from_secs(1));
         let backend_count = [
             selected.xim,
             selected.ibus,
@@ -569,7 +737,7 @@ fn main() {
         drop(frontend_tx);
         drop(startup_activity);
         if let Err(error) =
-            frontend::wait_for_frontends(ready_path, frontend_rx, backend_count, || {
+            frontend::wait_for_frontends(ready_path, frontend_rx, backend_count, stop_poll, || {
                 STOP_REQUESTED.load(std::sync::atomic::Ordering::Relaxed)
             })
         {
