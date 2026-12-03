@@ -312,6 +312,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         return .rime
     }
     private var rimeOptionsState = KeyTaoRimeOptionsState.empty
+    var themeOptionsForOpenPanel: [KeyTaoThemeOption]?
     // Keep engine schema identity independent of transient panel state.
     private var currentRimeSchemaID: String?
     private var englishSchemaID: String?
@@ -688,6 +689,16 @@ final class KeyTaoIOSKeyboardView: UIView {
         if navigation.panel != .function(.settings) {
             resetExpandedCandidateScroll()
         }
+        expandedCandidateItemsCacheSignature = ""
+        expandedCandidateItemsCache = []
+        invalidateLayoutAndDisplay()
+    }
+
+    func markCurrentTheme(_ id: String) {
+        for index in rimeOptionsState.themes.indices {
+            rimeOptionsState.themes[index].current = rimeOptionsState.themes[index].id == id
+        }
+        themeOptionsForOpenPanel = rimeOptionsState.themes
         expandedCandidateItemsCacheSignature = ""
         expandedCandidateItemsCache = []
         invalidateLayoutAndDisplay()
@@ -5904,6 +5915,50 @@ final class KeyTaoIOSKeyboardView: UIView {
                     )
                 })
             }
+            if rimeOptionsState.showThemeAccessHint {
+                let sectionIndex = Int.min + items.count
+                items.append(CandidateDrawItem(
+                    identifierIndex: sectionIndex, selectIndex: sectionIndex,
+                    label: "主题", text: "", comment: nil,
+                    selected: false, global: false, command: nil, style: .section
+                ))
+                let hintIndex = Int.min + items.count
+                items.append(CandidateDrawItem(
+                    identifierIndex: hintIndex, selectIndex: hintIndex,
+                    label: "开启「允许完全访问」后可切换主题", text: "", comment: nil,
+                    selected: false, global: false, command: nil, style: .empty
+                ))
+                return items
+            }
+            let themeSections = [("solid", "纯色"), ("image", "图片"), ("diy", "DIY")]
+            for (category, title) in themeSections {
+                let themes = rimeOptionsState.themes.filter { $0.category == category }
+                guard !themes.isEmpty else { continue }
+                let sectionIndex = Int.min + items.count
+                items.append(CandidateDrawItem(
+                    identifierIndex: sectionIndex, selectIndex: sectionIndex,
+                    label: "主题 · \(title)", text: "", comment: nil,
+                    selected: false, global: false, command: nil, style: .section
+                ))
+                for theme in themes {
+                    let themeIndex = Int.min + items.count
+                    items.append(CandidateDrawItem(
+                        identifierIndex: themeIndex,
+                        selectIndex: themeIndex,
+                        label: "",
+                        text: theme.name,
+                        comment: nil,
+                        selected: theme.current,
+                        global: false,
+                        command: KeyTaoKeyCommand(
+                            type: KeyTaoCommandType.setting,
+                            value: "theme",
+                            fallbackValue: theme.id
+                        ),
+                        style: .schema
+                    ))
+                }
+            }
             return items
         }
         let source = !expandedCandidates.isEmpty
@@ -6604,6 +6659,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         colorPickerEntryAccent = nil
         cancelPendingAccentPreview()
         rimeOptionsState = .empty
+        themeOptionsForOpenPanel = nil
         rimeOptionsLoading = functionPanelActive && functionPanelMode == .rime
         schemeOperationProgress = nil
         rimeSchemaSelection = nil

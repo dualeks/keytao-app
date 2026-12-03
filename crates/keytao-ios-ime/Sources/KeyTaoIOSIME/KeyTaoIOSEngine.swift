@@ -204,6 +204,31 @@ struct KeyTaoKeyboardOption: Equatable {
     var recommended: Bool
 }
 
+struct KeyTaoThemeOption: Decodable, Equatable {
+    let id: String
+    let name: String
+    let category: String
+    var current: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, category, current, builtIn
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        current = try values.decode(Bool.self, forKey: .current)
+        let rawCategory = try values.decodeIfPresent(String.self, forKey: .category) ?? ""
+        switch rawCategory {
+        case "solid", "image", "diy":
+            category = rawCategory
+        default:
+            category = try values.decode(Bool.self, forKey: .builtIn) ? "solid" : "diy"
+        }
+    }
+}
+
 struct KeyTaoRimeOptionsState: Equatable {
     var schemas: [KeyTaoRimeSchema]
     var currentSchema: KeyTaoRimeSchema?
@@ -212,6 +237,8 @@ struct KeyTaoRimeOptionsState: Equatable {
     var options: [String: Bool]
     var packages: [KeyTaoRimePackage]
     var keyboards: [KeyTaoKeyboardOption] = []
+    var themes: [KeyTaoThemeOption] = []
+    var showThemeAccessHint = false
 
     static let empty = KeyTaoRimeOptionsState(
         schemas: [],
@@ -220,7 +247,8 @@ struct KeyTaoRimeOptionsState: Equatable {
         switches: [],
         options: [:],
         packages: [],
-        keyboards: []
+        keyboards: [],
+        themes: []
     )
 }
 
@@ -791,6 +819,23 @@ final class KeyTaoIOSEngine {
         return path.withCString { pathPtr in
             id.withCString { idPtr in
                 keytao_apply_keyboard(pathPtr, idPtr)
+            }
+        }
+    }
+
+    func listThemes() -> [KeyTaoThemeOption] {
+        let path = KeyTaoIOSPaths.themeFile(userRoot: userRoot).path
+        guard let json = path.withCString({ ownedCString(keytao_list_themes_json($0)) }) else {
+            return []
+        }
+        return (try? JSONDecoder().decode([KeyTaoThemeOption].self, from: Data(json.utf8))) ?? []
+    }
+
+    func applyTheme(id: String) -> Bool {
+        let path = KeyTaoIOSPaths.themeFile(userRoot: userRoot).path
+        return path.withCString { pathPtr in
+            id.withCString { idPtr in
+                keytao_apply_theme(pathPtr, idPtr)
             }
         }
     }

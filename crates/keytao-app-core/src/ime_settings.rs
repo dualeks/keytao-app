@@ -91,13 +91,14 @@ fn ime_ui_settings_from_paths(
         }
     }
     let theme = keytao_theme::ThemeResolver::new(None, Some(theme_path.clone())).current();
-    if [
-        theme.panel.background_image.as_deref(),
-        theme.mobile["keyboard"]["backgroundImage"].as_str(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(crate::theme_library::is_bundled_background)
+    if cfg!(any(target_os = "android", target_os = "ios"))
+        || [
+            theme.panel.background_image.as_deref(),
+            theme.mobile["keyboard"]["backgroundImage"].as_str(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(crate::theme_library::is_bundled_background)
     {
         if let Err(error) = crate::theme_library::install_theme_backgrounds(&theme_path) {
             tracing::warn!(%error, "Could not install theme backgrounds");

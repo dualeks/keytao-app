@@ -391,6 +391,13 @@ char *keytao_list_keyboards_json(const char *user_keyboard_path);
 
 bool keytao_apply_keyboard(const char *user_keyboard_path, const char *keyboard_id);
 
+/**
+ * Return the visible themes as JSON. Free the result with keytao_free_string.
+ */
+char *keytao_list_themes_json(const char *theme_path);
+
+bool keytao_apply_theme(const char *theme_path, const char *theme_id);
+
 char *keytao_session_state_json(void *session);
 
 char *keytao_session_process_key_json(void *session, uint32_t keyval, uint32_t modifiers);

@@ -843,6 +843,43 @@ pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeApplyKe
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeListThemesJson(
+    mut env: JNIEnv<'_>,
+    _receiver: JObject<'_>,
+    theme_path: JString<'_>,
+) -> jstring {
+    let json = android_jni_guard("nativeListThemesJson", None, || {
+        let path = optional_jni_path(&mut env, theme_path)?;
+        let themes = keytao_theme::theme_store::list_switcher_themes(&path).ok()?;
+        serde_json::to_string(&themes).ok()
+    });
+    jni_string(&mut env, json.as_deref().unwrap_or("[]"))
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeApplyTheme(
+    mut env: JNIEnv<'_>,
+    _receiver: JObject<'_>,
+    theme_path: JString<'_>,
+    theme_id: JString<'_>,
+) -> jboolean {
+    android_jni_guard("nativeApplyTheme", 0, || {
+        let Some(path) = optional_jni_path(&mut env, theme_path) else {
+            return 0;
+        };
+        let Some(id) = optional_jni_text(&mut env, theme_id) else {
+            return 0;
+        };
+        // ponytail: App and IME writes are atomic, with the last writer winning.
+        crate::theme_library::apply_theme_at(&path, &id)
+            .is_ok()
+            .into()
+    })
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeEngineEnabled(
     mut env: JNIEnv<'_>,
     _receiver: JObject<'_>,

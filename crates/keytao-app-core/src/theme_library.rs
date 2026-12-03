@@ -166,11 +166,15 @@ pub fn set_theme_editor_color_scheme(
 
 pub fn apply_theme(host: impl ImeHost, id: &str) -> Result<(), String> {
     let path = theme_path(&host)?;
-    if let Err(error) = install_theme_backgrounds(&path) {
+    apply_theme_at(&path, id)?;
+    notify_mobile(&host, &path)
+}
+
+pub fn apply_theme_at(theme_path: &Path, id: &str) -> Result<(), String> {
+    if let Err(error) = install_theme_backgrounds(theme_path) {
         tracing::warn!(%error, "Could not install theme backgrounds");
     }
-    theme_store::apply_theme(&path, id)?;
-    notify_mobile(&host, &path)
+    theme_store::apply_theme(theme_path, id)
 }
 
 pub fn duplicate_theme(host: impl ImeHost, id: &str) -> Result<String, String> {

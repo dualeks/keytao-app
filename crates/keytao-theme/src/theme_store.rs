@@ -425,6 +425,20 @@ pub fn list_themes(theme_path: &Path) -> Result<Vec<ThemeSummary>, String> {
         .collect()
 }
 
+/// List themes visible in the keyboard switcher, retaining the current theme.
+pub fn list_switcher_themes(theme_path: &Path) -> Result<Vec<ThemeSummary>, String> {
+    let mut themes = list_themes(theme_path)?;
+    let hidden = theme_path.with_file_name("themes").join(".hidden-presets");
+    if fs::symlink_metadata(&hidden).is_ok_and(|metadata| metadata.is_dir()) {
+        themes.retain(|theme| {
+            theme.current
+                || !fs::symlink_metadata(hidden.join(&theme.id))
+                    .is_ok_and(|metadata| metadata.is_file())
+        });
+    }
+    Ok(themes)
+}
+
 fn write_compiled(theme_path: &Path, source: &ThemeSource, base: &Value) -> Result<(), String> {
     check_store_path(theme_path, theme_path)?;
     let compiled = compile_theme(source, &value_yaml(base)?)?;
@@ -1726,6 +1740,26 @@ pub(crate) mod tests {
         fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
         fs::write(&sidecar, SDK_PALETTE).unwrap();
         sidecar
+    }
+
+    #[test]
+    fn switcher_hides_presets_unless_current() {
+        let dir = TempDir::new();
+        let theme = dir.theme();
+        let marker = dir.0.join("themes/.hidden-presets/keytao.calm");
+        fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        fs::write(&marker, "").unwrap();
+
+        assert!(!list_switcher_themes(&theme)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == "keytao.calm"));
+
+        apply_theme(&theme, "keytao.calm").unwrap();
+        assert!(list_switcher_themes(&theme)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == "keytao.calm" && entry.current));
     }
 
     #[test]

@@ -1629,6 +1629,44 @@ pub extern "C" fn keytao_apply_keyboard(
     })
 }
 
+/// Return the visible themes as JSON. Free the result with keytao_free_string.
+#[no_mangle]
+pub extern "C" fn keytao_list_themes_json(theme_path: *const c_char) -> *mut c_char {
+    let json = guard("keytao_list_themes_json", None, || {
+        let path = optional_path_arg(theme_path)?;
+        match keytao_theme::theme_store::list_switcher_themes(&path)
+            .and_then(|list| serde_json::to_string(&list).map_err(|e| e.to_string()))
+        {
+            Ok(json) => Some(json),
+            Err(e) => {
+                log_error(format_args!("keytao_list_themes_json failed: {e}"));
+                None
+            }
+        }
+    });
+    to_cstring(json.as_deref().unwrap_or("[]"))
+}
+
+#[no_mangle]
+pub extern "C" fn keytao_apply_theme(theme_path: *const c_char, theme_id: *const c_char) -> bool {
+    guard("keytao_apply_theme", false, || {
+        let Some(path) = optional_path_arg(theme_path) else {
+            return false;
+        };
+        let Ok(id) = c_string_arg(theme_id, "theme_id") else {
+            return false;
+        };
+        // ponytail: App and IME theme writes are last-writer-wins across processes.
+        match keytao_theme::theme_store::apply_theme(&path, &id) {
+            Ok(()) => true,
+            Err(e) => {
+                log_error(format_args!("keytao_apply_theme failed: {e}"));
+                false
+            }
+        }
+    })
+}
+
 fn theme_json_cstring(theme: &keytao_theme::ResolvedImeTheme) -> *mut c_char {
     match resolved_theme_json(theme) {
         Ok(json) => to_cstring(&json),
