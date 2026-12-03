@@ -162,6 +162,18 @@ object KeytaoNativeBridge {
             .getOrDefault(false)
     }
 
+    fun listThemesJson(themePath: String?): String? {
+        if (!loaded || themePath.isNullOrBlank()) return null
+        return runCatching { nativeListThemesJson(themePath) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    fun applyTheme(themePath: String?, themeId: String): Boolean {
+        if (!loaded || themePath.isNullOrBlank()) return false
+        return runCatching { nativeApplyTheme(themePath, themeId) }.getOrDefault(false)
+    }
+
     fun hasDeployedSchema(userDir: String): Boolean {
         if (!loaded) return false
         return runCatching { nativeHasDeployedSchema(userDir) }.getOrDefault(false)
@@ -495,6 +507,10 @@ object KeytaoNativeBridge {
     external fun nativeListKeyboardsJson(userKeyboardPath: String?): String
 
     external fun nativeApplyKeyboard(userKeyboardPath: String?, keyboardId: String): Int
+
+    external fun nativeListThemesJson(themePath: String?): String
+
+    external fun nativeApplyTheme(themePath: String?, themeId: String): Boolean
 
     private external fun nativeEngineEnabled(userDir: String): Boolean
 

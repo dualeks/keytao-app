@@ -632,7 +632,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             apply(engine.reset())
         case KeyTaoCommandType.rimeMenu:
             guard inputAvailable else {
-                keyboardView?.update(rimeOptions: .empty)
+                updateUnavailableRimeOptions()
                 keyboardView?.updateSchemeOperationProgress(engine.schemeOperationProgress())
                 return
             }
@@ -980,6 +980,17 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     func keyboardView(_ view: KeyTaoIOSKeyboardView, persistSetting key: String, value: String) {
         if key == "accentColor" || key == "colorScheme" {
             persistThemeSetting(key: key, value: value)
+            return
+        }
+        if key == "theme" {
+            guard hasFullAccess, KeyTaoIOSAppGroup.resolve() != nil, engine.applyTheme(id: value) else {
+                keyboardView?.showSwitchHint("切换主题失败", duration: 2.5)
+                return
+            }
+            keyboardView?.markCurrentTheme(value)
+            engine.releaseCaches()
+            currentThemeCacheKey = nil
+            updateThemeForCurrentAppearance()
             return
         }
         if key == "keyboardProfile" || key == "keyboardProfileCycle" {
@@ -1677,6 +1688,12 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         refreshRimeOptions()
     }
 
+    private func updateUnavailableRimeOptions() {
+        var options = KeyTaoRimeOptionsState.empty
+        options.showThemeAccessHint = !hasFullAccess
+        keyboardView?.update(rimeOptions: options)
+    }
+
     private func refreshRimeOptions() {
         let optionsOpen = keyboardView?.isRimeMenuOpen == true
         let progress = optionsOpen ? engine.schemeOperationProgress() : nil
@@ -1701,6 +1718,18 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         for optionName in switches.flatMap(\.optionNames) {
             optionStates[optionName] = engine.getOption(optionName)
         }
+        let themeFullAccess = hasFullAccess
+        var themes: [KeyTaoThemeOption] = []
+        if optionsOpen, inputAvailable, themeFullAccess, let keyboardView {
+            if let cachedThemes = keyboardView.themeOptionsForOpenPanel {
+                themes = cachedThemes
+            } else {
+                let started = KeyTaoLog.now()
+                themes = engine.listThemes()
+                keyboardView.themeOptionsForOpenPanel = themes
+                KeyTaoLog.event("ui", "list_themes", duration: (KeyTaoLog.now() - started) * 1000)
+            }
+        }
         keyboardView?.update(rimeOptions: KeyTaoRimeOptionsState(
             schemas: schemas,
             currentSchema: currentSchema,
@@ -1708,7 +1737,9 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             switches: switches,
             options: optionStates,
             packages: optionsOpen ? engine.listSwitcherPackages() : [],
-            keyboards: optionsOpen ? engine.listKeyboards(recommendedFor: currentSchema?.id) : []
+            keyboards: optionsOpen ? engine.listKeyboards(recommendedFor: currentSchema?.id) : [],
+            themes: themes,
+            showThemeAccessHint: optionsOpen && !themeFullAccess
         ))
         if optionsOpen {
             keyboardView?.updateSchemeOperationProgress(progress)
@@ -2384,6 +2415,9 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             currentState = .empty
             if !engine.algorithmEnabled { currentState.asciiMode = true }
             keyboardView?.updateAvailability(message: unavailableMessage)
+            if keyboardView?.isRimeMenuOpen == true {
+                updateUnavailableRimeOptions()
+            }
         }
         keyboardView?.update(state: currentState)
     }

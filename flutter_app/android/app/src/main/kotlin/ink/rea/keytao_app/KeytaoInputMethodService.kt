@@ -1530,6 +1530,23 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             persistThemeSetting(key, value)
             return
         }
+        if (key == "theme") {
+            engine.runInBackground {
+                val themePath = KeytaoAndroidPaths.themeFileOrNull(this)?.absolutePath
+                val applied = KeytaoNativeBridge.applyTheme(themePath, value)
+                mainHandler.post {
+                    if (serviceDestroyed) return@post
+                    if (applied) {
+                        KeytaoThemeResolver.invalidate()
+                        keyboardView?.updateTheme(resolvePresentationTheme())
+                        keyboardView?.markCurrentTheme(value)
+                    } else {
+                        showRimePanelError("切换主题失败")
+                    }
+                }
+            }
+            return
+        }
         if (key == "keyboardProfile" || key == "keyboardProfileCycle") {
             val keyboardFile = KeytaoAndroidPaths.keyboardFileOrNull(this) ?: run {
                 showUnavailableMessage()
@@ -2498,8 +2515,31 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         }
     }
 
+    private fun loadThemeOptions(): List<KeytaoThemeOption> {
+        val themePath = KeytaoAndroidPaths.themeFileOrNull(this)?.absolutePath ?: return emptyList()
+        val json = KeytaoNativeBridge.listThemesJson(themePath) ?: return emptyList()
+        return runCatching {
+            val themes = JSONArray(json)
+            buildList {
+                for (index in 0 until themes.length()) {
+                    val theme = themes.optJSONObject(index) ?: continue
+                    val id = theme.optString("id")
+                    val name = theme.optString("name")
+                    if (id.isBlank() || name.isBlank()) continue
+                    val category = when (val value = theme.optString("category")) {
+                        "solid", "image", "diy" -> value
+                        else -> if (theme.optBoolean("builtIn")) "solid" else "diy"
+                    }
+                    add(KeytaoThemeOption(id, name, category, theme.optBoolean("current")))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private fun refreshRimeOptions(inBackground: Boolean = false) {
         val generation = ++rimeOptionsGeneration
+        val panelView = keyboardView?.takeIf { it.rimePanelOpen && inputAvailable }
+        val visibleThemes = panelView?.visibleThemeOptions.orEmpty()
         val refreshPackages = inBackground && keyboardView?.rimePanelOpen == true
         val visiblePackages = keyboardView?.visibleRimeSwitcherPackages.orEmpty()
         val refresh = {
@@ -2524,6 +2564,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             } else {
                 emptyList()
             }
+            val themes = if (panelView != null && inBackground) loadThemeOptions() else visibleThemes
             val options = KeytaoRimeOptionsState(
                 schemas = schemas,
                 currentSchema = currentSchema,
@@ -2535,6 +2576,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                     .associateWith(engine::getOption),
                 packages = if (refreshPackages) engine.listSwitcherPackages() else visiblePackages,
                 keyboards = keyboards,
+                themes = themes,
             )
             val publish = publish@{
                 if (generation != rimeOptionsGeneration) return@publish
@@ -2544,12 +2586,24 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                     lastChineseSchemaId = currentSchema.id
                 }
                 keyboardView?.updateRimeOptions(options)
+                if (!inBackground && panelView != null && themes.isEmpty()) {
+                    // A synchronous refresh can supersede the panel's initial theme load.
+                    engine.runInBackground {
+                        val loadedThemes = loadThemeOptions()
+                        mainHandler.post {
+                            if (generation == rimeOptionsGeneration && keyboardView === panelView &&
+                                panelView.rimePanelOpen && inputAvailable
+                            ) {
+                                panelView.updateThemeOptions(loadedThemes)
+                            }
+                        }
+                    }
+                }
                 if (refreshPackages) keyboardView?.updateSchemeOperationProgress(schemeProgress)
             }
             if (inBackground) mainHandler.post { publish() } else publish()
         }
-        // Preserve synchronous mode-switch bookkeeping for existing key commands.
-        // Refresh package metadata on the engine queue while the panel is open.
+        // Reuse loaded themes for synchronous mode-switch bookkeeping.
         if (inBackground) engine.runInBackground { refresh() } else refresh()
     }
 

@@ -717,6 +717,20 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         invalidate()
     }
 
+    internal fun markCurrentTheme(id: String) {
+        updateThemeOptions(rimeOptionsState.themes.map { it.copy(current = it.id == id) })
+    }
+
+    internal fun updateThemeOptions(themes: List<KeytaoThemeOption>) {
+        rimeOptionsState = rimeOptionsState.copy(themes = themes)
+        invalidateExpandedCandidateItemsCache()
+        rebuildInteractiveRects()
+        invalidate()
+    }
+
+    internal val visibleThemeOptions: List<KeytaoThemeOption>
+        get() = rimeOptionsState.themes
+
     internal val rimePanelOpen: Boolean
         get() = navigation.panel == KeyboardPanel.RIME
 
@@ -2814,7 +2828,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 )
             } else {
                 visibleSwitches.forEachIndexed { index, schemaSwitch ->
-                    items.add(rimeSwitchItem(index, schemaSwitch))
+                    val itemIndex = if (index < 900) -3100 - index else Int.MIN_VALUE + items.size
+                    items.add(rimeSwitchItem(itemIndex, schemaSwitch))
                 }
             }
             if (rimeOptionsState.keyboards.isNotEmpty()) {
@@ -2829,13 +2844,39 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 rimeOptionsState.keyboards.forEachIndexed { index, kb ->
                     items.add(
                         CandidateDrawItem(
-                            index = -4100 - index,
+                            index = if (index < 900) -4100 - index else Int.MIN_VALUE + items.size,
                             label = kb.name,
                             text = "",
                             selected = kb.current,
                             command = KeyCommand(KeyCommandTypes.SETTING, "keyboardProfile", kb.id),
                             style = PanelItemStyle.SCHEMA,
                             statusLabel = if (kb.recommended) "推荐" else null,
+                        )
+                    )
+                }
+            }
+            val availableThemes = if (schemaReady) rimeOptionsState.themes else emptyList()
+            var themeIndex = -5100
+            listOf("solid" to "纯色", "image" to "图片", "diy" to "DIY").forEachIndexed { index, (category, title) ->
+                val themes = availableThemes.filter { it.category == category }
+                if (themes.isEmpty()) return@forEachIndexed
+                items.add(
+                    CandidateDrawItem(
+                        index = -5000 - index,
+                        label = "主题 · $title",
+                        text = "",
+                        style = PanelItemStyle.SECTION,
+                    )
+                )
+                themes.forEach { theme ->
+                    items.add(
+                        CandidateDrawItem(
+                            index = themeIndex--,
+                            label = theme.name,
+                            text = "",
+                            selected = theme.current,
+                            command = KeyCommand(KeyCommandTypes.SETTING, "theme", theme.id),
+                            style = PanelItemStyle.SCHEMA,
                         )
                     )
                 }
@@ -2860,7 +2901,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         }.filterNot { item -> !functionPanelActive && item.index in visibleCandidateGlobalIndexes }
     }
 
-    private fun rimeSwitchItem(index: Int, schemaSwitch: KeytaoRimeSchemaSwitch): CandidateDrawItem {
+    private fun rimeSwitchItem(itemIndex: Int, schemaSwitch: KeytaoRimeSchemaSwitch): CandidateDrawItem {
         if (schemaSwitch.options.isNotEmpty()) {
             val activeIndex = schemaSwitch.options.indexOfFirst { rimeOptionsState.options[it] == true }
             val currentOption = schemaSwitch.options.getOrNull(activeIndex)
@@ -2871,7 +2912,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             )
             val labels = schemaSwitch.states.ifEmpty { schemaSwitch.options }
             return CandidateDrawItem(
-                index = -3100 - index,
+                index = itemIndex,
                 label = labels.joinToString(" / "),
                 text = if (activeIndex >= 0) {
                     schemaSwitch.states.getOrNull(activeIndex) ?: currentOption.orEmpty()
@@ -2894,7 +2935,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val stateLabel = schemaSwitch.states.getOrNull(if (enabled) 1 else 0)
             ?: if (enabled) "开" else "关"
         return CandidateDrawItem(
-            index = -3100 - index,
+            index = itemIndex,
             label = if (schemaSwitch.states.size >= 2) {
                 schemaSwitch.states.take(2).joinToString(" / ")
             } else {

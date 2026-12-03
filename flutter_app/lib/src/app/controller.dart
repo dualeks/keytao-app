@@ -3253,6 +3253,7 @@ class AppController extends ChangeNotifier {
       final previousSize = candidatePageSize;
       final previousEngineEnabled = inputEngineEnabled;
       await _readState(quiet: true, refreshPreview: false);
+      if (isMobile) themeLibraryRevision++;
       if (_candidatePreviewTarget != _activePreviewTarget ||
           candidatePreviewPageSize == null ||
           previousSize != candidatePageSize ||

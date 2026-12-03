@@ -29,6 +29,13 @@ data class KeytaoKeyboardOption(
     val recommended: Boolean,
 )
 
+data class KeytaoThemeOption(
+    val id: String,
+    val name: String,
+    val category: String,
+    val current: Boolean,
+)
+
 data class KeytaoRimeOptionsState(
     val schemas: List<KeytaoRimeSchema>,
     val currentSchema: KeytaoRimeSchema?,
@@ -37,6 +44,7 @@ data class KeytaoRimeOptionsState(
     val options: Map<String, Boolean>,
     val packages: List<KeytaoRimeSwitcherPackage> = emptyList(),
     val keyboards: List<KeytaoKeyboardOption> = emptyList(),
+    val themes: List<KeytaoThemeOption> = emptyList(),
 ) {
     companion object {
         val EMPTY = KeytaoRimeOptionsState(emptyList(), null, null, emptyList(), emptyMap())
