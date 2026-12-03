@@ -60,50 +60,58 @@ class _CandidateIndicatorPainter extends CustomPainter {
 }
 
 class _KeySurfaceDecoration extends BoxDecoration {
-  const _KeySurfaceDecoration({
+  _KeySurfaceDecoration({
     super.color,
     super.border,
     required BorderRadius super.borderRadius,
     super.gradient,
-    super.boxShadow,
-  });
+    ({List<BoxShadow> layers, bool legacy})? shadows,
+  }) : _legacyShadows = shadows?.legacy ?? true,
+       super(
+         boxShadow: shadows == null || shadows.layers.isEmpty
+             ? null
+             : shadows.layers,
+       );
+
+  final bool _legacyShadows;
 
   @override
   BoxPainter createBoxPainter([VoidCallback? onChanged]) {
-    final shadow = boxShadow?.firstOrNull;
-    if (shadow == null || shadow.blurRadius == 0) {
+    if (_legacyShadows) {
       return super.createBoxPainter(onChanged);
     }
     return _KeyGlowPainter(
       borderRadius as BorderRadius,
-      shadow,
+      boxShadow!,
       copyWith(boxShadow: const []).createBoxPainter(onChanged),
     );
   }
 }
 
 class _KeyGlowPainter extends BoxPainter {
-  _KeyGlowPainter(this.radius, this.shadow, this.surface);
+  _KeyGlowPainter(this.radius, this.layers, this.surface);
 
   final BorderRadius radius;
-  final BoxShadow shadow;
+  final List<BoxShadow> layers;
   final BoxPainter surface;
 
   @override
   void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
     final rect = offset & configuration.size!;
     final body = radius.toRRect(rect);
-    final shifted = body.shift(shadow.offset);
-    final glowBounds = rect.expandToInclude(shifted.outerRect);
-    final clip = Path()
-      ..fillType = PathFillType.evenOdd
-      ..addRect(glowBounds.inflate(3 * shadow.blurSigma + 1))
-      ..addRRect(body);
-    // The key fill may be translucent, so exclude the unshifted body.
-    canvas.save();
-    canvas.clipPath(clip);
-    canvas.drawRRect(shifted, shadow.toPaint());
-    canvas.restore();
+    for (final shadow in layers) {
+      final shifted = body.shift(shadow.offset);
+      final glowBounds = rect.expandToInclude(shifted.outerRect);
+      final clip = Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(glowBounds.inflate(3 * shadow.blurSigma + 1))
+        ..addRRect(body);
+      // The key fill may be translucent, so exclude the unshifted body.
+      canvas.save();
+      canvas.clipPath(clip);
+      canvas.drawRRect(shifted, shadow.toPaint());
+      canvas.restore();
+    }
     surface.paint(canvas, offset, configuration);
   }
 
@@ -280,7 +288,7 @@ class MobileKeyboardPreview extends StatelessWidget {
     value['blue'] as int,
   );
 
-  List<BoxShadow>? _keyShadows(
+  ({List<BoxShadow> layers, bool legacy}) _keyShadows(
     Map<String, dynamic> style, {
     bool pressed = false,
   }) {
@@ -292,10 +300,28 @@ class MobileKeyboardPreview extends StatelessWidget {
     );
     final offset = math.max(0.0, _metric(style, 'shadowOffsetY'));
     final blur = (style['shadowBlur'] as num?)?.toDouble() ?? 0.0;
-    if ((offset == 0 && blur == 0) || color.a == 0) return null;
-    return [
-      BoxShadow(color: color, offset: Offset(0, offset), blurRadius: blur),
-    ];
+    if ((offset == 0 && blur == 0) || color.a == 0) {
+      return const (layers: [], legacy: true);
+    }
+    return (
+      layers: [
+        BoxShadow(color: color, offset: Offset(0, offset), blurRadius: blur),
+      ],
+      legacy: blur == 0,
+    );
+  }
+
+  LinearGradient _linearGradient(List<Object?> stops, num deg, Size size) {
+    final angle = deg * math.pi / 180;
+    final dx = math.sin(angle);
+    final dy = -math.cos(angle);
+    final length = (size.width * dx).abs() + (size.height * dy).abs();
+    final end = Alignment(dx * length / size.width, dy * length / size.height);
+    return LinearGradient(
+      begin: -end,
+      end: end,
+      colors: stops.cast<Map<String, dynamic>>().map(_rgbaColor).toList(),
+    );
   }
 
   FontWeight _weight(dynamic value) => switch (value) {
@@ -733,7 +759,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                 width: borderWidth,
                 style: borderWidth > 0 ? BorderStyle.solid : BorderStyle.none,
               ),
-              boxShadow: _keyShadows(style, pressed: pressed || touchPressed),
+              shadows: _keyShadows(style, pressed: pressed || touchPressed),
             ),
             child: ListView.builder(
               key: ValueKey((layout?['id'], layerName, layerRow, layerCol)),
@@ -1058,7 +1084,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                 width: borderWidth,
                 style: borderWidth > 0 ? BorderStyle.solid : BorderStyle.none,
               ),
-              boxShadow: _keyShadows(style, pressed: pressed || touchPressed),
+              shadows: _keyShadows(style, pressed: pressed || touchPressed),
             ),
             foregroundDecoration: BoxDecoration(border: highlightBorder),
             child: body,
@@ -1208,7 +1234,7 @@ class MobileKeyboardPreview extends StatelessWidget {
           borderRadius: BorderRadius.circular(
             _metric(toolbar, 'buttonCornerRadius'),
           ),
-          boxShadow: surfaceShadow,
+          shadows: surfaceShadow,
         ),
         foregroundDecoration: BoxDecoration(
           border: themePreviewBorder(highlighted),
@@ -1410,16 +1436,10 @@ class MobileKeyboardPreview extends StatelessWidget {
         candidateField != 'expandedBackground' &&
         stops is List &&
         stops.length >= 2) {
-      final degrees = (keyboard['backgroundGradientAngle'] as num?) ?? 180;
-      final angle = degrees * math.pi / 180;
-      final dx = math.sin(angle);
-      final dy = -math.cos(angle);
-      final length = (width * dx).abs() + (height * dy).abs();
-      final end = Alignment(dx * length / width, dy * length / height);
-      gradient = LinearGradient(
-        begin: -end,
-        end: end,
-        colors: stops.cast<Map<String, dynamic>>().map(_rgbaColor).toList(),
+      gradient = _linearGradient(
+        stops,
+        (keyboard['backgroundGradientAngle'] as num?) ?? 180,
+        Size(width, height),
       );
     }
     final keyboardSurface = edit(
@@ -1506,7 +1526,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                                         borderRadius: BorderRadius.circular(
                                           _metric(candidateBar, 'cornerRadius'),
                                         ),
-                                        boxShadow: index == 0
+                                        shadows: index == 0
                                             ? surfaceShadow
                                             : null,
                                       ),

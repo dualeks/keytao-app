@@ -262,6 +262,12 @@ final class KeyTaoIOSKeyboardView: UIView {
         var target: CGFloat
     }
 
+    private struct ShadowLayer {
+        let color: KeyTaoThemeColor
+        let offsetY: CGFloat
+        let blur: CGFloat
+    }
+
     private enum VerticalScrollSurface {
         case expandedPanel
         case symbolKeyboard
@@ -572,8 +578,12 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
 
         let overrides = Array(keyboard.keyTypes.values) + Array(keyboard.keyClasses.values) + Array(keyboard.keyStates.values)
-        let blur = overrides.compactMap(\.shadowBlur).reduce(keyboard.key.shadowBlur ?? 0) { max($0, $1) }
-        let offset = overrides.compactMap(\.shadowOffsetY).reduce(abs(keyboard.key.shadowOffsetY)) { max($0, abs($1)) }
+        let layers = keyShadowLayers(style: keyboard.key, pressed: false) + overrides.flatMap {
+            keyShadowLayers(style: keyboard.key.applying($0), pressed: false)
+        }
+        let (blur, offset) = layers.reduce((layers.first?.blur ?? 0, abs(layers.first?.offsetY ?? 0))) {
+            (max($0.0, $1.blur), max($0.1, abs($1.offsetY)))
+        }
         keyDrawingPadding = CGSize(width: max(6, blur + 1), height: max(5, blur + 1 + offset))
     }
 
@@ -2920,17 +2930,9 @@ final class KeyTaoIOSKeyboardView: UIView {
             let rect = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
             image.draw(in: rect, blendMode: .normal, alpha: CGFloat(theme.mobile.keyboard.background.alpha) / 255)
         } else if !candidatePanelExpanded, let gradient = keyboardBackgroundGradient {
-            let radians = (theme.mobile.keyboard.backgroundGradientAngle ?? 180) * .pi / 180
-            let dx = sin(radians)
-            let dy = -cos(radians)
-            let length = (bounds.width * abs(dx) + bounds.height * abs(dy)) / 2
+            let (start, end) = gradientEndpoints(angle: theme.mobile.keyboard.backgroundGradientAngle ?? 180, rect: bounds)
             path.addClip()
-            context.drawLinearGradient(
-                gradient,
-                start: CGPoint(x: bounds.midX - dx * length, y: bounds.midY - dy * length),
-                end: CGPoint(x: bounds.midX + dx * length, y: bounds.midY + dy * length),
-                options: []
-            )
+            context.drawLinearGradient(gradient, start: start, end: end, options: [])
         } else if !hasBackdrop || !showsFunctionPage {
             theme.mobile.keyboard.background.uiColor.setFill()
             path.fill()
@@ -2940,6 +2942,17 @@ final class KeyTaoIOSKeyboardView: UIView {
         theme.mobile.keyboard.floating.borderColor.uiColor.setStroke()
         path.lineWidth = borderWidth
         path.stroke()
+    }
+
+    private func gradientEndpoints(angle: CGFloat, rect: CGRect) -> (start: CGPoint, end: CGPoint) {
+        let radians = angle * .pi / 180
+        let dx = sin(radians)
+        let dy = -cos(radians)
+        let length = (rect.width * abs(dx) + rect.height * abs(dy)) / 2
+        return (
+            CGPoint(x: rect.midX - dx * length, y: rect.midY - dy * length),
+            CGPoint(x: rect.midX + dx * length, y: rect.midY + dy * length)
+        )
     }
 
     private func drawCandidateBar() {
@@ -4831,27 +4844,35 @@ final class KeyTaoIOSKeyboardView: UIView {
         style: KeyTaoImeTheme.KeyStyle? = nil
     ) {
         let style = style ?? theme.mobile.keyboard.key
-        let blur = style.shadowBlur ?? 0
-        let color = (pressed ? style.pressedShadowColor ?? style.shadowColor : style.shadowColor).uiColor
-        guard style.shadowOffsetY != 0 || blur > 0, color.cgColor.alpha > 0,
-              let context = UIGraphicsGetCurrentContext() else { return }
-        let shadow = rect.offsetBy(dx: 0, dy: style.shadowOffsetY)
-        let radius = cornerRadius ?? style.cornerRadius
-        let body = UIBezierPath(roundedRect: rect, cornerRadius: radius)
-        let outside = UIBezierPath(rect: rect.union(shadow).insetBy(dx: -2 * blur, dy: -2 * blur))
-        outside.append(body)
-        outside.usesEvenOddFillRule = true
-        context.saveGState()
-        outside.addClip()
-        if blur > 0 {
-            context.setShadow(offset: CGSize(width: 0, height: style.shadowOffsetY), blur: blur, color: color.cgColor)
-            color.withAlphaComponent(1).setFill()
-            body.fill()
-        } else {
-            color.setFill()
-            UIBezierPath(roundedRect: shadow, cornerRadius: radius).fill()
+        drawShadowLayers(rect, radius: cornerRadius ?? style.cornerRadius, layers: keyShadowLayers(style: style, pressed: pressed))
+    }
+
+    private func keyShadowLayers(style: KeyTaoImeTheme.KeyStyle, pressed: Bool) -> [ShadowLayer] {
+        let color = pressed ? style.pressedShadowColor ?? style.shadowColor : style.shadowColor
+        return [ShadowLayer(color: color, offsetY: style.shadowOffsetY, blur: style.shadowBlur ?? 0)]
+    }
+
+    private func drawShadowLayers(_ rect: CGRect, radius: CGFloat, layers: [ShadowLayer]) {
+        for layer in layers where layer.offsetY != 0 || layer.blur > 0 {
+            let color = layer.color.uiColor
+            guard color.cgColor.alpha > 0, let context = UIGraphicsGetCurrentContext() else { continue }
+            let shadow = rect.offsetBy(dx: 0, dy: layer.offsetY)
+            let body = UIBezierPath(roundedRect: rect, cornerRadius: radius)
+            let outside = UIBezierPath(rect: rect.union(shadow).insetBy(dx: -2 * layer.blur, dy: -2 * layer.blur))
+            outside.append(body)
+            outside.usesEvenOddFillRule = true
+            context.saveGState()
+            outside.addClip()
+            if layer.blur > 0 {
+                context.setShadow(offset: CGSize(width: 0, height: layer.offsetY), blur: layer.blur, color: color.cgColor)
+                color.withAlphaComponent(1).setFill()
+                body.fill()
+            } else {
+                color.setFill()
+                UIBezierPath(roundedRect: shadow, cornerRadius: radius).fill()
+            }
+            context.restoreGState()
         }
-        context.restoreGState()
     }
 
     private func drawText(_ text: String, in rect: CGRect, color: UIColor, size: CGFloat, weight: KeyTaoThemeFontWeight, alignment: NSTextAlignment) {
