@@ -107,7 +107,13 @@ final class KeyTaoRuntime {
     private var watchSource: DispatchSourceFileSystemObject?
     private var migrationWatchSource: DispatchSourceFileSystemObject?
     private var deploymentWatchSource: DispatchSourceFileSystemObject?
-    private var deploymentTimer: DispatchSourceTimer?
+    /// Safety net for external `.keytao-redeploy` / `.keytao-action.json` writers.
+    private var claimTimer: DispatchSourceTimer?
+    /// Coalesces the claims requested after each key into one pending run. Main only.
+    private var claimRequests: DispatchSourceUserDataOr?
+    /// Runs only while the core has a hint or a deployment to track. Main only.
+    private var hintTimer: DispatchSourceTimer?
+    private var hintPolling = KeyTaoDeploymentHintPolling()
 
     private init() {}
 
@@ -122,6 +128,11 @@ final class KeyTaoRuntime {
         declareUiCapabilities()
         ImeThemeManager.shared.installThemeSources()
 
+        let claims = DispatchSource.makeUserDataOrSource(queue: deploymentQueue)
+        claims.setEventHandler { [weak self] in self?.pollRedeployRequest() }
+        claims.resume()
+        claimRequests = claims
+
         queue.async {
             self.initializeIfNeeded()
             self.startWatchingReloadStamp()
@@ -129,14 +140,17 @@ final class KeyTaoRuntime {
         deploymentQueue.async { [self] in
             self.startWatchingDeployment()
             let timer = DispatchSource.makeTimerSource(queue: self.deploymentQueue)
-            timer.schedule(deadline: .now(), repeating: .milliseconds(250))
-            timer.setEventHandler { [weak self] in
-                self?.pollRedeployRequest()
-                self?.refreshDeploymentHint()
-            }
-            self.deploymentTimer = timer
+            timer.schedule(deadline: .now(), repeating: .seconds(5), leeway: .seconds(1))
+            timer.setEventHandler { [weak self] in self?.pollRedeployRequest() }
+            self.claimTimer = timer
             timer.resume()
         }
+    }
+
+    /// Called after the engine handled an event: in-process Lua writes its
+    /// request files during that call. The file I/O runs on the deployment queue.
+    func requestClaims() {
+        claimRequests?.or(data: 1)
     }
 
     /// Ask for a retry without blocking the caller. Key handling uses this when
@@ -398,16 +412,39 @@ final class KeyTaoRuntime {
             DispatchQueue.main.async { self.refreshDeploymentHint() }
             return
         }
-        let hint: String?
-        if let pointer = keytao_deployment_hint() {
-            hint = String(cString: pointer)
-            keytao_free_string(pointer)
-        } else {
-            hint = missingSharedData ? "缺少键道输入法资源，请重新安装键道 App" : nil
+        let coreHint = keytao_deployment_hint().map { pointer in
+            defer { keytao_free_string(pointer) }
+            return String(cString: pointer)
         }
+        // The missing-data hint is static and event-refreshed, so it never arms the timer.
+        setHintPolling(hintPolling.needsRefresh(
+            coreHint: coreHint,
+            blocksInput: keytao_deployment_blocks_input(),
+            now: ProcessInfo.processInfo.systemUptime
+        ))
+        let hint = coreHint ?? (missingSharedData ? "缺少键道输入法资源，请重新安装键道 App" : nil)
         guard deploymentHint != hint else { return }
         deploymentHint = hint
         NotificationCenter.default.post(name: Self.deploymentDidChangeNotification, object: nil)
+    }
+
+    /// Main only: the core just cleared its hint request, so no outcome will follow.
+    func deploymentInputReset() {
+        hintPolling.inputReset()
+    }
+
+    private func setHintPolling(_ active: Bool) {
+        guard active != (hintTimer != nil) else { return }
+        guard active else {
+            hintTimer?.cancel()
+            hintTimer = nil
+            return
+        }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
+        timer.setEventHandler { [weak self] in self?.refreshDeploymentHint() }
+        hintTimer = timer
+        timer.resume()
     }
 
     private func startWatchingDeployment() {
@@ -437,6 +474,11 @@ final class KeyTaoRuntime {
         source.setCancelHandler { close(descriptor) }
         deploymentWatchSource = source
         source.resume()
+        // The 250 ms claim guard used to refresh the core's cached deploy flag;
+        // deploy start/end writes in this directory now drive it instead.
+        // ponytail: a crashed deployer leaves it stale until the next event or focus prewarm.
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        _ = resolveUserDataDir(home: home).withCString { keytao_deployment_in_progress_at($0) }
         refreshDeploymentHint()
     }
 

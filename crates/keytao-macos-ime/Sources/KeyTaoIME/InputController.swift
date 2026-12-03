@@ -409,6 +409,8 @@ final class KeyTaoInputController: IMKInputController {
     // MARK: State application
 
     private func apply(_ state: KeyTaoImeState, to sender: Any?, theme: ImeTheme = ImeThemeManager.shared.theme()) {
+        // Every engine call funnels here; Lua may have just written a request file.
+        KeyTaoRuntime.shared.requestClaims()
         let client = sender as? IMKTextInput
         let generation = inputContextGeneration.current
         let didCommit = !state.committed.isEmpty
@@ -707,6 +709,7 @@ final class KeyTaoInputController: IMKInputController {
 
     private func resetDeploymentInput() {
         keytao_deployment_reset_input()
+        KeyTaoRuntime.shared.deploymentInputReset()
         normalCandidateModel = nil
         KeyTaoRuntime.shared.refreshDeploymentHint()
     }
