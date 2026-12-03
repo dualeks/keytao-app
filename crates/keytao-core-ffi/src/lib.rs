@@ -1562,6 +1562,8 @@ pub unsafe extern "C" fn keytao_fit_candidate_widths(
     })
 }
 
+/// Returns NULL when an existing keyboard file cannot be read, so the caller
+/// does not cache the bundled default as the user's layout.
 #[no_mangle]
 pub extern "C" fn keytao_resolve_keyboard_json(
     default_keyboard_path: *const c_char,
@@ -1570,10 +1572,18 @@ pub extern "C" fn keytao_resolve_keyboard_json(
     guard("keytao_resolve_keyboard_json", std::ptr::null_mut(), || {
         let default_path = optional_path_arg(default_keyboard_path);
         let user_path = optional_path_arg(user_keyboard_path);
-        let keyboard = keytao_theme::resolve_keyboard_from_paths(
+        let keyboard = match keytao_theme::resolve_keyboard_from_paths(
             default_path.as_deref(),
             user_path.as_deref(),
-        );
+        ) {
+            Ok(keyboard) => keyboard,
+            Err(e) => {
+                log_error(format_args!(
+                    "keytao_resolve_keyboard_json: read failed: {e}"
+                ));
+                return std::ptr::null_mut();
+            }
+        };
         match keytao_theme::resolved_keyboard_json(&keyboard) {
             Ok(json) => to_cstring(&json),
             Err(e) => {
@@ -2180,6 +2190,19 @@ mod tests {
         assert_eq!(isolated_keyboard_schema_state(Some(false), || None), 0);
         assert_eq!(isolated_keyboard_schema_state(None, rime_ready), 2);
         assert_eq!(isolated_keyboard_schema_state(None, || None), -1);
+    }
+
+    #[test]
+    fn keyboard_json_ffi_returns_null_for_an_unreadable_keyboard_file() {
+        let dir = smoke_fixture::scratch_dir("ffi-keyboard-unreadable");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("keyboard.yaml");
+        let path_arg = CString::new(path.to_string_lossy().as_ref()).unwrap();
+        let missing = keytao_resolve_keyboard_json(std::ptr::null(), path_arg.as_ptr());
+        assert!(!missing.is_null());
+        unsafe { free_cstring(missing) };
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert!(keytao_resolve_keyboard_json(std::ptr::null(), path_arg.as_ptr()).is_null());
     }
 
     #[test]

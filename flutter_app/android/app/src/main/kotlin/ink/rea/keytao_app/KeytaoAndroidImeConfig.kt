@@ -433,6 +433,11 @@ data class KeytaoAndroidImeConfig(
                 KeytaoRuntimeLog.event("error", "config_rows_empty") { put("layer", layer) }
             }
             val config = migrateToolbarCustomization(userConfig, userJson, parsed)
+            if (userKeyboard == null && userKeyboardFile?.isFile == true) {
+                // keyboard.yaml exists but did not resolve: never pin the fallback under its stat signature.
+                KeytaoRuntimeLog.event("error", "keyboard_resolve_failed")
+                return cachedConfig ?: config
+            }
             cachedSignature = signature
             cachedConfig = config
             return config

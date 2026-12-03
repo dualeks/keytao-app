@@ -2800,7 +2800,7 @@ mod tests {
             Some(&path),
             EffectiveColorScheme::Dark,
         );
-        let layout = resolve_keyboard_from_paths(None, Some(&path));
+        let layout = resolve_keyboard_from_paths(None, Some(&path)).unwrap();
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
 
         assert_eq!(layout.rows[0][0].label, "1");

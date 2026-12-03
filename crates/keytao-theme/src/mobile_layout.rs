@@ -335,24 +335,30 @@ pub fn default_mobile_layout_yaml() -> &'static str {
 /// Resolves the mobile keyboard layout from the builtin default plus up to two
 /// overlays. Each path may be a `keyboard.yaml` document or a legacy
 /// `theme.yaml` that still carries a `keyboard:` section.
+///
+/// A missing path is skipped, but any other read failure is returned: the
+/// bundled default is not the user's layout, and the IMEs cache whatever this
+/// returns under the file's stat signature until the file changes.
 pub fn resolve_mobile_layout_from_paths(
     default_layout_path: Option<&Path>,
     user_layout_path: Option<&Path>,
-) -> MobileLayout {
+) -> std::io::Result<MobileLayout> {
     let mut layout = bundled_layout(true);
     for path in [default_layout_path, user_layout_path]
         .into_iter()
         .flatten()
     {
-        if let Ok(content) = fs::read_to_string(path) {
-            let source =
-                crate::keyboard_store::current_compiled_builtin(&content).unwrap_or(&content);
-            if let Some(partial) = parse_mobile_layout_yaml(source) {
-                layout.apply(partial);
-            }
+        let content = match fs::read_to_string(path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        let source = crate::keyboard_store::current_compiled_builtin(&content).unwrap_or(&content);
+        if let Some(partial) = parse_mobile_layout_yaml(source) {
+            layout.apply(partial);
         }
     }
-    sanitize(layout)
+    Ok(sanitize(layout))
 }
 
 /// Resolves a mobile keyboard layout directly from a YAML or JSON document
@@ -717,7 +723,7 @@ mod tests {
 
     #[test]
     fn scheme_layouts_keep_their_own_rows_and_share_english_qwerty() {
-        let standard = resolve_mobile_layout_from_paths(None, None);
+        let standard = resolve_mobile_layout_from_paths(None, None).unwrap();
         let expected: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&standard.rows).unwrap()).unwrap();
         let letters: String = standard
@@ -768,7 +774,7 @@ mod tests {
 
     #[test]
     fn default_layout_yaml_resolves() {
-        let layout = resolve_mobile_layout_from_paths(None, None);
+        let layout = resolve_mobile_layout_from_paths(None, None).unwrap();
         assert_eq!(layout.height + layout.candidate_bar_height, 288.0);
         assert_eq!(layout.clipboard_row_height, 44.0);
         assert_eq!(layout.clipboard_delete_hit_width, 44.0);
@@ -986,7 +992,7 @@ rows:
         )
         .unwrap();
 
-        let layout = resolve_mobile_layout_from_paths(None, Some(&path));
+        let layout = resolve_mobile_layout_from_paths(None, Some(&path)).unwrap();
         fs::remove_file(path).ok();
 
         assert_eq!(layout.floating.margin, 24.0);
@@ -1009,7 +1015,7 @@ rows:
         )
         .unwrap();
 
-        let layout = resolve_mobile_layout_from_paths(None, Some(&path));
+        let layout = resolve_mobile_layout_from_paths(None, Some(&path)).unwrap();
         fs::remove_file(path).ok();
 
         assert_eq!(layout.height, 300.0);
@@ -1029,7 +1035,7 @@ rows:
         )
         .unwrap();
 
-        let layout = resolve_mobile_layout_from_paths(None, Some(&path));
+        let layout = resolve_mobile_layout_from_paths(None, Some(&path)).unwrap();
         fs::remove_file(path).ok();
 
         let alternates = &layout.rows[0][0].alternates;
@@ -1054,7 +1060,7 @@ rows:
         )
         .unwrap();
 
-        let layout = resolve_mobile_layout_from_paths(None, Some(&path));
+        let layout = resolve_mobile_layout_from_paths(None, Some(&path)).unwrap();
         fs::remove_file(path).ok();
 
         assert_eq!(layout.layers["emoji"][0][0].label, "🙂");
@@ -1069,7 +1075,7 @@ rows:
         ));
         fs::write(&path, "layers: {}\n").unwrap();
 
-        let layout = resolve_mobile_layout_from_paths(None, Some(&path));
+        let layout = resolve_mobile_layout_from_paths(None, Some(&path)).unwrap();
         fs::remove_file(path).ok();
 
         assert!(layout.layers.contains_key("symbols_en"));
@@ -1089,7 +1095,7 @@ rows:
         )
         .unwrap();
 
-        let layout = resolve_mobile_layout_from_paths(None, Some(&path));
+        let layout = resolve_mobile_layout_from_paths(None, Some(&path)).unwrap();
         fs::remove_file(path).ok();
 
         assert_eq!(layout.height, 300.0);

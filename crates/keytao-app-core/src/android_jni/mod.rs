@@ -787,10 +787,13 @@ pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeResolve
     android_jni_guard("nativeResolveKeyboardJson", std::ptr::null_mut(), || {
         let default_path = optional_jni_path(&mut env, default_keyboard_path);
         let user_path = optional_jni_path(&mut env, user_keyboard_path);
-        let keyboard = keytao_theme::resolve_keyboard_from_paths(
+        // Null on a read failure: the IME caches what it gets, never the bundled default.
+        let Ok(keyboard) = keytao_theme::resolve_keyboard_from_paths(
             default_path.as_deref(),
             user_path.as_deref(),
-        );
+        ) else {
+            return std::ptr::null_mut();
+        };
         match keytao_theme::resolved_keyboard_json(&keyboard) {
             Ok(json) => jni_string(&mut env, &json),
             Err(error) => jni_string(&mut env, &format!(r#"{{"error":"{error}"}}"#)),

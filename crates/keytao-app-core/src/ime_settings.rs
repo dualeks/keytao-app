@@ -529,10 +529,18 @@ fn android_ime_haptics_settings_from_config(
             .and_then(|value| value.as_str()),
     );
     let keyboard_path = root.join("keyboard.yaml");
-    let keyboard = keytao_theme::resolve_keyboard_from_paths(
+    let resolved = keytao_theme::resolve_keyboard_from_paths(
         None,
         keyboard_path.is_file().then_some(keyboard_path.as_path()),
     );
+    // An unreadable keyboard.yaml gets no preview rather than the default shown as the user's.
+    let keyboard_layout_json = resolved
+        .as_ref()
+        .ok()
+        .and_then(|keyboard| keytao_theme::resolved_keyboard_json(keyboard).ok());
+    let keyboard = resolved
+        .or_else(|_| keytao_theme::resolve_keyboard_from_paths(None, None))
+        .unwrap_or_default();
     let keyboard_height_dp = config
         .get("keyboardHeightDp")
         .and_then(|value| value.as_u64())
@@ -647,7 +655,7 @@ fn android_ime_haptics_settings_from_config(
         floating_portrait_scale,
         floating_landscape_enabled,
         floating_landscape_scale,
-        keyboard_layout_json: keytao_theme::resolved_keyboard_json(&keyboard).ok(),
+        keyboard_layout_json,
         config_path: Some(path_string(path)),
         reload_stamp_path: Some(path_string({
             #[cfg(target_os = "ios")]
@@ -1596,7 +1604,7 @@ mod tests {
 
     #[test]
     fn mobile_keyboard_preferences_round_trip_and_preserve_empty_phrases() {
-        let keyboard = keytao_theme::resolve_keyboard_from_paths(None, None);
+        let keyboard = keytao_theme::resolve_keyboard_from_paths(None, None).unwrap();
         let mut config = serde_json::json!({"unrelated": {"keep": true}})
             .as_object()
             .unwrap()
