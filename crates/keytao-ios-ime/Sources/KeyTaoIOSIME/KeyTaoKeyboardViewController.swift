@@ -303,6 +303,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         if let clipboardChangeObserver { NotificationCenter.default.removeObserver(clipboardChangeObserver) }
         clipboardChangeObserver = nil
         keyboardView?.clearActiveTouches()
+        keyboardView?.cancelPressEffects()
         // Equivalent of macOS deactivateServer / Android onFinishInput: the
         // input context is over, so nothing may survive into the next one.
         resetInputContextCaches(resetNavigation: true)

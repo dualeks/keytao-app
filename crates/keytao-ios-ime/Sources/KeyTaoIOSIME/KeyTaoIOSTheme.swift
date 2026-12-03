@@ -76,6 +76,15 @@ public struct KeyTaoThemeColor: Codable, Equatable {
         )
     }
 
+    var pressFxColor: KeyTaoIOSPressFx.Color {
+        KeyTaoIOSPressFx.Color(
+            red: CGFloat(red.clampedColor) / 255,
+            green: CGFloat(green.clampedColor) / 255,
+            blue: CGFloat(blue.clampedColor) / 255,
+            alpha: CGFloat(alpha.clampedColor) / 255
+        )
+    }
+
     var hex: String {
         String(format: "#%02X%02X%02X", red.clampedColor, green.clampedColor, blue.clampedColor)
     }
@@ -198,6 +207,23 @@ public struct KeyTaoImeTheme: Codable {
         public var fontWeight: KeyTaoThemeFontWeight
         public var swipeHintForeground: KeyTaoThemeColor
         public var swipeHintVisible: Bool
+        public var pressEffect: String?
+        public var pressOverlay: String?
+        public var pressNeighbors: String?
+        public var pressDuration: CGFloat?
+        public var pressEffectColor: KeyTaoThemeColor?
+
+        var hasPressFx: Bool {
+            pressEffect != nil || pressOverlay != nil || pressNeighbors != nil || pressDuration != nil
+        }
+
+        var pressFx: KeyTaoIOSPressFx? {
+            guard hasPressFx else { return nil }
+            return KeyTaoIOSPressFx(
+                effect: pressEffect, overlay: pressOverlay, neighbors: pressNeighbors,
+                duration: pressDuration, color: pressEffectColor?.pressFxColor
+            )
+        }
 
         func applying(_ overlay: KeyStyleOverride?) -> KeyStyle {
             guard let overlay else { return self }
@@ -217,6 +243,11 @@ public struct KeyTaoImeTheme: Codable {
             style.fontScale = overlay.fontScale ?? fontScale
             style.hintFontScale = overlay.hintFontScale ?? hintFontScale
             style.fontWeight = overlay.fontWeight ?? fontWeight
+            style.pressEffect = overlay.pressEffect ?? pressEffect
+            style.pressOverlay = overlay.pressOverlay ?? pressOverlay
+            style.pressNeighbors = overlay.pressNeighbors ?? pressNeighbors
+            style.pressDuration = overlay.pressDuration ?? pressDuration
+            style.pressEffectColor = overlay.pressEffectColor ?? pressEffectColor
             return style
         }
 
@@ -260,6 +291,15 @@ public struct KeyTaoImeTheme: Codable {
         public var hintFontScale: CGFloat?
         public var fontWeight: KeyTaoThemeFontWeight?
         public var softBackground: KeyTaoThemeColor?
+        public var pressEffect: String?
+        public var pressOverlay: String?
+        public var pressNeighbors: String?
+        public var pressDuration: CGFloat?
+        public var pressEffectColor: KeyTaoThemeColor?
+
+        var hasPressFx: Bool {
+            pressEffect != nil || pressOverlay != nil || pressNeighbors != nil || pressDuration != nil
+        }
     }
 
     public struct Mobile: Codable {
@@ -338,6 +378,13 @@ public struct KeyTaoImeTheme: Codable {
     public var navigation: Navigation
     public var modeHint: ModeHint
     public var mobile: Mobile
+
+    var hasPressFx: Bool {
+        let keyboard = mobile.keyboard
+        return keyboard.key.hasPressFx
+            || keyboard.keyTypes.values.contains(where: \.hasPressFx)
+            || keyboard.keyClasses.values.contains(where: \.hasPressFx)
+    }
 
     public static let fallback: KeyTaoImeTheme = {
         if let theme = KeyTaoIOSThemeResolver.decode(

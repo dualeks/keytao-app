@@ -266,6 +266,19 @@ final class KeyTaoIOSKeyboardView: UIView {
         let color: KeyTaoThemeColor
         let offsetY: CGFloat
         let blur: CGFloat
+        var opacity: CGFloat = 1
+    }
+
+    private struct CachedPressFx {
+        let key: KeyTaoKeySpec
+        let command: String
+        let selected: Bool
+        let english: Bool
+        let fx: KeyTaoIOSPressFx?
+    }
+
+    private enum MotionlessPressFx {
+        case instant, glass, cancelled
     }
 
     private enum VerticalScrollSurface {
@@ -398,6 +411,14 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var keyPressAnimations: [Int: KeyPressAnimationState] = [:]
     private var keyPressDisplayLink: CADisplayLink?
     private var keyPressLastTimestamp: CFTimeInterval = 0
+    private var hasPressFx = false
+    private var pressFxStyles: [Int: CachedPressFx] = [:]
+    private var pressFxSlots: KeyTaoIOSPressSlots?
+    private var motionlessPressFx: [Int: MotionlessPressFx] = [:]
+    private var pressFxBounds = CGRect.zero
+    private var pressFxCounter = 0
+    private var fxHistogram: KeyTaoDurationHistogram?
+    private var fxOver8ms: UInt64 = 0
     private var drawHistogram = KeyTaoDurationHistogram()
     private var runtimeFrameTimestamp: CFTimeInterval = 0
     private var runtimeDisplayFrames: UInt64 = 0
@@ -554,6 +575,8 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     func update(theme: KeyTaoImeTheme) {
+        cancelPressEffects()
+        pressFxStyles.removeAll()
         self.theme = theme
         refreshThemeDrawingCache()
         dismissKeyboardButton.setTitleColor(theme.mobile.keyboard.toolbar.foreground.uiColor, for: .normal)
@@ -567,6 +590,8 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func refreshThemeDrawingCache() {
         let keyboard = theme.mobile.keyboard
+        hasPressFx = theme.hasPressFx
+        pressFxBounds = bounds
         if let stops = keyboard.backgroundGradient, (2...3).contains(stops.count) {
             keyboardBackgroundGradient = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceRGB(),
@@ -578,13 +603,22 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
 
         let overrides = Array(keyboard.keyTypes.values) + Array(keyboard.keyClasses.values) + Array(keyboard.keyStates.values)
-        let layers = keyShadowLayers(style: keyboard.key, pressed: false) + overrides.flatMap {
-            keyShadowLayers(style: keyboard.key.applying($0), pressed: false)
+        let styles = [keyboard.key] + overrides.map { keyboard.key.applying($0) }
+        var layers = styles.flatMap { keyShadowLayers(style: $0, pressAmount: 0) }
+        var growth: CGFloat = 0
+        if hasPressFx {
+            let paddingColor = styles.compactMap(\.pressEffectColor).first
+            for var style in styles {
+                style.pressEffectColor = style.pressEffectColor ?? paddingColor
+                guard let fx = style.pressFx, fx.body != .sink else { continue }
+                growth = 6
+                layers += keyShadowLayers(style: style, pressAmount: 1, fx: fx)
+            }
         }
         let (blur, offset) = layers.reduce((layers.first?.blur ?? 0, abs(layers.first?.offsetY ?? 0))) {
             (max($0.0, $1.blur), max($0.1, abs($1.offsetY)))
         }
-        keyDrawingPadding = CGSize(width: max(6, blur + 1), height: max(5, blur + 1 + offset))
+        keyDrawingPadding = CGSize(width: max(6, blur + 1) + growth, height: max(5, blur + 1 + offset) + growth)
     }
 
     func refreshBackgroundImage() {
@@ -794,6 +828,8 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     func releaseCaches() {
+        cancelPressEffects()
+        pressFxStyles.removeAll()
         cancelExpandedCandidateRequest()
         expandedCandidates = []
         expandedCandidatesLoading = false
@@ -952,6 +988,10 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if hasPressFx, pressFxBounds != bounds {
+            pressFxBounds = bounds
+            cancelPressEffects()
+        }
         rebuildInteractiveRects()
         layoutCandidateBackdrop()
     }
@@ -1189,6 +1229,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         super.didMoveToWindow()
         if window == nil {
             clearActiveTouches()
+            cancelPressEffects()
             verticalScrollDisplayLink?.invalidate()
             verticalScrollDisplayLink = nil
             verticalScrollSurface = nil
@@ -1205,7 +1246,9 @@ final class KeyTaoIOSKeyboardView: UIView {
             if let started { drawHistogram.record((KeyTaoLog.now() - started) * 1000) }
         }
         drawBackground()
-        drawCandidateBar()
+        if !hasPressFx || rect.intersects(candidateBarDrawingBounds) {
+            drawCandidateBar()
+        }
         if candidatePanelExpanded {
             drawExpandedCandidatePanel()
         } else {
@@ -1221,7 +1264,14 @@ final class KeyTaoIOSKeyboardView: UIView {
         fields["draw_gt_16ms"] = fields["jank_gt_16ms"] ?? 0
         fields["display_frames"] = runtimeDisplayFrames
         fields["jank_gt_16ms"] = runtimeJankFrames
-        if fields["n"] != nil || runtimeDisplayFrames > 0 {
+        if let fx = fxHistogram?.drain() {
+            fields["fx_n"] = fx["n"]
+            fields["fx_p95"] = fx["p95"]
+            fields["fx_max"] = fx["max"]
+            fields["fx_gt_8ms"] = fxOver8ms
+            fxOver8ms = 0
+        }
+        if fields["n"] != nil || runtimeDisplayFrames > 0 || fields["fx_n"] != nil {
             KeyTaoLog.event("render", "draw_summary") { fields }
         }
         runtimeFrameTimestamp = 0
@@ -2117,8 +2167,18 @@ final class KeyTaoIOSKeyboardView: UIView {
             ),
             for: identifier
         )
+        #if canImport(UIKit)
+        if hasPressFx {
+            performPressFeedback()
+            pressKey(keyIndex, at: point)
+        } else {
+            animateKeyPress(keyIndex: keyIndex, pressed: true)
+            performPressFeedback()
+        }
+        #else
         animateKeyPress(keyIndex: keyIndex, pressed: true)
         performPressFeedback()
+        #endif
         if !stack.isEmpty { return }
         if chordEnabled {
             let command = resolveCommand(key.spec, deltaY: 0)
@@ -2206,7 +2266,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                     touch.key = touch.originKey
                     touch.keyIndex = touch.originKeyIndex
                 }
-                moveKeyPress(from: currentTouch.keyIndex, to: currentTouch.originKeyIndex)
+                moveKeyPress(from: currentTouch.keyIndex, to: currentTouch.originKeyIndex, at: point)
             } else {
                 stopLongPressAndRepeat(for: identifier)
             }
@@ -2232,6 +2292,10 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func finishKeyTouch(identifier: ObjectIdentifier, point: CGPoint) {
         // Do not reintroduce release-time duration filtering; bounce suppression happens only on DOWN.
         guard let touch = activeTouches[identifier] else { return }
+        #if canImport(UIKit)
+        // Restart a settled link after command dispatch, outside the release hot path.
+        defer { if hasPressFx { wakePressFxReleases() } }
+        #endif
         if touch.stackDrag != nil { updateKeyTouchMove(identifier: identifier, point: point) }
         invalidateKeyTouchFeedback(touch)
         activeTouches.move(identifier) { $0.currentTouchPoint = point }
@@ -2353,16 +2417,23 @@ final class KeyTaoIOSKeyboardView: UIView {
             activeTouch.pressedStackIndex = nil
             activeTouch.alternatePanel = nil
         }
-        moveKeyPress(from: previousIndex, to: targetIndex)
+        moveKeyPress(from: previousIndex, to: targetIndex, at: point)
         scheduleLongPressIfNeeded(for: identifier)
         return true
     }
 
     /// Call after the touch's keyIndex changed; releases the old key unless another finger still holds it.
-    private func moveKeyPress(from previousIndex: Int, to targetIndex: Int) {
+    private func moveKeyPress(from previousIndex: Int, to targetIndex: Int, at point: CGPoint) {
         if !activeTouches.values.contains(where: { $0.keyIndex == previousIndex }) {
             animateKeyPress(keyIndex: previousIndex, pressed: false)
         }
+        #if canImport(UIKit)
+        if hasPressFx {
+            pressKey(targetIndex, at: point)
+            wakePressFxReleases()
+            return
+        }
+        #endif
         animateKeyPress(keyIndex: targetIndex, pressed: true)
     }
 
@@ -2550,6 +2621,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         if let event = chordTouches.end(identifier) {
             delegate?.keyboardView(self, didTriggerChordKey: event)
         }
+        #if canImport(UIKit)
+        wakePressFxReleases()
+        #endif
     }
 
     func releaseChordTouches() {
@@ -2571,6 +2645,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         for keyIndex in Set(removedTouches.map(\.keyIndex)) {
             animateKeyPress(keyIndex: keyIndex, pressed: false)
         }
+        wakePressFxReleases()
         touchBounceTracker.reset()
         pointerSlotsByTouchIdentifier.removeAll()
         candidateGestureTouchIdentifier = nil
@@ -2598,7 +2673,11 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func rebuildInteractiveRects() {
+        let previousKeys = pressFxSlots == nil ? [] : keyRects
         (keyRects, keyRectsCategorized) = keyboardLayout()
+        if pressFxSlots != nil {
+            reconcilePressFxLayout(previousKeys)
+        }
         accessibilityElementsDirty = true
         let barContent = candidateBarContent()
         dismissKeyboardButton.frame = CGRect(
@@ -2961,6 +3040,13 @@ final class KeyTaoIOSKeyboardView: UIView {
         )
     }
 
+    private var candidateBarDrawingBounds: CGRect {
+        // Toolbar chips share the key shadow and may paint below the nominal bar.
+        let style = theme.mobile.keyboard.key
+        let shadow = max(0, style.shadowOffsetY) + 2 * (style.shadowBlur ?? 0)
+        return CGRect(x: 0, y: 0, width: bounds.width, height: config.candidateBarHeightDp + shadow)
+    }
+
     private func drawCandidateBar() {
         let barHeight = config.candidateBarHeightDp
         let content = candidateBarContent()
@@ -3211,17 +3297,39 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func drawKeyboard(in dirtyRect: CGRect) {
         let activeTouchSnapshot = activeTouches.values
+        let slots = pressFxSlots?.hasSlots == true ? pressFxSlots : nil
+        let drawsPressFx = slots != nil || !motionlessPressFx.isEmpty
+        func draw(_ key: KeyRect, index: Int, fx: KeyTaoIOSPressFrame?, motionless: MotionlessPressFx?) {
+            let touchState = activeTouchState(forKeyAt: index, in: activeTouchSnapshot)
+            let progress: CGFloat
+            if let motionless {
+                progress = motionless == .instant && touchState.pressed ? 1 : 0
+            } else {
+                progress = keyPressProgress(for: index, pressed: touchState.pressed)
+            }
+            drawKey(key, keyIndex: index, pressProgress: progress, pressedStackIndices: touchState.pressedStackIndices,
+                    fx: fx, motionless: motionless != nil)
+        }
         func drawKeys(in rect: CGRect, sticky: Bool? = nil) {
             guard !rect.isEmpty else { return }
+            if !drawsPressFx {
+                for (index, key) in keyRects.enumerated() where sticky == nil || key.sticky == sticky {
+                    guard keyDrawingBounds(key.rect).intersects(rect) else { continue }
+                    draw(key, index: index, fx: nil, motionless: nil)
+                }
+                return
+            }
             for (index, key) in keyRects.enumerated() where sticky == nil || key.sticky == sticky {
                 guard keyDrawingBounds(key.rect).intersects(rect) else { continue }
-                let touchState = activeTouchState(forKeyAt: index, in: activeTouchSnapshot)
-                drawKey(
-                    key,
-                    keyIndex: index,
-                    pressProgress: keyPressProgress(for: index, pressed: touchState.pressed),
-                    pressedStackIndices: touchState.pressedStackIndices
-                )
+                let fx = slots?.state(for: index)
+                if fx?.drawOnTop != true { draw(key, index: index, fx: fx, motionless: motionlessPressFx[index]) }
+            }
+            slots?.forEachSlot { index, fx in
+                guard fx.drawOnTop, keyRects.indices.contains(index) else { return }
+                let key = keyRects[index]
+                guard sticky == nil || key.sticky == sticky,
+                      keyDrawingBounds(key.rect).intersects(rect) else { return }
+                draw(key, index: index, fx: fx, motionless: nil)
             }
         }
         if keyRectsCategorized, let context = UIGraphicsGetCurrentContext() {
@@ -4422,7 +4530,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         _ bounds: KeyRect,
         keyIndex: Int,
         pressProgress: CGFloat,
-        pressedStackIndices: Set<Int> = []
+        pressedStackIndices: Set<Int> = [],
+        fx: KeyTaoIOSPressFrame? = nil,
+        motionless: Bool = false
     ) {
         let key = bounds.spec
         let rect = bounds.rect
@@ -4450,15 +4560,39 @@ final class KeyTaoIOSKeyboardView: UIView {
         let label = displayLabel(key)
         let command = actionForMode(key).type
         var keyRect = rect
-        if pressProgress > 0, keyGlassGroup?.isHidden != false {
+        if let fx {
+            keyRect.origin.y += fx.offsetY
+            let x = min(fx.scale(horizontal: true), 1 + 12 / max(1, keyRect.width))
+            let y = min(fx.scale(horizontal: false), 1 + 12 / max(1, keyRect.height))
+            if x != 1 || y != 1 {
+                context?.translateBy(x: keyRect.midX, y: keyRect.midY)
+                context?.scaleBy(x: x, y: y)
+                context?.translateBy(x: -keyRect.midX, y: -keyRect.midY)
+            }
+        } else if !motionless, pressProgress > 0, keyGlassGroup?.isHidden != false {
             keyRect.origin.y += pressProgress
         }
-        drawKeySurface(keyRect, style: style, pressProgress: pressProgress)
+        drawKeySurface(keyRect, style: style, pressProgress: pressProgress, fx: fx)
         drawShiftStateDecoration(key, rect: keyRect, style: style)
+        if let fx, fx.fx.body == .labelPop {
+            let k = fx.labelEnvelope
+            let scale = 1 + k * (min(1.45, 1 + 12 / max(1, keyRect.width)) - 1)
+            context?.translateBy(x: keyRect.midX, y: keyRect.midY - 3 * k)
+            context?.scaleBy(x: scale, y: scale)
+            context?.translateBy(x: -keyRect.midX, y: -keyRect.midY)
+        }
+        defer {
+            if let fx, fx.fx.body == .flash, let color = fx.fx.color, fx.flashOpacity > 0 {
+                UIColor(red: color.red, green: color.green, blue: color.blue,
+                        alpha: color.alpha * fx.flashOpacity).setFill()
+                UIBezierPath(roundedRect: keyRect, cornerRadius: style.cornerRadius).fill()
+            }
+        }
 
         let baseSize = keyLabelSize(for: label, keySize: keyRect.size) * style.fontScale
         let font = fittedFont(for: label, size: baseSize, maxWidth: keyRect.width - 10, weight: style.fontWeight)
-        let color = keyForegroundColor(style, pressProgress: pressProgress)
+        let foregroundProgress = fx.map { $0.swapForeground ? CGFloat(1) : 0 } ?? pressProgress
+        let color = keyForegroundColor(style, pressProgress: foregroundProgress)
         if let mnemonic = activeMnemonic,
            mnemonic.topText != nil || !mnemonic.resolvedBottomLines.isEmpty {
             drawMnemonicKeyLabel(label, mnemonic: mnemonic, rect: keyRect, color: color, font: font, style: style)
@@ -4638,8 +4772,12 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
     }
 
-    private func drawKeySurface(_ rect: CGRect, style: KeyTaoImeTheme.KeyStyle, pressProgress: CGFloat) {
+    private func drawKeySurface(_ rect: CGRect, style: KeyTaoImeTheme.KeyStyle, pressProgress: CGFloat, fx: KeyTaoIOSPressFrame? = nil) {
         let path = UIBezierPath(roundedRect: rect, cornerRadius: style.cornerRadius)
+        if let fx {
+            drawPressFxSurface(rect, path: path, style: style, fx: fx)
+            return
+        }
         if keyGlassGroup?.isHidden == false {
             if pressProgress > 0 {
                 let color = style.pressedBackground.uiColor
@@ -4652,6 +4790,81 @@ final class KeyTaoIOSKeyboardView: UIView {
         keySurfaceColor(style, pressProgress: pressProgress).setFill()
         path.fill()
         drawKeyOutline(style, rect: rect)
+    }
+
+    private func drawPressFxSurface(_ rect: CGRect, path: UIBezierPath, style: KeyTaoImeTheme.KeyStyle, fx: KeyTaoIOSPressFrame) {
+        let glass = keyGlassGroup?.isHidden == false
+        let fillProgress: CGFloat = fx.swapFill ? 1 : 0
+        let tint = fx.fx.body == .colorCycle ? fx.fx.color : nil
+        if !glass {
+            let layers: [ShadowLayer]
+            if fx.fx.body == .lift || fx.fx.body == .glow {
+                layers = keyShadowLayers(style: style, pressAmount: fx.progress, fx: fx.fx)
+            } else {
+                layers = keyShadowLayers(style: style, pressAmount: fillProgress)
+            }
+            drawShadowLayers(rect, radius: style.cornerRadius, layers: layers)
+        }
+        if let tint {
+            colorCycleFill(tint, background: style.background.pressFxColor, fx: fx, glass: glass).setFill()
+            path.fill()
+        } else if !glass {
+            keySurfaceColor(style, pressProgress: fillProgress).setFill()
+            path.fill()
+        }
+        switch fx.fx.body {
+        case .ripple:
+            if let context = UIGraphicsGetCurrentContext() {
+                let radius = fx.rippleRadius(in: rect)
+                let color = style.pressedBackground.uiColor
+                context.saveGState()
+                path.addClip()
+                color.withAlphaComponent(color.cgColor.alpha * fx.rippleOpacity * (glass ? 0.48 : 1)).setFill()
+                UIBezierPath(ovalIn: CGRect(x: fx.origin.x - radius, y: fx.origin.y - radius,
+                                            width: 2 * radius, height: 2 * radius)).fill()
+                context.restoreGState()
+            }
+        case .outline:
+            if !glass { drawKeyOutline(style, rect: rect) }
+            let width = fx.outlineWidth
+            if let color = fx.fx.color, width > 0, let context = UIGraphicsGetCurrentContext() {
+                let inset = width / 2
+                let outline = UIBezierPath(roundedRect: rect.insetBy(dx: inset, dy: inset),
+                                           cornerRadius: max(0, style.cornerRadius - inset))
+                context.saveGState()
+                path.addClip()
+                UIColor(red: color.red, green: color.green, blue: color.blue, alpha: color.alpha).setStroke()
+                outline.lineWidth = width
+                outline.stroke()
+                context.restoreGState()
+            }
+            return
+        default:
+            break
+        }
+        if !glass { drawKeyOutline(style, rect: rect) }
+    }
+
+    private func colorCycleFill(_ color: KeyTaoIOSPressFx.Color, background: KeyTaoIOSPressFx.Color,
+                                fx: KeyTaoIOSPressFrame, glass: Bool) -> UIColor {
+        let source = UIColor(red: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        var brightness: CGFloat = 0
+        source.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+        let rotated = (hue + CGFloat(47 * fx.pressCounter) / 360).truncatingRemainder(dividingBy: 1)
+        let tint = UIColor(hue: rotated, saturation: saturation, brightness: brightness, alpha: color.alpha)
+        let mix = fx.colorCycleMix
+        if glass { return tint.withAlphaComponent(color.alpha * (1 - mix) * 0.48) }
+        if mix == 0 { return tint }
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        tint.getRed(&red, green: &green, blue: &blue, alpha: nil)
+        return UIColor(red: red + (background.red - red) * mix,
+                       green: green + (background.green - green) * mix,
+                       blue: blue + (background.blue - blue) * mix,
+                       alpha: color.alpha + (background.alpha - color.alpha) * mix)
     }
 
     private func keySurfaceColor(_ style: KeyTaoImeTheme.KeyStyle, pressProgress: CGFloat) -> UIColor {
@@ -4850,17 +5063,30 @@ final class KeyTaoIOSKeyboardView: UIView {
         style: KeyTaoImeTheme.KeyStyle? = nil
     ) {
         let style = style ?? theme.mobile.keyboard.key
-        drawShadowLayers(rect, radius: cornerRadius ?? style.cornerRadius, layers: keyShadowLayers(style: style, pressed: pressed))
+        drawShadowLayers(rect, radius: cornerRadius ?? style.cornerRadius, layers: keyShadowLayers(style: style, pressAmount: pressed ? 1 : 0))
     }
 
-    private func keyShadowLayers(style: KeyTaoImeTheme.KeyStyle, pressed: Bool) -> [ShadowLayer] {
+    private func keyShadowLayers(style: KeyTaoImeTheme.KeyStyle, pressAmount: CGFloat, fx: KeyTaoIOSPressFx? = nil) -> [ShadowLayer] {
+        let pressed = fx == nil && pressAmount > 0
         let color = pressed ? style.pressedShadowColor ?? style.shadowColor : style.shadowColor
-        return [ShadowLayer(color: color, offsetY: style.shadowOffsetY, blur: style.shadowBlur ?? 0)]
+        let base = ShadowLayer(color: color, offsetY: style.shadowOffsetY, blur: style.shadowBlur ?? 0)
+        guard pressAmount > 0 else { return [base] }
+        if fx?.body == .lift {
+            let lift = KeyTaoThemeColor(red: 0, green: 0, blue: 0, alpha: 64)
+            return [base, ShadowLayer(color: lift, offsetY: 3 * pressAmount, blur: 6)]
+        }
+        if fx?.body == .glow, let glow = fx?.color {
+            let color = KeyTaoThemeColor(red: Int((255 * glow.red).rounded()), green: Int((255 * glow.green).rounded()),
+                                         blue: Int((255 * glow.blue).rounded()), alpha: Int((255 * glow.alpha).rounded()))
+            return [base, ShadowLayer(color: color, offsetY: 0, blur: 8, opacity: pressAmount)]
+        }
+        return [base]
     }
 
     private func drawShadowLayers(_ rect: CGRect, radius: CGFloat, layers: [ShadowLayer]) {
         for layer in layers where layer.offsetY != 0 || layer.blur > 0 {
-            let color = layer.color.uiColor
+            var color = layer.color.uiColor
+            if layer.opacity != 1 { color = color.withAlphaComponent(color.cgColor.alpha * layer.opacity) }
             guard color.cgColor.alpha > 0, let context = UIGraphicsGetCurrentContext() else { continue }
             let shadow = rect.offsetBy(dx: 0, dy: layer.offsetY)
             let body = UIBezierPath(roundedRect: rect, cornerRadius: radius)
@@ -7395,7 +7621,166 @@ final class KeyTaoIOSKeyboardView: UIView {
         keyPressAnimations[keyIndex]?.progress ?? (pressed ? 1 : 0)
     }
 
+    private func pressKey(_ index: Int, at point: CGPoint) {
+        guard keyRects.indices.contains(index), !candidatePanelExpanded, !functionPanelActive,
+              keyRects[index].spec.stack?.isEmpty != false,
+              let fx = cachedPressFx(for: index) else {
+            animateKeyPress(keyIndex: index, pressed: true)
+            return
+        }
+        if pressFxSlots == nil { pressFxSlots = KeyTaoIOSPressSlots() }
+        guard let slots = pressFxSlots else { return }
+        pressFxCounter = (pressFxCounter + 1) % 360
+        let instant = fx.duration == 0 || fx.body == .none || UIAccessibility.isReduceMotionEnabled
+        let glass = keyGlassGroup?.isHidden == false
+        let glassBodyOverride: MotionlessPressFx?
+        switch fx.body {
+        case .sink, .scale:
+            glassBodyOverride = glass ? .instant : nil
+        case .bounce, .jelly, .lift, .glow:
+            glassBodyOverride = glass ? .glass : nil
+        default:
+            glassBodyOverride = nil
+        }
+        if let motionless = instant ? .instant : glassBodyOverride {
+            slots.remove(keyIndex: index)
+            motionlessPressFx[index] = motionless
+        } else {
+            motionlessPressFx.removeValue(forKey: index)
+            let result = slots.acquire(keyIndex: index, fx: fx, origin: point,
+                                       now: CACurrentMediaTime(), pressCounter: pressFxCounter)
+            if result.acquired {
+                if let index = result.evicted { invalidatePressFxKey(index) }
+                startPressFxDisplayLink()
+            } else if glass {
+                motionlessPressFx[index] = .instant
+            } else {
+                animateKeyPress(keyIndex: index, pressed: true)
+                return
+            }
+        }
+        keyPressAnimations.removeValue(forKey: index)
+        invalidatePressFxKey(index)
+    }
+
+    private func cachedPressFx(for index: Int) -> KeyTaoIOSPressFx? {
+        let key = keyRects[index].spec
+        let command = actionForMode(key).type
+        let selected = isActiveKey(key)
+        let english = isEnglishMode
+        if let cached = pressFxStyles[index], cached.key == key, cached.command == command,
+           cached.selected == selected, cached.english == english {
+            return cached.fx
+        }
+        let fx = keyboardKeyStyle(key, mnemonic: activeKeyMnemonic(key)).pressFx
+        pressFxStyles[index] = CachedPressFx(key: key, command: command, selected: selected, english: english, fx: fx)
+        return fx
+    }
+
+    private func enqueuePressFxRelease(for index: Int) -> Bool {
+        guard let slots = pressFxSlots,
+              motionlessPressFx[index] != nil || slots.state(for: index) != nil else { return false }
+        slots.enqueueRelease(keyIndex: index, time: CACurrentMediaTime())
+        return true
+    }
+
+    private func wakePressFxReleases() {
+        if pressFxSlots?.hasPendingReleases == true { startPressFxDisplayLink() }
+    }
+
+    private func startPressFxDisplayLink() {
+        guard keyPressDisplayLink == nil else { return }
+        keyPressLastTimestamp = 0
+        let displayLink = CADisplayLink(target: self, selector: #selector(stepKeyPressAnimations(_:)))
+        displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        displayLink.add(to: .main, forMode: .common)
+        keyPressDisplayLink = displayLink
+    }
+
+    private func invalidatePressFxKey(_ index: Int) {
+        guard keyRects.indices.contains(index) else { return }
+        setNeedsDisplay(keyDrawingBounds(keyRects[index].rect))
+    }
+
+    private func stepPressEffects() -> Bool {
+        guard let slots = pressFxSlots, slots.hasPendingReleases || slots.hasSlots else { return false }
+        let started = runtimeMetricsEnabled ? KeyTaoLog.now() : nil
+        defer {
+            if let started {
+                let elapsed = (KeyTaoLog.now() - started) * 1000
+                if fxHistogram == nil { fxHistogram = KeyTaoDurationHistogram() }
+                fxHistogram?.record(elapsed)
+                if elapsed > 8 { fxOver8ms += 1 }
+            }
+        }
+        var touches: [ActiveTouch]?
+        func isHeld(_ index: Int) -> Bool {
+            if touches == nil { touches = activeTouches.values }
+            return touches?.contains { $0.keyIndex == index } == true
+        }
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        slots.drainReleases()
+        for (index, state) in motionlessPressFx {
+            if !isHeld(index) {
+                motionlessPressFx.removeValue(forKey: index)
+                invalidatePressFxKey(index)
+            } else if reduceMotion && state == .glass {
+                motionlessPressFx[index] = .instant
+                invalidatePressFxKey(index)
+            }
+        }
+        if reduceMotion {
+            slots.forEachSlot { index, _ in
+                if isHeld(index) { motionlessPressFx[index] = .instant }
+                invalidatePressFxKey(index)
+            }
+            slots.clear()
+            return false
+        }
+        return slots.advance(now: CACurrentMediaTime(), invalidate: invalidatePressFxKey)
+    }
+
+    private func reconcilePressFxLayout(_ previousKeys: [KeyRect]) {
+        func keyChanged(_ index: Int) -> Bool {
+            !previousKeys.indices.contains(index) || !keyRects.indices.contains(index)
+                || previousKeys[index].spec != keyRects[index].spec
+        }
+        var changed = candidatePanelExpanded || functionPanelActive || motionlessPressFx.contains {
+            $0.value != .cancelled && keyChanged($0.key)
+        }
+        pressFxSlots?.forEachSlot { index, _ in
+            if keyChanged(index) { changed = true }
+        }
+        if changed { cancelPressEffects() }
+    }
+
+    func cancelPressEffects() {
+        guard let slots = pressFxSlots else { return }
+        let needsDisplay = slots.hasSlots || !motionlessPressFx.isEmpty
+        pressFxSlots = nil
+        // A finger can survive a theme, bounds or cache reset. Keep its input but clear its feedback.
+        var cancelled: [Int: MotionlessPressFx] = [:]
+        for touch in activeTouches.values {
+            let index = touch.keyIndex
+            if motionlessPressFx[index] != nil || slots.state(for: index) != nil { cancelled[index] = .cancelled }
+        }
+        motionlessPressFx = cancelled
+        if keyPressAnimations.values.allSatisfy({ abs($0.progress - $0.target) < 0.001 }) {
+            keyPressDisplayLink?.invalidate()
+            keyPressDisplayLink = nil
+            keyPressLastTimestamp = 0
+        }
+        if needsDisplay { setNeedsDisplay() }
+    }
+
     private func animateKeyPress(keyIndex: Int, pressed: Bool) {
+        #if canImport(UIKit)
+        if !motionlessPressFx.isEmpty, motionlessPressFx[keyIndex] == .cancelled {
+            motionlessPressFx.removeValue(forKey: keyIndex)
+            if !pressed { return }
+        }
+        if hasPressFx, !pressed, enqueuePressFxRelease(for: keyIndex) { return }
+        #endif
         guard keyRects.indices.contains(keyIndex) else {
             keyPressAnimations.removeValue(forKey: keyIndex)
             return
@@ -7416,6 +7801,11 @@ final class KeyTaoIOSKeyboardView: UIView {
         if keyPressDisplayLink == nil {
             keyPressLastTimestamp = 0
             let displayLink = CADisplayLink(target: self, selector: #selector(stepKeyPressAnimations(_:)))
+            #if canImport(UIKit)
+            if hasPressFx {
+                displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+            }
+            #endif
             displayLink.add(to: .main, forMode: .common)
             keyPressDisplayLink = displayLink
         }
@@ -7425,7 +7815,21 @@ final class KeyTaoIOSKeyboardView: UIView {
         let previousTimestamp = keyPressLastTimestamp
         keyPressLastTimestamp = displayLink.timestamp
         recordRuntimeDisplayFrame(displayLink.timestamp, previous: previousTimestamp)
-        guard previousTimestamp > 0 else { return }
+        #if canImport(UIKit)
+        let fxLive = hasPressFx && stepPressEffects()
+        #else
+        let fxLive = false
+        #endif
+        if previousTimestamp == 0 {
+            #if canImport(UIKit)
+            if hasPressFx, !fxLive, keyPressAnimations.values.allSatisfy({ abs($0.progress - $0.target) < 0.001 }) {
+                displayLink.invalidate()
+                keyPressDisplayLink = nil
+                keyPressLastTimestamp = 0
+            }
+            #endif
+            return
+        }
         var completed: [Int] = []
         for (keyIndex, var animation) in keyPressAnimations {
             let step = CGFloat(min(1, (displayLink.timestamp - previousTimestamp) / Self.keyPressAnimationDuration))
@@ -7444,7 +7848,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         for keyIndex in completed where keyPressAnimations[keyIndex]?.target == 0 {
             keyPressAnimations.removeValue(forKey: keyIndex)
         }
-        if keyPressAnimations.values.allSatisfy({ abs($0.progress - $0.target) < 0.001 }) {
+        if !fxLive && keyPressAnimations.values.allSatisfy({ abs($0.progress - $0.target) < 0.001 }) {
             displayLink.invalidate()
             keyPressDisplayLink = nil
             keyPressLastTimestamp = 0
