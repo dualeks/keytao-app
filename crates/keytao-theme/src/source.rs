@@ -222,6 +222,7 @@ fn source_schema(preserve_local_text: bool) -> Value {
     pc_schema["modeHint"]["textOutlineColor"] = json!("color");
     let style = json!({"background":"color","foreground":"color","hintForeground":"color","pressedBackground":"color","pressedForeground":"color","borderColor":"color","borderWidth":0,"cornerRadius":0,"shadowColor":"color","shadowOffsetX":0,"shadowOffsetY":0,"shadowBlur":0,"pressedShadowColor":"color",
         "highlightColor":"color","highlightOffsetX":0,"highlightOffsetY":0,"highlightBlur":0,"fontScale":1,"hintFontScale":1,"fontWeight":"weight",
+        "backgroundGradient":"colorList","backgroundGradientAngle":0,
         "pressEffect":"pressEffect","pressOverlay":"pressOverlay","pressNeighbors":"pressNeighbors","pressDuration":0,"pressEffectColor":"color"});
     let mut key = style.clone();
     key["swipeHintForeground"] = json!("color");

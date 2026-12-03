@@ -783,6 +783,21 @@ class MobileKeyboardPreview extends StatelessWidget {
           ? _color(style, 'pressedBackground')
           : groupBg?.withValues(alpha: groupBg.a * groupOpacity) ??
                 _color(style, 'background');
+      // A raised key may show a gradient face; a pressed key stays solid (D2).
+      final stops = style['backgroundGradient'];
+      final keyGradient =
+          !pressed &&
+              groupBg == null &&
+              glassHighlight == null &&
+              stops is List &&
+              stops.length >= 2 &&
+              stops.length <= 3
+          ? _linearGradient(
+              stops,
+              (style['backgroundGradientAngle'] as num?) ?? 180,
+              Size(width, effectiveHeight),
+            )
+          : null;
       final foreground = pressed
           ? _color(style, 'pressedForeground')
           : _parseHexColor(groupStyle?['foreground'] as String?) ??
@@ -815,8 +830,10 @@ class MobileKeyboardPreview extends StatelessWidget {
             height: effectiveHeight,
             clipBehavior: Clip.antiAlias,
             decoration: _KeySurfaceDecoration(
-              color: bgColor,
-              gradient: glassHighlight,
+              color: keyGradient == null || touchPressed ? bgColor : null,
+              gradient: touchPressed
+                  ? glassHighlight
+                  : keyGradient ?? glassHighlight,
               borderRadius: BorderRadius.circular(
                 _metric(style, 'cornerRadius'),
               ),
@@ -1156,6 +1173,10 @@ class MobileKeyboardPreview extends StatelessWidget {
       return wrapInteractiveKey(
         (touchPressed, [frame]) {
           final swap = frame?.swapFill ?? false;
+          final face =
+              (frame?.swapFill ?? touchPressed) || frame?.tintsFill == true
+              ? null
+              : keyGradient;
           final radius = BorderRadius.circular(_metric(style, 'cornerRadius'));
           final child = edit(
             Container(
@@ -1165,10 +1186,12 @@ class MobileKeyboardPreview extends StatelessWidget {
               decoration: _KeySurfaceDecoration(
                 color: swap
                     ? _color(style, 'pressedBackground')
+                    : face != null
+                    ? null
                     : frame?.fill(bgColor) ?? bgColor,
                 gradient: swap || frame?.tintsFill == true
                     ? null
-                    : glassHighlight,
+                    : face ?? glassHighlight,
                 borderRadius: radius,
                 border: Border.all(
                   color: borderColor,
