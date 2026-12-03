@@ -57,6 +57,19 @@ internal object KeyboardBackgroundImage {
 private fun JSONObject.toKeytaoColor(): KeytaoColor =
     KeytaoColor(getInt("red"), getInt("green"), getInt("blue"), getInt("alpha"))
 
+private val pressMotionFields = setOf("pressEffect", "pressOverlay", "pressNeighbors", "pressDuration")
+
+private fun JSONObject.hasPressMotionFields(): Boolean = pressMotionFields.any { has(it) }
+
+private fun JSONObject.hasPressFx(): Boolean {
+    if (optJSONObject("key")?.hasPressMotionFields() == true) return true
+    for (name in listOf("keyTypes", "keyClasses")) {
+        val styles = optJSONObject(name) ?: continue
+        if (styles.keys().asSequence().any { styles.optJSONObject(it)?.hasPressMotionFields() == true }) return true
+    }
+    return false
+}
+
 private fun themeTypeface(weight: String, family: Typeface): Typeface {
     val fontWeight = when (weight) {
         "ultralight" -> 100
@@ -94,8 +107,14 @@ data class KeytaoKeyStyle(
     val swipeHintForeground: KeytaoColor,
     val swipeHintVisible: Boolean,
     val typeface: Typeface,
+    val pressEffect: KeytaoPressBody = KeytaoPressBody.SINK,
+    val pressOverlay: String = "none",
+    val pressNeighbors: String = "none",
+    val pressDuration: Float = 80f,
+    val pressEffectColor: KeytaoColor? = null,
+    val hasPressFx: Boolean = false,
 ) {
-    constructor(json: JSONObject, family: Typeface) : this(
+    constructor(json: JSONObject, family: Typeface, hasPressFx: Boolean) : this(
         background = json.themeColor("background"),
         foreground = json.themeColor("foreground"),
         hintForeground = json.themeColor("hintForeground"),
@@ -113,6 +132,22 @@ data class KeytaoKeyStyle(
         swipeHintForeground = json.themeColor("swipeHintForeground"),
         swipeHintVisible = json.getBoolean("swipeHintVisible"),
         typeface = themeTypeface(json.getString("fontWeight"), family),
+        pressEffect = if (hasPressFx) KeytaoPressBody.parse(json.optString("pressEffect")) else KeytaoPressBody.SINK,
+        pressOverlay = if (hasPressFx) when (val value = json.optString("pressOverlay")) {
+            "ring", "sparkle", "confetti", "stars", "bubble", "wave", "ink", "charFly" -> value
+            else -> "none"
+        } else "none",
+        pressNeighbors = if (hasPressFx) when (val value = json.optString("pressNeighbors")) {
+            "avoid", "shrink", "domino", "shake" -> value
+            else -> "none"
+        } else "none",
+        pressDuration = if (hasPressFx) json.optDouble("pressDuration", 80.0).let {
+            if (it.isNaN()) 80f else it.coerceIn(0.0, 200.0).toFloat()
+        } else 80f,
+        pressEffectColor = if (hasPressFx) json.optJSONObject("pressEffectColor")?.let {
+            runCatching { it.toKeytaoColor() }.getOrNull()
+        } else null,
+        hasPressFx = hasPressFx,
     )
 
     fun withGroupStyle(group: KeyGroupStyle?, backgroundOpacity: Double): KeytaoKeyStyle {
@@ -152,6 +187,7 @@ class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
     private val modeHint = root.getJSONObject("modeHint")
     private val mobile = root.getJSONObject("mobile")
     val keyboard = mobile.getJSONObject("keyboard")
+    val hasPressFx = keyboard.hasPressFx()
     val backgroundOpacity = keyboard.optDouble("backgroundOpacity", 1.0).coerceIn(0.0, 1.0)
     val backgroundGradient = keyboard.optJSONArray("backgroundGradient")
         ?.takeIf { it.length() in 2..3 }
@@ -161,7 +197,9 @@ class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
     val hasLiquidMaterial = candidateBar.optString("material") == "liquid"
     val toolbar = keyboard.getJSONObject("toolbar")
     val floating = keyboard.getJSONObject("floating")
-    val key = KeytaoKeyStyle(keyboard.getJSONObject("key"), fontFamily)
+    val key = keyboard.getJSONObject("key").let {
+        KeytaoKeyStyle(it, fontFamily, hasPressFx && it.hasPressMotionFields())
+    }
     val isDark = mobile.getBoolean("isDark")
     val uiColorScheme = ui.getString("colorScheme")
     val effectiveColorScheme = ui.getString("effectiveColorScheme")
@@ -204,22 +242,48 @@ class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
     val commentBelow = candidateBar.optString("commentPosition") == "below"
 
     private data class KeyStyleCacheKey(
-        val type: String,
-        val accent: Boolean,
-        val punctuation: Boolean,
-        val selected: Boolean,
-        val shiftOn: Boolean,
+        var type: String,
+        var accent: Boolean,
+        var punctuation: Boolean,
+        var selected: Boolean,
+        var shiftOn: Boolean,
+        var group: KeyGroupStyle? = null,
     )
 
     private val keyStyleCache = mutableMapOf<KeyStyleCacheKey, KeytaoKeyStyle>()
+    private val pressFxLookupKey = if (hasPressFx) KeyStyleCacheKey("", false, false, false, false) else null
 
-    fun keyStyle(type: String, accent: Boolean, punctuation: Boolean, selected: Boolean, shiftOn: Boolean): KeytaoKeyStyle {
-        val cacheKey = KeyStyleCacheKey(type, accent, punctuation, selected, shiftOn)
+    fun keyStyle(
+        type: String,
+        accent: Boolean,
+        punctuation: Boolean,
+        selected: Boolean,
+        shiftOn: Boolean,
+        group: KeyGroupStyle? = null,
+    ): KeytaoKeyStyle {
+        val lookup = pressFxLookupKey
+        val cacheKey = if (lookup == null) {
+            KeyStyleCacheKey(type, accent, punctuation, selected, shiftOn)
+        } else {
+            lookup.type = type
+            lookup.accent = accent
+            lookup.punctuation = punctuation
+            lookup.selected = selected
+            lookup.shiftOn = shiftOn
+            lookup.group = group
+            keyStyleCache[lookup]?.let { return it }
+            // Only the lookup key is mutable after insertion.
+            lookup.copy()
+        }
         return keyStyleCache.getOrPut(cacheKey) {
             val style = JSONObject(keyboard.getJSONObject("key").toString())
             fun overlay(source: JSONObject, colorsOnly: Boolean = false) {
                 source.keys().forEach { field ->
-                    if (!colorsOnly || source.opt(field) is JSONObject) style.put(field, source.get(field))
+                    if (!colorsOnly ||
+                        (source.opt(field) is JSONObject && (!hasPressFx || field !in pressMotionFields))
+                    ) {
+                        style.put(field, if (hasPressFx) source.opt(field) else source.get(field))
+                    }
                 }
             }
             val function = type in setOf("mode", "keyboardMode", "space", "enter", "backspace")
@@ -236,7 +300,8 @@ class KeytaoImeTheme private constructor(root: JSONObject, context: Context) {
                 if (function || accent || punctuation) style.put("background", state.getJSONObject("softBackground"))
             }
             if (shiftOn && type == "shift") overlay(states.getJSONObject("shiftOn"), colorsOnly = true)
-            KeytaoKeyStyle(style, fontFamily)
+            val resolved = KeytaoKeyStyle(style, fontFamily, hasPressFx && style.hasPressMotionFields())
+            if (hasPressFx && group != null) resolved.withGroupStyle(group, backgroundOpacity) else resolved
         }
     }
 
