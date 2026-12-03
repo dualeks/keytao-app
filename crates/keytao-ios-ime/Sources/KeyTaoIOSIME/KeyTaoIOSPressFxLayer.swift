@@ -46,9 +46,13 @@ final class KeyTaoIOSPressFxLayer {
     private static let linear = CAMediaTimingFunction(name: .linear)
     private static let easeOut = CAMediaTimingFunction(controlPoints: 1.0 / 3, 1, 2.0 / 3, 1)
     private static let fall = CAMediaTimingFunction(controlPoints: 1.0 / 3, 0, 2.0 / 3, 1.0 / 3)
-    private static let confetti: [CGColor] = [0xff6fa5, 0x3ccfa8, 0xffc93c, 0x6c8cff, 0xb98cff].map { rgb in
-        UIColor(red: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
-                blue: CGFloat(rgb & 255) / 255, alpha: 1).cgColor
+    // Explicit types: the CI Swift toolchain timed out inferring the literal map.
+    private static let confettiRGB: [Int] = [0xff6fa5, 0x3ccfa8, 0xffc93c, 0x6c8cff, 0xb98cff]
+    private static let confetti: [CGColor] = confettiRGB.map { (rgb: Int) -> CGColor in
+        let red: CGFloat = CGFloat((rgb >> 16) & 255) / 255
+        let green: CGFloat = CGFloat((rgb >> 8) & 255) / 255
+        let blue: CGFloat = CGFloat(rgb & 255) / 255
+        return UIColor(red: red, green: green, blue: blue, alpha: 1).cgColor
     }
     private static let star: CGPath = {
         let path = CGMutablePath()
