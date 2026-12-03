@@ -191,3 +191,5 @@ jobs:
           bash crates/keytao-ios-ime/test-touch-rollover.sh
           bash crates/keytao-ios-ime/test-deployment-state.sh
           bash crates/keytao-ios-ime/test-marked-text.sh
+          bash crates/keytao-ios-ime/test-press-fx.sh
+          bash crates/keytao-ios-ime/test-texture.sh
