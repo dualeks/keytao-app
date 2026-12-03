@@ -212,9 +212,12 @@ object AndroidKeyMapper {
         hardwareKeyboardActive: Boolean,
         readiness: Readiness?,
         retryCount: Int,
+        deploymentHintShown: Boolean,
+        rimePanelOpen: Boolean,
     ): Boolean {
         if (serviceDestroyed) return false
-        if (inputViewShown) return true
+        // In READY the FileObserver sees reload stamps; poll only while live status text is on screen.
+        if (inputViewShown) return readiness != Readiness.READY || deploymentHintShown || rimePanelOpen
         if (!hardwareKeyboardActive) return false
         return when (readiness) {
             Readiness.DEPLOYING -> true
@@ -223,4 +226,14 @@ object AndroidKeyMapper {
             else -> retryCount < 30
         }
     }
+
+    // A READY poll with no hint or scheme progress on screen is an idle open Rime panel: 5 s safety net only.
+    internal fun readinessRetryDelayMs(readiness: Readiness?, delayMs: Long, statusShown: Boolean): Long =
+        if (readiness == Readiness.READY && !statusShown) 5_000L else delayMs
+
+    // Core hides 正在部署中 (or its progress text 正在部署 X（i/n）) once the session is usable, then
+    // turns it into 部署成功/部署失败 on a later refresh; keep it pending so the shown keyboard keeps
+    // refreshing until then. Same in-progress prefix as core's DeploymentState::visible_hint.
+    internal fun pendingDeploymentHint(previous: String?, hint: String?): String? =
+        hint ?: previous?.takeIf { it.startsWith("正在部署") }
 }
