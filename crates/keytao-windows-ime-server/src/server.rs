@@ -31,7 +31,7 @@ use windows::{
     Win32::{
         Foundation::{
             LocalFree, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ,
-            GENERIC_WRITE, HANDLE, HLOCAL, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            GENERIC_WRITE, HANDLE, HLOCAL, WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT,
         },
         Security::{
             Authorization::{
@@ -58,7 +58,7 @@ use windows::{
                 PIPE_NOWAIT, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
             },
             Threading::{
-                GetCurrentProcess, OpenProcess, WaitForSingleObject,
+                CreateEventW, GetCurrentProcess, OpenProcess, SetEvent, WaitForMultipleObjects,
                 PROCESS_QUERY_LIMITED_INFORMATION,
             },
         },
@@ -462,6 +462,27 @@ fn refresh(runtime: &Mutex<Runtime>) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Idle safety net for writers the root notification cannot see: request files
+/// under runtime/<package>/ and the runtime/ migration marker.
+const IDLE_WAIT_MS: u32 = 5_000;
+/// The previous poll cadence, kept only while work was claimed or deferred.
+const RETRY_WAIT_MS: u32 = 500;
+
+/// Auto-reset event: key requests set it so the reload thread claims in-process
+/// Lua requests right after the key. Sets before the next wait coalesce.
+static CLAIM_WAKE: OnceLock<OwnedHandle> = OnceLock::new();
+
+/// Requests that can run the Lua processor writing `.keytao-action.json`/`.keytao-redeploy`.
+fn wakes_claims(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::ProcessKeys { .. }
+            | Request::ProcessEnter
+            | Request::SelectCandidate { .. }
+            | Request::ChangePage { .. }
+    )
+}
+
 struct ReloadNotification(HANDLE);
 
 impl ReloadNotification {
@@ -480,11 +501,15 @@ impl ReloadNotification {
         .map(Self)
     }
 
-    fn wait(&self) -> bool {
-        match unsafe { WaitForSingleObject(self.0, 500) } {
+    fn wait(&self, timeout_ms: u32) -> bool {
+        let wake = CLAIM_WAKE.get().map(|event| event.0);
+        let handles = [self.0, wake.unwrap_or(self.0)];
+        let handles = &handles[..1 + usize::from(wake.is_some())];
+        match unsafe { WaitForMultipleObjects(handles, false, timeout_ms) } {
             // Rearm before refreshing so a stamp written during reload is still observed.
             WAIT_OBJECT_0 => unsafe { FindNextChangeNotification(self.0) }.is_ok(),
-            WAIT_TIMEOUT => true,
+            // A key request or the idle safety net.
+            WAIT_EVENT(1) | WAIT_TIMEOUT => true,
             _ => false,
         }
     }
@@ -512,6 +537,10 @@ pub fn run() -> Result<(), String> {
     if !keytao_core::engine_choice::is_enabled(&dir) {
         return Ok(());
     }
+    // Without the event, in-process Lua requests fall back to the idle safety net.
+    if let Ok(event) = unsafe { CreateEventW(None, false, false, PCWSTR::null()) } {
+        let _ = CLAIM_WAKE.set(OwnedHandle(event));
+    }
     loop {
         let watched_runtime = Arc::clone(&runtime);
         let watched_dir = dir.clone();
@@ -520,8 +549,14 @@ pub fn run() -> Result<(), String> {
             .name("ime-runtime-reload".into())
             .spawn(move || {
                 let mut notification = ReloadNotification::new(&watched_dir);
+                let mut retry_soon = false;
                 loop {
-                    if !notification.as_ref().is_some_and(ReloadNotification::wait) {
+                    let timeout = if std::mem::take(&mut retry_soon) {
+                        RETRY_WAIT_MS
+                    } else {
+                        IDLE_WAIT_MS
+                    };
+                    if !notification.as_ref().is_some_and(|n| n.wait(timeout)) {
                         drop(notification.take());
                         std::thread::sleep(Duration::from_secs(1));
                         notification = ReloadNotification::new(&watched_dir);
@@ -535,6 +570,8 @@ pub fn run() -> Result<(), String> {
                                     keytao_core::rt_log!(Level::Info, "ipc", "shutdown_failed", msg = error);
                                 }
                             }
+                        } else {
+                            retry_soon = true;
                         }
                         continue;
                     }
@@ -555,6 +592,7 @@ pub fn run() -> Result<(), String> {
                                 msg = error.to_string()
                             );
                         }
+                        retry_soon = true;
                         continue;
                     }
                     if keytao_core::deploy_child::claim_redeploy_request(&watched_dir) {
@@ -573,6 +611,7 @@ pub fn run() -> Result<(), String> {
                                 );
                             }
                         }
+                        retry_soon = true;
                         continue;
                     }
                     // Status/current-schema writes and timeouts are not reload requests.
@@ -580,6 +619,7 @@ pub fn run() -> Result<(), String> {
                         continue;
                     };
                     let Some(_maintenance) = MAINTENANCE_LOCK.try_lock() else {
+                        retry_soon = true;
                         continue;
                     };
                     if watched_runtime.lock().engine.is_none() {
@@ -593,6 +633,7 @@ pub fn run() -> Result<(), String> {
                     if let Err(error) = result {
                         keytao_core::rt_log!(Level::Info, "ipc", "reload_failed", msg = error);
                         std::thread::sleep(Duration::from_secs(5));
+                        retry_soon = true;
                     }
                 }
             });
@@ -825,6 +866,12 @@ fn serve(pipe: OwnedHandle, server: &Identity, runtime: &Mutex<Runtime>) -> Resu
             }
             std::process::exit(0);
         }
+        // After the reply, so the claim's file I/O stays off the key path.
+        if wakes_claims(&request.message) {
+            if let Some(event) = CLAIM_WAKE.get() {
+                let _ = unsafe { SetEvent(event.0) };
+            }
+        }
         written.map_err(|e| e.to_string())?;
     }
 }
@@ -943,6 +990,30 @@ fn dispatch(request: &Request, session: &mut ClientSession, runtime: &Mutex<Runt
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::System::Threading::WaitForSingleObject;
+
+    #[test]
+    fn only_key_requests_wake_the_claim_thread() {
+        for request in [
+            Request::ProcessKeys { keys: vec![] },
+            Request::ProcessEnter,
+            Request::SelectCandidate { index: 0 },
+            Request::ChangePage { backward: false },
+        ] {
+            assert!(wakes_claims(&request), "{request:?}");
+        }
+        for request in [
+            Request::GetState,
+            Request::Generation,
+            Request::Reset,
+            Request::CreateSession,
+            Request::DropSession,
+            Request::SetEnglishMode { enabled: true },
+            Request::SetContextAsciiMode { enabled: None },
+        ] {
+            assert!(!wakes_claims(&request), "{request:?}");
+        }
+    }
 
     #[test]
     fn reload_notification_rearms_after_stamp_changes() {
@@ -962,7 +1033,7 @@ mod tests {
                 unsafe { WaitForSingleObject(notification.0, 5_000) },
                 WAIT_OBJECT_0
             );
-            assert!(notification.wait());
+            assert!(notification.wait(IDLE_WAIT_MS));
         }
         drop(notification);
         std::fs::remove_dir_all(&dir).unwrap();
