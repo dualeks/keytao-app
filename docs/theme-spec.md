@@ -19,6 +19,7 @@ PC 列：M = macOS，W = Windows，Lp = Linux 自绘面板（`UiCapabilities::fu
 - Android 和 iOS 可[直接在键盘里切换主题](#在键盘里切换主题)。
 - v3 主题支持在基础样式、键型和键类中配置[按键特效](#按键特效)，可在键盘编辑器的「效果测试」预览。
 - 按键阴影支持横向偏移，并可叠加一层[键帽高光](#新拟态与键帽高光)，做出新拟态和立体键帽。
+- 按键支持[两色或三色渐变底色](#渐变键帽)。
 
 ---
 
@@ -88,6 +89,7 @@ Lk 列全部为 —，表中省略。
 | 键盘渐变方向 | `mobile.keyboard.backgroundGradientAngle` | 0–360°（CSS 约定） | 180°，从上到下 | ✓ | ✓ | 0° 向上，90° 向右 | P1 |
 | 背景整体不透明度 | `mobile.keyboard.backgroundOpacity` | 0–1 | 1 | ✓ | ✓ | 与各层背景色的 alpha 相乘 | P1 |
 | 按键底色 | `key.background` | color | B.6 | ✓ | ✓ | 支持半透明底色 | P0 |
+| 按键渐变 | `key.backgroundGradient`、`backgroundGradientAngle` | 2–3 个 color，等距排列；0–360°（CSS 约定） | 无；180° | ○ | ○ | 未按下时绘制，按下时用纯色 `pressedBackground`。未设 `background` 时取色标平均色。可设在 `key`、`keyTypes.*`、`keyClasses.*`，见 B.7 | P1 |
 | 按键文字色 | `key.foreground` | color | `pc.candidate.foreground` | ✓ | ✓ | 随按键样式叠加 | P0 |
 | 按键提示字色 | `key.hintForeground` | color | `pc.candidate.commentColor` | ✓ | ✓ | 随按键样式叠加 | P0 |
 | 按键圆角 | `key.cornerRadius` | 0–24 | `pc.candidate.cornerRadius × 10/11` | ✓ | ✓ | 可做方角、圆角和胶囊键帽 | P0 |
@@ -261,6 +263,8 @@ dark:
 | 字段 | 类型 |
 |---|---|
 | `background`、`foreground`、`hintForeground` | color |
+| `backgroundGradient` | 2–3 个 color，等距排列，`[]` 关闭。同一层里渐变优先于 `background`；跨层时，最后叠加且设置了其中任一项的层生效，所以 `keyTypes.function` 的纯色会盖住 `key` 的渐变。未设 `background` 时取色标平均色。可设在 `key`、`keyTypes.*`、`keyClasses.*` |
+| `backgroundGradientAngle` | 0–360°，CSS 约定，0° 向上，默认 180° |
 | `pressedBackground`、`pressedForeground` | color |
 | `borderColor` | color |
 | `borderWidth` | 0–2 |
@@ -723,6 +727,32 @@ mobile:
     keyClasses:
       accent: { background: "#F0C479", foreground: "#32261F" }
       accentPunctuation: { background: "#EAD9F6", foreground: "#32261F" }
+```
+
+### 渐变键帽
+
+给 `key` 设置 `backgroundGradient`，按键未按下时显示渐变。同时设置 `background`，不识别渐变的旧版本会用它作为纯色。功能键和强调键默认有自己的纯色底色，会盖住 `key` 的渐变，可在对应的 `keyTypes` 或 `keyClasses` 中单独设置渐变。
+
+```yaml
+version: 3
+meta: { id: example.gradient-keys, name: 渐变键帽, appearance: both }
+mobile:
+  keyboard:
+    key:
+      background: "#E9EEF7"
+      backgroundGradient: ["#FFFFFF", "#D3DCEC"]
+    keyTypes:
+      enter:
+        background: "#3E5E9C"
+        backgroundGradient: ["#5B7FC4", "#2F4A80"]
+        backgroundGradientAngle: 135
+        foreground: "#FFFFFF"
+dark:
+  mobile:
+    keyboard:
+      key:
+        background: "#2B323D"
+        backgroundGradient: ["#414B5B", "#1C2129"]
 ```
 
 ### 衬线字体回退链
