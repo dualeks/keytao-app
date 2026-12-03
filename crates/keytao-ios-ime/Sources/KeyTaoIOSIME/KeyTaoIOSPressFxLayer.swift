@@ -1,11 +1,46 @@
 import UIKit
+import os
 
 final class KeyTaoIOSPressFxLayer {
-    private let fxHost = CALayer()
+    private struct SnapshotMotion {
+        let pulseID: Int
+        let distance: CGFloat
+        let eased: Bool
+        let target: KeyTaoIOSNeighborTimelines.Target
+    }
+
+    private struct SnapshotTarget {
+        let rect: CGRect
+        var motions: [SnapshotMotion]
+    }
+
+    private struct Snapshot {
+        let layer: CALayer
+        let rect: CGRect
+        let bytes: Int
+    }
+
+    private weak var parent: CALayer?
+    private var fxHost: CALayer?
+    private var snapHost: CALayer?
     private var bursts = KeyTaoIOSOverlayBursts()
     private var slots = KeyTaoIOSOverlayLayerSlots()
     private var layers: [CALayer] = []
     private var motionObserver: NSObjectProtocol?
+    private var timelines = KeyTaoIOSNeighborTimelines()
+    private var snapshotTargets: [Int: SnapshotTarget] = [:]
+    private var snapshots: [Int: Snapshot] = [:]
+    private var freeSnapshotLayers: [CALayer] = []
+    private var pendingSnapshots: [Int] = []
+    private var snapshotBudget = KeyTaoIOSSnapshotBudget()
+    private var invalidateSnapshots: ((CGRect) -> Void)?
+    private var sessionEnd: DispatchWorkItem?
+    private var sessionDeadline: TimeInterval?
+    private var snapshotMemoryWarning = false
+    private weak var shakeLayer: CALayer?
+
+    var hasPendingSnapshots: Bool { !pendingSnapshots.isEmpty }
+    var hasSnapshotSession: Bool { !snapshotTargets.isEmpty }
 
     private static let frameRate = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
     private static let linear = CAMediaTimingFunction(name: .linear)
@@ -25,12 +60,7 @@ final class KeyTaoIOSPressFxLayer {
     }()
 
     init(parent: CALayer) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        fxHost.frame = parent.bounds
-        fxHost.masksToBounds = true
-        parent.insertSublayer(fxHost, at: 0)
-        CATransaction.commit()
+        self.parent = parent
         motionObserver = NotificationCenter.default.addObserver(
             forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -40,10 +70,14 @@ final class KeyTaoIOSPressFxLayer {
 
     deinit {
         if let motionObserver { NotificationCenter.default.removeObserver(motionObserver) }
-        fxHost.removeFromSuperlayer()
+        sessionEnd?.cancel()
+        shakeLayer?.removeAnimation(forKey: KeyTaoIOSNeighborTimelines.shakeAnimationKey)
+        fxHost?.removeFromSuperlayer()
+        snapHost?.removeFromSuperlayer()
     }
 
     func clear() {
+        clearNeighbors()
         bursts.clear()
         slots = KeyTaoIOSOverlayLayerSlots()
         CATransaction.begin()
@@ -56,13 +90,290 @@ final class KeyTaoIOSPressFxLayer {
         CATransaction.commit()
     }
 
+    func startNeighbors(
+        _ fx: KeyTaoIOSPressFx, keyIndex: Int, origin: CGPoint, rect: CGRect, keyboardBounds: CGRect,
+        targets: [Int: CGRect], allowsSnapshots: Bool, shakeLayer: CALayer?, now: TimeInterval = CACurrentMediaTime(),
+        invalidate: @escaping (CGRect) -> Void
+    ) -> Bool {
+        guard !UIAccessibility.isReduceMotionEnabled, fx.duration > 0 else { return false }
+        let previous = Set(snapshotPulses.map(\.id))
+        let hasMemory = (allowsSnapshots || hasSnapshotSession) && !snapshotMemoryWarning && Self.hasSnapshotMemory
+        if !hasMemory && hasSnapshotSession { clearSnapshotSession() }
+        timelines.start(fx, keyIndex: keyIndex, origin: origin, keyRect: rect, keyboardRect: keyboardBounds, now: now,
+                        allowsSnapshots: allowsSnapshots && hasMemory, allowsShake: shakeLayer != nil)
+        if let shakeLayer, fx.neighbors == .shake, let shake = timelines.shake {
+            restartShake(shake, on: shakeLayer)
+        }
+        let added = snapshotPulses.filter { !previous.contains($0.id) }
+        if !added.isEmpty || previous.count != snapshotPulses.count {
+            invalidateSnapshots = invalidate
+            updateSnapshotTargets(now: now, added: added, geometry: targets)
+        }
+        return hasPendingSnapshots
+    }
+
+    func isKeySuppressed(_ index: Int) -> Bool { snapshots[index] != nil }
+
+    func markSnapshotsStale() -> Bool {
+        guard hasSnapshotSession else { return false }
+        pendingSnapshots = orderedSnapshots(snapshotTargets.keys, now: CACurrentMediaTime())
+        return hasPendingSnapshots
+    }
+
+    func pruneSnapshots(where invalid: (Int) -> Bool) {
+        let dropped = snapshotTargets.keys.filter(invalid)
+        guard !dropped.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        var dirty = CGRect.null
+        for index in dropped {
+            snapshotTargets[index] = nil
+            dirty = dirty.union(removeSnapshot(index))
+        }
+        pendingSnapshots.removeAll { snapshotTargets[$0] == nil }
+        invalidateSnapshotRect(dirty)
+        scheduleSessionEnd()
+    }
+
+    func drainSnapshots(scale: CGFloat, drawingBounds: (Int) -> CGRect?, draw: (Int) -> Void) -> Bool {
+        guard hasPendingSnapshots, let parent else { return false }
+        guard !UIAccessibility.isReduceMotionEnabled, !snapshotMemoryWarning else {
+            clearSnapshotSession()
+            return false
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.preferredRange = .standard
+        format.opaque = false
+        snapshotBudget.beginTick()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        var dirty = CGRect.null
+        var processed = 0
+        for index in pendingSnapshots {
+            if snapshotBudget.renders == KeyTaoIOSSnapshotBudget.renderLimit { break }
+            guard Self.hasSnapshotMemory else {
+                clearSnapshotSession(additionalDirty: dirty)
+                return false
+            }
+            processed += 1
+            dirty = dirty.union(removeSnapshot(index))
+            guard let target = snapshotTargets[index], let drawingRect = drawingBounds(index),
+                  !drawingRect.isEmpty, target.motions.contains(where: { $0.target.expiry > CACurrentMediaTime() }),
+                  snapshots.count < Self.snapshotLayerLimit else {
+                snapshotTargets[index] = nil
+                continue
+            }
+            let pixelRect = drawingRect.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+            let frame = pixelRect.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+            // Bitmap rows may be padded to a 64-byte boundary.
+            let rowBytes = (Int(pixelRect.width) * 4 + 63) / 64 * 64
+            let bytes = rowBytes * Int(pixelRect.height)
+            guard snapshotBudget.reserve(bytes: bytes) else {
+                snapshotTargets[index] = nil
+                continue
+            }
+            let image = autoreleasepool {
+                UIGraphicsImageRenderer(size: frame.size, format: format).image { renderer in
+                    renderer.cgContext.translateBy(x: -frame.minX, y: -frame.minY)
+                    draw(index)
+                }.cgImage
+            }
+            guard let image, image.bytesPerRow * image.height <= bytes else {
+                snapshotBudget.release(bytes: bytes)
+                snapshotTargets[index] = nil
+                continue
+            }
+            let layer = freeSnapshotLayers.popLast() ?? CALayer()
+            layer.contents = image
+            layer.contentsScale = scale
+            layer.bounds = CGRect(origin: .zero, size: frame.size)
+            layer.anchorPoint = CGPoint(x: (target.rect.midX - frame.minX) / frame.width,
+                                        y: (target.rect.midY - frame.minY) / frame.height)
+            layer.position = CGPoint(x: target.rect.midX, y: target.rect.midY)
+            snapshotHost(in: parent).addSublayer(layer)
+            animateSnapshot(layer, motions: target.motions)
+            snapshots[index] = Snapshot(layer: layer, rect: frame, bytes: bytes)
+            dirty = dirty.union(frame)
+        }
+        pendingSnapshots.removeFirst(processed)
+        invalidateSnapshotRect(dirty)
+        scheduleSessionEnd()
+        return hasPendingSnapshots
+    }
+
+    func clearNeighbors() {
+        clearSnapshotSession()
+        shakeLayer?.removeAnimation(forKey: KeyTaoIOSNeighborTimelines.shakeAnimationKey)
+        shakeLayer = nil
+        timelines = KeyTaoIOSNeighborTimelines()
+    }
+
+    func memoryWarning() {
+        snapshotMemoryWarning = true
+        clearSnapshotSession()
+    }
+
+    private static let snapshotLayerLimit = 80
+
+    private static var hasSnapshotMemory: Bool { os_proc_available_memory() >= 16 * 1_024 * 1_024 }
+
+    private var snapshotPulses: [KeyTaoIOSNeighborTimelines.Pulse] {
+        timelines.near + [timelines.domino, timelines.wave].compactMap { $0 }
+    }
+
+    private func updateSnapshotTargets(
+        now: TimeInterval, added: [KeyTaoIOSNeighborTimelines.Pulse] = [], geometry: [Int: CGRect] = [:]
+    ) {
+        let active = Set(snapshotPulses.map(\.id))
+        var changed = Set<Int>()
+        for (index, record) in snapshotTargets {
+            let live = record.motions.filter { active.contains($0.pulseID) && $0.target.expiry > now }
+            if live.count != record.motions.count {
+                snapshotTargets[index]?.motions = live
+                changed.insert(index)
+            }
+        }
+        for pulse in added {
+            for (index, rect) in geometry where index != pulse.sourceKey {
+                let center = CGPoint(x: rect.midX, y: rect.midY)
+                guard let target = pulse.target(at: center) else { continue }
+                let distance = hypot(center.x - pulse.origin.x, center.y - pulse.origin.y)
+                let motion = SnapshotMotion(pulseID: pulse.id, distance: distance,
+                                            eased: pulse.kind == .avoid || pulse.kind == .shrink, target: target)
+                snapshotTargets[index, default: SnapshotTarget(rect: rect, motions: [])].motions.append(motion)
+                changed.insert(index)
+            }
+        }
+        if !changed.isEmpty {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            var dirty = CGRect.null
+            var pending = Set(pendingSnapshots)
+            for index in changed {
+                guard let motions = snapshotTargets[index]?.motions, !motions.isEmpty else {
+                    snapshotTargets[index] = nil
+                    pending.remove(index)
+                    dirty = dirty.union(removeSnapshot(index))
+                    continue
+                }
+                if let snapshot = snapshots[index] { animateSnapshot(snapshot.layer, motions: motions) }
+                else { pending.insert(index) }
+            }
+            pendingSnapshots = orderedSnapshots(pending, now: now)
+            invalidateSnapshotRect(dirty)
+        }
+        scheduleSessionEnd()
+    }
+
+    private func orderedSnapshots(_ keys: some Sequence<Int>, now: TimeInterval) -> [Int] {
+        keys.compactMap { index -> (Int, TimeInterval, CGFloat)? in
+            guard let motions = snapshotTargets[index]?.motions,
+                  let first = motions.lazy.filter({ $0.target.expiry > now }).min(by: {
+                      (max($0.target.beginTime, now), $0.distance) < (max($1.target.beginTime, now), $1.distance)
+                  })
+            else { return nil }
+            return (index, max(first.target.beginTime, now), first.distance)
+        }.sorted { ($0.1, $0.2, $0.0) < ($1.1, $1.2, $1.0) }.map { $0.0 }
+    }
+
+    private func removeSnapshot(_ index: Int) -> CGRect {
+        guard let snapshot = snapshots.removeValue(forKey: index) else { return .null }
+        snapshot.layer.contents = nil
+        snapshot.layer.removeAllAnimations()
+        snapshot.layer.removeFromSuperlayer()
+        freeSnapshotLayers.append(snapshot.layer)
+        snapshotBudget.release(bytes: snapshot.bytes)
+        return snapshot.rect
+    }
+
+    private func invalidateSnapshotRect(_ dirty: CGRect) {
+        if !dirty.isNull { invalidateSnapshots?(dirty) }
+    }
+
+    private func scheduleSessionEnd() {
+        let expiry = snapshotTargets.values.lazy.flatMap(\.motions).map(\.target.expiry).max()
+        guard let expiry else {
+            clearSnapshotSession()
+            return
+        }
+        if sessionDeadline == expiry { return }
+        sessionEnd?.cancel()
+        let finish = DispatchWorkItem { [weak self] in self?.clearSnapshotSession() }
+        sessionEnd = finish
+        sessionDeadline = expiry
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, expiry - CACurrentMediaTime()), execute: finish)
+    }
+
+    private func clearSnapshotSession(additionalDirty: CGRect = .null) {
+        sessionEnd?.cancel()
+        sessionEnd = nil
+        sessionDeadline = nil
+        timelines.clearSnapshots()
+        snapshotTargets.removeAll(keepingCapacity: true)
+        pendingSnapshots.removeAll(keepingCapacity: true)
+        var dirty = additionalDirty
+        if !snapshots.isEmpty {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for index in Array(snapshots.keys) { dirty = dirty.union(removeSnapshot(index)) }
+            CATransaction.commit()
+        }
+        invalidateSnapshotRect(dirty)
+        invalidateSnapshots = nil
+    }
+
+    private func restartShake(_ pulse: KeyTaoIOSNeighborTimelines.Pulse, on layer: CALayer) {
+        let key = KeyTaoIOSNeighborTimelines.shakeAnimationKey
+        shakeLayer?.removeAnimation(forKey: key)
+        shakeLayer = layer
+        let animation = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        animation.values = KeyTaoIOSNeighborTimelines.shakeOffsets
+        animation.calculationMode = .linear
+        animation.isAdditive = true
+        animation.beginTime = layer.convertTime(pulse.started, from: nil)
+        animation.duration = pulse.duration
+        animation.preferredFrameRateRange = Self.frameRate
+        layer.add(animation, forKey: key)
+    }
+
+    private func animateSnapshot(_ layer: CALayer, motions: [SnapshotMotion]) {
+        let targets = motions.map(\.target)
+        guard let begin = targets.map(\.beginTime).min(), let end = targets.map(\.expiry).max(), begin < end else { return }
+        var knots = Set(targets.flatMap { [$0.beginTime, $0.peakTime, $0.expiry] })
+        if targets.count > 1 {
+            // Evaluate overlapping motions together so the additive transform respects the clamps.
+            for index in 0..<Int(ceil((end - begin) * 60)) { knots.insert(begin + Double(index) / 60) }
+        }
+        let times = knots.sorted()
+        let animation = CAKeyframeAnimation(keyPath: "transform")
+        animation.values = times.map { time in
+            let motion = KeyTaoIOSNeighborTimelines.transform(for: targets, at: time)
+            var transform = CATransform3DMakeScale(motion.scale, motion.scale, 1)
+            transform.m41 = motion.x
+            transform.m42 = motion.y
+            return NSValue(caTransform3D: transform)
+        }
+        animation.keyTimes = times.map { NSNumber(value: ($0 - begin) / (end - begin)) }
+        if motions.count == 1, motions[0].eased { animation.timingFunctions = [Self.easeOut, Self.easeOut] }
+        animation.calculationMode = .linear
+        animation.isAdditive = true
+        animation.beginTime = layer.convertTime(begin, from: nil)
+        animation.duration = end - begin
+        animation.preferredFrameRateRange = Self.frameRate
+        layer.add(animation, forKey: "keytao.fx.neighbors")
+    }
+
     func spawn(
         _ fx: KeyTaoIOSPressFx, rect: CGRect, origin: CGPoint, radius: CGFloat = 0, seed: Int = 0,
-        glyph: String? = nil, font: UIFont? = nil, target: CGPoint? = nil, contentsScale: CGFloat = 1
+        glyph: String? = nil, font: UIFont? = nil, target: CGPoint? = nil, contentsScale: CGFloat = 1,
+        now: TimeInterval = CACurrentMediaTime()
     ) {
-        guard !UIAccessibility.isReduceMotionEnabled, let rgba = fx.color else { return }
+        guard !UIAccessibility.isReduceMotionEnabled, let rgba = fx.color, let parent else { return }
         let color = UIColor(red: rgba.red, green: rgba.green, blue: rgba.blue, alpha: rgba.alpha).cgColor
-        let now = CACurrentMediaTime()
         guard let insertion = bursts.insert(fx, now: now) else { return }
         let burst = insertion.burst
         let center = CGPoint(x: rect.midX, y: rect.midY)
@@ -70,13 +381,18 @@ final class KeyTaoIOSPressFxLayer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        let fxHost = overlayHost(in: parent)
         if let evicted = insertion.evicted {
             slots.release(burstID: evicted.id) { index in layers[index].removeAllAnimations() }
+            if evicted.overlay == .wave && burst.overlay != .wave && timelines.wave != nil {
+                timelines.clearWave()
+                updateSnapshotTargets(now: now)
+            }
         }
 
         func layer(_ kind: KeyTaoIOSOverlayLayerSlots.Kind, index: Int = 0,
                    expiry: TimeInterval = 0) -> CALayer? {
-            acquire(kind, burst: burst, index: index, expiry: expiry == 0 ? burst.expiry : expiry, now: now)
+            acquire(kind, in: fxHost, burst: burst, index: index, expiry: expiry == 0 ? burst.expiry : expiry, now: now)
         }
         func jitter(_ i: Int) -> CGFloat {
             KeyTaoIOSPressFx.jitter[(i + seed) % KeyTaoIOSPressFx.jitter.count]
@@ -178,7 +494,29 @@ final class KeyTaoIOSPressFxLayer {
         }
     }
 
-    private func acquire(_ kind: KeyTaoIOSOverlayLayerSlots.Kind, burst: KeyTaoIOSOverlayBursts.Burst,
+    private func overlayHost(in parent: CALayer) -> CALayer {
+        if let fxHost { return fxHost }
+        let host = CALayer()
+        host.frame = parent.bounds
+        host.masksToBounds = true
+        if let snapHost { parent.insertSublayer(host, above: snapHost) }
+        else { parent.insertSublayer(host, at: 0) }
+        fxHost = host
+        return host
+    }
+
+    private func snapshotHost(in parent: CALayer) -> CALayer {
+        if let snapHost { return snapHost }
+        let host = CALayer()
+        host.frame = parent.bounds
+        host.masksToBounds = true
+        if let fxHost { parent.insertSublayer(host, below: fxHost) }
+        else { parent.insertSublayer(host, at: 0) }
+        snapHost = host
+        return host
+    }
+
+    private func acquire(_ kind: KeyTaoIOSOverlayLayerSlots.Kind, in host: CALayer, burst: KeyTaoIOSOverlayBursts.Burst,
                          index: Int, expiry: TimeInterval, now: TimeInterval) -> CALayer? {
         guard let slot = slots.acquire(kind: kind, burstID: burst.id, expiry: expiry, now: now) else { return nil }
         let previous = slot < layers.count ? layers[slot] : nil
@@ -191,7 +529,7 @@ final class KeyTaoIOSPressFxLayer {
         if previous !== layer {
             previous?.removeFromSuperlayer()
             if previous == nil { layers.append(layer) } else { layers[slot] = layer }
-            fxHost.addSublayer(layer)
+            host.addSublayer(layer)
         }
         layer.removeAllAnimations()
         layer.opacity = 0
