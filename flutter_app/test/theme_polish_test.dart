@@ -186,6 +186,15 @@ void main() {
         name: '示例图片',
         builtIn: true,
         category: 'image',
+        current: false,
+        light: preview,
+        dark: preview,
+      ),
+      ThemeSummaryDto(
+        id: 'keytao.nebula',
+        name: '星云',
+        builtIn: true,
+        category: 'diy',
         current: true,
         light: preview,
         dark: preview,
@@ -199,27 +208,41 @@ void main() {
     await tester.pumpWidget(
       KeyTaoTheme(
         platform: BridgePlatform.macOs,
-        home: FScaffold(
-          child: ThemeLibrarySection(controller: controller, quickSwitch: true),
-        ),
+        home: FScaffold(child: ThemeLibrarySection(controller: controller)),
       ),
     );
     await tester.pumpAndSettle();
 
-    // Active theme is in 图片, so 图片 tab is selected initially.
+    Finder action(String label) => find.byWidgetPredicate(
+      (widget) => widget is Icon && widget.semanticLabel == label,
+    );
+
+    // The active built-in opens the DIY tab automatically.
     expect(find.byKey(const ValueKey('theme-category-bar')), findsOneWidget);
-    expect(find.text('示例图片'), findsOneWidget);
+    expect(action('星云 主题操作'), findsOneWidget);
+    expect(action('重命名'), findsNothing);
     expect(find.text('默认'), findsNothing);
+    expect(find.text('示例图片'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('theme-category-solid')));
     await tester.pumpAndSettle();
     expect(find.text('默认'), findsOneWidget);
     expect(find.text('示例图片'), findsNothing);
+    expect(action('星云 主题操作'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('theme-category-image')));
+    await tester.pumpAndSettle();
+    expect(find.text('示例图片'), findsOneWidget);
+    expect(find.text('默认'), findsNothing);
+    expect(action('星云 主题操作'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('theme-category-diy')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('theme-category-empty-diy')), findsOneWidget);
-    expect(find.text('还没有 DIY 主题'), findsOneWidget);
+    await tester.tap(action('星云 主题操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('移出主题库'), findsOneWidget);
+    expect(find.text('删除'), findsNothing);
+    expect(find.text('重命名'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 

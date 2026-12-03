@@ -1,0 +1,77 @@
+version: 3
+meta:
+  id: keytao.candy-pill
+  name: 糖果胶囊
+  appearance: both
+mobile:
+  keyboard:
+    backgroundGradientAngle: 90
+    key:
+      cornerRadius: 24
+      borderWidth: 0
+      shadowOffsetY: 2
+      shadowBlur: 4
+      fontScale: 1.08
+      fontWeight: semibold
+light:
+  common: {backgroundColor: "#F4E2F7", accentColor: "#CDB8FF"}
+  pc:
+    panel: {background: "#F4E2F7"}
+    candidate:
+      foreground: "#5A2D4A"
+      commentColor: "#5A2D4A"
+      labelColor: "#5A2D4A"
+      pressedBackground: "#F5D8E8"
+      pressedForeground: "#5A2D4A"
+      selectedBackground: "#CDB8FF"
+      selectedForeground: "#3B2366"
+      selectedLabelColor: "#3B2366"
+      selectedCommentColor: "#3B2366"
+  mobile:
+    keyboard:
+      backgroundGradient: ["#FFE3EE", "#E9E1FF"]
+      key:
+        background: "#FFFFFF"
+        pressedBackground: "#F5D8E8"
+        shadowColor: "#FF8FB55C"
+      keyTypes:
+        function: {background: "#CDB8FF", foreground: "#3B2366"}
+        enter:
+          background: "#3CCFA8"
+          foreground: "#0B3326"
+          pressedBackground: "#35BE99"
+          pressedForeground: "#0B3326"
+dark:
+  common: {backgroundColor: "#231835", accentColor: "#9880CE"}
+  pc:
+    panel: {background: "#231835"}
+    candidate:
+      foreground: "#FFE3F0"
+      commentColor: "#FFE3F0"
+      labelColor: "#FFE3F0"
+      pressedBackground: "#4A3057"
+      pressedForeground: "#FFE3F0"
+      selectedBackground: "#4B3A7A"
+      selectedForeground: "#FFE3F0"
+      selectedLabelColor: "#FFE3F0"
+      selectedCommentColor: "#FFE3F0"
+  mobile:
+    keyboard:
+      backgroundGradient: ["#2A1630", "#1C1A3A"]
+      key:
+        background: "#3A2747"
+        pressedBackground: "#4A3057"
+        shadowColor: "#FF8FB540"
+      keyTypes:
+        function: {background: "#4B3A7A"}
+        enter:
+          background: "#2BB894"
+          foreground: "#0B3326"
+          hintForeground: "#0B3326"
+          pressedBackground: "#27AD8C"
+          pressedForeground: "#0B3326"
+      keyStates:
+        selected:
+          hintForeground: "#FFE3F0"
+          pressedBackground: "#4A3057"
+          pressedForeground: "#FFE3F0"
