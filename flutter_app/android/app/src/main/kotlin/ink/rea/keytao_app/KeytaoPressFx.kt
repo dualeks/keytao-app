@@ -238,7 +238,9 @@ internal class KeytaoPressSlots {
     }
 }
 
-internal class ShadowLayer(var color: Int, var offsetY: Float, var blur: Float, val filter: BlurMaskFilter? = null)
+internal class ShadowLayer(var color: Int, var offsetY: Float, var blur: Float, val filter: BlurMaskFilter? = null) {
+    var offsetX = 0f
+}
 
 internal enum class KeytaoPressOverlay(val primitives: Int, val lifetimeMultiplier: Float, val usesGlyph: Boolean = false) {
     RING(1, 1.8f), SPARKLE(8, 2.2f), CONFETTI(12, 2.2f), STARS(5, 2.4f), BUBBLE(1, 3f, true),
@@ -562,13 +564,10 @@ internal class KeytaoPressFx(private val view: View) {
     val rect = RectF()
     val detailRect = RectF()
     val rippleMatrix = Matrix()
-    val baseShadow = ShadowLayer(Color.TRANSPARENT, 0f, 0f)
+    private val baseLayers = Array(2) { ShadowLayer(Color.TRANSPARENT, 0f, 0f) }
+    private val effectLayers = ArrayList<ShadowLayer>(baseLayers.size + 1)
     private val liftShadow = effectShadow(6f)
     private val glowShadow = effectShadow(8f)
-    private val liftOnly = listOf(liftShadow)
-    private val glowOnly = listOf(glowShadow)
-    private val liftPair = listOf(baseShadow, liftShadow)
-    private val glowPair = listOf(baseShadow, glowShadow)
     private val rippleShaders = SparseArray<RadialGradient>()
     private val hsv = FloatArray(3)
     private var hueOffset = 0f
@@ -896,22 +895,29 @@ internal class KeytaoPressFx(private val view: View) {
         if (slot.body == KeytaoPressBody.LIFT) {
             liftShadow.color = 0x40000000
             liftShadow.offsetY = dp(3f * slot.amount)
-            return withBase(base, liftOnly, liftPair)
+            return withBase(base, liftShadow)
         }
         if (slot.body == KeytaoPressBody.GLOW && Build.VERSION.SDK_INT >= 28) {
             glowShadow.color = pressFade(slot.color ?: return base, slot.amount)
-            if (Color.alpha(glowShadow.color) > 0) return withBase(base, glowOnly, glowPair)
+            if (Color.alpha(glowShadow.color) > 0) return withBase(base, glowShadow)
         }
         return base
     }
 
-    private fun withBase(base: List<ShadowLayer>, extra: List<ShadowLayer>, pair: List<ShadowLayer>): List<ShadowLayer> {
-        if (base.isEmpty()) return extra
-        val layer = base[0]
-        baseShadow.color = layer.color
-        baseShadow.offsetY = layer.offsetY
-        baseShadow.blur = layer.blur
-        return pair
+    private fun withBase(base: List<ShadowLayer>, effect: ShadowLayer): List<ShadowLayer> {
+        effectLayers.clear()
+        // Copy the view's shared layers instead of aliasing them.
+        for (index in base.indices) {
+            val source = base[index]
+            val layer = baseLayers[index]
+            layer.color = source.color
+            layer.offsetX = source.offsetX
+            layer.offsetY = source.offsetY
+            layer.blur = source.blur
+            effectLayers.add(layer)
+        }
+        effectLayers.add(effect)
+        return effectLayers
     }
 
     private fun effectShadow(blurDp: Float): ShadowLayer {

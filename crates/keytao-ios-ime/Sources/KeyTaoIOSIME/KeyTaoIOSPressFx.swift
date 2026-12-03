@@ -365,6 +365,10 @@ struct KeyPressAnimationState {
 
     var swapForeground: Bool { swapFill || fx.body == .ripple }
 
+    /// The highlight sits on a raised key only (D2): a key that swaps to its pressed colours hides it, while
+    /// effects that keep the fill, such as lift and glow, keep it whatever their progress.
+    var showsHighlight: Bool { !swapFill }
+
     var drawOnTop: Bool {
         switch fx.body {
         case .jelly, .labelPop: return run > 0 && run < 1
@@ -623,6 +627,20 @@ final class KeyTaoIOSPressSlots {
         slot.frame.releaseTime ?? slot.displacedReleaseTime
             ?? releases.releaseTime(for: slot.keyIndex, since: slot.frame.downTime)
     }
+}
+
+/// Dirty-rect padding around a key for its shadow layers. The largest blur and the largest offset on each axis
+/// add up even when they come from different layers, so the padding never shrinks below the old fold.
+func keyShadowPadding(_ layers: [(dx: CGFloat, dy: CGFloat, blur: CGFloat)], growth: CGFloat) -> CGSize {
+    var blur: CGFloat = 0
+    var dx: CGFloat = 0
+    var dy: CGFloat = 0
+    for layer in layers {
+        blur = max(blur, layer.blur)
+        dx = max(dx, abs(layer.dx))
+        dy = max(dy, abs(layer.dy))
+    }
+    return CGSize(width: max(6, blur + 1 + dx) + growth, height: max(5, blur + 1 + dy) + growth)
 }
 
 private func fraction(_ time: TimeInterval, _ duration: CGFloat) -> CGFloat {

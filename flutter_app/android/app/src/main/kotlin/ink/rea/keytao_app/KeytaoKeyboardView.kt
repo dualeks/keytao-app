@@ -625,7 +625,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private val keyboardOutline = Path()
     private val shadowCutout = Path()
     private val shadowRect = RectF()
-    private val shadowLayers = listOf(ShadowLayer(Color.TRANSPARENT, 0f, 0f))
+    private val keyShadow = ShadowLayer(Color.TRANSPARENT, 0f, 0f)
+    private val keyHighlight = ShadowLayer(Color.TRANSPARENT, 0f, 0f)
+    private val shadowLayers = listOf(keyShadow)
+    private val highlightLayers = listOf(keyHighlight)
+    private val highlightShadowLayers = listOf(keyHighlight, keyShadow)
     private val shadowBlurFilters = HashMap<Float, BlurMaskFilter>()
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
@@ -7703,13 +7707,26 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private fun keyShadowLayers(style: KeytaoKeyStyle, pressAmount: Float): List<ShadowLayer> {
         val blur = if (Build.VERSION.SDK_INT >= 28) dp(style.shadowBlur) else 0f
         val color = if (pressAmount > 0f) style.pressedShadowColor ?: style.shadowColor else style.shadowColor
-        if ((style.shadowOffsetY == 0f && blur == 0f) || color.alpha == 0) return emptyList()
-        // The caller consumes the layer immediately in the synchronous draw path.
-        val layer = shadowLayers[0]
-        layer.color = color.toArgb()
-        layer.offsetY = dp(style.shadowOffsetY)
-        layer.blur = blur
-        return shadowLayers
+        val shadow = (style.shadowOffsetX != 0f || style.shadowOffsetY != 0f || blur != 0f) && color.alpha != 0
+        // The highlight sits on a raised key only: pressAmount > 0 means the key swaps to its pressed colours.
+        val highlightBlur = if (Build.VERSION.SDK_INT >= 28) dp(style.highlightBlur) else 0f
+        val highlight = style.highlightColor?.takeIf {
+            pressAmount <= 0f && it.alpha != 0 &&
+                (style.highlightOffsetX != 0f || style.highlightOffsetY != 0f || highlightBlur != 0f)
+        }
+        // The caller consumes the layers immediately in the synchronous draw path.
+        if (shadow) {
+            keyShadow.color = color.toArgb()
+            keyShadow.offsetX = dp(style.shadowOffsetX)
+            keyShadow.offsetY = dp(style.shadowOffsetY)
+            keyShadow.blur = blur
+        }
+        if (highlight == null) return if (shadow) shadowLayers else emptyList()
+        keyHighlight.color = highlight.toArgb()
+        keyHighlight.offsetX = dp(style.highlightOffsetX)
+        keyHighlight.offsetY = dp(style.highlightOffsetY)
+        keyHighlight.blur = highlightBlur
+        return if (shadow) highlightShadowLayers else highlightLayers
     }
 
     private fun keyShadowLayers(
@@ -7731,7 +7748,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             for (index in layers.indices) {
                 val layer = layers[index]
                 shadowRect.set(rect)
-                shadowRect.offset(0f, layer.offsetY)
+                shadowRect.offset(layer.offsetX, layer.offsetY)
                 paint.color = layer.color
                 paint.maskFilter = layer.filter ?: if (layer.blur > 0f) {
                     shadowBlurFilters.getOrPut(layer.blur) { BlurMaskFilter(layer.blur, BlurMaskFilter.Blur.NORMAL) }

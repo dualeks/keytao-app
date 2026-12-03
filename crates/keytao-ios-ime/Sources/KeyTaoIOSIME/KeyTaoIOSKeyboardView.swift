@@ -264,6 +264,7 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private struct ShadowLayer {
         let color: KeyTaoThemeColor
+        var offsetX: CGFloat = 0
         let offsetY: CGFloat
         let blur: CGFloat
         var opacity: CGFloat = 1
@@ -623,7 +624,7 @@ final class KeyTaoIOSKeyboardView: UIView {
 
         let overrides = Array(keyboard.keyTypes.values) + Array(keyboard.keyClasses.values) + Array(keyboard.keyStates.values)
         let styles = [keyboard.key] + overrides.map { keyboard.key.applying($0) }
-        var layers = styles.flatMap { keyShadowLayers(style: $0, pressAmount: 0) }
+        var layers = styles.flatMap { keyShadowLayers(style: $0, pressAmount: 0, highlight: true) }
         var growth: CGFloat = 0
         if hasPressFx {
             let paddingColor = styles.compactMap(\.pressEffectColor).first
@@ -631,13 +632,10 @@ final class KeyTaoIOSKeyboardView: UIView {
                 style.pressEffectColor = style.pressEffectColor ?? paddingColor
                 guard let fx = style.pressFx, fx.body != .sink else { continue }
                 growth = 6
-                layers += keyShadowLayers(style: style, pressAmount: 1, fx: fx)
+                layers += keyShadowLayers(style: style, pressAmount: 1, fx: fx, highlight: true)
             }
         }
-        let (blur, offset) = layers.reduce((layers.first?.blur ?? 0, abs(layers.first?.offsetY ?? 0))) {
-            (max($0.0, $1.blur), max($0.1, abs($1.offsetY)))
-        }
-        keyDrawingPadding = CGSize(width: max(6, blur + 1) + growth, height: max(5, blur + 1 + offset) + growth)
+        keyDrawingPadding = keyShadowPadding(layers.map { (dx: $0.offsetX, dy: $0.offsetY, blur: $0.blur) }, growth: growth)
     }
 
     func refreshBackgroundImage() {
@@ -3079,8 +3077,10 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private var candidateBarDrawingBounds: CGRect {
         // Toolbar chips share the key shadow and may paint below the nominal bar.
-        let style = theme.mobile.keyboard.key
-        let shadow = max(0, style.shadowOffsetY) + 2 * (style.shadowBlur ?? 0)
+        var shadow: CGFloat = 0
+        for layer in keyShadowLayers(style: theme.mobile.keyboard.key, pressAmount: 0, highlight: true) {
+            shadow = max(shadow, max(0, layer.offsetY) + 2 * layer.blur)
+        }
         return CGRect(x: 0, y: 0, width: bounds.width, height: config.candidateBarHeightDp + shadow)
     }
 
@@ -4838,9 +4838,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         if !glass {
             let layers: [ShadowLayer]
             if fx.fx.body == .lift || fx.fx.body == .glow {
-                layers = keyShadowLayers(style: style, pressAmount: fx.progress, fx: fx.fx)
+                layers = keyShadowLayers(style: style, pressAmount: fx.progress, fx: fx.fx, highlight: fx.showsHighlight)
             } else {
-                layers = keyShadowLayers(style: style, pressAmount: fillProgress)
+                layers = keyShadowLayers(style: style, pressAmount: fillProgress, highlight: fx.showsHighlight)
             }
             drawShadowLayers(rect, radius: style.cornerRadius, layers: layers)
         }
@@ -5102,32 +5102,48 @@ final class KeyTaoIOSKeyboardView: UIView {
         style: KeyTaoImeTheme.KeyStyle? = nil
     ) {
         let style = style ?? theme.mobile.keyboard.key
-        drawShadowLayers(rect, radius: cornerRadius ?? style.cornerRadius, layers: keyShadowLayers(style: style, pressAmount: pressed ? 1 : 0))
+        let layers = keyShadowLayers(style: style, pressAmount: pressed ? 1 : 0, highlight: !pressed)
+        drawShadowLayers(rect, radius: cornerRadius ?? style.cornerRadius, layers: layers)
     }
 
-    private func keyShadowLayers(style: KeyTaoImeTheme.KeyStyle, pressAmount: CGFloat, fx: KeyTaoIOSPressFx? = nil) -> [ShadowLayer] {
+    /// Renderers re-clamp, because compiled mobile JSON is merged in verbatim.
+    private static func clamped(_ value: CGFloat?, _ range: ClosedRange<CGFloat>) -> CGFloat {
+        guard let value, !value.isNaN else { return 0 }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    private func keyShadowLayers(
+        style: KeyTaoImeTheme.KeyStyle, pressAmount: CGFloat, fx: KeyTaoIOSPressFx? = nil, highlight: Bool
+    ) -> [ShadowLayer] {
         let pressed = fx == nil && pressAmount > 0
         let color = pressed ? style.pressedShadowColor ?? style.shadowColor : style.shadowColor
-        let base = ShadowLayer(color: color, offsetY: style.shadowOffsetY, blur: style.shadowBlur ?? 0)
-        guard pressAmount > 0 else { return [base] }
+        let dx = Self.clamped(style.shadowOffsetX, -4...4)
+        var layers = [ShadowLayer(color: color, offsetX: dx, offsetY: style.shadowOffsetY, blur: style.shadowBlur ?? 0)]
+        if highlight, let lit = style.highlightColor {
+            // Below the shadow, as in the preview.
+            let x = Self.clamped(style.highlightOffsetX, -4...4)
+            let y = Self.clamped(style.highlightOffsetY, -4...4)
+            layers.insert(ShadowLayer(color: lit, offsetX: x, offsetY: y, blur: Self.clamped(style.highlightBlur, 0...8)), at: 0)
+        }
+        guard pressAmount > 0 else { return layers }
         if fx?.body == .lift {
             let lift = KeyTaoThemeColor(red: 0, green: 0, blue: 0, alpha: 64)
-            return [base, ShadowLayer(color: lift, offsetY: 3 * pressAmount, blur: 6)]
+            return layers + [ShadowLayer(color: lift, offsetY: 3 * pressAmount, blur: 6)]
         }
         if fx?.body == .glow, let glow = fx?.color {
             let color = KeyTaoThemeColor(red: Int((255 * glow.red).rounded()), green: Int((255 * glow.green).rounded()),
                                          blue: Int((255 * glow.blue).rounded()), alpha: Int((255 * glow.alpha).rounded()))
-            return [base, ShadowLayer(color: color, offsetY: 0, blur: 8, opacity: pressAmount)]
+            return layers + [ShadowLayer(color: color, offsetY: 0, blur: 8, opacity: pressAmount)]
         }
-        return [base]
+        return layers
     }
 
     private func drawShadowLayers(_ rect: CGRect, radius: CGFloat, layers: [ShadowLayer]) {
-        for layer in layers where layer.offsetY != 0 || layer.blur > 0 {
+        for layer in layers where layer.offsetX != 0 || layer.offsetY != 0 || layer.blur > 0 {
             var color = layer.color.uiColor
             if layer.opacity != 1 { color = color.withAlphaComponent(color.cgColor.alpha * layer.opacity) }
             guard color.cgColor.alpha > 0, let context = UIGraphicsGetCurrentContext() else { continue }
-            let shadow = rect.offsetBy(dx: 0, dy: layer.offsetY)
+            let shadow = rect.offsetBy(dx: layer.offsetX, dy: layer.offsetY)
             let body = UIBezierPath(roundedRect: rect, cornerRadius: radius)
             let outside = UIBezierPath(rect: rect.union(shadow).insetBy(dx: -2 * layer.blur, dy: -2 * layer.blur))
             outside.append(body)
@@ -5135,7 +5151,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             context.saveGState()
             outside.addClip()
             if layer.blur > 0 {
-                context.setShadow(offset: CGSize(width: 0, height: layer.offsetY), blur: layer.blur, color: color.cgColor)
+                context.setShadow(offset: CGSize(width: layer.offsetX, height: layer.offsetY), blur: layer.blur, color: color.cgColor)
                 color.withAlphaComponent(1).setFill()
                 body.fill()
             } else {
