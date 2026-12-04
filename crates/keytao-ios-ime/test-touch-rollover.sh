@@ -36,8 +36,6 @@ fi
         "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift"
     sed -n '/^    private struct KeyPressAnimationState {/,/^    }/p' \
         "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift" | sed 's/^    private struct /    struct /'
-    sed -n '/^    private static let keyPressAnimationDuration:/p' \
-        "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSKeyboardView.swift" | sed 's/^    private static /    static /'
     for method in 'func resetNavigation(' 'func clearOneShotShift(' 'private func applyShift(' \
         'private func beginKeyTouch(' 'private func cancelActiveTouch(' 'func releaseChordTouches(' \
         'private func updateKeyTouchMove(' 'private func finishKeyTouch(' 'private func retargetKeyIfNeeded(' \

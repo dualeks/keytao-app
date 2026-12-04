@@ -41,7 +41,24 @@ private enum KeyTaoNavigationDestination {
     case emptyCandidates
     case reset(String?)
     case beginEmojiSearch
+    case beginSymbolSearch
     case endEmojiSearch
+}
+
+private enum KeyTaoKeyVisualRole {
+    case key
+    case tabItem
+    case tabAction
+}
+
+private enum KeyTaoInlineSearchMode {
+    case emoji
+    case symbol
+}
+
+private enum KeyTaoContentTransitionMode {
+    case panel
+    case tabBody
 }
 
 private enum KeyTaoCandidateBarContent {
@@ -137,6 +154,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         var spec: KeyTaoKeySpec
         var rect: CGRect
         var sticky: Bool = false
+        var role: KeyTaoKeyVisualRole = .key
     }
 
     private struct ActiveTouch {
@@ -169,6 +187,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         var selectionRect: CGRect
         var selectionTracker: KeyTaoAlternateSelectionTracker
         var selectedIndex: Int?
+        var openedAt: CFTimeInterval
     }
 
     private struct ActiveRowSpan {
@@ -259,7 +278,9 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private struct KeyPressAnimationState {
         var progress: CGFloat
+        var startProgress: CGFloat
         var target: CGFloat
+        var elapsed: TimeInterval
     }
 
     private struct ShadowLayer {
@@ -423,6 +444,13 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var keyPressAnimations: [Int: KeyPressAnimationState] = [:]
     private var keyPressDisplayLink: CADisplayLink?
     private var keyPressLastTimestamp: CFTimeInterval = 0
+    private var motionDisplayLink: CADisplayLink?
+    private var contentTransitionMode: KeyTaoContentTransitionMode = .panel
+    private var contentTransitionStartTime: CFTimeInterval = 0
+    private var contentTransitionDuration: TimeInterval = 0
+    private var contentTransitionProgress: CGFloat = 1
+    private var contentTransitionDirection: CGFloat = 1
+    private var tabIndicatorFromRect: CGRect?
     private var hasPressFx = false
     private var pressFxStyles: [Int: CachedPressFx] = [:]
     private var pressFxSlots: KeyTaoIOSPressSlots?
@@ -490,6 +518,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     private lazy var recentEmojis: [String] = loadRecentEmojis()
     private var visibleRecentEmojis: [String] = []
     private var emojiSearchOrigin: KeyTaoKeyboardNavigation?
+    private var inlineSearchMode: KeyTaoInlineSearchMode = .emoji
     private static let emojiSearchFieldCommand = KeyTaoKeyCommand.panel("emojiSearchField")
     private var emojiSearchQuery = ""
     private var emojiSearchResults: [String] = []
@@ -497,6 +526,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     var emojiSearchExtraHeight: CGFloat { isEmojiSearching ? Self.emojiSearchRowHeight : 0 }
     private static let emojiSearchRowHeight: CGFloat = 44
     private var cachedEmojiSearchIndex: KeyTaoEmojiSearchIndex?
+    private var cachedSymbolSearchIndex: KeyTaoSymbolSearchIndex?
     private var emojiSearchIndex: KeyTaoEmojiSearchIndex {
         if let cachedEmojiSearchIndex { return cachedEmojiSearchIndex }
         let keywords = KeyTaoIOSBundle.url(forResource: "emoji-keywords-zh", withExtension: "json")
@@ -504,6 +534,58 @@ final class KeyTaoIOSKeyboardView: UIView {
             .flatMap { try? JSONDecoder().decode([String: [String]].self, from: $0) } ?? [:]
         let index = KeyTaoEmojiSearchIndex(keywords: keywords)
         cachedEmojiSearchIndex = index
+        return index
+    }
+    private var symbolSearchIndex: KeyTaoSymbolSearchIndex {
+        if let cachedSymbolSearchIndex { return cachedSymbolSearchIndex }
+        var entries: [(symbol: String, keywords: [String])] = []
+        var seen = Set<String>()
+        func categoryKeywords(for layerId: String) -> [String] {
+            switch layerId {
+            case "symbols": return ["常用", "中文", "标点", "符号"]
+            case "symbols_en": return ["英文", "标点", "符号", "english", "ascii"]
+            case "symbols_math": return ["数学", "计算", "公式", "math"]
+            case "symbols_special": return ["特殊", "装饰", "符号", "special"]
+            case "symbols_arrow": return ["箭头", "方向", "arrow"]
+            case "symbols_bracket": return ["括号", "括弧", "bracket"]
+            case "symbols_number": return ["数字", "序号", "编号", "number"]
+            case "symbols_currency": return ["货币", "钱", "币", "currency"]
+            case "symbols_pinyin": return ["拼音", "声调", "注音", "pinyin"]
+            case "symbols_greek": return ["希腊", "字母", "greek"]
+            case "symbols_russian": return ["俄文", "俄语", "russian"]
+            default: return ["符号", layerId]
+            }
+        }
+        func collect(layerId: String, rows: [[KeyTaoKeySpec]]) {
+            let bodyRows = rows.count >= 3 ? Array(rows.dropFirst().dropLast()) : rows
+            let catKeywords = categoryKeywords(for: layerId)
+            for row in bodyRows {
+                for key in row where key.isTextInputKey {
+                    let sym = (key.value?.isEmpty == false ? key.value! : key.label)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !sym.isEmpty, seen.insert(sym).inserted else { continue }
+                    var kw = catKeywords
+                    if let extra = KeyTaoSymbolSearchIndex.defaultKeywords[sym] {
+                        kw.append(contentsOf: extra)
+                    }
+                    if !key.label.isEmpty && key.label != sym {
+                        kw.append(key.label)
+                    }
+                    entries.append((symbol: sym, keywords: kw))
+                }
+            }
+        }
+        collect(layerId: "symbols", rows: config.symbolRows)
+        for layerId in config.customRows.keys.sorted() where layerId.isSymbolLayer && !layerId.hasPrefix("symbols_emoji_") {
+            if let rows = config.customRows[layerId] {
+                collect(layerId: layerId, rows: rows)
+            }
+        }
+        for (sym, kw) in KeyTaoSymbolSearchIndex.defaultKeywords where seen.insert(sym).inserted {
+            entries.append((symbol: sym, keywords: kw))
+        }
+        let index = KeyTaoSymbolSearchIndex(entries: entries)
+        cachedSymbolSearchIndex = index
         return index
     }
     private var touchStartScrollY: CGFloat = 0
@@ -560,6 +642,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             clearCandidateOrPanelTouchState()
         }
         self.config = config
+        cachedSymbolSearchIndex = nil
         customKeySoundPlayer.update(userRoot: themeRoot, config: config, fullAccess: hapticsAvailable)
         scheduleClipboardSuggestionExpiry()
         if !config.hapticsEnabled {
@@ -1193,7 +1276,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             view.isHidden = false
             count += 1
         }
-        for (index, key) in keyRects.enumerated() where !candidatePanelExpanded {
+        for (index, key) in keyRects.enumerated() where !candidatePanelExpanded && key.role == .key {
             let visibleRect = key.rect.intersection(keyRectsCategorized && !key.sticky ? viewport : bounds)
             guard !visibleRect.isEmpty else { continue }
             let style = keyboardKeyStyle(key.spec, mnemonic: activeKeyMnemonic(key.spec))
@@ -1310,6 +1393,9 @@ final class KeyTaoIOSKeyboardView: UIView {
             keyPressDisplayLink = nil
             keyPressAnimations.removeAll()
             keyPressLastTimestamp = 0
+            stopMotionDisplayLink()
+            contentTransitionProgress = 1
+            tabIndicatorFromRect = nil
         }
     }
 
@@ -2672,11 +2758,13 @@ final class KeyTaoIOSKeyboardView: UIView {
         )
         let top = max(margin, key.rect.minY - panelHeight - Self.alternatePanelGap)
         let rect = CGRect(x: left, y: top, width: panelWidth, height: panelHeight)
+        let selectionTop = max(0, rect.minY - 56)
+        let selectionBottom = min(bounds.height, max(rect.maxY, key.rect.maxY) + 88)
         let selectionRect = CGRect(
-            x: rect.minX,
-            y: rect.minY,
-            width: rect.width,
-            height: max(rect.height, key.rect.maxY - rect.minY)
+            x: 0,
+            y: selectionTop,
+            width: bounds.width,
+            height: max(rect.height, selectionBottom - selectionTop)
         )
         return AlternatePanel(
             options: options,
@@ -2686,17 +2774,26 @@ final class KeyTaoIOSKeyboardView: UIView {
                 startX: currentX,
                 movementThreshold: KeyTaoIMEInteractionTuning.candidateDragSlop
             ),
-            selectedIndex: 0
+            selectedIndex: 0,
+            openedAt: CACurrentMediaTime()
         )
     }
 
     private func updateAlternateSelection(identifier: ObjectIdentifier, at point: CGPoint) {
+        var selectionChanged = false
         activeTouches.move(identifier) { touch in
             guard var panel = touch.alternatePanel else {
                 return
             }
+            let previousIndex = panel.selectedIndex
             panel.selectedIndex = alternateIndex(in: &panel, at: point)
+            if panel.selectedIndex != previousIndex, panel.selectedIndex != nil {
+                selectionChanged = true
+            }
             touch.alternatePanel = panel
+        }
+        if selectionChanged {
+            performSelectionFeedback()
         }
     }
 
@@ -3378,7 +3475,8 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func drawEmojiSearchQuery(_ query: String, in rect: CGRect) {
         guard rect.width > 16 else { return }
-        drawTruncatedText(query.isEmpty ? "输入关键词搜索 Emoji" : query,
+        let placeholder = inlineSearchMode == .symbol ? "输入关键词搜索符号" : "输入关键词搜索表情"
+        drawTruncatedText(query.isEmpty ? placeholder : query,
                           in: rect.insetBy(dx: 8, dy: 0),
                           color: query.isEmpty ? theme.mobile.candidateBar.commentColor.uiColor : theme.mobile.candidateBar.foreground.uiColor,
                           size: 16, alignment: .left)
@@ -3390,28 +3488,28 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func refreshEmojiSearchResults() {
         guard isEmojiSearching else { return }
-        emojiSearchResults = emojiSearchIndex.search(query: emojiSearchQuery,
+        let query = emojiSearchDisplayText()
+        if inlineSearchMode == .symbol {
+            emojiSearchResults = symbolSearchIndex.search(query: query)
+        } else {
+            emojiSearchResults = emojiSearchIndex.search(query: query,
                                                          recents: hostTraits.isSensitive ? [] : recentEmojis)
+        }
     }
 
     private func appendEmojiSearchKeys(to keys: inout [KeyRect]) {
-        guard !candidatePanelExpanded else { return }
+        guard !candidatePanelExpanded, isEmojiSearching else { return }
         let inset = keyboardOuterInset()
         let width = max(0, bounds.width - inset * 2)
         let height = Self.emojiSearchRowHeight
-        if isEmojiSearching {
-            let columns = max(1, Int(width / 44))
-            let results = emojiSearchResults.prefix(columns)
-            let cellWidth = width / CGFloat(columns)
-            for (index, emoji) in results.enumerated() {
-                keys.append(KeyRect(spec: KeyTaoKeySpec(label: emoji, action: .panel("emojiSearchResult:\(emoji)")),
-                                    rect: CGRect(x: inset + CGFloat(index) * cellWidth + 2,
-                                                 y: config.candidateBarHeightDp + 2, width: cellWidth - 4,
-                                                 height: height - 4), sticky: true))
-            }
-        } else if isEmojiLayer {
-            keys.append(KeyRect(spec: KeyTaoKeySpec(label: "搜索 Emoji", action: .panel("emojiSearch")),
-                                rect: CGRect(x: inset, y: 2, width: width, height: height - 4), sticky: true))
+        let columns = max(1, Int(width / 44))
+        let results = emojiSearchResults.prefix(columns)
+        let cellWidth = width / CGFloat(columns)
+        for (index, item) in results.enumerated() {
+            keys.append(KeyRect(spec: KeyTaoKeySpec(label: item, action: .panel("emojiSearchResult:\(item)")),
+                                rect: CGRect(x: inset + CGFloat(index) * cellWidth + 2,
+                                             y: config.candidateBarHeightDp + 2, width: cellWidth - 4,
+                                             height: height - 4), sticky: true))
         }
     }
 
@@ -3431,16 +3529,16 @@ final class KeyTaoIOSKeyboardView: UIView {
             drawKey(key, keyIndex: index, pressProgress: progress, pressedStackIndices: touchState.pressedStackIndices,
                     fx: fx, motionless: motionless != nil)
         }
-        func drawKeys(in rect: CGRect, sticky: Bool? = nil) {
+        func drawKeys(in rect: CGRect, sticky: Bool? = nil, role: KeyTaoKeyVisualRole = .key) {
             guard !rect.isEmpty else { return }
             if !drawsPressFx {
-                for (index, key) in keyRects.enumerated() where sticky == nil || key.sticky == sticky {
+                for (index, key) in keyRects.enumerated() where key.role == role && (sticky == nil || key.sticky == sticky) {
                     guard keyDrawingBounds(key.rect).intersects(rect) else { continue }
                     draw(key, index: index, fx: nil, motionless: nil)
                 }
                 return
             }
-            for (index, key) in keyRects.enumerated() where sticky == nil || key.sticky == sticky {
+            for (index, key) in keyRects.enumerated() where key.role == role && (sticky == nil || key.sticky == sticky) {
                 guard keyDrawingBounds(key.rect).intersects(rect),
                       snapshots?.isKeySuppressed(index) != true else { continue }
                 let fx = slots?.state(for: index)
@@ -3449,18 +3547,42 @@ final class KeyTaoIOSKeyboardView: UIView {
             slots?.forEachSlot { index, fx in
                 guard fx.drawOnTop, keyRects.indices.contains(index) else { return }
                 let key = keyRects[index]
-                guard sticky == nil || key.sticky == sticky,
+                guard key.role == role, sticky == nil || key.sticky == sticky,
                       keyDrawingBounds(key.rect).intersects(rect) else { return }
                 draw(key, index: index, fx: fx, motionless: nil)
             }
         }
-        if keyRectsCategorized, let context = UIGraphicsGetCurrentContext() {
+        let context = UIGraphicsGetCurrentContext()
+        let panelAnimating = contentTransitionMode == .panel && contentTransitionProgress < 0.999
+        let tabBodyAnimating = contentTransitionMode == .tabBody && contentTransitionProgress < 0.999
+        if panelAnimating, let context {
+            let eased = KeyTaoMotion.easeOut(contentTransitionProgress)
+            let alpha = 0.18 + 0.82 * eased
+            let translateY = 14 * (1 - eased)
+            let scale = 0.978 + 0.022 * eased
+            let pivotX = bounds.midX
+            let pivotY = keyboardTop()
+            context.saveGState()
+            context.setAlpha(alpha)
+            context.translateBy(x: pivotX, y: pivotY + translateY)
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: -pivotX, y: -pivotY)
+        }
+        if keyRectsCategorized, let context {
             let viewport = CGRect(x: 0, y: keyboardScrollViewportTop, width: bounds.width, height: keyboardScrollViewportHeight)
             context.saveGState()
             context.clip(to: viewport)
-            drawKeys(in: dirtyRect.intersection(viewport), sticky: false)
+            if tabBodyAnimating {
+                let eased = KeyTaoMotion.easeOut(contentTransitionProgress)
+                let slideX = 18 * contentTransitionDirection * (1 - eased)
+                context.setAlpha(0.25 + 0.75 * eased)
+                context.translateBy(x: slideX, y: 0)
+            }
+            drawKeys(in: tabBodyAnimating ? viewport : dirtyRect.intersection(viewport), sticky: false, role: .key)
             context.restoreGState()
-            drawKeys(in: dirtyRect, sticky: true)
+            // Footer & top tab bar remain motionless during tab switches (zero flicker)
+            drawKeys(in: dirtyRect, sticky: true, role: .key)
+            drawCategoryTabBar(context: context, activeTouches: activeTouchSnapshot)
             drawVerticalScrollIndicator(
                 viewportTop: keyboardScrollViewportTop,
                 viewportBottom: keyboardScrollViewportBottom,
@@ -3469,7 +3591,152 @@ final class KeyTaoIOSKeyboardView: UIView {
                 surface: .symbolKeyboard
             )
         } else {
-            drawKeys(in: dirtyRect)
+            drawKeys(in: dirtyRect, role: .key)
+            if isEmojiSearching && emojiSearchResults.isEmpty && !emojiSearchDisplayText().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let emptyRect = CGRect(x: keyboardOuterInset(), y: config.candidateBarHeightDp + 2,
+                                       width: max(0, bounds.width - keyboardOuterInset() * 2),
+                                       height: Self.emojiSearchRowHeight - 4)
+                drawTruncatedText(inlineSearchMode == .symbol ? "无匹配符号" : "无匹配表情",
+                                  in: emptyRect,
+                                  color: theme.mobile.candidateBar.commentColor.uiColor,
+                                  size: 14,
+                                  alignment: .center)
+            }
+        }
+        if panelAnimating, let context {
+            context.restoreGState()
+        }
+    }
+
+    private func drawCategoryTabBar(context: CGContext, activeTouches: [ActiveTouch]) {
+        let tabItems = keyRects.enumerated().filter { $0.element.role == .tabItem }
+        let tabActions = keyRects.enumerated().filter { $0.element.role == .tabAction }
+        guard !tabItems.isEmpty || !tabActions.isEmpty else { return }
+
+        let allRects = tabItems.map(\.element.rect) + tabActions.map(\.element.rect)
+        let barTop = allRects.map(\.minY).min() ?? 0
+        let barBottom = allRects.map(\.maxY).max() ?? 0
+        let toolbar = theme.mobile.keyboard.toolbar
+        let keyStyle = theme.mobile.keyboard.key
+
+        // Subtle hairline divider below the tab bar
+        context.saveGState()
+        keyStyle.borderColor.uiColor.withAlphaComponent(0.35).setStroke()
+        context.setLineWidth(max(0.5, pixel))
+        let dividerY = barBottom + max(2, keyboardVerticalGap() * 0.5)
+        context.move(to: CGPoint(x: keyboardOuterInset(), y: dividerY))
+        context.addLine(to: CGPoint(x: bounds.width - keyboardOuterInset(), y: dividerY))
+        context.strokePath()
+        context.restoreGState()
+
+        // Recessed translucent pill track behind tab items
+        if let firstTab = tabItems.first?.element.rect, let lastTab = tabItems.last?.element.rect {
+            let trackRect = CGRect(
+                x: firstTab.minX - 2,
+                y: barTop + 2,
+                width: max(0, lastTab.maxX - firstTab.minX + 4),
+                height: max(0, barBottom - barTop - 4)
+            )
+            let trackRadius = min(10, trackRect.height / 2)
+            keyStyle.background.uiColor.withAlphaComponent(0.32).setFill()
+            UIBezierPath(roundedRect: trackRect, cornerRadius: trackRadius).fill()
+        }
+
+        // Gliding active tab indicator pill + bottom accent bar
+        if let activeEntry = tabItems.first(where: { isActiveKey($0.element.spec) }) {
+            let targetRect = activeEntry.element.rect
+            let indicatorRect: CGRect
+            if contentTransitionMode == .tabBody,
+               contentTransitionProgress < 0.999,
+               let fromRect = tabIndicatorFromRect {
+                let eased = KeyTaoMotion.easeOut(contentTransitionProgress)
+                indicatorRect = CGRect(
+                    x: fromRect.minX + (targetRect.minX - fromRect.minX) * eased,
+                    y: fromRect.minY + (targetRect.minY - fromRect.minY) * eased,
+                    width: fromRect.width + (targetRect.width - fromRect.width) * eased,
+                    height: fromRect.height + (targetRect.height - fromRect.height) * eased
+                )
+            } else {
+                indicatorRect = targetRect
+            }
+            let pillRect = indicatorRect.insetBy(dx: 1, dy: 4)
+            let pillRadius = min(8, pillRect.height / 2)
+            let accentColor = toolbar.selectedBackground.uiColor
+            accentColor.withAlphaComponent(0.18).setFill()
+            UIBezierPath(roundedRect: pillRect, cornerRadius: pillRadius).fill()
+
+            let barWidth = min(max(16, pillRect.width * 0.46), pillRect.width - 8)
+            let underline = CGRect(
+                x: pillRect.midX - barWidth / 2,
+                y: barBottom - 2.5,
+                width: barWidth,
+                height: 2.5
+            )
+            accentColor.withAlphaComponent(0.95).setFill()
+            UIBezierPath(roundedRect: underline, cornerRadius: 1.25).fill()
+        }
+
+        // Draw borderless tab labels
+        for (index, item) in tabItems {
+            let active = isActiveKey(item.spec)
+            let pressed = activeTouchState(forKeyAt: index, in: activeTouches).pressed
+            if pressed && !active {
+                toolbar.pressedBackground.uiColor.withAlphaComponent(0.35).setFill()
+                let pressRect = item.rect.insetBy(dx: 1, dy: 4)
+                UIBezierPath(roundedRect: pressRect, cornerRadius: min(8, pressRect.height / 2)).fill()
+            }
+            let label = displayLabel(item.spec)
+            let textColor = active
+                ? toolbar.selectedBackground.uiColor
+                : theme.mobile.candidateBar.commentColor.uiColor.withAlphaComponent(pressed ? 1 : 0.88)
+            let labelRect = item.rect.insetBy(dx: 2, dy: 2)
+            let baseSize: CGFloat = containsCJK(label) ? 13 : 16
+            let weight: KeyTaoThemeFontWeight = active ? .semiBold : theme.font.weight
+            drawText(
+                label,
+                in: labelRect,
+                color: textColor,
+                font: fittedFont(for: label, size: baseSize, maxWidth: max(8, labelRect.width), weight: weight),
+                alignment: .center
+            )
+        }
+
+        // Draw compact Back (‹) and Search (🔍) action buttons
+        for (index, item) in tabActions {
+            let pressed = activeTouchState(forKeyAt: index, in: activeTouches).pressed
+            let pill = item.rect.insetBy(dx: 1, dy: 3)
+            let pillRadius = min(9, pill.height / 2)
+            let bgColor = pressed
+                ? toolbar.pressedBackground.uiColor.withAlphaComponent(0.85)
+                : keyStyle.background.uiColor.withAlphaComponent(0.42)
+            bgColor.setFill()
+            UIBezierPath(roundedRect: pill, cornerRadius: pillRadius).fill()
+
+            let iconColor = (pressed ? toolbar.selectedForeground : toolbar.foreground).uiColor
+            context.saveGState()
+            context.setStrokeColor(iconColor.cgColor)
+            context.setLineWidth(1.8)
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            let cx = pill.midX
+            let cy = pill.midY
+            if item.spec.action?.type == KeyTaoCommandType.keyboardMode && item.spec.action?.value == "back" {
+                let sz = min(pill.width, pill.height) * 0.24
+                context.move(to: CGPoint(x: cx + sz * 0.45, y: cy - sz))
+                context.addLine(to: CGPoint(x: cx - sz * 0.55, y: cy))
+                context.addLine(to: CGPoint(x: cx + sz * 0.45, y: cy + sz))
+                context.strokePath()
+            } else {
+                let r = min(pill.width, pill.height) * 0.21
+                let circleCenter = CGPoint(x: cx - r * 0.28, y: cy - r * 0.28)
+                context.addArc(center: circleCenter, radius: r, startAngle: 0, endAngle: .pi * 2, clockwise: false)
+                context.strokePath()
+                let handleOffset = r * 0.72
+                context.move(to: CGPoint(x: circleCenter.x + handleOffset, y: circleCenter.y + handleOffset))
+                context.addLine(to: CGPoint(x: circleCenter.x + handleOffset + r * 0.72, y: circleCenter.y + handleOffset + r * 0.72))
+                context.strokePath()
+            }
+            context.restoreGState()
         }
     }
 
@@ -3482,6 +3749,16 @@ final class KeyTaoIOSKeyboardView: UIView {
         context.saveGState()
         defer { context.restoreGState() }
         context.clip(to: panelRect)
+        if contentTransitionMode == .panel && contentTransitionProgress < 0.999 {
+            let eased = KeyTaoMotion.easeOut(contentTransitionProgress)
+            let alpha = 0.18 + 0.82 * eased
+            let translateY = 14 * (1 - eased)
+            let scale = 0.978 + 0.022 * eased
+            context.setAlpha(alpha)
+            context.translateBy(x: panelRect.midX, y: top + translateY)
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: -panelRect.midX, y: -top)
+        }
         if keyGlassBackdrop?.isHidden != false {
             let color = (showsFunctionPage ? theme.mobile.keyboard.pageBackground : theme.mobile.candidateBar.expandedBackground).uiColor
             let showsBackdrop = showsFunctionPage && candidateBackdrop?.isHidden == false
@@ -5181,6 +5458,20 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func drawAlternatePanel(_ panel: AlternatePanel) {
         let style = theme.mobile.keyboard.key
+        let rawProgress: CGFloat = UIAccessibility.isReduceMotionEnabled
+            ? 1
+            : CGFloat(min(1, max(0, (CACurrentMediaTime() - panel.openedAt) / KeyTaoMotion.popupEnterDuration)))
+        let eased = KeyTaoMotion.easeOut(rawProgress)
+        let context = UIGraphicsGetCurrentContext()
+        if let context, eased < 0.999 {
+            let scale = 0.90 + 0.10 * eased
+            let translateY = 6 * (1 - eased)
+            context.saveGState()
+            context.setAlpha(0.15 + 0.85 * eased)
+            context.translateBy(x: panel.rect.midX, y: panel.rect.maxY + translateY)
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: -panel.rect.midX, y: -panel.rect.maxY)
+        }
         drawSurfaceShadow(panel.rect, pressed: false, style: style)
         theme.mobile.keyboard.pageBackground.uiColor.withAlphaComponent(1).setFill()
         UIBezierPath(roundedRect: panel.rect, cornerRadius: style.cornerRadius).fill()
@@ -5193,8 +5484,9 @@ final class KeyTaoIOSKeyboardView: UIView {
                 height: panel.rect.height
             )
             if panel.selectedIndex == index {
+                let highlight = item.insetBy(dx: 2, dy: 2)
                 style.pressedBackground.uiColor.setFill()
-                UIBezierPath(roundedRect: item, cornerRadius: style.cornerRadius).fill()
+                UIBezierPath(roundedRect: highlight, cornerRadius: max(4, style.cornerRadius - 2)).fill()
             }
             let labelRect = item.insetBy(dx: min(6, itemWidth / 4), dy: 0)
             drawText(
@@ -5216,6 +5508,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         let border = UIBezierPath(roundedRect: panel.rect, cornerRadius: style.cornerRadius)
         border.lineWidth = style.borderWidth
         border.stroke()
+        if let context, eased < 0.999 {
+            context.restoreGState()
+        }
     }
 
     private func drawKeyOutline(_ style: KeyTaoImeTheme.KeyStyle, rect: CGRect) {
@@ -5503,35 +5798,69 @@ final class KeyTaoIOSKeyboardView: UIView {
                 keyboardMaxKeyHeight()
             )
             let verticalGap = verticalGapFloor
-            let headerRow = Array(rows.prefix(1))
+            let headerRow = rows.first ?? []
             let bodyRows = Array(rows.dropFirst().dropLast())
             let footerRow = Array(rows.suffix(1))
             let footerTop = bottom - verticalGap - rowHeight
-            let tabHeight = availableHeight >= 44 * 3 + verticalGap * 4 ? max(44, rowHeight) : rowHeight
-            let emojiTabsAtBottom = isEmojiLayer
-            let headerTop = emojiTabsAtBottom
-                ? footerTop - verticalGap - tabHeight
-                : top + verticalGap
-            keyboardScrollViewportTop = emojiTabsAtBottom
-                ? top + verticalGap
-                : headerTop + tabHeight + verticalGap
-            keyboardScrollViewportBottom = emojiTabsAtBottom
-                ? max(keyboardScrollViewportTop, headerTop - verticalGap)
-                : max(keyboardScrollViewportTop, footerTop - verticalGap)
+            let tabHeight = min(max(36, rowHeight * 0.88), 44)
+            let headerTop = top + verticalGap
+            keyboardScrollViewportTop = headerTop + tabHeight + verticalGap
+            keyboardScrollViewportBottom = max(keyboardScrollViewportTop, footerTop - verticalGap)
             keyboardScrollViewportHeight = max(0, keyboardScrollViewportBottom - keyboardScrollViewportTop)
             keyboardScrollContentHeight = max(
                 0,
                 CGFloat(bodyRows.count) * rowHeight + CGFloat(max(0, bodyRows.count - 1)) * verticalGap
             )
             keyboardScrollY = max(0, min(maxKeyboardScroll(), keyboardScrollY))
-            appendRows(
-                headerRow,
-                rowIndexOffset: 0,
-                startY: headerTop,
-                rowHeight: tabHeight,
-                verticalGap: verticalGap,
-                sticky: true
-            )
+
+            // Unified top bar: [Compact Back ‹] | [Tab Strip] | [Compact Search 🔍]
+            let outerInset = keyboardOuterInset()
+            let actionWidth = min(40, max(32, maximumRowWidth * 0.105))
+            let actionGap: CGFloat = 6
+            let backRect = CGRect(x: outerInset, y: headerTop, width: actionWidth, height: tabHeight)
+            let searchRect = CGRect(x: bounds.width - outerInset - actionWidth, y: headerTop, width: actionWidth, height: tabHeight)
+            next.append(KeyRect(
+                spec: KeyTaoKeySpec(
+                    label: "返回",
+                    action: KeyTaoKeyCommand(type: KeyTaoCommandType.keyboardMode, value: "back", fallbackValue: nil)
+                ),
+                rect: backRect,
+                sticky: true,
+                role: .tabAction
+            ))
+            let tabSpecs = headerRow.filter { key in
+                let action = key.action
+                if action?.type == KeyTaoCommandType.keyboardMode && (action?.value == "back" || action?.value == "letters") {
+                    return false
+                }
+                if action?.type == KeyTaoCommandType.panel && (action?.value == "emojiSearch" || action?.value == "symbolSearch") {
+                    return false
+                }
+                return true
+            }
+            let tabsLeft = backRect.maxX + actionGap
+            let tabsRight = searchRect.minX - actionGap
+            let tabsTotalWidth = max(1, tabsRight - tabsLeft)
+            if !tabSpecs.isEmpty {
+                let totalTabWeight = max(1, tabSpecs.reduce(CGFloat(0)) { $0 + keyWeight($1) })
+                var tabX = tabsLeft
+                for spec in tabSpecs {
+                    let w = tabsTotalWidth * (keyWeight(spec) / totalTabWeight)
+                    next.append(KeyRect(
+                        spec: spec,
+                        rect: CGRect(x: tabX, y: headerTop, width: w, height: tabHeight),
+                        sticky: true,
+                        role: .tabItem
+                    ))
+                    tabX += w
+                }
+            }
+            next.append(KeyRect(
+                spec: KeyTaoKeySpec(label: "搜索", action: .panel(isEmojiLayer ? "emojiSearch" : "symbolSearch")),
+                rect: searchRect,
+                sticky: true,
+                role: .tabAction
+            ))
             appendRows(
                 bodyRows,
                 rowIndexOffset: 1,
@@ -6955,9 +7284,11 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         if command.type == KeyTaoCommandType.panel {
             if let value = command.value, value.hasPrefix("emojiSearchResult:") {
-                let emoji = String(value.dropFirst("emojiSearchResult:".count))
-                rememberEmoji(emoji)
-                delegate?.keyboardView(self, commitEmojiSearchResult: emoji)
+                let result = String(value.dropFirst("emojiSearchResult:".count))
+                if inlineSearchMode == .emoji {
+                    rememberEmoji(result)
+                }
+                delegate?.keyboardView(self, commitEmojiSearchResult: result)
                 invalidateLayoutAndDisplay()
                 return true
             }
@@ -6970,6 +7301,8 @@ final class KeyTaoIOSKeyboardView: UIView {
             switch command.value {
             case "emojiSearch":
                 navigate(to: .beginEmojiSearch)
+            case "symbolSearch":
+                navigate(to: .beginSymbolSearch)
             case "emojiSearchCancel":
                 navigate(to: .endEmojiSearch)
             case "close":
@@ -7050,11 +7383,26 @@ final class KeyTaoIOSKeyboardView: UIView {
                 delegate?.keyboardViewEmojiSearchModeDidChange(self)
             }
         }
+        let previousLayer = layerMode
+        let previousPanel = navigation.panel
+        let previousTabItems = keyRects.filter { $0.role == .tabItem }
+        let previousActiveTabIndex = previousTabItems.firstIndex(where: { isActiveKey($0.spec) })
+        let previousActiveTabRect = previousActiveTabIndex.map { previousTabItems[$0].rect }
+
         let action: KeyTaoNavigationAction
         switch destination {
         case .beginEmojiSearch:
             guard !isEmojiSearching, isEmojiLayer,
                   delegate?.keyboardViewWillEnterDirectInputPage(self) == true else { return }
+            inlineSearchMode = .emoji
+            emojiSearchOrigin = navigation
+            emojiSearchQuery = ""
+            refreshEmojiSearchResults()
+            action = .layer(.letters)
+        case .beginSymbolSearch:
+            guard !isEmojiSearching, layerMode.id.isSymbolLayer, !isEmojiLayer,
+                  delegate?.keyboardViewWillEnterDirectInputPage(self) == true else { return }
+            inlineSearchMode = .symbol
             emojiSearchOrigin = navigation
             emojiSearchQuery = ""
             refreshEmojiSearchResults()
@@ -7065,6 +7413,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             navigation = origin
             visibleRecentEmojis = recentEmojis
             emojiSearchOrigin = nil
+            inlineSearchMode = .emoji
             emojiSearchQuery = ""
             emojiSearchResults = []
             action = .panel(nil)
@@ -7072,6 +7421,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             action = value == "back" ? .back : .layer(config.normalizedLayer(navigation.resolve(value).id))
         case .reset(let value):
             emojiSearchOrigin = nil
+            inlineSearchMode = .emoji
             emojiSearchQuery = ""
             emojiSearchResults = []
             action = .reset(config.normalizedLayer(value))
@@ -7090,7 +7440,6 @@ final class KeyTaoIOSKeyboardView: UIView {
         if action.requiresCompositionCommit {
             guard delegate?.keyboardViewWillEnterDirectInputPage(self) == true else { return }
         }
-        let previousLayer = layerMode
         navigation.navigate(to: action)
         if isEmojiLayer, !previousLayer.isEmoji {
             visibleRecentEmojis = recentEmojis
@@ -7132,6 +7481,84 @@ final class KeyTaoIOSKeyboardView: UIView {
             requestClipboardItemsAsync()
         }
         invalidateLayoutAndDisplay()
+        let isReset: Bool
+        if case .reset = action { isReset = true } else { isReset = false }
+        if !isReset && (previousLayer != layerMode || previousPanel != navigation.panel || wasEmojiSearching != isEmojiSearching) {
+            let sameEmojiTabGroup = previousPanel == nil && navigation.panel == nil
+                && previousLayer.isEmoji && layerMode.isEmoji && previousLayer != layerMode
+            let sameSymbolTabGroup = previousPanel == nil && navigation.panel == nil
+                && previousLayer.isSymbol && !previousLayer.isEmoji
+                && layerMode.isSymbol && !layerMode.isEmoji && previousLayer != layerMode
+            if sameEmojiTabGroup || sameSymbolTabGroup {
+                let nextTabItems = keyRects.filter { $0.role == .tabItem }
+                let nextActiveTabIndex = nextTabItems.firstIndex(where: { isActiveKey($0.spec) })
+                let direction: CGFloat = {
+                    if let prev = previousActiveTabIndex, let next = nextActiveTabIndex, prev != next {
+                        return next > prev ? 1 : -1
+                    }
+                    return 1
+                }()
+                startContentTransition(mode: .tabBody, direction: direction, fromTabRect: previousActiveTabRect)
+            } else {
+                startContentTransition(mode: .panel, direction: 1, fromTabRect: nil)
+            }
+        }
+    }
+
+    private func startContentTransition(mode: KeyTaoContentTransitionMode, direction: CGFloat, fromTabRect: CGRect?) {
+        if UIAccessibility.isReduceMotionEnabled || window == nil {
+            contentTransitionMode = mode
+            contentTransitionProgress = 1
+            tabIndicatorFromRect = nil
+            return
+        }
+        contentTransitionMode = mode
+        contentTransitionDirection = direction
+        tabIndicatorFromRect = mode == .tabBody ? fromTabRect : nil
+        contentTransitionStartTime = CACurrentMediaTime()
+        contentTransitionDuration = mode == .tabBody ? KeyTaoMotion.tabSwitchDuration : KeyTaoMotion.panelTransitionDuration
+        contentTransitionProgress = 0
+        startMotionDisplayLink()
+        setNeedsDisplay()
+    }
+
+    private func startMotionDisplayLink() {
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled else { return }
+        guard motionDisplayLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(stepMotionAnimations(_:)))
+        link.add(to: .main, forMode: .common)
+        motionDisplayLink = link
+    }
+
+    private func stopMotionDisplayLink() {
+        motionDisplayLink?.invalidate()
+        motionDisplayLink = nil
+    }
+
+    @objc private func stepMotionAnimations(_ displayLink: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        var needsAnotherFrame = false
+        if contentTransitionProgress < 1 {
+            let elapsed = max(0, now - contentTransitionStartTime)
+            if contentTransitionDuration <= 0 || elapsed >= contentTransitionDuration {
+                contentTransitionProgress = 1
+                tabIndicatorFromRect = nil
+            } else {
+                contentTransitionProgress = CGFloat(elapsed / contentTransitionDuration)
+                needsAnotherFrame = true
+            }
+        }
+        let popupAnimating = activeTouches.values.contains { touch in
+            guard let panel = touch.alternatePanel else { return false }
+            return (now - panel.openedAt) < KeyTaoMotion.popupEnterDuration
+        }
+        if popupAnimating {
+            needsAnotherFrame = true
+        }
+        setNeedsDisplay()
+        if !needsAnotherFrame {
+            stopMotionDisplayLink()
+        }
     }
 
     private func closeCandidatePanelIfNeeded(afterCandidateSelection global: Bool) {
@@ -7509,7 +7936,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         let thumbHeight = max(Self.scrollIndicatorMinimumThumb, viewportHeight * viewportHeight / contentHeight)
         let travel = max(0, viewportHeight - thumbHeight - 4)
         let thumbTop = viewportTop + 2 + travel * (max(0, min(maximum, scrollY)) / maximum)
+        let indicatorAlpha = KeyTaoMotion.easeOut(scrollIndicatorAlpha)
         theme.mobile.candidateBar.commentColor.uiColor
+            .withAlphaComponent(theme.mobile.candidateBar.commentColor.uiColor.cgColor.alpha * indicatorAlpha)
             .setFill()
         UIBezierPath(
             roundedRect: CGRect(
@@ -7800,6 +8229,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         pressFxGlyphTouches.removeValue(forKey: identifier)
         prunePressFxSnapshots()
         guard keyRects.indices.contains(index), !candidatePanelExpanded, !functionPanelActive,
+              keyRects[index].role == .key,
               keyRects[index].spec.stack?.isEmpty != false else {
             animateKeyPress(keyIndex: index, pressed: true)
             return
@@ -7921,7 +8351,8 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func allowsPressFxSnapshot(_ index: Int, blockers: (pressed: [Int], overlays: [CGRect])) -> Bool {
-        guard keyRects.indices.contains(index), keyRects[index].spec.stack?.isEmpty != false,
+        guard keyRects.indices.contains(index), keyRects[index].role == .key,
+              keyRects[index].spec.stack?.isEmpty != false,
               keyPressAnimations[index] == nil, pressFxSlots?.state(for: index) == nil,
               !blockers.pressed.contains(index) else { return false }
         let rect = keyRects[index].rect
@@ -8106,12 +8537,22 @@ final class KeyTaoIOSKeyboardView: UIView {
             if target == 0 {
                 keyPressAnimations.removeValue(forKey: keyIndex)
             } else {
-                keyPressAnimations[keyIndex] = KeyPressAnimationState(progress: target, target: target)
+                keyPressAnimations[keyIndex] = KeyPressAnimationState(
+                    progress: target,
+                    startProgress: target,
+                    target: target,
+                    elapsed: KeyTaoMotion.keyPressDuration
+                )
             }
             setNeedsDisplay(keyDrawingBounds(rect))
             return
         }
-        keyPressAnimations[keyIndex] = KeyPressAnimationState(progress: current, target: target)
+        keyPressAnimations[keyIndex] = KeyPressAnimationState(
+            progress: current,
+            startProgress: current,
+            target: target,
+            elapsed: 0
+        )
         if keyPressDisplayLink == nil {
             keyPressLastTimestamp = 0
             let displayLink = CADisplayLink(target: self, selector: #selector(stepKeyPressAnimations(_:)))
@@ -8145,14 +8586,15 @@ final class KeyTaoIOSKeyboardView: UIView {
             return
         }
         var completed: [Int] = []
+        let dt = max(0, displayLink.timestamp - previousTimestamp)
         for (keyIndex, var animation) in keyPressAnimations {
-            let step = CGFloat(min(1, (displayLink.timestamp - previousTimestamp) / Self.keyPressAnimationDuration))
-            let delta = animation.target - animation.progress
-            if abs(delta) <= step {
+            animation.elapsed += dt
+            let raw = CGFloat(min(1, animation.elapsed / KeyTaoMotion.keyPressDuration))
+            let eased = KeyTaoMotion.easeOut(raw)
+            animation.progress = animation.startProgress + (animation.target - animation.startProgress) * eased
+            if raw >= 1 || abs(animation.target - animation.progress) < 0.001 {
                 animation.progress = animation.target
                 completed.append(keyIndex)
-            } else {
-                animation.progress += delta.sign == .minus ? -step : step
             }
             keyPressAnimations[keyIndex] = animation
             if keyRects.indices.contains(keyIndex) {
@@ -8233,6 +8675,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 )
                 self.activeTouches[identifier] = activeTouch
                 self.prunePressFxSnapshots()
+                self.startMotionDisplayLink()
             } else if self.isRepeatableKey(activeTouch.key.spec) {
                 self.activeTouches[identifier] = activeTouch
                 self.startRepeating(identifier: identifier)
@@ -8366,6 +8809,11 @@ final class KeyTaoIOSKeyboardView: UIView {
         if key.action?.type == KeyTaoCommandType.mode {
             return isEnglishMode ? theme.modeHint.englishText : theme.modeHint.chineseText
         }
+        if key.action?.type == KeyTaoCommandType.keyboardMode,
+           key.action?.value == "letters",
+           key.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "abc" {
+            return "键盘"
+        }
         let label = isEnglishMode ? (key.asciiLabel ?? key.asciiValue ?? key.label) : key.label
         let value = isEnglishMode ? (key.asciiValue ?? key.value ?? key.label) : (key.value ?? key.label)
         if shiftState != .off, value.count == 1, value.range(of: "[A-Za-z]", options: .regularExpression) != nil {
@@ -8479,7 +8927,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func keyboardTop() -> CGFloat {
         if isEmojiSearching { return config.candidateBarHeightDp + emojiSearchExtraHeight }
         if usesFullHeightSymbolKeyboard() {
-            return isEmojiLayer ? Self.emojiSearchRowHeight : 0
+            return 0
         }
         return config.candidateBarHeightDp
     }
@@ -8975,7 +9423,6 @@ final class KeyTaoIOSKeyboardView: UIView {
     private static let customSwatch = "custom"
     private static let colorPickerCancelRectIndex = -4903
     private static let colorPickerConfirmRectIndex = -4904
-    private static let keyPressAnimationDuration: TimeInterval = 0.08
     private static let scrollRubberBandFactor: CGFloat = 0.28
     private static let scrollOverscrollDistance: CGFloat = 18
     private static let minimumScrollVelocity: CGFloat = 120

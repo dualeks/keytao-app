@@ -2,6 +2,7 @@ package ink.rea.keytao_app
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
+import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
@@ -100,10 +101,14 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         fun onSettingChanged(key: String, value: String)
     }
 
+    private enum class KeyVisualRole { KEY, TAB_ITEM, TAB_ACTION }
+    private enum class InlineSearchMode { EMOJI, SYMBOL }
+    private enum class ContentTransitionMode { PANEL, TAB_BODY }
     private data class KeyRect(
         val spec: KeySpec,
         val rect: RectF,
         val sticky: Boolean = false,
+        val role: KeyVisualRole = KeyVisualRole.KEY,
     )
     private data class ActiveRowSpan(val weight: Float, var remainingRows: Int)
     private data class KeyTouch(
@@ -139,6 +144,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val selectionRect: RectF,
         val selectionTracker: AlternateSelectionTracker,
         var selectedIndex: Int?,
+        val openedAtMs: Long = SystemClock.uptimeMillis(),
     )
     private data class CandidateRect(
         val index: Int,
@@ -466,6 +472,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private var expandedDownScrollY = 0f
     private var candidateSignature = ""
     private var contentTransitionStartMs = 0L
+    private var contentTransitionMode = ContentTransitionMode.PANEL
+    private var tabTransitionDirection = 0f
+    private var tabIndicatorStartMs = 0L
+    private var tabIndicatorFromRect: RectF? = null
+    private var tabIndicatorToRect: RectF? = null
+    private val motionInterpolator = TimeInterpolator { KeytaoMotion.easeOut(it) }
     private var emptyFrameRecoveryAttempted = false
     private val drawDurations = KeytaoDurationHistogram()
     private val touchDownRebuildDurations = KeytaoDurationHistogram()
@@ -600,6 +612,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private var visibleRecentEmojis: List<String> = recentEmojis
     private var emojiHistoryLearningAllowed = true
     private val emojiSearchFieldCommand = KeyCommand.panel("emojiSearchField")
+    private var inlineSearchMode = InlineSearchMode.EMOJI
+    private var cachedSymbolSearchEntries: List<Pair<String, List<String>>>? = null
     private var emojiSearchQuery: String? = null
     private var emojiSearchResults: List<String> = emptyList()
     private var emojiSearchOrigin: KeyboardNavigationState? = null
@@ -660,6 +674,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             toolbarTouchActive = false
         }
         config = next
+        cachedSymbolSearchEntries = null
         customKeySoundPlayer.updateConfig(next)
         refreshFeedbackSystemStateAsync(force = true)
         candidateWidthCache.clear()
@@ -1100,9 +1115,16 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             listener?.onKeyCommand(KeyCommand(KeyCommandTypes.EDIT, "cancelSelection"))
         }
         val started = System.nanoTime()
+        val previousLayer = keyboardLayer
         val panelWasOpen = candidatePanelExpanded || functionPanelActive
         val nextLayer = config.normalizedLayer(navigation.resolveLayer(value))
-        val changed = nextLayer != keyboardLayer || candidatePanelExpanded
+        val changed = nextLayer != previousLayer || candidatePanelExpanded
+        val sameEmojiTabs = previousLayer.isEmojiLayer() && nextLayer.isEmojiLayer() && !panelWasOpen && !reset
+        val sameSymbolTabs = previousLayer.isSymbolLayer() && !previousLayer.isEmojiLayer() &&
+            nextLayer.isSymbolLayer() && !nextLayer.isEmojiLayer() && !panelWasOpen && !reset
+        val isCategoryTabSwitch = changed && (sameEmojiTabs || sameSymbolTabs)
+        val previousTabRect = if (isCategoryTabSwitch) activeTabItemRect(keyRects) else null
+        val previousTabIndex = if (isCategoryTabSwitch) activeTabItemIndex(keyRects) else -1
         navigate(layer = nextLayer, expanded = false, panel = null, reset = reset)
         rimeOptionsState = KeytaoRimeOptionsState.EMPTY
         rimeOptionsLoading = false
@@ -1121,7 +1143,21 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         resetExpandedCandidateScroll()
         resetKeyboardScroll()
         invalidateKeyboardLayoutCache()
-        if (changed) startContentTransition()
+        if (isCategoryTabSwitch) {
+            val nextLayout = keyboardLayout()
+            val nextTabRect = activeTabItemRect(nextLayout)
+            val nextTabIndex = activeTabItemIndex(nextLayout)
+            tabTransitionDirection = if (nextTabIndex >= previousTabIndex) 1f else -1f
+            tabIndicatorFromRect = previousTabRect
+            tabIndicatorToRect = nextTabRect
+            tabIndicatorStartMs = if (previousTabRect != null && nextTabRect != null) SystemClock.uptimeMillis() else 0L
+            startContentTransition(ContentTransitionMode.TAB_BODY)
+        } else if (changed) {
+            tabIndicatorStartMs = 0L
+            tabIndicatorFromRect = null
+            tabIndicatorToRect = null
+            startContentTransition(ContentTransitionMode.PANEL)
+        }
         invalidate()
         if (panelWasOpen) KeytaoRuntimeLog.event("ui", "panel_close", KeytaoRuntimeLog.elapsedMs(started))
         if (changed) KeytaoRuntimeLog.event("ui", "layer_switch", KeytaoRuntimeLog.elapsedMs(started))
@@ -1200,12 +1236,48 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             emojiSearchOrigin = null
         }
         emojiSearchQuery = query
-        emojiSearchResults = if (query == null) emptyList() else rankEmojiSearch(
-            emojiSearchIndex(), query, if (emojiHistoryLearningAllowed) recentEmojis else emptyList(), limit = 8,
-        )
+        emojiSearchResults = when {
+            query == null -> emptyList()
+            inlineSearchMode == InlineSearchMode.SYMBOL -> rankSymbolSearch(symbolSearchIndex(), query, limit = 10)
+            else -> rankEmojiSearch(
+                emojiSearchIndex(), query, if (emojiHistoryLearningAllowed) recentEmojis else emptyList(), limit = 8,
+            )
+        }
         invalidateKeyboardLayoutCache()
-        if (modeChanged) requestLayout()
+        if (modeChanged) {
+            startContentTransition(ContentTransitionMode.PANEL)
+            requestLayout()
+        }
         invalidate()
+    }
+
+    private fun symbolSearchIndex(): List<Pair<String, List<String>>> {
+        cachedSymbolSearchEntries?.let { return it }
+        val layers = listOf(
+            "symbols" to listOf("中文", "标点", "符号", "cn", "punctuation"),
+            "symbols_en" to listOf("英文", "标点", "符号", "en", "english"),
+            "symbols_math" to listOf("数学", "运算", "公式", "math"),
+            "symbols_marks" to listOf("符号", "特殊", "图形", "箭头", "星星", "symbol", "mark"),
+            "symbols_numbers" to listOf("序号", "数字", "罗马", "圆圈", "number", "roman"),
+            "symbols_pinyin" to listOf("拼音", "声调", "注音", "pinyin"),
+            "symbols_kaomoji" to listOf("颜文字", "颜文", "表情", "卖萌", "kaomoji"),
+        )
+        val entries = mutableListOf<Pair<String, List<String>>>()
+        val seen = HashSet<String>()
+        for ((layerId, layerKeywords) in layers) {
+            val rows = config.rowsForLayer(layerId, false)
+            val bodyRows = if (rows.size >= 3) rows.drop(1).dropLast(1) else rows
+            for (row in bodyRows) {
+                for (key in row) {
+                    val text = key.value.ifBlank { key.label }.trim()
+                    if (text.isEmpty() || !seen.add(text)) continue
+                    val extra = defaultSymbolSearchKeywords[text].orEmpty()
+                    entries.add(text to (layerKeywords + extra))
+                }
+            }
+        }
+        cachedSymbolSearchEntries = entries
+        return entries
     }
 
     private fun emojiSearchIndex(): Map<String, List<String>> {
@@ -1226,6 +1298,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         visibleRecentEmojis = previous.visibleRecentEmojis
         recentEmojis = previous.recentEmojis
         emojiSearchQuery = previous.emojiSearchQuery
+        inlineSearchMode = previous.inlineSearchMode
         if (wasShowingCandidateStrip != showCandidateStrip) requestLayout()
         emojiSearchResults = previous.emojiSearchResults
         emojiSearchOrigin = previous.emojiSearchOrigin
@@ -4501,38 +4574,31 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private fun drawKeyboard(canvas: Canvas, fx: KeytaoPressFx?) {
         val layout = keyRects
         val top = keyboardTop()
-        drawContentLayer(canvas, top) {
-            if (fx != null) {
-                if (usesCategorizedSymbolKeyboard()) {
-                    val clip = canvas.save()
-                    try {
-                        canvas.clipRect(0f, keyboardScrollViewportTop, width.toFloat(), keyboardScrollViewportBottom)
-                        drawPressFxKeys(canvas, layout, fx, sticky = false)
-                    } finally {
-                        canvas.restoreToCount(clip)
-                    }
-                    drawPressFxKeys(canvas, layout, fx, sticky = true)
-                } else {
+        val categorized = usesCategorizedSymbolKeyboard()
+        if (categorized && contentTransitionMode == ContentTransitionMode.TAB_BODY) {
+            // Same-family tab switch: keep top tab bar & bottom footer rock-solid (zero flicker)
+            // while only the clipped body grid glides horizontally and crossfades.
+            drawTabBodyLayer(canvas) {
+                drawCategorizedBodyKeys(canvas, layout, fx)
+            }
+            drawCategoryTabBar(canvas, layout)
+            drawStickyFooterKeys(canvas, layout, fx)
+        } else {
+            drawContentLayer(canvas, top) {
+                if (categorized) {
+                    canvas.save()
+                    canvas.clipRect(0f, keyboardScrollViewportTop, width.toFloat(), keyboardScrollViewportBottom)
+                    drawCategorizedBodyKeys(canvas, layout, fx)
+                    canvas.restore()
+                    drawCategoryTabBar(canvas, layout)
+                    drawStickyFooterKeys(canvas, layout, fx)
+                } else if (fx != null) {
                     drawPressFxKeys(canvas, layout, fx)
-                }
-            } else if (usesCategorizedSymbolKeyboard()) {
-                canvas.save()
-                canvas.clipRect(0f, keyboardScrollViewportTop, width.toFloat(), keyboardScrollViewportBottom)
-                for ((index, keyRect) in layout.withIndex()) {
-                    if (keyRect.sticky) continue
-                    val pressed = activeKeyTouches.values.any { it.keyIndex == index }
-                    drawKey(canvas, index, keyRect, keyPressProgress(index, pressed))
-                }
-                canvas.restore()
-                for ((index, keyRect) in layout.withIndex()) {
-                    if (!keyRect.sticky) continue
-                    val pressed = activeKeyTouches.values.any { it.keyIndex == index }
-                    drawKey(canvas, index, keyRect, keyPressProgress(index, pressed))
-                }
-            } else {
-                for ((index, keyRect) in layout.withIndex()) {
-                    val pressed = activeKeyTouches.values.any { it.keyIndex == index }
-                    drawKey(canvas, index, keyRect, keyPressProgress(index, pressed))
+                } else {
+                    for ((index, keyRect) in layout.withIndex()) {
+                        val pressed = activeKeyTouches.values.any { it.keyIndex == index }
+                        drawKey(canvas, index, keyRect, keyPressProgress(index, pressed))
+                    }
                 }
             }
         }
@@ -4546,10 +4612,241 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         )
     }
 
-    private fun drawPressFxKeys(canvas: Canvas, layout: List<KeyRect>, fx: KeytaoPressFx, sticky: Boolean? = null) {
+    private fun drawCategorizedBodyKeys(canvas: Canvas, layout: List<KeyRect>, fx: KeytaoPressFx?) {
+        if (fx != null) {
+            drawPressFxKeys(canvas, layout, fx, sticky = false)
+        } else {
+            for ((index, keyRect) in layout.withIndex()) {
+                if (keyRect.sticky) continue
+                val pressed = activeKeyTouches.values.any { it.keyIndex == index }
+                drawKey(canvas, index, keyRect, keyPressProgress(index, pressed))
+            }
+        }
+    }
+
+    private fun drawStickyFooterKeys(canvas: Canvas, layout: List<KeyRect>, fx: KeytaoPressFx?) {
+        if (fx != null) {
+            drawPressFxKeys(canvas, layout, fx, sticky = true, roleFilter = KeyVisualRole.KEY)
+        } else {
+            for ((index, keyRect) in layout.withIndex()) {
+                if (!keyRect.sticky || keyRect.role != KeyVisualRole.KEY) continue
+                val pressed = activeKeyTouches.values.any { it.keyIndex == index }
+                drawKey(canvas, index, keyRect, keyPressProgress(index, pressed))
+            }
+        }
+    }
+
+    private fun activeTabItemRect(layout: List<KeyRect>): RectF? {
+        return layout.firstOrNull { it.role == KeyVisualRole.TAB_ITEM && isActiveKey(actionForMode(it.spec)) }?.rect?.let(::RectF)
+    }
+
+    private fun activeTabItemIndex(layout: List<KeyRect>): Int {
+        var tabIdx = 0
+        for (key in layout) {
+            if (key.role != KeyVisualRole.TAB_ITEM) continue
+            if (isActiveKey(actionForMode(key.spec))) return tabIdx
+            tabIdx++
+        }
+        return -1
+    }
+
+    private fun drawCategoryTabBar(canvas: Canvas, layout: List<KeyRect>) {
+        val tabItems = mutableListOf<Pair<Int, KeyRect>>()
+        val tabActions = mutableListOf<Pair<Int, KeyRect>>()
+        for ((index, keyRect) in layout.withIndex()) {
+            when (keyRect.role) {
+                KeyVisualRole.TAB_ITEM -> tabItems.add(index to keyRect)
+                KeyVisualRole.TAB_ACTION -> tabActions.add(index to keyRect)
+                KeyVisualRole.KEY -> Unit
+            }
+        }
+        if (tabItems.isEmpty() && tabActions.isEmpty()) return
+
+        val headerBottom = (tabItems.firstOrNull()?.second?.rect?.bottom
+            ?: tabActions.firstOrNull()?.second?.rect?.bottom ?: return)
+        val dividerY = headerBottom + keyboardVerticalGap() * 0.5f
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = max(1f, dp(0.75f))
+        val borderColor = theme.panelBorder.toArgb()
+        paint.color = Color.argb((Color.alpha(borderColor) * 0.65f).roundToInt(), Color.red(borderColor), Color.green(borderColor), Color.blue(borderColor))
+        canvas.drawLine(0f, dividerY, width.toFloat(), dividerY, paint)
+
+        // Subtle recessed track behind the tab group so it reads as a true Tab Bar rather than keys.
+        if (tabItems.isNotEmpty()) {
+            val firstRect = tabItems.first().second.rect
+            val lastRect = tabItems.last().second.rect
+            val trackRect = RectF(firstRect.left - dp(2f), firstRect.top + dp(2f), lastRect.right + dp(2f), lastRect.bottom - dp(2f))
+            val trackRadius = dp(10f)
+            val keyBg = theme.keyBackground.toArgb()
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb((Color.alpha(keyBg) * 0.32f).roundToInt(), Color.red(keyBg), Color.green(keyBg), Color.blue(keyBg))
+            canvas.drawRoundRect(trackRect, trackRadius, trackRadius, paint)
+
+            // Gliding active tab indicator pill + crisp bottom accent bar.
+            val activeItem = tabItems.firstOrNull { isActiveKey(actionForMode(it.second.spec)) }?.second
+            val indicatorRect = computeTabIndicatorRect(activeItem?.rect)
+            if (indicatorRect != null) {
+                val accent = theme.selectedLabelColor.toArgb()
+                val pillRect = RectF(
+                    indicatorRect.left + dp(1.5f),
+                    indicatorRect.top + dp(3.5f),
+                    indicatorRect.right - dp(1.5f),
+                    indicatorRect.bottom - dp(3.5f),
+                )
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(40, Color.red(accent), Color.green(accent), Color.blue(accent))
+                canvas.drawRoundRect(pillRect, dp(8f), dp(8f), paint)
+
+                val barWidth = (indicatorRect.width() * 0.52f).coerceIn(dp(12f), dp(28f))
+                val barHeight = dp(2.5f)
+                val barLeft = indicatorRect.centerX() - barWidth / 2f
+                val barBottom = indicatorRect.bottom - dp(2f)
+                paint.color = accent
+                canvas.drawRoundRect(
+                    RectF(barLeft, barBottom - barHeight, barLeft + barWidth, barBottom),
+                    barHeight / 2f,
+                    barHeight / 2f,
+                    paint,
+                )
+            }
+        }
+
+        // Draw clean borderless tab items.
+        val accentColor = theme.selectedLabelColor.toArgb()
+        val fgColor = theme.keyForeground.toArgb()
+        val mutedColor = Color.argb(
+            (Color.alpha(fgColor) * 0.72f).roundToInt(),
+            Color.red(fgColor),
+            Color.green(fgColor),
+            Color.blue(fgColor),
+        )
+        for ((index, keyRect) in tabItems) {
+            val rect = keyRect.rect
+            val active = isActiveKey(actionForMode(keyRect.spec))
+            val pressed = activeKeyTouches.values.any { it.keyIndex == index }
+            if (pressed && !active) {
+                val pressedBg = theme.keyPressedBackground.toArgb()
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb((Color.alpha(pressedBg) * 0.45f).roundToInt(), Color.red(pressedBg), Color.green(pressedBg), Color.blue(pressedBg))
+                canvas.drawRoundRect(
+                    RectF(rect.left + dp(1.5f), rect.top + dp(3.5f), rect.right - dp(1.5f), rect.bottom - dp(3.5f)),
+                    dp(8f),
+                    dp(8f),
+                    paint,
+                )
+            }
+            val label = displayLabel(keyRect.spec)
+            textPaint.typeface = if (active) Typeface.create(theme.key.typeface, Typeface.BOLD) else theme.key.typeface
+            textPaint.textAlign = Paint.Align.CENTER
+            var size = sp(if (active) 13.5f else 12.5f)
+            textPaint.textSize = size
+            val maxW = (rect.width() - dp(4f)).coerceAtLeast(dp(12f))
+            while (size > sp(9.5f) && textPaint.measureText(label) > maxW) {
+                size -= dp(0.75f)
+                textPaint.textSize = size
+            }
+            textPaint.color = if (active) accentColor else mutedColor
+            canvas.drawText(label, rect.centerX(), rect.centerY() + textBaselineOffset(textPaint) - dp(0.5f), textPaint)
+        }
+        textPaint.typeface = theme.key.typeface
+
+        // Draw compact left Back & right Search icon buttons.
+        for ((index, keyRect) in tabActions) {
+            val rect = keyRect.rect
+            val pressed = activeKeyTouches.values.any { it.keyIndex == index }
+            val btnRect = RectF(rect.left + dp(2f), rect.top + dp(3f), rect.right - dp(2f), rect.bottom - dp(3f))
+            val bgSource = if (pressed) theme.keyPressedBackground.toArgb() else theme.keyBackground.toArgb()
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(
+                (Color.alpha(bgSource) * if (pressed) 0.78f else 0.36f).roundToInt(),
+                Color.red(bgSource),
+                Color.green(bgSource),
+                Color.blue(bgSource),
+            )
+            canvas.drawRoundRect(btnRect, dp(10f), dp(10f), paint)
+
+            val iconColor = if (pressed) accentColor else fgColor
+            val command = actionForMode(keyRect.spec)
+            if (command.type == KeyCommandTypes.KEYBOARD_MODE && command.value == "back") {
+                drawCompactBackChevron(canvas, btnRect, iconColor)
+            } else {
+                drawCompactSearchIcon(canvas, btnRect, iconColor)
+            }
+        }
+    }
+
+    private fun computeTabIndicatorRect(target: RectF?): RectF? {
+        if (target == null) return null
+        val from = tabIndicatorFromRect
+        val to = tabIndicatorToRect
+        if (from == null || to == null || tabIndicatorStartMs == 0L) return target
+        val elapsed = SystemClock.uptimeMillis() - tabIndicatorStartMs
+        if (elapsed >= KeytaoMotion.TAB_SWITCH_MS) {
+            tabIndicatorStartMs = 0L
+            tabIndicatorFromRect = null
+            tabIndicatorToRect = null
+            return target
+        }
+        val t = (elapsed.toFloat() / KeytaoMotion.TAB_SWITCH_MS).coerceIn(0f, 1f)
+        val p = KeytaoMotion.easeOut(t)
+        postInvalidateOnAnimation()
+        return RectF(
+            from.left + (to.left - from.left) * p,
+            from.top + (to.top - from.top) * p,
+            from.right + (to.right - from.right) * p,
+            from.bottom + (to.bottom - from.bottom) * p,
+        )
+    }
+
+    private fun drawCompactBackChevron(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        val halfH = min(rect.width(), rect.height()) * 0.22f
+        val halfW = halfH * 0.62f
+        val prevCap = paint.strokeCap
+        val prevJoin = paint.strokeJoin
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(2f)
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeJoin = Paint.Join.ROUND
+        paint.color = color
+        val path = Path().apply {
+            moveTo(cx + halfW * 0.55f, cy - halfH)
+            lineTo(cx - halfW * 0.65f, cy)
+            lineTo(cx + halfW * 0.55f, cy + halfH)
+        }
+        canvas.drawPath(path, paint)
+        paint.strokeCap = prevCap
+        paint.strokeJoin = prevJoin
+    }
+
+    private fun drawCompactSearchIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX() - dp(1.2f)
+        val cy = rect.centerY() - dp(1.2f)
+        val radius = min(rect.width(), rect.height()) * 0.19f
+        val prevCap = paint.strokeCap
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(1.85f)
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = color
+        canvas.drawCircle(cx, cy, radius, paint)
+        val handleStart = radius * 0.72f
+        val handleEnd = radius * 1.48f
+        canvas.drawLine(cx + handleStart, cy + handleStart, cx + handleEnd, cy + handleEnd, paint)
+        paint.strokeCap = prevCap
+    }
+
+    private fun drawPressFxKeys(
+        canvas: Canvas,
+        layout: List<KeyRect>,
+        fx: KeytaoPressFx,
+        sticky: Boolean? = null,
+        roleFilter: KeyVisualRole? = null,
+    ) {
         for (index in layout.indices) {
             val key = layout[index]
             if (sticky != null && key.sticky != sticky) continue
+            if (roleFilter != null && key.role != roleFilter) continue
             val slot = fx.state.slotFor(index)
             if (slot?.drawOnTop == true) continue
             val held = slot == null && fx.state.isHeld(index)
@@ -4571,6 +4868,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             if (slot.keyIndex < 0 || !slot.drawOnTop) continue
             val key = layout[slot.keyIndex]
             if (sticky != null && key.sticky != sticky) continue
+            if (roleFilter != null && key.role != roleFilter) continue
             val rect = key.rect
             val scaleX = slot.scale(horizontal = true).coerceAtMost(1f + dp(12f) / rect.width())
             val scaleY = slot.scale(horizontal = false).coerceAtMost(1f + dp(12f) / rect.height())
@@ -5038,7 +5336,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     ) {
         val fx = pressFx
         val index = touch.keyIndex
-        if (fx == null || candidatePanelExpanded || functionPanelActive) {
+        if (fx == null || candidatePanelExpanded || functionPanelActive || touch.key.role != KeyVisualRole.KEY) {
             touch.pressFxOwner = null
             animateKeyPress(index, pressed = true)
             return
@@ -5114,7 +5412,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             return
         }
         ValueAnimator.ofFloat(current, target).apply {
-            duration = keyPressAnimationDurationMs
+            duration = KeytaoMotion.KEY_PRESS_MS
+            interpolator = motionInterpolator
             addUpdateListener { animator ->
                 keyPressProgressByIndex[keyIndex] = animator.animatedValue as Float
                 invalidateKeyFeedbackRect(keyRect)
@@ -5249,37 +5548,70 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private fun drawAlternatePanel(canvas: Canvas, panel: AlternatePanel) {
-        drawSurfaceShadow(canvas, panel.rect)
-        paint.style = Paint.Style.FILL
-        paint.color = panelBackgroundColor() or (0xff shl 24)
-        canvas.drawRoundRect(panel.rect, dp(keyCornerRadiusDp()), dp(keyCornerRadiusDp()), paint)
-        val itemWidth = panel.rect.width() / panel.options.size
-        textPaint.typeface = theme.key.typeface
-        for ((index, option) in panel.options.withIndex()) {
-            val item = RectF(
-                panel.rect.left + itemWidth * index,
-                panel.rect.top,
-                panel.rect.left + itemWidth * (index + 1),
-                panel.rect.bottom,
+        val elapsed = (SystemClock.uptimeMillis() - panel.openedAtMs).coerceAtLeast(0L)
+        val rawT = if (systemKeyAnimationsEnabled()) {
+            (elapsed.toFloat() / KeytaoMotion.POPUP_ENTER_MS).coerceIn(0f, 1f)
+        } else 1f
+        val p = KeytaoMotion.easeOut(rawT)
+        if (rawT < 1f) postInvalidateOnAnimation()
+
+        val layerAlpha = ((0.15f + 0.85f * p) * 255f).roundToInt().coerceIn(0, 255)
+        val scale = 0.90f + 0.10f * p
+        val offsetY = dp(6f) * (1f - p)
+        val boundsPad = dp(12f)
+        val checkpoint = if (rawT < 1f) {
+            canvas.saveLayerAlpha(
+                panel.rect.left - boundsPad,
+                panel.rect.top - boundsPad,
+                panel.rect.right + boundsPad,
+                panel.rect.bottom + boundsPad,
+                layerAlpha,
             )
-            if (panel.selectedIndex == index) {
-                paint.style = Paint.Style.FILL
-                paint.color = theme.keyPressedBackground.toArgb()
-                canvas.drawRoundRect(item, dp(keyCornerRadiusDp()), dp(keyCornerRadiusDp()), paint)
-            }
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.textSize = sp(alternatePanelTextSizeSp)
-            val labelWidth = textPaint.measureText(option.label).coerceAtLeast(1f)
-            val textWidth = itemWidth - min(dp(12f), itemWidth / 2f)
-            textPaint.textSize *= min(1f, textWidth / labelWidth)
-            textPaint.color = if (panel.selectedIndex == index) {
-                theme.keySelectedForeground.toArgb()
-            } else {
-                theme.keyForeground.toArgb()
-            }
-            canvas.drawText(option.label, item.centerX(), item.centerY() + textBaselineOffset(textPaint), textPaint)
+        } else {
+            canvas.save()
         }
-        drawKeyOutline(canvas, panel.rect, theme.key)
+        try {
+            if (rawT < 1f) {
+                canvas.translate(0f, offsetY)
+                canvas.scale(scale, scale, panel.rect.centerX(), panel.rect.bottom)
+            }
+            drawSurfaceShadow(canvas, panel.rect)
+            paint.style = Paint.Style.FILL
+            paint.color = panelBackgroundColor() or (0xff shl 24)
+            canvas.drawRoundRect(panel.rect, dp(keyCornerRadiusDp()), dp(keyCornerRadiusDp()), paint)
+            val itemWidth = panel.rect.width() / panel.options.size
+            textPaint.typeface = theme.key.typeface
+            for ((index, option) in panel.options.withIndex()) {
+                val item = RectF(
+                    panel.rect.left + itemWidth * index,
+                    panel.rect.top,
+                    panel.rect.left + itemWidth * (index + 1),
+                    panel.rect.bottom,
+                )
+                if (panel.selectedIndex == index) {
+                    paint.style = Paint.Style.FILL
+                    paint.color = theme.keyPressedBackground.toArgb()
+                    val inset = dp(2.5f)
+                    val hiRect = RectF(item.left + inset, item.top + inset, item.right - inset, item.bottom - inset)
+                    val hiRadius = max(dp(4f), dp(keyCornerRadiusDp()) - inset * 0.5f)
+                    canvas.drawRoundRect(hiRect, hiRadius, hiRadius, paint)
+                }
+                textPaint.textAlign = Paint.Align.CENTER
+                textPaint.textSize = sp(alternatePanelTextSizeSp)
+                val labelWidth = textPaint.measureText(option.label).coerceAtLeast(1f)
+                val textWidth = itemWidth - min(dp(12f), itemWidth / 2f)
+                textPaint.textSize *= min(1f, textWidth / labelWidth)
+                textPaint.color = if (panel.selectedIndex == index) {
+                    theme.keySelectedForeground.toArgb()
+                } else {
+                    theme.keyForeground.toArgb()
+                }
+                canvas.drawText(option.label, item.centerX(), item.centerY() + textBaselineOffset(textPaint), textPaint)
+            }
+            drawKeyOutline(canvas, panel.rect, theme.key)
+        } finally {
+            canvas.restoreToCount(checkpoint)
+        }
     }
 
     // Null only for the unset side of a key with one of swipeLeft/swipeRight: nothing is sent.
@@ -5376,26 +5708,36 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             .coerceIn(dp(alternatePanelMinimumHeightDp), dp(alternatePanelMaximumHeightDp))
         val top = (key.rect.top - panelHeight - dp(alternatePanelGapDp)).coerceAtLeast(margin)
         val rect = RectF(left, top, left + panelWidth, top + panelHeight)
-        val selectionRect = RectF(rect.left, rect.top, rect.right, max(rect.bottom, key.rect.bottom))
+        // Generous horizontal + below-key selection band so sliding left/right along or
+        // underneath the popup smoothly selects options inside the box without vanishing.
+        val selectionTop = (rect.top - dp(56f)).coerceAtLeast(0f)
+        val selectionBottom = (max(rect.bottom, key.rect.bottom) + dp(88f)).coerceAtMost(height.toFloat())
+        val selectionRect = RectF(0f, selectionTop, width.toFloat(), selectionBottom)
         return AlternatePanel(
             options = options,
             rect = rect,
             selectionRect = selectionRect,
             selectionTracker = AlternateSelectionTracker(currentX, touchSlop.toFloat()),
             selectedIndex = 0,
+            openedAtMs = SystemClock.uptimeMillis(),
         )
     }
 
     private fun updateAlternateSelection(touch: KeyTouch, x: Float, y: Float) {
         val panel = touch.alternatePanel ?: return
+        val previous = panel.selectedIndex
         val itemWidth = panel.rect.width() / panel.options.size
-        panel.selectedIndex = panel.selectionTracker.selectedIndex(
+        val next = panel.selectionTracker.selectedIndex(
             x = x,
             insideSelection = panel.selectionRect.contains(x, y),
             panelLeft = panel.rect.left,
             itemWidth = itemWidth,
             itemCount = panel.options.size,
         )
+        panel.selectedIndex = next
+        if (next != previous && next != null) {
+            performConfiguredVibration(strong = false, hapticConstant = HapticFeedbackConstants.CLOCK_TICK)
+        }
     }
 
     private fun applyShift(command: KeyCommand): KeyCommand {
@@ -5416,6 +5758,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             return if (isEnglishMode) theme.modeHintEnglishText else theme.modeHintChineseText
         }
         val label = labelForMode(key)
+        if (key.action.type == KeyCommandTypes.KEYBOARD_MODE &&
+            key.action.value == "letters" &&
+            label.equals("abc", ignoreCase = true)
+        ) {
+            return "键盘"
+        }
         val value = valueForMode(key)
         return if (isShiftActive() && value.length == 1 && value[0].isLetter()) {
             label.uppercase()
@@ -5486,9 +5834,6 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             }
             rows = rows.take(1) + recentRows + rows.drop(1)
         }
-        if (keyboardLayer.isEmojiLayer() && rows.size >= 2) {
-            rows = rows.take(1) + listOf(listOf(KeySpec(label = "搜索表情", value = "", action = KeyCommand.panel("emojiSearch")))) + rows.drop(1)
-        }
         if (keyboardLayer != "letters") {
             return rows
         }
@@ -5496,8 +5841,15 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             rows = listOf(persistentNumberRow()) + rows
         }
         val query = emojiSearchQuery ?: return rows
+        val emptyLabel = if (query.isBlank()) {
+            "输入关键词"
+        } else if (inlineSearchMode == InlineSearchMode.SYMBOL) {
+            "无匹配符号"
+        } else {
+            "无匹配表情"
+        }
         val results = emojiSearchResults.map { KeySpec(label = it, value = it, action = KeyCommand.panel("emojiSearchResult:$it")) }
-            .ifEmpty { listOf(KeySpec(label = if (query.isBlank()) "输入关键词" else "无匹配表情", value = "", action = emojiSearchFieldCommand)) }
+            .ifEmpty { listOf(KeySpec(label = emptyLabel, value = "", action = emojiSearchFieldCommand)) }
         return listOf(results) + rows
     }
 
@@ -5609,31 +5961,57 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 keyboardMaxKeyHeight(),
             )
             val verticalGap = verticalGapFloor
-            val headerRow = rows.take(1)
+            val tabRowHeight = min(dp(40f), rowHeight)
+            val headerTabs = rows.first()
             val bodyRows = rows.drop(1).dropLast(1)
             val footerRow = rows.takeLast(1)
+            val headerTop = top + verticalGap
             val footerTop = bottom - verticalGap - rowHeight
-            val emojiTabsAtBottom = keyboardLayer.isEmojiLayer()
-            val headerTop = if (emojiTabsAtBottom) {
-                footerTop - verticalGap - rowHeight
-            } else {
-                top + verticalGap
-            }
-            keyboardScrollViewportTop = if (emojiTabsAtBottom) {
-                top + verticalGap
-            } else {
-                headerTop + rowHeight + verticalGap
-            }
-            keyboardScrollViewportBottom = if (emojiTabsAtBottom) {
-                (headerTop - verticalGap).coerceAtLeast(keyboardScrollViewportTop)
-            } else {
-                (footerTop - verticalGap).coerceAtLeast(keyboardScrollViewportTop)
-            }
+            keyboardScrollViewportTop = headerTop + tabRowHeight + verticalGap
+            keyboardScrollViewportBottom = (footerTop - verticalGap).coerceAtLeast(keyboardScrollViewportTop)
             keyboardScrollViewportHeight = (keyboardScrollViewportBottom - keyboardScrollViewportTop).coerceAtLeast(0f)
             keyboardScrollContentHeight = (bodyRows.size * rowHeight + (bodyRows.size - 1).coerceAtLeast(0) * verticalGap)
                 .coerceAtLeast(0f)
             keyboardScrollY = keyboardScrollY.coerceIn(0f, maxKeyboardScroll())
-            appendRows(headerRow, 0, headerTop, rowHeight, verticalGap, sticky = true)
+
+            // Unified top bar for BOTH Emoji and Symbol pages:
+            // [Compact Back ‹] | [True Tab Strip] | [Compact Search 🔍]
+            val outer = keyboardOuterInset()
+            val actionWidth = min(dp(38f), maximumRowWidth * 0.12f)
+            val actionGap = dp(4f)
+            val backRect = RectF(outer, headerTop, outer + actionWidth, headerTop + tabRowHeight)
+            val searchRect = RectF(width - outer - actionWidth, headerTop, width - outer, headerTop + tabRowHeight)
+            nextRects.add(
+                KeyRect(
+                    spec = KeySpec(label = "返回", value = "", action = KeyCommand(KeyCommandTypes.KEYBOARD_MODE, "back")),
+                    rect = backRect,
+                    sticky = true,
+                    role = KeyVisualRole.TAB_ACTION,
+                )
+            )
+            val tabsLeft = backRect.right + actionGap
+            val tabsRight = (searchRect.left - actionGap).coerceAtLeast(tabsLeft + dp(16f))
+            val tabCount = headerTabs.size.coerceAtLeast(1)
+            val tabWidth = (tabsRight - tabsLeft) / tabCount
+            headerTabs.forEachIndexed { tabIndex, tabSpec ->
+                val tabRect = RectF(
+                    tabsLeft + tabWidth * tabIndex,
+                    headerTop,
+                    tabsLeft + tabWidth * (tabIndex + 1),
+                    headerTop + tabRowHeight,
+                )
+                nextRects.add(KeyRect(tabSpec, tabRect, sticky = true, role = KeyVisualRole.TAB_ITEM))
+            }
+            val searchCommand = KeyCommand.panel(if (keyboardLayer.isEmojiLayer()) "emojiSearch" else "symbolSearch")
+            nextRects.add(
+                KeyRect(
+                    spec = KeySpec(label = "搜索", value = "", action = searchCommand),
+                    rect = searchRect,
+                    sticky = true,
+                    role = KeyVisualRole.TAB_ACTION,
+                )
+            )
+
             appendRows(bodyRows, 1, keyboardScrollViewportTop - keyboardVisualScrollY(), rowHeight, verticalGap, sticky = false)
             appendRows(footerRow, rows.lastIndex, footerTop, rowHeight, verticalGap, sticky = true)
         } else {
@@ -5791,10 +6169,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val query = emojiSearchQuery
         if (query != null) {
             val preedit = state.preedit.takeIf(String::isNotEmpty)?.let { " [$it]" }.orEmpty()
+            val prefix = if (inlineSearchMode == InlineSearchMode.SYMBOL) "搜索符号：" else "搜索表情："
             return listOf(
                 ToolbarAction("返回", KeyCommand.panel("emojiSearchCancel")),
                 languageToggleAction(),
-                ToolbarAction("搜索：$query$preedit", emojiSearchFieldCommand),
+                ToolbarAction("$prefix$query$preedit", emojiSearchFieldCommand),
             )
         }
         val base = baseToolbarActions()
@@ -6108,14 +6487,25 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private fun handlePanelCommand(command: KeyCommand): Boolean {
-        if (command.type == KeyCommandTypes.PANEL && command.value?.startsWith("emojiSearch") == true) {
+        if (command.type == KeyCommandTypes.PANEL &&
+            (command.value?.startsWith("emojiSearch") == true || command.value == "symbolSearch")
+        ) {
             when {
-                command.value == "emojiSearch" -> listener?.onEmojiSearchRequested(true)
+                command.value == "emojiSearch" -> {
+                    inlineSearchMode = InlineSearchMode.EMOJI
+                    listener?.onEmojiSearchRequested(true)
+                }
+                command.value == "symbolSearch" -> {
+                    inlineSearchMode = InlineSearchMode.SYMBOL
+                    listener?.onEmojiSearchRequested(true)
+                }
                 command.value == "emojiSearchCancel" -> listener?.onEmojiSearchRequested(false)
                 command.value.startsWith("emojiSearchResult:") -> {
-                    val emoji = command.value.removePrefix("emojiSearchResult:")
-                    storeRecentEmoji(emoji)
-                    listener?.onEmojiSearchResult(emoji)
+                    val result = command.value.removePrefix("emojiSearchResult:")
+                    if (inlineSearchMode == InlineSearchMode.EMOJI) {
+                        storeRecentEmoji(result)
+                    }
+                    listener?.onEmojiSearchResult(result)
                     updateEmojiSearch(emojiSearchQuery)
                 }
             }
@@ -6755,7 +7145,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             return
         }
         scrollIndicatorFadeAnimator = ValueAnimator.ofFloat(scrollIndicatorAlpha, 0f).apply {
-            duration = scrollIndicatorFadeDurationMs
+            duration = KeytaoMotion.SCROLL_INDICATOR_FADE_MS
+            interpolator = motionInterpolator
             addUpdateListener {
                 scrollIndicatorAlpha = it.animatedValue as Float
                 invalidate()
@@ -6796,24 +7187,58 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             draw()
             return
         }
-        val alpha = (255f * progress).toInt().coerceIn(0, 255)
-        val offsetY = dp(10f) * (1f - progress)
+        val alpha = ((0.18f + 0.82f * progress) * 255f).roundToInt().coerceIn(0, 255)
+        val offsetY = dp(14f) * (1f - progress)
+        val scale = 0.978f + 0.022f * progress
+        val pivotX = width / 2f
+        val pivotY = top + (height - top) / 2f
         val checkpoint = canvas.saveLayerAlpha(0f, top, width.toFloat(), height.toFloat(), alpha)
         canvas.translate(0f, offsetY)
+        canvas.scale(scale, scale, pivotX, pivotY)
         draw()
         canvas.restoreToCount(checkpoint)
     }
 
-    private fun startContentTransition() {
+    private inline fun drawTabBodyLayer(canvas: Canvas, draw: () -> Unit) {
+        val progress = contentTransitionProgress()
+        val clip = canvas.save()
+        canvas.clipRect(0f, keyboardScrollViewportTop, width.toFloat(), keyboardScrollViewportBottom)
+        if (progress >= 0.999f) {
+            draw()
+            canvas.restoreToCount(clip)
+            return
+        }
+        val alpha = ((0.25f + 0.75f * progress) * 255f).roundToInt().coerceIn(0, 255)
+        val offsetX = tabTransitionDirection * dp(18f) * (1f - progress)
+        val layer = canvas.saveLayerAlpha(0f, keyboardScrollViewportTop, width.toFloat(), keyboardScrollViewportBottom, alpha)
+        canvas.translate(offsetX, 0f)
+        draw()
+        canvas.restoreToCount(layer)
+        canvas.restoreToCount(clip)
+    }
+
+    private fun startContentTransition(mode: ContentTransitionMode = ContentTransitionMode.PANEL) {
+        if (!systemKeyAnimationsEnabled()) {
+            contentTransitionStartMs = 0L
+            contentTransitionMode = ContentTransitionMode.PANEL
+            return
+        }
+        contentTransitionMode = mode
         contentTransitionStartMs = SystemClock.uptimeMillis()
         postInvalidateOnAnimation()
     }
 
     private fun contentTransitionProgress(): Float {
         if (contentTransitionStartMs == 0L) return 1f
+        val durationMs = if (contentTransitionMode == ContentTransitionMode.TAB_BODY) {
+            KeytaoMotion.TAB_SWITCH_MS
+        } else {
+            KeytaoMotion.PANEL_TRANSITION_MS
+        }
         val elapsed = SystemClock.uptimeMillis() - contentTransitionStartMs
-        if (elapsed >= contentTransitionDurationMs) {
+        if (elapsed >= durationMs) {
             contentTransitionStartMs = 0L
+            contentTransitionMode = ContentTransitionMode.PANEL
             val duration = elapsed.toDouble()
             post {
                 KeytaoRuntimeLog.event("ui", "content_transition", duration)
@@ -6821,8 +7246,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             return 1f
         }
         postInvalidateOnAnimation()
-        val t = (elapsed.toFloat() / contentTransitionDurationMs).coerceIn(0f, 1f)
-        return 1f - (1f - t) * (1f - t)
+        val t = (elapsed.toFloat() / durationMs).coerceIn(0f, 1f)
+        return KeytaoMotion.easeOut(t)
     }
 
     private fun candidateSignature(next: KeytaoImeState): String {
