@@ -8,34 +8,38 @@ use keytao_core::key_policy::{
     XK_RIGHT, XK_SPACE, XK_TAB, XK_UP,
 };
 use keytao_core::{
-    english_mode, ImeRuntime, ImeRuntimeSession, ImeState, InputContextPolicy, KeyProcessResult,
-    PredictionItem, PredictionKind, PredictionProvider, RIME_MOD_CONTROL, RIME_MOD_SUPER,
-    RIME_RELEASE_MASK,
+    english_mode, ComposingSnapshot, ImeRuntime, ImeRuntimeSession, ImeState, InputContextPolicy,
+    KeyProcessResult, PredictionItem, PredictionKind, PredictionProvider, PredictionRequest,
+    RIME_MOD_CONTROL, RIME_MOD_SUPER, RIME_RELEASE_MASK,
 };
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static LIBRIME: Mutex<()> = Mutex::new(());
 const TIMEOUT: Duration = Duration::from_secs(5);
 const QUIET: Duration = Duration::from_millis(350);
-const AUTO: &str = r#"{"enabled":true,"delayMs":0,"contextChars":4}"#;
-const SPACE: &str = r#"{"enabled":true,"trigger":"space","delayMs":0}"#;
+const AUTO: &str = r#"{"enabled":true,"delayMs":0,"contextChars":4,"composing":false}"#;
+const SPACE: &str = r#"{"enabled":true,"trigger":"space","delayMs":0,"composing":false}"#;
+const COMPOSING: &str = r#"{"enabled":true,"delayMs":150}"#;
+const COMPOSING_SPACE: &str = r#"{"enabled":true,"trigger":"space","delayMs":150}"#;
 
 struct Request {
-    context: String,
+    query: PredictionRequest,
+    called_at: Instant,
     reply: Sender<Vec<PredictionItem>>,
 }
 
 struct FakeProvider(Sender<Request>);
 
 impl PredictionProvider for FakeProvider {
-    fn predict(&self, context: &str) -> Result<Vec<PredictionItem>, String> {
+    fn predict(&self, request: &PredictionRequest) -> Result<Vec<PredictionItem>, String> {
         let (reply, result) = mpsc::channel();
         self.0
             .send(Request {
-                context: context.to_owned(),
+                query: request.clone(),
+                called_at: Instant::now(),
                 reply,
             })
             .map_err(|error| error.to_string())?;
@@ -56,6 +60,14 @@ struct Fixture {
 
 impl Fixture {
     fn new(settings: Option<&str>, remove_editor: bool) -> Self {
+        Self::with_files(settings, |dir| {
+            if remove_editor {
+                edit_schema(dir, |text| text.replace("    - express_editor\n", ""));
+            }
+        })
+    }
+
+    fn with_files(settings: Option<&str>, configure: impl FnOnce(&Path)) -> Self {
         let librime = LIBRIME.lock().unwrap_or_else(PoisonError::into_inner);
         let worktree = Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
@@ -64,11 +76,7 @@ impl Fixture {
         let name = smoke_fixture::scratch_dir("prediction");
         let dir = worktree.join("target").join(name.file_name().unwrap());
         smoke_fixture::write(&dir).unwrap();
-        if remove_editor {
-            let schema = dir.join(format!("{}.schema.yaml", smoke_fixture::SCHEMA_ID));
-            let text = std::fs::read_to_string(&schema).unwrap();
-            std::fs::write(schema, text.replace("    - express_editor\n", "")).unwrap();
-        }
+        configure(&dir);
         if let Some(settings) = settings {
             write_settings(&dir, settings);
         }
@@ -96,11 +104,7 @@ impl Fixture {
     }
 
     fn commit_word(&self, index: usize) {
-        let state = self
-            .session
-            .process_keys_result(&[(b'a'.into(), 0); 2])
-            .unwrap()
-            .state;
+        let state = self.type_code();
         assert!(!state.prediction);
         assert_eq!(state.preedit, smoke_fixture::CODE);
         let state = self.session.select_candidate_on_page(index).unwrap();
@@ -111,22 +115,54 @@ impl Fixture {
         assert!(state.preedit.is_empty() && state.candidates.is_empty());
     }
 
+    fn type_code(&self) -> ImeState {
+        self.session
+            .process_keys_result(&[(b'a'.into(), 0); 2])
+            .unwrap()
+            .state
+    }
+
     fn request(&self, context: &str) -> Request {
+        self.expect_request(context, None)
+    }
+
+    fn composing_request(&self, context: &str, candidates: &[&str]) -> Request {
+        self.expect_request(
+            context,
+            Some(ComposingSnapshot {
+                input: smoke_fixture::CODE.into(),
+                candidates: candidates.iter().map(|text| (*text).into()).collect(),
+            }),
+        )
+    }
+
+    fn expect_request(&self, context: &str, composing: Option<ComposingSnapshot>) -> Request {
         let request = self
             .requests
             .recv_timeout(TIMEOUT)
             .expect("prediction request");
-        assert_eq!(request.context, context);
+        assert_eq!(
+            request.query,
+            PredictionRequest {
+                context: context.into(),
+                composing,
+            }
+        );
         request
     }
 
     fn publish(&self, request: Request, texts: &[&str]) -> ImeState {
+        let state = self.publish_state(request, texts);
+        assert!(state.prediction);
+        state
+    }
+
+    fn publish_state(&self, request: Request, texts: &[&str]) -> ImeState {
         request.reply.send(items(texts)).unwrap();
         self.arrivals
             .recv_timeout(TIMEOUT)
             .expect("prediction state callback");
         let state = self.session.peek_state();
-        assert!(state.prediction);
         assert!(state.committed.is_none());
         state
     }
@@ -136,7 +172,8 @@ impl Fixture {
             self.requests.recv_timeout(QUIET),
             Err(RecvTimeoutError::Timeout)
         ));
-        assert!(!self.session.peek_state().prediction);
+        let state = self.session.peek_state();
+        assert!(!state.prediction && state.cloud_start.is_none());
     }
 }
 
@@ -154,6 +191,12 @@ fn write_settings(dir: &Path, settings: &str) {
         format!(r#"{{"cloudPrediction":{settings}}}"#),
     )
     .unwrap();
+}
+
+fn edit_schema(dir: &Path, edit: impl FnOnce(String) -> String) {
+    let schema = dir.join(format!("{}.schema.yaml", smoke_fixture::SCHEMA_ID));
+    let text = std::fs::read_to_string(&schema).unwrap();
+    std::fs::write(schema, edit(text)).unwrap();
 }
 
 fn items(texts: &[&str]) -> Vec<PredictionItem> {
@@ -277,7 +320,7 @@ fn enter_and_disabled_digits_follow_native_behavior_and_escape_is_consumed() {
 #[test]
 fn enabled_digits_and_candidate_selection_commit_but_composition_cleanup_does_not() {
     let fixture = Fixture::new(
-        Some(r#"{"enabled":true,"delayMs":0,"digitSelect":true}"#),
+        Some(r#"{"enabled":true,"delayMs":0,"digitSelect":true,"composing":false}"#),
         false,
     );
     fixture.commit_word(0);
@@ -340,7 +383,7 @@ fn missing_settings_disable_prediction_and_reload_arms_space_only_after_a_commit
     fixture.expect_no_request();
     write_settings(
         &fixture.dir,
-        r#"{"enabled":true,"trigger":"space","delayMs":2000}"#,
+        r#"{"enabled":true,"trigger":"space","delayMs":2000,"composing":false}"#,
     );
     fixture.runtime.reload_without_deploy().unwrap();
     fixture.runtime.prewarm(Some(&fixture.session)).unwrap();
@@ -449,4 +492,212 @@ fn raw_input_and_enter_fallback_never_reach_prediction_history() {
     assert!(entered.accepted);
     assert_eq!(entered.state.committed.as_deref(), Some("aa"));
     fixture.expect_no_request();
+}
+
+#[test]
+fn composing_prediction_delays_raw_snapshot_and_appends_distinct_cloud_candidates() {
+    let fixture = Fixture::with_files(Some(COMPOSING), |dir| {
+        edit_schema(dir, |text| {
+            text.replace(
+                "  dictionary:",
+                "  preedit_format:\n    - 'xform/^aa$/組字/'\n  dictionary:",
+            )
+        });
+    });
+    let typed_at = Instant::now();
+    let native = fixture.type_code();
+    assert_eq!(native.preedit, "組字");
+    assert_eq!(native.cloud_start, None);
+    let request = fixture.composing_request("", &smoke_fixture::WORDS[..5]);
+    assert!(request.called_at.duration_since(typed_at) >= Duration::from_millis(150));
+
+    let state = fixture.publish_state(
+        request,
+        &[
+            "甲",
+            "cloud one",
+            "子",
+            "cloud two",
+            "cloud three",
+            "cloud four",
+        ],
+    );
+    let start = native.candidates.len();
+    assert_eq!(state.cloud_start, Some(start));
+    assert!(!state.prediction);
+    assert_eq!(state.preedit, native.preedit);
+    assert_eq!(state.page, 0);
+    assert_eq!(
+        state.highlighted_candidate_index,
+        native.highlighted_candidate_index
+    );
+    assert_eq!(
+        serde_json::to_value(&state.candidates[..start]).unwrap(),
+        serde_json::to_value(&native.candidates).unwrap()
+    );
+    assert_eq!(
+        state.candidates[start..]
+            .iter()
+            .map(|candidate| (candidate.text.as_str(), candidate.comment.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("cloud one", Some("☁")),
+            ("cloud two", Some("☁")),
+            ("cloud three", Some("☁"))
+        ]
+    );
+    let serialized = serde_json::to_value(state).unwrap();
+    assert_eq!(serialized["cloud_start"], start);
+    assert_eq!(
+        serde_json::to_value(fixture.session.state()).unwrap(),
+        serialized
+    );
+
+    assert!(!fixture.session.should_bypass_key(XK_TAB, 0));
+    let tab = fixture.key(XK_TAB);
+    assert!(tab.accepted);
+    assert_eq!(tab.state.committed.as_deref(), Some("cloud one"));
+    assert!(tab.state.preedit.is_empty() && tab.state.candidates.is_empty());
+    assert_eq!(tab.state.cloud_start, None);
+    assert!(fixture.session.raw_input().unwrap_or_default().is_empty());
+    assert!(fixture.session.state().committed.is_none());
+    fixture.request("cloud one").reply.send(Vec::new()).unwrap();
+}
+
+#[test]
+fn typing_and_paging_invalidate_in_flight_composing_results() {
+    let fixture = Fixture::new(Some(COMPOSING_SPACE), false);
+    fixture.type_code();
+    let stale = fixture.composing_request("", &smoke_fixture::WORDS[..5]);
+    fixture.key(XK_BACK_SPACE);
+    assert_eq!(fixture.session.raw_input().as_deref(), Some("a"));
+    stale.reply.send(items(&["stale text"])).unwrap();
+    assert!(matches!(
+        fixture.arrivals.recv_timeout(QUIET),
+        Err(RecvTimeoutError::Timeout)
+    ));
+    assert_eq!(fixture.session.peek_state().cloud_start, None);
+
+    fixture.key(b'a'.into());
+    let stale = fixture.composing_request("", &smoke_fixture::WORDS[..5]);
+    let next_page = fixture.session.change_page(false).unwrap();
+    assert_eq!(next_page.page, 1);
+    assert_eq!(
+        fixture.session.raw_input().as_deref(),
+        Some(smoke_fixture::CODE)
+    );
+    stale.reply.send(items(&["stale page"])).unwrap();
+    fixture.expect_no_request();
+    assert!(fixture.arrivals.try_recv().is_err());
+
+    assert_eq!(fixture.session.change_page(true).unwrap().page, 0);
+    let current = fixture.composing_request("", &smoke_fixture::WORDS[..5]);
+    assert!(fixture
+        .publish_state(current, &["current"])
+        .cloud_start
+        .is_some());
+    let next_page = fixture.session.change_page(false).unwrap();
+    assert_eq!(next_page.page, 1);
+    assert_eq!(next_page.cloud_start, None);
+    assert_eq!(fixture.session.peek_state().cloud_start, None);
+}
+
+#[test]
+fn composing_cloud_selection_supports_page_global_and_schema_select_keys() {
+    let fixture = Fixture::with_files(Some(COMPOSING_SPACE), |dir| {
+        edit_schema(dir, |text| {
+            text.replace(
+                "page_size: 12",
+                "page_size: 2\n  alternative_select_keys: '!@#$%'",
+            )
+        });
+    });
+    let expected = ["cloud two", "cloud two", "cloud one", "乙"];
+    for (method, text) in expected.into_iter().enumerate() {
+        fixture.runtime.clear_prediction_context();
+        let native = fixture.type_code();
+        assert_eq!(native.select_keys.as_deref(), Some("!@#$%"));
+        assert_eq!(native.candidates.len(), 2);
+        let request = fixture.composing_request("", &smoke_fixture::WORDS[..2]);
+        let start = fixture
+            .publish_state(request, &["cloud one", "cloud two"])
+            .cloud_start
+            .unwrap();
+        let state = match method {
+            0 => fixture.session.select_candidate_on_page(start + 1).unwrap(),
+            1 => fixture.session.select_candidate_global(start + 1).unwrap(),
+            2 => fixture.key(b'#'.into()).state,
+            3 => fixture.key(b'@'.into()).state,
+            _ => unreachable!(),
+        };
+        assert_eq!(state.committed.as_deref(), Some(text));
+        assert!(state.preedit.is_empty() && state.candidates.is_empty());
+        assert_eq!(state.cloud_start, None);
+        assert!(fixture.session.state().committed.is_none());
+    }
+}
+
+#[test]
+fn ordinary_composing_keys_keep_rime_behavior_with_cloud_candidates() {
+    let actions: [fn(&Fixture) -> KeyProcessResult; 3] = [
+        |fixture| fixture.key(XK_SPACE),
+        |fixture| fixture.session.process_enter().unwrap(),
+        |fixture| fixture.key(b'z'.into()),
+    ];
+    for action in actions {
+        let fixture = Fixture::new(Some(COMPOSING_SPACE), false);
+        fixture.session.set_input_policy(InputContextPolicy {
+            composing: true,
+            learning: false,
+        });
+        fixture.type_code();
+        let native = action(&fixture);
+        fixture.session.clear_composition().unwrap();
+        fixture
+            .session
+            .set_input_policy(InputContextPolicy::default());
+
+        fixture.type_code();
+        let request = fixture.composing_request("", &smoke_fixture::WORDS[..5]);
+        assert!(fixture
+            .publish_state(request, &["cloud"])
+            .cloud_start
+            .is_some());
+        let result = action(&fixture);
+        assert_eq!(result.accepted, native.accepted);
+        assert_eq!(result.state.cloud_start, None);
+        assert_eq!(
+            serde_json::to_value(result.state).unwrap(),
+            serde_json::to_value(native.state).unwrap()
+        );
+    }
+}
+
+#[test]
+fn composing_prediction_requires_an_enabled_provider_and_learning_context() {
+    let fixture = Fixture::new(Some(AUTO), false);
+    assert!(!fixture.type_code().candidates.is_empty());
+    fixture.expect_no_request();
+    drop(fixture);
+
+    let fixture = Fixture::new(Some(COMPOSING), false);
+    fixture.session.set_input_policy(InputContextPolicy {
+        composing: true,
+        learning: false,
+    });
+    assert!(!fixture.type_code().candidates.is_empty());
+    fixture.expect_no_request();
+
+    fixture.session.clear_composition().unwrap();
+    fixture
+        .session
+        .set_input_policy(InputContextPolicy::default());
+    fixture.runtime.set_prediction_provider(None);
+    let state = fixture.type_code();
+    assert!(!state.candidates.is_empty());
+    assert_eq!(state.cloud_start, None);
+    assert!(matches!(
+        fixture.requests.try_recv(),
+        Err(mpsc::TryRecvError::Disconnected)
+    ));
 }

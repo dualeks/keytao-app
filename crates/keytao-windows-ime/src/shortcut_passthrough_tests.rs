@@ -179,6 +179,8 @@ fn composition(english: bool) -> ImeState {
         page: 2,
         schema_id: if english { "easy_en" } else { "keytao" }.into(),
         schema_name: if english { "Easy English" } else { "KeyTao" }.into(),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     }
 }

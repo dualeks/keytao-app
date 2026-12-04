@@ -665,6 +665,7 @@ impl Session {
             sel_end: caret,
             candidates,
             prediction: false,
+            cloud_start: None,
             highlighted_candidate_index: index,
             page_size: self.page_size,
             page,

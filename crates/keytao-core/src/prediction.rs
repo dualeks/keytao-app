@@ -15,10 +15,22 @@ pub struct PredictionItem {
     pub kind: PredictionKind,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComposingSnapshot {
+    pub input: String,
+    pub candidates: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PredictionRequest {
+    pub context: String,
+    pub composing: Option<ComposingSnapshot>,
+}
+
 /// Blocking; core calls it on its own background thread with no engine/Rime lock held.
 /// The provider enforces its own network timeout.
 pub trait PredictionProvider: Send + Sync {
-    fn predict(&self, context: &str) -> Result<Vec<PredictionItem>, String>;
+    fn predict(&self, request: &PredictionRequest) -> Result<Vec<PredictionItem>, String>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +44,7 @@ pub enum PredictionTrigger {
 #[serde(rename_all = "camelCase", default)]
 pub struct PredictionSettings {
     pub enabled: bool,
+    pub composing: bool,
     pub trigger: PredictionTrigger,
     pub delay_ms: u32,
     pub digit_select: bool,
@@ -42,6 +55,7 @@ impl Default for PredictionSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            composing: true,
             trigger: PredictionTrigger::Auto,
             delay_ms: 250,
             digit_select: false,
@@ -57,7 +71,7 @@ impl Default for PredictionSettings {
     target_os = "android",
     target_os = "ios"
 ))]
-pub(crate) use runtime::{Context, PredictionRuntime};
+pub(crate) use runtime::{ComposingOverlay, Context, PredictionRuntime};
 
 #[cfg(any(
     target_os = "linux",
@@ -67,7 +81,10 @@ pub(crate) use runtime::{Context, PredictionRuntime};
     target_os = "ios"
 ))]
 mod runtime {
-    use super::{PredictionProvider, PredictionSettings};
+    use super::{
+        ComposingSnapshot, PredictionItem, PredictionProvider, PredictionRequest,
+        PredictionSettings,
+    };
     use crate::{english_mode, lock_ignore_poison, Candidate, ImeState, PendingRuntimeInput};
     use std::{
         collections::VecDeque,
@@ -80,6 +97,30 @@ mod runtime {
 
     const HISTORY_CHARS: usize = 64;
     const MAX_ITEMS: usize = 8;
+    const MAX_COMPOSING_ITEMS: usize = 3;
+
+    impl ImeState {
+        pub(crate) fn can_request_composing(&self) -> bool {
+            self.page == 0
+                && !self.candidates.is_empty()
+                && self.schema_id != ".default"
+                && !self.is_package_switcher()
+        }
+
+        pub(crate) fn composing_snapshot(&self, input: String) -> Option<ComposingSnapshot> {
+            if input.is_empty() || input.chars().nth(32).is_some() {
+                return None;
+            }
+            let candidates: Vec<_> = self
+                .candidates
+                .iter()
+                .take(5)
+                .filter(|candidate| candidate.text.chars().nth(16).is_none())
+                .map(|candidate| candidate.text.clone())
+                .collect();
+            (!candidates.is_empty()).then_some(ComposingSnapshot { input, candidates })
+        }
+    }
 
     impl PredictionSettings {
         pub(crate) fn read(root: &Path) -> Self {
@@ -105,11 +146,34 @@ mod runtime {
         pub(crate) active_entries: usize,
         pub(crate) armed: Option<ImeState>,
         pub(crate) overlay: Option<ImeState>,
+        pub(crate) composing: Option<ComposingOverlay>,
         history: VecDeque<char>,
+    }
+
+    pub(crate) struct ComposingOverlay {
+        pub(crate) input: String,
+        pub(crate) state: ImeState,
+    }
+
+    impl ComposingOverlay {
+        pub(crate) fn candidates_for(&self, state: &ImeState) -> Option<&[Candidate]> {
+            let start = self.state.cloud_start?;
+            let (native, cloud) = self.state.candidates.split_at(start);
+            // Keep the published cloud indices and select keys aligned with the live page.
+            (state.can_request_composing()
+                && state.select_keys == self.state.select_keys
+                && state
+                    .candidates
+                    .iter()
+                    .map(|candidate| &candidate.text)
+                    .eq(native.iter().map(|candidate| &candidate.text)))
+            .then_some(cloud)
+        }
     }
 
     impl Context {
         pub(crate) fn advance(&mut self) -> u64 {
+            self.composing = None;
             self.generation = self.generation.wrapping_add(1);
             self.generation
         }
@@ -179,6 +243,45 @@ mod runtime {
             {
                 return;
             }
+            self.enqueue(
+                pending,
+                context,
+                delay_ms,
+                Target::PostCommit(ImeState {
+                    ascii_mode: state.ascii_mode,
+                    chord_composer: state.chord_composer,
+                    schema_shortcuts: state.schema_shortcuts.clone(),
+                    modifier_taps: state.modifier_taps.clone(),
+                    schema_id: state.schema_id.clone(),
+                    schema_name: state.schema_name.clone(),
+                    select_keys: context.settings.digit_select.then(|| "12345678".into()),
+                    ..ImeState::empty()
+                }),
+            );
+        }
+
+        pub(crate) fn request_composing(
+            &self,
+            pending: &Arc<Mutex<PendingRuntimeInput>>,
+            context: &Context,
+            state: ImeState,
+            snapshot: ComposingSnapshot,
+        ) {
+            self.enqueue(
+                pending,
+                context,
+                context.settings.delay_ms,
+                Target::Composing(state, snapshot),
+            );
+        }
+
+        fn enqueue(
+            &self,
+            pending: &Arc<Mutex<PendingRuntimeInput>>,
+            context: &Context,
+            delay_ms: u32,
+            target: Target,
+        ) {
             let mut input = lock_ignore_poison(&self.worker.input);
             if input.provider.is_none() {
                 return;
@@ -199,16 +302,7 @@ mod runtime {
                 generation: context.generation,
                 provider_generation: input.provider_generation,
                 ready_at: Instant::now() + Duration::from_millis(u64::from(delay_ms)),
-                state: ImeState {
-                    ascii_mode: state.ascii_mode,
-                    chord_composer: state.chord_composer,
-                    schema_shortcuts: state.schema_shortcuts.clone(),
-                    modifier_taps: state.modifier_taps.clone(),
-                    schema_id: state.schema_id.clone(),
-                    schema_name: state.schema_name.clone(),
-                    select_keys: context.settings.digit_select.then(|| "12345678".into()),
-                    ..ImeState::empty()
-                },
+                target,
             });
             self.worker.ready.notify_one();
         }
@@ -228,7 +322,12 @@ mod runtime {
         generation: u64,
         provider_generation: u64,
         ready_at: Instant,
-        state: ImeState,
+        target: Target,
+    }
+
+    enum Target {
+        PostCommit(ImeState),
+        Composing(ImeState, ComposingSnapshot),
     }
 
     impl Request {
@@ -287,11 +386,18 @@ mod runtime {
         }
 
         fn run(&self) {
-            while let Some((mut request, provider)) = self.next_request() {
+            while let Some((request, provider)) = self.next_request() {
                 let Some(context) = request.context_text(self) else {
                     continue;
                 };
-                let Ok(Ok(items)) = catch_unwind(AssertUnwindSafe(|| provider.predict(&context)))
+                let input = PredictionRequest {
+                    context,
+                    composing: match &request.target {
+                        Target::PostCommit(_) => None,
+                        Target::Composing(_, snapshot) => Some(snapshot.clone()),
+                    },
+                };
+                let Ok(Ok(items)) = catch_unwind(AssertUnwindSafe(|| provider.predict(&input)))
                 else {
                     continue;
                 };
@@ -301,30 +407,84 @@ mod runtime {
                 let Some(pending) = request.pending.upgrade() else {
                     continue;
                 };
-                request.state.candidates = items
-                    .into_iter()
-                    .take(MAX_ITEMS)
-                    .map(|item| Candidate {
-                        text: item.text,
-                        comment: Some("☁".into()),
-                    })
-                    .collect();
-                request.state.page_size = request.state.candidates.len();
-                request.state.prediction = true;
-                let callback = {
+                let publish = |state, composing_input| {
                     let mut pending = lock_ignore_poison(&pending);
                     if pending.prediction.generation != request.generation
                         || !self.current_provider(request.provider_generation)
                     {
-                        continue;
+                        return None;
                     }
-                    pending.prediction.overlay = Some(request.state);
+                    if let Some(input) = composing_input {
+                        pending.prediction.composing = Some(ComposingOverlay { input, state });
+                    } else {
+                        pending.prediction.overlay = Some(state);
+                    }
                     pending.state_callback.clone()
+                };
+                let callback = match request.target {
+                    Target::PostCommit(mut state) => {
+                        state.candidates =
+                            items.into_iter().take(MAX_ITEMS).map(cloud_item).collect();
+                        state.page_size = state.candidates.len();
+                        state.prediction = true;
+                        publish(state, None)
+                    }
+                    Target::Composing(mut state, snapshot) => {
+                        let candidates: Vec<_> = items
+                            .into_iter()
+                            .filter(|item| {
+                                !state
+                                    .candidates
+                                    .iter()
+                                    .any(|candidate| candidate.text == item.text)
+                            })
+                            .take(MAX_COMPOSING_ITEMS)
+                            .map(cloud_item)
+                            .collect();
+                        if candidates.is_empty() {
+                            continue;
+                        }
+                        state.cloud_start = Some(state.candidates.len());
+                        state.candidates.extend(candidates);
+                        publish(state, Some(snapshot.input))
+                    }
                 };
                 if let Some(callback) = callback {
                     let _ = catch_unwind(AssertUnwindSafe(|| callback()));
                 }
             }
         }
+    }
+
+    fn cloud_item(item: PredictionItem) -> Candidate {
+        Candidate {
+            text: item.text,
+            comment: Some("☁".into()),
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn composing_snapshot_limits_input_and_the_first_five_candidates() {
+        let long = "字".repeat(17);
+        let fits = "字".repeat(16);
+        let mut state = ImeState::empty();
+        state.candidates = [long.as_str(), &fits, "乙", &long, "丙", "丁"]
+            .into_iter()
+            .map(|text| Candidate {
+                text: text.into(),
+                comment: None,
+            })
+            .collect();
+        assert_eq!(
+            state
+                .composing_snapshot("字".repeat(32))
+                .unwrap()
+                .candidates,
+            [fits, "乙".into(), "丙".into()],
+        );
+        assert!(state.composing_snapshot("字".repeat(33)).is_none());
+        state.candidates.truncate(1);
+        assert!(state.composing_snapshot("a".into()).is_none());
     }
 }

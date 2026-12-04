@@ -488,6 +488,121 @@ fn key_batch_uses_one_access_and_preserves_an_earlier_commit() {
 }
 
 #[test]
+fn composing_prediction_publishes_while_engine_is_held_and_checks_live_state() {
+    let Some((runtime, dir)) =
+        native_fixture("composing_prediction_publishes_while_engine_is_held_and_checks_live_state")
+    else {
+        return;
+    };
+    struct ReplyProvider(mpsc::Sender<mpsc::Sender<Vec<PredictionItem>>>);
+    impl PredictionProvider for ReplyProvider {
+        fn predict(&self, _: &PredictionRequest) -> Result<Vec<PredictionItem>, String> {
+            let (reply, items) = mpsc::channel();
+            self.0.send(reply).map_err(|error| error.to_string())?;
+            items
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|error| error.to_string())
+        }
+    }
+
+    let session = runtime.create_session().unwrap();
+    let (requests, received) = mpsc::channel();
+    let (callback, arrivals) = mpsc::channel();
+    runtime.set_prediction_provider(Some(Arc::new(ReplyProvider(requests))));
+    session.set_state_callback(Some(Arc::new(move || {
+        let _ = callback.send(());
+    })));
+    for key in smoke_fixture::CODE.bytes() {
+        session.process_key_result(u32::from(key), 0).unwrap();
+    }
+    let native = session.peek_state();
+    let generation = {
+        let mut pending = lock_ignore_poison(&session.pending);
+        pending.prediction.settings.enabled = true;
+        pending.prediction.settings.delay_ms = 0;
+        pending.prediction.generation
+    };
+    let queue = |input: &str| {
+        let pending = lock_ignore_poison(&session.pending);
+        assert_eq!(pending.prediction.generation, generation);
+        session.prediction.request_composing(
+            &session.pending,
+            &pending.prediction,
+            native.clone(),
+            ComposingSnapshot {
+                input: input.to_owned(),
+                candidates: vec![smoke_fixture::WORDS[0].to_owned()],
+            },
+        );
+    };
+    let next_reply = || received.recv_timeout(Duration::from_secs(5)).unwrap();
+    let cloud = || {
+        vec![PredictionItem {
+            text: "cloud".into(),
+            kind: PredictionKind::Phrase,
+        }]
+    };
+
+    queue("stale code");
+    let stale = next_reply();
+    queue(smoke_fixture::CODE);
+    stale.send(cloud()).unwrap();
+    let stale_page = next_reply();
+    arrivals.try_recv().unwrap();
+    assert_eq!(session.state().cloud_start, None);
+
+    // Change Rime's page directly so the session generation stays the same.
+    assert_eq!(
+        session
+            .with_engine(|engine| engine.change_page(false))
+            .unwrap()
+            .page,
+        1,
+    );
+    queue(smoke_fixture::CODE);
+    stale_page.send(cloud()).unwrap();
+    let current = next_reply();
+    arrivals.try_recv().unwrap();
+    assert_eq!(session.peek_state().cloud_start, None);
+
+    assert_eq!(
+        session
+            .with_engine(|engine| engine.change_page(true))
+            .unwrap()
+            .page,
+        0,
+    );
+    assert_eq!(session.peek_state().cloud_start, None);
+    session
+        .with_engine(|_| {
+            current.send(cloud()).unwrap();
+            arrivals
+                .recv_timeout(Duration::from_secs(1))
+                .expect("composing reply must publish while the foreground holds the engine");
+        })
+        .unwrap();
+    assert_eq!(
+        session.peek_state().cloud_start,
+        Some(smoke_fixture::PAGE_SIZE),
+    );
+
+    assert_eq!(
+        session
+            .with_engine(|engine| engine.change_page(false))
+            .unwrap()
+            .page,
+        1,
+    );
+    let tab = session.process_key_result(key_policy::XK_TAB, 0).unwrap();
+    assert_ne!(tab.state.committed.as_deref(), Some("cloud"));
+    assert_eq!(tab.state.cloud_start, None);
+
+    runtime.shutdown().unwrap();
+    runtime_log::flush_blocking(Duration::from_secs(1));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn lua_file_regeneration_does_not_wait_for_librime() {
     let Some((_runtime, dir)) = native_fixture("lua_file_regeneration_does_not_wait_for_librime")
     else {

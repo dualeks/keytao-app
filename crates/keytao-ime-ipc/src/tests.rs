@@ -41,6 +41,8 @@ fn state() -> ImeState {
         modifier_taps: vec![0xffe3],
         schema_id: "xmjd6".into(),
         schema_name: "星猫键道".into(),
+        prediction: false,
+        cloud_start: None,
     }
 }
 

@@ -40,7 +40,8 @@ pub mod key_batch;
 pub mod package_store;
 mod prediction;
 pub use prediction::{
-    PredictionItem, PredictionKind, PredictionProvider, PredictionSettings, PredictionTrigger,
+    ComposingSnapshot, PredictionItem, PredictionKind, PredictionProvider, PredictionRequest,
+    PredictionSettings, PredictionTrigger,
 };
 mod preview;
 pub use preview::{CandidatePreview, PreviewCandidate, PreviewRequest};
@@ -303,6 +304,9 @@ pub struct ImeState {
     pub candidates: Vec<Candidate>,
     #[serde(default)]
     pub prediction: bool,
+    /// Index of the first cloud candidate appended to page zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_start: Option<usize>,
     pub highlighted_candidate_index: usize,
     pub page_size: usize,
     pub page: usize,
@@ -583,6 +587,7 @@ impl ImeState {
             sel_end: 0,
             candidates: vec![],
             prediction: false,
+            cloud_start: None,
             highlighted_candidate_index: 0,
             page_size: 0,
             page: 0,
@@ -5449,6 +5454,7 @@ mod desktop {
             sel_end,
             candidates,
             prediction: false,
+            cloud_start: None,
             highlighted_candidate_index: menu.highlighted_candidate_index,
             page_size: menu.page_size,
             page: menu.page_no,
@@ -6582,6 +6588,7 @@ struct PendingRuntimeInput {
 ))]
 #[derive(Default)]
 struct PredictionCommits {
+    composing: Option<(u64, prediction::ComposingOverlay)>,
     bytes: usize,
     raw: Vec<std::ops::Range<usize>>,
     edited_at: Option<usize>,
@@ -6618,6 +6625,14 @@ impl Drop for PredictionEntry<'_> {
     target_os = "ios"
 ))]
 impl PredictionCommits {
+    fn composing_candidate(&self, index: usize) -> Option<&Candidate> {
+        let (_, overlay) = self.composing.as_ref()?;
+        if index < overlay.state.cloud_start? {
+            return None;
+        }
+        overlay.state.candidates.get(index)
+    }
+
     fn step(&mut self, state: &ImeState, raw: Option<std::ops::Range<usize>>) {
         if let Some(raw) = raw {
             self.raw.push(self.bytes + raw.start..self.bytes + raw.end);
@@ -7968,9 +7983,10 @@ impl ImeRuntimeSession {
         self.with_package_menu(|menu| menu.state())
             .or_else(|| self.prediction_state())
             .or_else(|| {
-                self.with_engine_access(false, false, |engine, _, mode, _, _| {
+                self.with_engine_access(false, false, |engine, policy, mode, _, _| {
                     let mut state = engine.state();
                     mode.switch_key.apply_to_state(&mut state);
+                    self.append_composing_prediction(engine, policy, &mut state);
                     state
                 })
             })
@@ -7981,19 +7997,45 @@ impl ImeRuntimeSession {
         lock_ignore_poison(&self.pending).prediction.overlay.clone()
     }
 
+    fn append_composing_prediction(
+        &self,
+        engine: &dyn ImeBackend,
+        policy: InputContextPolicy,
+        state: &mut ImeState,
+    ) {
+        let mut pending = lock_ignore_poison(&self.pending);
+        let Some(overlay) = &pending.prediction.composing else {
+            return;
+        };
+        if let Some(candidates) = overlay.candidates_for(state).filter(|_| {
+            policy.composing
+                && policy.learning
+                && engine.raw_input().as_deref() == Some(overlay.input.as_str())
+        }) {
+            state.cloud_start = Some(state.candidates.len());
+            state.candidates.extend_from_slice(candidates);
+        } else {
+            pending.prediction.composing = None;
+        }
+    }
+
     fn observe<T>(
         &self,
         action: impl FnOnce(&mut PredictionCommits) -> T,
         state: impl FnOnce(&T) -> Option<&ImeState>,
     ) -> T {
-        let (generation, overlapping) = {
+        let (generation, overlapping, composing) = {
             let mut pending = lock_ignore_poison(&self.pending);
             let context = &mut pending.prediction;
             context.active_entries += 1;
-            (context.advance(), context.active_entries > 1)
+            let composing = context.composing.take();
+            (context.advance(), context.active_entries > 1, composing)
         };
         let _entry = PredictionEntry(&self.pending);
-        let mut commits = PredictionCommits::default();
+        let mut commits = PredictionCommits {
+            composing: composing.map(|overlay| (generation, overlay)),
+            ..PredictionCommits::default()
+        };
         let result = action(&mut commits);
         let Some(state) = state(&result) else {
             return result;
@@ -8015,7 +8057,8 @@ impl ImeRuntimeSession {
             context.armed = None;
         }
         let space = commits.space;
-        let recorded = self.prediction.has_provider()
+        let has_provider = self.prediction.has_provider();
+        let recorded = has_provider
             && state
                 .committed
                 .as_deref()
@@ -8023,6 +8066,10 @@ impl ImeRuntimeSession {
         // An earlier entry may reach the engine after this entry's snapshot.
         if overlapping {
             context.armed = None;
+        } else if context.settings.composing && has_provider && state.can_request_composing() {
+            let generation = context.generation;
+            drop(pending);
+            self.request_composing_prediction(generation);
         } else if idle && space {
             self.prediction.request(&self.pending, context, state, 0);
         } else if idle && recorded {
@@ -8044,6 +8091,33 @@ impl ImeRuntimeSession {
             }
         }
         result
+    }
+
+    fn request_composing_prediction(&self, generation: u64) {
+        if PROCESS_RIME.using_libjd() {
+            return;
+        }
+        let request = self
+            .with_engine_access_mode(false, false, false, |engine, policy, _, _, _| {
+                if !policy.composing || !policy.learning {
+                    return None;
+                }
+                let state = engine.state();
+                if !state.can_request_composing() {
+                    return None;
+                }
+                let snapshot = state.composing_snapshot(engine.raw_input()?)?;
+                Some((state, snapshot))
+            })
+            .flatten();
+        if let Some((state, snapshot)) = request {
+            let pending = lock_ignore_poison(&self.pending);
+            let context = &pending.prediction;
+            if context.generation == generation {
+                self.prediction
+                    .request_composing(&self.pending, context, state, snapshot);
+            }
+        }
     }
 
     fn dismiss_prediction(&self) -> Option<ImeState> {
@@ -8169,11 +8243,13 @@ impl ImeRuntimeSession {
         if let Some(state) = self.prediction_state() {
             return state;
         }
-        let state = self.with_engine_access_mode(false, false, false, |engine, _, mode, _, _| {
-            let mut state = engine.state();
-            mode.switch_key.apply_to_state(&mut state);
-            state
-        });
+        let state =
+            self.with_engine_access_mode(false, false, false, |engine, policy, mode, _, _| {
+                let mut state = engine.state();
+                mode.switch_key.apply_to_state(&mut state);
+                self.append_composing_prediction(engine, policy, &mut state);
+                state
+            });
         if state.is_none() && self.runtime_can_resume() {
             self.schedule_prewarm();
         }
@@ -8208,6 +8284,18 @@ impl ImeRuntimeSession {
         keys: &[(u32, u32)],
         commits: &mut PredictionCommits,
     ) -> Option<KeyProcessResult> {
+        let composing_index = commits.composing.as_ref().and_then(|(_, overlay)| {
+            let &(key, mask) = keys.first()?;
+            if mask != 0 {
+                return None;
+            }
+            if key == key_policy::XK_TAB {
+                overlay.state.cloud_start
+            } else {
+                key_policy::candidate_index_for_select_key(key, &overlay.state)
+                    .filter(|&index| commits.composing_candidate(index).is_some())
+            }
+        });
         let intercept = {
             let mut pending = lock_ignore_poison(&self.pending);
             let context = &mut pending.prediction;
@@ -8223,10 +8311,18 @@ impl ImeRuntimeSession {
             }
             context.overlay.is_some() || armed_space
         };
-        if !intercept {
+        let mut composing =
+            composing_index.and_then(|index| self.select_composing_prediction(index, commits));
+        if !intercept && composing.is_none() {
             return self.process_keys_now(keys, commits);
         }
         if let [(key, mask)] = keys {
+            if let Some(state) = composing {
+                return Some(KeyProcessResult {
+                    state,
+                    accepted: true,
+                });
+            }
             return self
                 .process_prediction_key(*key, *mask, commits)
                 .or_else(|| self.process_keys_now(keys, commits));
@@ -8234,6 +8330,13 @@ impl ImeRuntimeSession {
         key_batch::process_keys(keys, |key, mask| {
             if mask & RIME_RELEASE_MASK == 0 {
                 commits.space = false;
+            }
+            if let Some(state) = composing.take() {
+                commits.step(&state, None);
+                return KeyProcessResult {
+                    state,
+                    accepted: true,
+                };
             }
             if let Some(result) = self.process_prediction_key(key, mask, commits) {
                 commits.step(&result.state, None);
@@ -8956,6 +9059,11 @@ impl ImeRuntimeSession {
             let mut pending = lock_ignore_poison(&self.pending);
             if self.input_policy() != policy {
                 pending.prediction.clear();
+            } else if pending.prediction.settings.enabled
+                && pending.prediction.settings.composing
+                && self.prediction.has_provider()
+            {
+                pending.prediction.advance();
             }
             self.policy.set(policy);
         }
@@ -8990,6 +9098,31 @@ impl ImeRuntimeSession {
         Some(state)
     }
 
+    fn select_composing_prediction(
+        &self,
+        index: usize,
+        commits: &mut PredictionCommits,
+    ) -> Option<ImeState> {
+        let (generation, overlay) = commits.composing.take()?;
+        let candidate = overlay.state.candidates.get(index)?;
+        self.with_engine_and_mode(|engine, policy, mode, _, _| {
+            let pending = lock_ignore_poison(&self.pending);
+            if pending.prediction.generation != generation
+                || !policy.composing
+                || !policy.learning
+                || engine.raw_input().as_deref() != Some(overlay.input.as_str())
+                || overlay.candidates_for(&engine.state()).is_none()
+            {
+                return None;
+            }
+            let mut state = engine.clear_composition();
+            state.committed = Some(candidate.text.clone());
+            mode.switch_key.apply_to_state(&mut state);
+            Some(state)
+        })
+        .flatten()
+    }
+
     pub fn select_candidate_on_page(&self, index: usize) -> Option<ImeState> {
         self.observe(
             |commits| self.select_candidate(index, false, commits),
@@ -9010,6 +9143,9 @@ impl ImeRuntimeSession {
         global: bool,
         commits: &mut PredictionCommits,
     ) -> Option<ImeState> {
+        if commits.composing_candidate(index).is_some() {
+            return self.select_composing_prediction(index, commits);
+        }
         if let Some(state) = self.select_prediction(index) {
             return Some(state);
         }
