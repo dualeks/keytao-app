@@ -1648,7 +1648,12 @@ pub async fn save_rime_sync_settings(
         {
             rime_sync::validate_user_sync_dir(std::path::Path::new(&sync_dir))?;
         }
-        rime_sync::save_settings(&root, &installation_id, &sync_dir)?;
+        let saved = rime_sync::save_settings(&root, &installation_id, &sync_dir)?;
+        if let Err(error) =
+            rime_sync::sync_active_runtime_installation_id(&root, &saved.installation_id)
+        {
+            eprintln!("KeyTao: could not propagate installation_id to active isolated runtime: {error}");
+        }
         runtime::dto(rime_sync::read_ui_settings(&root)?)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]

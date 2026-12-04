@@ -121,6 +121,91 @@ fn isolated_rime_runtime_exposes_keytao_installation_branding() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn isolated_rime_runtime_inherits_and_backfills_control_root_installation_id() {
+    use keytao_core::{isolated_deploy, RuntimeDirs};
+
+    let _serialized = serialized();
+    let root = smoke_fixture::scratch_dir("installation-id-inherit");
+    let shared = root.join("shared");
+    smoke_fixture::write(&shared).unwrap();
+    let key = "builtin/snow";
+    let user = RuntimeDirs::isolated_user_data_dir(&root, key).unwrap();
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::copy(shared.join("default.custom.yaml"), user.join("default.custom.yaml")).unwrap();
+    std::fs::write(
+        root.join(RuntimeDirs::MIGRATION_MARKER),
+        r#"{"version":1,"runtime_package":"builtin/snow"}"#,
+    )
+    .unwrap();
+    let root_id = "ec7de35d-f9c2-4144-9130-1bc1f767f837";
+    std::fs::write(
+        root.join("installation.yaml"),
+        format!(
+            "distribution_name: KeyTao\ndistribution_code_name: keytao\ninstallation_id: \"{root_id}\"\n"
+        ),
+    )
+    .unwrap();
+    isolated_deploy::deploy_packages(
+        &root,
+        &shared,
+        None,
+        &[isolated_deploy::PackageDeployTarget {
+            package_key: key.into(),
+            package_name: "Snow".into(),
+            materialize_error: None,
+            staged_inputs: None,
+        }],
+        |_| {},
+    )
+    .unwrap();
+    let path = user.join("installation.yaml");
+    assert!(!path.exists());
+
+    // 1. Fresh isolated runtime inherits installation_id alongside branding.
+    let runtime = ImeRuntime::with_dirs(&root, shared.to_string_lossy()).with_ime_host();
+    runtime.init_without_deploy().unwrap();
+    let metadata: serde_yaml::Value =
+        serde_yaml::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(metadata["distribution_name"].as_str(), Some("KeyTao"));
+    assert_eq!(metadata["distribution_code_name"].as_str(), Some("keytao"));
+    assert_eq!(metadata["installation_id"].as_str(), Some(root_id));
+
+    // 2. Existing branding-only file (created by older builds) gets installation_id backfilled
+    // while keeping comments and existing keys intact.
+    let branding_only = "# Existing branding\ndistribution_name: KeyTao\ndistribution_code_name: keytao\n";
+    std::fs::write(&path, branding_only).unwrap();
+    runtime.reload_without_deploy().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("# Existing branding"));
+    let backfilled: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+    assert_eq!(backfilled["distribution_name"].as_str(), Some("KeyTao"));
+    assert_eq!(backfilled["distribution_code_name"].as_str(), Some("keytao"));
+    assert_eq!(backfilled["installation_id"].as_str(), Some(root_id));
+
+    // 3. Empty installation_id is replaced in place without duplicate keys.
+    std::fs::write(
+        &path,
+        "distribution_name: KeyTao\ninstallation_id: ''\nsync_dir: /sync # keep\n",
+    )
+    .unwrap();
+    runtime.reload_without_deploy().unwrap();
+    let replaced_text = std::fs::read_to_string(&path).unwrap();
+    assert!(replaced_text.contains("sync_dir: /sync # keep"));
+    let replaced: serde_yaml::Value = serde_yaml::from_str(&replaced_text).unwrap();
+    assert_eq!(replaced["installation_id"].as_str(), Some(root_id));
+    assert_eq!(replaced["sync_dir"].as_str(), Some("/sync"));
+
+    // 4. Existing non-empty installation_id is preserved untouched.
+    let custom = b"# Custom local id\ninstallation_id: custom-local\nsync_dir: /sync\n";
+    std::fs::write(&path, custom).unwrap();
+    runtime.reload_without_deploy().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), custom);
+
+    runtime.shutdown().unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn runtime_uses_bundled_engine_only_for_converted_schemes_in_ime_jd_mode() {

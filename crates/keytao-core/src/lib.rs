@@ -1923,7 +1923,7 @@ mod desktop {
         if dirs.active_package_key.as_deref().is_some_and(|key| {
             RuntimeDirs::isolated_user_data_dir(control_root, key).as_deref() == Some(user_dir)
         }) {
-            ensure_installation_branding(user_dir);
+            ensure_installation_branding(control_root, user_dir);
         }
         setup_rime(dirs, &log_dir.to_string_lossy(), deployer_only, user_dir);
         *lock_ignore_poison(&RIME_RUNTIME_DIRS) = Some(dirs.clone());
@@ -1934,27 +1934,140 @@ mod desktop {
         Ok(())
     }
 
-    fn ensure_installation_branding(user_dir: &Path) {
+    fn read_control_installation_id(control_root: &Path) -> Option<String> {
+        let text = std::fs::read_to_string(control_root.join("installation.yaml")).ok()?;
+        let value: serde_yaml::Value = serde_yaml::from_str(&text).ok()?;
+        let id = value.as_mapping()?.get("installation_id")?.as_str()?.trim();
+        (!id.is_empty()).then(|| id.to_owned())
+    }
+
+    fn yaml_inline_comment(line: &str) -> &str {
+        line.match_indices('#')
+            .find(|(offset, _)| {
+                line[..*offset]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_whitespace)
+                    && serde_yaml::from_str::<serde_yaml::Value>(&line[..*offset]).is_ok()
+            })
+            .map(|(offset, _)| &line[offset..])
+            .unwrap_or_default()
+    }
+
+    fn patch_installation_id_yaml(
+        text: &str,
+        mapping: &serde_yaml::Mapping,
+        installation_id: &str,
+    ) -> Option<String> {
+        let scalar = serde_json::to_string(installation_id).ok()?;
+        let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let mut lines = Vec::new();
+        let mut replaced = false;
+        let mut in_replaced_value = false;
+        for line in text.lines() {
+            if in_replaced_value
+                && line.starts_with(char::is_whitespace)
+                && !line.trim_start().starts_with('#')
+            {
+                continue;
+            }
+            if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
+                in_replaced_value = false;
+            }
+            let key = line.split_once(':').map(|(key, _)| key);
+            if key != Some("installation_id") {
+                lines.push(line.to_owned());
+                continue;
+            }
+            replaced = true;
+            in_replaced_value = true;
+            let comment = yaml_inline_comment(line);
+            let suffix = if comment.is_empty() {
+                String::new()
+            } else {
+                format!(" {comment}")
+            };
+            lines.push(format!("installation_id: {scalar}{suffix}"));
+        }
+        if !replaced {
+            lines.push(format!("installation_id: {scalar}"));
+        }
+        let patched = format!("{}{newline}", lines.join(newline));
+        if serde_yaml::from_str::<serde_yaml::Value>(&patched).ok()
+            == Some(serde_yaml::Value::Mapping(mapping.clone()))
+        {
+            Some(patched)
+        } else {
+            serde_yaml::to_string(mapping).ok()
+        }
+    }
+
+    fn ensure_installation_branding(control_root: &Path, user_dir: &Path) {
         let path = user_dir.join("installation.yaml");
-        let missing = std::fs::symlink_metadata(&path)
+        let inherited_id = read_control_installation_id(control_root);
+        let metadata = std::fs::symlink_metadata(&path);
+        let missing = metadata
+            .as_ref()
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
-        if !missing {
+        if missing {
+            let mut branding =
+                String::from("distribution_name: KeyTao\ndistribution_code_name: keytao\n");
+            if let Some(id) = inherited_id.as_deref() {
+                if let Ok(scalar) = serde_json::to_string(id) {
+                    branding.push_str("installation_id: ");
+                    branding.push_str(&scalar);
+                    branding.push('\n');
+                }
+            }
+            #[cfg(not(target_os = "android"))]
+            let result = schema_switch_request::create_file_atomic(&path, branding.as_bytes());
+            #[cfg(target_os = "android")]
+            let result = {
+                // Android shared storage can reject hard links.
+                use std::io::Write;
+                std::fs::File::create_new(&path)
+                    .and_then(|mut file| file.write_all(branding.as_bytes()))
+            };
+            match result {
+                Ok(()) => return,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => {
+                    eprintln!("KeyTao: could not write {}: {error}", path.display());
+                    return;
+                }
+            }
+        }
+        let Some(id) = inherited_id else {
+            return;
+        };
+        if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
             return;
         }
-        // Leave device identity and sync settings to the installation and sync paths.
-        let branding = b"distribution_name: KeyTao\ndistribution_code_name: keytao\n";
-        #[cfg(not(target_os = "android"))]
-        let result = schema_switch_request::create_file_atomic(&path, branding);
-        #[cfg(target_os = "android")]
-        let result = {
-            // Android shared storage can reject hard links.
-            use std::io::Write;
-            std::fs::File::create_new(&path).and_then(|mut file| file.write_all(branding))
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
         };
-        if let Err(error) = result {
-            if error.kind() != std::io::ErrorKind::AlreadyExists {
-                eprintln!("KeyTao: could not write {}: {error}", path.display());
-            }
+        let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
+            return;
+        };
+        let mut mapping = match value {
+            serde_yaml::Value::Null => serde_yaml::Mapping::new(),
+            serde_yaml::Value::Mapping(mapping) => mapping,
+            _ => return,
+        };
+        let has_id = match mapping.get("installation_id") {
+            None | Some(serde_yaml::Value::Null) => false,
+            Some(serde_yaml::Value::String(existing)) => !existing.trim().is_empty(),
+            Some(_) => true,
+        };
+        if has_id {
+            return;
+        }
+        mapping.insert("installation_id".into(), id.clone().into());
+        let Some(updated) = patch_installation_id_yaml(&text, &mapping, &id) else {
+            return;
+        };
+        if let Err(error) = crate::write_file_atomic(&path, updated.as_bytes()) {
+            eprintln!("KeyTao: could not update {}: {error}", path.display());
         }
     }
 

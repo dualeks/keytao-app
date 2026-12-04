@@ -372,6 +372,38 @@ pub fn save_settings(
     })
 }
 
+/// Propagates an updated `installation_id` to the currently active isolated package runtime's
+/// `installation.yaml` if one already exists, leaving `sync_dir` and other keys intact.
+pub fn sync_active_runtime_installation_id(
+    root: &Path,
+    installation_id: &str,
+) -> Result<(), String> {
+    let installation_id = validate_installation_id(installation_id)?;
+    let runtime = RuntimeDirs::resolve(root, root)?;
+    if runtime.active_package_key.is_none()
+        || runtime.user_data_dir == root
+        || !runtime.user_data_dir.is_dir()
+    {
+        return Ok(());
+    }
+    let path = crate::packages::safe_path(&runtime.user_data_dir, "installation.yaml")?;
+    if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
+        return Ok(());
+    }
+    update_installation(&runtime.user_data_dir, &["installation_id"], |mapping| {
+        let same = mapping
+            .get(Value::String("installation_id".into()))
+            .and_then(Value::as_str)
+            == Some(installation_id);
+        if same {
+            return Ok(false);
+        }
+        mapping.insert("installation_id".into(), installation_id.into());
+        Ok(true)
+    })?;
+    Ok(())
+}
+
 fn update_installation(
     root: &Path,
     keys: &[&str],
@@ -795,6 +827,36 @@ mod tests {
         let ui = read_ui_settings(root).unwrap();
         assert_eq!(Path::new(&ui.default_sync_dir), runtime.join("sync"));
         assert_eq!(Path::new(&ui.package_sync_dir), expected_path);
+    }
+
+    #[test]
+    fn sync_active_runtime_installation_id_updates_only_active_runtime_id() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        select_test_package(root, "snow");
+        let other = root.join("runtime/other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(
+            other.join("installation.yaml"),
+            "distribution_name: KeyTao\ninstallation_id: other-id\n",
+        )
+        .unwrap();
+
+        let active = root.join("runtime/snow");
+        fs::write(
+            active.join("installation.yaml"),
+            "# Keep comment\ndistribution_name: KeyTao\ninstallation_id: old-id\nsync_dir: /keep\n",
+        )
+        .unwrap();
+
+        sync_active_runtime_installation_id(root, "new-device").unwrap();
+
+        let updated = fs::read_to_string(active.join("installation.yaml")).unwrap();
+        assert!(updated.contains("# Keep comment"));
+        let active_settings = read_settings(&active).unwrap();
+        assert_eq!(active_settings.installation_id, "new-device");
+        assert_eq!(active_settings.sync_dir, "/keep");
+        assert_eq!(read_settings(&other).unwrap().installation_id, "other-id");
     }
 
     #[test]
