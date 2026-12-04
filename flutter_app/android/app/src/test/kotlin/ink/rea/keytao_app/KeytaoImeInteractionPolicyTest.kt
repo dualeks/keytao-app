@@ -393,4 +393,91 @@ class KeytaoImeInteractionPolicyTest {
         assertEquals(false, tracker.shouldReplaceSpace(7_000, "word", enabled = false, hasComposition = false))
         assertEquals(false, tracker.shouldReplaceSpace(7_100, "word ", enabled = true, hasComposition = true))
     }
+
+    private val modeAction = KeyCommand.input("MODE")
+    private fun swipeKey(
+        swipes: Boolean,
+        left: Boolean = swipes,
+        right: Boolean = swipes,
+        longPress: String? = "P",
+        asciiLongPress: String? = "E",
+        hint: String? = "h",
+    ) = KeySpec(
+        label = "a",
+        value = "a",
+        hint = hint,
+        swipeUp = KeyCommand.input("U").takeIf { swipes },
+        swipeDown = KeyCommand.input("D").takeIf { swipes },
+        swipeLeft = KeyCommand.input("L").takeIf { left },
+        swipeRight = KeyCommand.input("R").takeIf { right },
+        longPress = longPress?.let { KeyCommand.input(it) },
+        asciiLongPress = asciiLongPress?.let { KeyCommand.input(it) },
+    )
+
+    private fun resolve(key: KeySpec, dx: Float, dy: Float, english: Boolean, flick: Boolean = true): KeyCommand? {
+        val horizontal = key.swipeLeft != null || key.swipeRight != null
+        return resolveKeyCommand(key, swipeDirection(dx, dy, 34f, horizontal), english, flick, modeAction)
+    }
+
+    @Test
+    fun `swipe direction and command resolution cover four directions in both languages`() {
+        val motions = listOf("up" to (0f to -50f), "down" to (0f to 50f), "left" to (-50f to 0f), "right" to (50f to 0f), "below" to (20f to -20f))
+        // expected[set][english][motion]
+        val expected = mapOf(
+            true to mapOf(
+                false to mapOf("up" to "U", "down" to "D", "left" to "L", "right" to "R", "below" to "MODE"),
+                true to mapOf("up" to "U", "down" to "D", "left" to "L", "right" to "R", "below" to "MODE"),
+            ),
+            false to mapOf(
+                false to mapOf("up" to "P", "down" to "P", "left" to "MODE", "right" to "MODE", "below" to "MODE"),
+                true to mapOf("up" to "E", "down" to "E", "left" to "MODE", "right" to "MODE", "below" to "MODE"),
+            ),
+        )
+        for (set in listOf(true, false)) for (english in listOf(false, true)) for ((name, motion) in motions) {
+            val command = resolve(swipeKey(set), motion.first, motion.second, english)
+            assertEquals("set=$set english=$english $name", expected[set]!![english]!![name], command?.value)
+        }
+    }
+
+    @Test
+    fun `swipe direction classifies by threshold and the dominant axis`() {
+        assertEquals(SwipeDirection.TAP, swipeDirection(33f, -33f, 34f, true))
+        assertEquals(SwipeDirection.UP, swipeDirection(0f, -34f, 34f, false))
+        assertEquals(SwipeDirection.DOWN, swipeDirection(0f, 34f, 34f, false))
+        assertEquals(SwipeDirection.LEFT, swipeDirection(-34f, 0f, 34f, true))
+        assertEquals(SwipeDirection.RIGHT, swipeDirection(50f, -40f, 34f, true))
+        assertEquals(SwipeDirection.UP, swipeDirection(50f, -40f, 34f, false))
+        assertEquals(SwipeDirection.TAP, swipeDirection(80f, 10f, 34f, false))
+        assertEquals(SwipeDirection.DOWN, swipeDirection(50f, 50f, 34f, true))
+    }
+
+    @Test
+    fun `left and right swipes never fall back`() {
+        val leftOnly = swipeKey(swipes = false, left = true, right = false)
+        assertEquals("L", resolve(leftOnly, -50f, 0f, english = true)?.value)
+        assertNull(resolve(leftOnly, 50f, 0f, english = true))
+        assertNull(resolve(leftOnly, 50f, 0f, english = false))
+    }
+
+    @Test
+    fun `fallback chain tail is the mode action and a one character hint precedes it`() {
+        val bare = swipeKey(swipes = false, longPress = null, asciiLongPress = null, hint = null)
+        for (english in listOf(true, false)) {
+            assertEquals(modeAction, resolve(bare, 0f, -50f, english))
+            assertEquals(modeAction, resolve(bare, 0f, 50f, english))
+            assertEquals(modeAction, longPressCommand(bare, english, modeAction))
+        }
+        val hinted = swipeKey(swipes = false, longPress = null, asciiLongPress = null, hint = "h")
+        assertEquals("h", resolve(hinted, 0f, -50f, english = true)?.value)
+        assertEquals(modeAction, resolve(swipeKey(swipes = false, longPress = null, asciiLongPress = null, hint = "hh"), 0f, -50f, true))
+    }
+
+    @Test
+    fun `flick keys disabled sends swipe down to the mode action unless swipe down is set`() {
+        for (english in listOf(true, false)) {
+            assertEquals(modeAction, resolve(swipeKey(swipes = false), 0f, 50f, english, flick = false))
+            assertEquals("D", resolve(swipeKey(swipes = true), 0f, 50f, english, flick = false)?.value)
+            assertEquals(if (english) "E" else "P", resolve(swipeKey(swipes = false), 0f, -50f, english, flick = false)?.value)
+        }
+    }
 }

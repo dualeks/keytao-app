@@ -4678,18 +4678,29 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             drawVoiceHintIcon(canvas, keyRect, style)
             return
         }
-        val effectiveHint = key.slots?.topRight ?: key.hint
-        val swipeHint = effectiveHint?.length == 1
-        effectiveHint?.takeIf {
-            config.keyHintVisible && (!swipeHint || style.swipeHintVisible)
-        }?.let { hint ->
-            val explicitTrailingHint = !key.slots?.topRight.isNullOrBlank()
-            textPaint.textAlign = if (explicitTrailingHint) Paint.Align.RIGHT else Paint.Align.LEFT
-            textPaint.textSize = sp(keyHintSizeSp(keyRect.height()) * style.hintFontScale)
-            textPaint.color = (if (swipeHint) style.swipeHintForeground else style.hintForeground).toArgb()
-            val x = if (explicitTrailingHint) keyRect.right - dp(5f) else keyRect.left + dp(5f)
-            canvas.drawText(hint, x, keyRect.top + dp(3f) - textPaint.ascent(), textPaint)
+        val topAlign = if (key.slots?.topRight.isNullOrBlank()) config.hintAlign else HintAlign.RIGHT
+        drawKeyHint(canvas, key.slots?.topRight ?: key.hint, topAlign, keyRect, style, top = true)
+        drawKeyHint(canvas, key.bottomHint, config.bottomHintAlign, keyRect, style, top = false)
+    }
+
+    private fun drawKeyHint(canvas: Canvas, hint: String?, align: HintAlign, keyRect: RectF, style: KeytaoKeyStyle, top: Boolean) {
+        if (hint == null || !config.keyHintVisible) return
+        val swipeHint = hint.length == 1
+        if (swipeHint && !style.swipeHintVisible) return
+        textPaint.textSize = sp(keyHintSizeSp(keyRect.height()) * style.hintFontScale)
+        textPaint.color = (if (swipeHint) style.swipeHintForeground else style.hintForeground).toArgb()
+        val x = when (align) {
+            HintAlign.LEFT -> keyRect.left + dp(5f)
+            HintAlign.CENTER -> keyRect.centerX()
+            HintAlign.RIGHT -> keyRect.right - dp(5f)
         }
+        textPaint.textAlign = when (align) {
+            HintAlign.LEFT -> Paint.Align.LEFT
+            HintAlign.CENTER -> Paint.Align.CENTER
+            HintAlign.RIGHT -> Paint.Align.RIGHT
+        }
+        val y = if (top) keyRect.top + dp(3f) - textPaint.ascent() else keyRect.bottom - dp(3f) - textPaint.descent()
+        canvas.drawText(hint, x, y, textPaint)
     }
 
     private fun drawVoiceHintIcon(canvas: Canvas, keyRect: RectF, style: KeytaoKeyStyle) {
@@ -5180,17 +5191,19 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun previewText(touch: KeyTouch): String? {
         if (!config.keyPreviewEnabled || touch.longPressConsumed || keyboardDragging || functionPanelActive) return null
+        val deltaX = touchDeltaX(touch, touch.currentX)
         val deltaY = touch.currentY - touch.downY
-        val key = if (abs(deltaY) >= dp(config.swipeThresholdDp)) touch.originKey else touch.key
+        val swiping = touchSwipeDirection(touch, touch.currentX, touch.currentY) != SwipeDirection.TAP
+        val key = if (swiping) touch.originKey else touch.key
         if (!isCharacterKey(key.spec)) return null
-        if (abs(deltaY) < dp(config.swipeThresholdDp)) {
+        if (!swiping) {
             val retained = RectF(key.rect).apply {
                 val hysteresis = dp(KeytaoImeInteractionTuning.SLIDE_RETARGET_HYSTERESIS_DP)
                 inset(-hysteresis, -hysteresis)
             }
             if (!retained.contains(touch.currentX, touch.currentY)) return null
         }
-        val command = resolveCommand(key.spec, deltaY)
+        val command = resolveCommand(key.spec, deltaX, deltaY) ?: return null
         if (command.type !in setOf(KeyCommandTypes.INPUT, KeyCommandTypes.DIRECT_INPUT, KeyCommandTypes.RIME_INPUT)) {
             return null
         }
@@ -5254,47 +5267,30 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         drawKeyOutline(canvas, panel.rect, theme.key)
     }
 
-    private fun resolveCommand(key: KeySpec, deltaY: Float): KeyCommand {
-        val threshold = dp(config.swipeThresholdDp)
-        val command = when {
-            deltaY < -threshold -> resolveSwipeUpCommand(key)
-            deltaY > threshold -> resolveSwipeDownCommand(key)
-            else -> actionForMode(key)
-        }
-        return applyShift(command)
+    // Null only for the unset side of a key with one of swipeLeft/swipeRight: nothing is sent.
+    private fun resolveCommand(key: KeySpec, deltaX: Float, deltaY: Float): KeyCommand? {
+        val direction = swipeDirection(deltaX, deltaY, dp(config.swipeThresholdDp), hasHorizontalSwipe(key))
+        return resolveKeyCommand(key, direction, isEnglishMode, config.flickKeysEnabled, actionForMode(key))
+            ?.let(::applyShift)
     }
 
-    private fun resolveSwipeUpCommand(key: KeySpec): KeyCommand {
-        key.swipeUp?.let { return it }
-        if (isEnglishMode) {
-            key.asciiLongPress?.let { return it }
-        }
-        key.longPress?.let { return it }
-        key.hint?.takeIf { it.length == 1 }?.let { return KeyCommand.input(it) }
-        return key.action
-    }
+    // Space and backspace keep their built-in horizontal drags, so their swipeLeft/Right never fire.
+    private fun hasHorizontalSwipe(key: KeySpec): Boolean =
+        (key.swipeLeft != null || key.swipeRight != null) && !isSpaceKey(key) && !isBackspaceKey(key)
 
-    private fun resolveSwipeDownCommand(key: KeySpec): KeyCommand {
-        key.swipeDown?.let { return it }
-        if (!config.flickKeysEnabled) return key.action
-        if (isEnglishMode) {
-            key.asciiLongPress?.let { return it }
-        }
-        key.longPress?.let { return it }
-        key.hint?.takeIf { it.length == 1 }?.let { return KeyCommand.input(it) }
-        return key.action
-    }
+    // dx counts only while the touch is on its origin key; a slide-retargeted touch stays a tap.
+    private fun touchDeltaX(touch: KeyTouch, x: Float): Float =
+        if (touch.keyIndex == touch.originKeyIndex) x - touch.downX else 0f
 
-    private fun resolveLongPressCommand(key: KeySpec): KeyCommand {
-        val command = if (isEnglishMode) {
-            key.asciiLongPress ?: key.longPress
-        } else {
-            key.longPress
-        }
-            ?: key.hint?.takeIf { it.length == 1 }?.let { KeyCommand.input(it) }
-            ?: key.action
-        return applyShift(command)
-    }
+    private fun touchSwipeDirection(touch: KeyTouch, x: Float, y: Float): SwipeDirection = swipeDirection(
+        touchDeltaX(touch, x),
+        y - touch.downY,
+        dp(config.swipeThresholdDp),
+        hasHorizontalSwipe(touch.originKey.spec),
+    )
+
+    private fun resolveLongPressCommand(key: KeySpec): KeyCommand =
+        applyShift(longPressCommand(key, isEnglishMode, actionForMode(key)))
 
     private fun explicitAlternates(key: KeySpec): List<AlternateOption> {
         val source = if (isEnglishMode && key.asciiAlternates.isNotEmpty()) {
@@ -7165,7 +7161,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             return true
         }
         val chordInput = state.chordComposer && !state.asciiMode && listener?.allowsChordInput() == true
-        val chordCommand = if (chordInput) resolveCommand(key.spec, 0f) else command
+        val chordCommand = if (chordInput) resolveCommand(key.spec, 0f, 0f) ?: command else command
         // chord_composer rejects shifted letters; keep their normal tap fallback and Shift consumption.
         chordTouches.begin(pointerId, chordCommand, chordInput, state.asciiMode, isShiftActive())?.let { event ->
             touch.chordCommand = chordCommand
@@ -7268,8 +7264,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             if (handleSpaceCursorDrag(touch, pointerId, x)) {
                 continue
             }
-            val deltaY = y - touch.downY
-            if (abs(deltaY) >= dp(config.swipeThresholdDp)) {
+            if (touchSwipeDirection(touch, x, y) != SwipeDirection.TAP) {
                 if (touch.keyIndex != touch.originKeyIndex) {
                     moveKeyTouch(touch, touch.originKey, touch.originKeyIndex, x, y, event.eventTime)
                 }
@@ -7338,6 +7333,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             val composingSpace = isSpaceKey(touch.key.spec) && hasActiveComposition()
             activateKey(
                 touch.key,
+                deltaX = if (composingSpace) 0f else touchDeltaX(touch, x),
                 deltaY = if (composingSpace) 0f else y - touch.downY,
                 feedbackAlreadyDelivered = true,
                 touch = fxTouch,
@@ -7381,6 +7377,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun retargetKeyIfNeeded(pointerId: Int, touch: KeyTouch, x: Float, y: Float, eventTime: Long): Boolean {
         if (!isCharacterKey(touch.originKey.spec) || !isCharacterKey(touch.key.spec)) return false
+        if (hasHorizontalSwipe(touch.originKey.spec)) return false
         val hysteresis = dp(KeytaoImeInteractionTuning.SLIDE_RETARGET_HYSTERESIS_DP)
         val retainedRect = RectF(touch.key.rect).apply { inset(-hysteresis, -hysteresis) }
         if (retainedRect.contains(x, y)) return false
@@ -7404,11 +7401,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun activateKey(
         key: KeyRect,
+        deltaX: Float = 0f,
         deltaY: Float = 0f,
         feedbackAlreadyDelivered: Boolean = false,
         touch: KeyTouch? = null,
     ) {
-        val command = resolveCommand(key.spec, deltaY)
+        val command = resolveCommand(key.spec, deltaX, deltaY) ?: return
         if (!feedbackAlreadyDelivered) {
             performConfiguredHaptic(soundEffect = keySoundEffect(command))
         } else if (isConfirmationCommand(command)) {
@@ -7685,7 +7683,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         ) {
             backspaceGestureCommand("deleteSegment")
         } else {
-            resolveCommand(key.spec, 0f)
+            resolveCommand(key.spec, 0f, 0f) ?: return
         }
         performConfiguredHaptic(soundEffect = keySoundEffect(command))
         clearRecentClipboardSuggestionForCommand(command)
@@ -7734,8 +7732,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val key = touch.key
         if (isSpaceKey(key.spec) && hasActiveComposition()) return true
         if (key.rect.contains(x, y)) return true
-        val deltaY = y - touch.downY
-        if (abs(deltaY) < dp(config.swipeThresholdDp)) return false
+        when (touchSwipeDirection(touch, x, y)) {
+            SwipeDirection.LEFT, SwipeDirection.RIGHT -> return true
+            SwipeDirection.TAP -> return false
+            else -> Unit
+        }
         val horizontalLimit = max(touchSlop * 2f, key.rect.width() * 0.65f)
         return abs(x - touch.downX) <= horizontalLimit
     }
