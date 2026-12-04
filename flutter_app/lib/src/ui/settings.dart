@@ -578,7 +578,6 @@ class _SettingsCardState extends State<SettingsCard> {
           children: [
             if (!c.isMobile && c.info.platform != BridgePlatform.macOs)
               _candidateSettings(),
-            if (!c.isMobile) _mobileKeySoundSection(context),
             if (c.isMobile) ..._mobile(context),
             ...widget.inputCells,
           ],
