@@ -884,6 +884,7 @@ impl DataSource for KeyTao {
             ("schemeKeycaps".into(), 3),
             ("miniKeycap".into(), 3),
             ("kbTexture".into(), 3),
+            ("kbPressFx".into(), 11),
         ]
     }
 
@@ -989,8 +990,9 @@ mod tests {
         }
 
         let surfaces = source.canvas_surfaces();
-        assert_eq!(surfaces.len(), 4);
+        assert_eq!(surfaces.len(), 5);
         assert!(surfaces.iter().any(|(name, arity)| name == "kbTexture" && *arity == 3));
+        assert!(surfaces.iter().any(|(name, arity)| name == "kbPressFx" && *arity == 11));
 
         // Verify Canvas Engine v2 extraction on refreshed designer presets (candy-pill & softui).
         let layout = keytao_theme::resolve_keyboard_from_paths(None, None).unwrap();

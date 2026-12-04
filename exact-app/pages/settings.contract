@@ -107,21 +107,24 @@ component SettingsTab
 
   action toggleKeySoundEnabled(on: bool)
     onSetMobileKeySounds(on, mobileKeySounds.volume, mobileKeySounds.profile)
+    if on and mobileKeySounds.volume > 0
+      onPreviewKeySound(mobileKeySounds.profile, "standard")
 
   action changeKeySoundVolume(v: number)
     onSetMobileKeySounds(mobileKeySounds.enabled, v, mobileKeySounds.profile)
+    if mobileKeySounds.enabled and v > 0
+      onPreviewKeySound(mobileKeySounds.profile, "standard")
 
   action pickKeySoundProfile(prof: string)
     let nextEnabled = prof == "system" ? mobileKeySounds.enabled : true
     onSetMobileKeySounds(nextEnabled, mobileKeySounds.volume, prof)
-    if prof != "system"
-      onPreviewKeySound(prof, "standard")
+    onPreviewKeySound(prof, "standard")
 
   action selectSlotSound(slot: string, selection: string)
     onSetKeySoundSlot(slot, selection)
     if selection == ""
       onPreviewKeySound(`slot:${slot}`, slot)
-    else if selection != "system"
+    else
       onPreviewKeySound(selection, slot)
 
   view
@@ -256,16 +259,15 @@ component SettingsTab
             column gap=8
               row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
                 text "音效方案（选择即试听）" font-size=12 font-weight=600 color=p.muted
-                if mobileKeySounds.profile != "system"
-                  row gap=6 align-items="center" flex-wrap="wrap"
-                    button press=onPreviewKeySound(mobileKeySounds.profile, "standard") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-standard"
-                      text "试听常规"
-                    button press=onPreviewKeySound(mobileKeySounds.profile, "delete") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-delete"
-                      text "试听退格"
-                    button press=onPreviewKeySound(mobileKeySounds.profile, "space") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-space"
-                      text "试听空格"
-                    button press=onPreviewKeySound(mobileKeySounds.profile, "return") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-return"
-                      text "试听回车"
+                row gap=6 align-items="center" flex-wrap="wrap"
+                  button press=onPreviewKeySound(mobileKeySounds.profile, "standard") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-standard"
+                    text "试听常规"
+                  button press=onPreviewKeySound(mobileKeySounds.profile, "delete") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-delete"
+                    text "试听退格"
+                  button press=onPreviewKeySound(mobileKeySounds.profile, "space") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-space"
+                    text "试听空格"
+                  button press=onPreviewKeySound(mobileKeySounds.profile, "return") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-return"
+                    text "试听回车"
 
               view display="grid" grid-template-columns=(isWide ? "repeat(4, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
                 for prof in ["system", "mechanical_blue", "mechanical_brown", "mahjong_thock", "typewriter", "waterdrop", "custom"] key=prof

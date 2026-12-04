@@ -76,6 +76,17 @@ component SkinTab
   state pressedCol = -1
   state pressedOverlay = ""
   state pressedSwipeInfo = ""
+  state pressFxSeq = 0
+  state pressFxRow = 1
+  state pressFxCol = 4
+  state pressFxRowCount = 4
+  state pressFxColCount = 9
+  state pressFxGlyph = "G"
+  state pressFxEffectOverride = ""
+  state pressFxOverlayOverride = ""
+  state pressFxNeighborsOverride = ""
+  state pressFxDurationOverride = -1
+  state pressFxColorOverride = ""
 
   // DIY Editor local drafts
   state fontSearch = ""
@@ -171,12 +182,36 @@ component SkinTab
   derive filteredFonts = fontSearch.trim() == "" ? systemFonts : systemFonts.filter(sf => sf.displayName.toLowerCase().includes(fontSearch.trim().toLowerCase()) or sf.family.toLowerCase().includes(fontSearch.trim().toLowerCase()))
   derive stageKbRows = previewKbLayer == "ascii" ? preview.keyboard.asciiRows : (previewKbLayer == "numbers" ? preview.keyboard.numberRows : (previewKbLayer == "symbols" ? preview.keyboard.symbolRows : preview.keyboard.rows))
   derive editorKbRows = kbEditLayer == "ascii" ? keyboardDoc.asciiRows : (kbEditLayer == "numbers" ? keyboardDoc.numberRows : (kbEditLayer == "symbols" ? keyboardDoc.symbolRows : keyboardDoc.rows))
+  derive effPressEffect = pressFxEffectOverride != "" ? pressFxEffectOverride : preview.editor.pressEffect
+  derive effPressOverlay = pressFxOverlayOverride != "" ? pressFxOverlayOverride : preview.editor.pressOverlay
+  derive effPressNeighbors = pressFxNeighborsOverride != "" ? pressFxNeighborsOverride : preview.editor.pressNeighbors
+  derive effPressDuration = pressFxDurationOverride >= 0 ? pressFxDurationOverride : preview.editor.pressDuration
+  derive effPressColor = pressFxColorOverride != "" ? pressFxColorOverride : (preview.editor.pressEffectColor != "" ? preview.editor.pressEffectColor : p.accent)
+
+  task releasePressHighlight when pressedRow >= 0
+    every(220, clearPressedKeyHighlight)
 
   action setStageMode(m: string)
     stageMode = m
 
+  action clearPressFxOverrides
+    pressFxEffectOverride = ""
+    pressFxOverlayOverride = ""
+    pressFxNeighborsOverride = ""
+    pressFxDurationOverride = -1
+    pressFxColorOverride = ""
+
+  action applyThemeCard(id: string)
+    clearPressFxOverrides()
+    onApplyTheme(id)
+
+  action toggleDarkAndResetFx
+    clearPressFxOverrides()
+    onTogglePreviewDark()
+
   action setSubTab(t: string)
     subTab = t
+    clearPressFxOverrides()
 
   action setDiyScope(s: string)
     diyScope = s
@@ -601,26 +636,49 @@ component SkinTab
   action setKeyHighlightBlur(v: number)
     onUpdateThemeField(editTarget, "mobile.keyboard.key.highlightBlur", `${v}`, "高光模糊")
 
+  action triggerPressFxDemo
+    if stageMode == "panel"
+      stageMode = "both"
+    pressedRow = 1
+    pressedCol = 4
+    pressFxRow = 1
+    pressFxCol = 4
+    pressFxRowCount = stageKbRows.length > 0 ? stageKbRows.length : 4
+    pressFxColCount = 9
+    pressFxGlyph = "G"
+    pressFxSeq = pressFxSeq + 1
+
   action setPressEffect(v: string)
+    pressFxEffectOverride = v
+    triggerPressFxDemo()
     onUpdateThemeField(editTarget, "mobile.keyboard.key.pressEffect", `"${v}"`, "键帽特效")
 
   action setPressOverlay(v: string)
+    pressFxOverlayOverride = v
+    triggerPressFxDemo()
     onUpdateThemeField(editTarget, "mobile.keyboard.key.pressOverlay", `"${v}"`, "叠加特效")
 
   action setPressNeighbors(v: string)
+    pressFxNeighborsOverride = v
+    triggerPressFxDemo()
     onUpdateThemeField(editTarget, "mobile.keyboard.key.pressNeighbors", `"${v}"`, "邻键特效")
 
   action setPressDuration(ms: number)
+    pressFxDurationOverride = round(ms)
+    triggerPressFxDemo()
     onUpdateThemeField(editTarget, "mobile.keyboard.key.pressDuration", `${round(ms)}`, "按压时长")
 
   action editKeyPressColorDraft(v: string)
     keyPressColorDraft = v
 
   action setPressEffectColor(hex: string)
-    if hex.trim() == ""
+    let clean = hex.trim()
+    pressFxColorOverride = clean
+    triggerPressFxDemo()
+    if clean == ""
       onUpdateThemeField(editTarget, "mobile.keyboard.key.pressEffectColor", "null", "特效色")
     else
-      onUpdateThemeField(editTarget, "mobile.keyboard.key.pressEffectColor", `"${hex.trim()}"`, "特效色")
+      onUpdateThemeField(editTarget, "mobile.keyboard.key.pressEffectColor", `"${clean}"`, "特效色")
 
   action applyKeyPressColorDraft
     setPressEffectColor(keyPressColorDraft)
@@ -724,12 +782,18 @@ component SkinTab
     renameKbId = ""
     renameKbText = ""
 
-  action pressPreviewKey(k: string, r: number, c: number, overlay: string, swipeInfo: string)
+  action pressPreviewKey(k: string, r: number, c: number, colCount: number, glyph: string, overlay: string, swipeInfo: string)
     pressedKey = k
     pressedRow = r
     pressedCol = c
     pressedOverlay = overlay
     pressedSwipeInfo = swipeInfo
+    pressFxRow = r
+    pressFxCol = c
+    pressFxRowCount = stageKbRows.length > 0 ? stageKbRows.length : 4
+    pressFxColCount = colCount > 0 ? colCount : 9
+    pressFxGlyph = glyph != "" ? glyph : k
+    pressFxSeq = pressFxSeq + 1
     if k == "⌫"
       if previewQuery.length > 0
         onEditPreviewQuery(previewQuery.slice(0, previewQuery.length - 1))
@@ -747,6 +811,10 @@ component SkinTab
       previewKbLayer = previewKbLayer == "ascii" ? "rows" : "ascii"
     else
       onEditPreviewQuery(`${previewQuery}${previewShift ? k.toUpperCase() : k.toLowerCase()}`)
+
+  action clearPressedKeyHighlight
+    pressedRow = -1
+    pressedCol = -1
 
   action clearPressedPreview
     pressedKey = ""
@@ -808,7 +876,7 @@ component SkinTab
                 if pressedKey != ""
                   button press=clearPressedPreview padding="4px 10px" border-radius=999 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder
                     text (pressedOverlay != "" and pressedOverlay != "none" ? `试打：${pressedKey} · ${pressedOverlay} ×` : `试打：${pressedKey} ×`) font-size=11 font-weight=600 color=p.accent
-                button press=onTogglePreviewDark buttonStyle="bordered" -exact-control-size="small" testId="preview-dark-toggle"
+                button press=toggleDarkAndResetFx buttonStyle="bordered" -exact-control-size="small" testId="preview-dark-toggle"
                   image (previewDark ? "symbol:sparkles" : "symbol:moon")
                   text (previewDark ? "舞台：深色" : "舞台：浅色") color=p.ink
 
@@ -912,6 +980,9 @@ component SkinTab
                       button press=togglePreviewShift
                         background-color=(previewShift ? p.accent : p.controlBg) border-radius=6 padding="2px 7px"
                         text "⇧" font-size=10 font-weight=700 color=(previewShift ? p.accentFg : p.ink)
+                      button press=triggerPressFxDemo testId="preview-kb-demo-fx"
+                        background-color=p.accentSoft border-radius=6 padding="2px 8px" border-width=1 border-style="solid" border-color=p.accentBorder
+                        text "试按动效" font-size=10 font-weight=700 color=p.accent
 
                     column width=356 border-radius=15 overflow="hidden" position="relative"
                       background-color=preview.keyboard.kbBg
@@ -939,19 +1010,20 @@ component SkinTab
                             for kbRow in stageKbRows key=`kbr-${previewKbLayer}-${kbRow.index}`
                               row gap=4 width="100%"
                                 for k, ki in kbRow.keys key=`k-${previewKbLayer}-${kbRow.index}-${ki}-${k.label}`
-                                  button press=pressPreviewKey(k.action, k.rowIdx, k.colIdx, k.pressOverlay, `${k.swipeUpLabel != "" ? `↑${k.swipeUpLabel} ` : ""}${k.swipeDownLabel != "" ? `↓${k.swipeDownLabel} ` : ""}${k.swipeLeftLabel != "" ? `←${k.swipeLeftLabel} ` : ""}${k.swipeRightLabel != "" ? `→${k.swipeRightLabel} ` : ""}${k.longPressLabel != "" ? `长按:${k.longPressLabel}` : ""}`) flex=k.width min-width=0 height=38 border-radius=k.cornerRadius
+                                  button press=pressPreviewKey(k.action, k.rowIdx, k.colIdx, kbRow.keys.length, (previewShift and k.label.length == 1 ? k.label.toUpperCase() : k.label), k.pressOverlay, `${k.swipeUpLabel != "" ? `↑${k.swipeUpLabel} ` : ""}${k.swipeDownLabel != "" ? `↓${k.swipeDownLabel} ` : ""}${k.swipeLeftLabel != "" ? `←${k.swipeLeftLabel} ` : ""}${k.swipeRightLabel != "" ? `→${k.swipeRightLabel} ` : ""}${k.longPressLabel != "" ? `长按:${k.longPressLabel}` : ""}`) flex=k.width min-width=0 height=38 border-radius=k.cornerRadius
                                     background-color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? k.pressedBg : k.bg)
                                     background-image=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? "none" : k.bgGradient)
-                                    border-width=k.borderWidth border-style="solid" border-color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and k.pressEffect == "outline") ? k.pressEffectColor : k.borderColor)
+                                    border-width=k.borderWidth border-style="solid" border-color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and effPressEffect == "outline") ? effPressColor : k.borderColor)
                                     box-shadow=((pressedRow == k.rowIdx and pressedCol == k.colIdx) ? k.pressedBoxShadow : k.boxShadow)
-                                    scale=((pressedRow == k.rowIdx and pressedCol == k.colIdx) ? (k.pressEffect == "scale" ? 0.92 : (k.pressEffect == "bounce" or k.pressEffect == "jelly" or k.pressEffect == "labelPop" ? 1.07 : 1)) : ((pressedRow == k.rowIdx and (pressedCol == k.colIdx - 1 or pressedCol == k.colIdx + 1) and k.pressNeighbors == "shrink") ? 0.93 : 1))
-                                    translate=((pressedRow == k.rowIdx and pressedCol == k.colIdx) ? (k.pressEffect == "lift" ? "0px -3px" : (k.pressEffect == "sink" ? "0px 1.5px" : "0px 0px")) : ((pressedRow == k.rowIdx and pressedCol == k.colIdx - 1 and (k.pressNeighbors == "avoid" or k.pressNeighbors == "domino")) ? "2px 0px" : ((pressedRow == k.rowIdx and pressedCol == k.colIdx + 1 and (k.pressNeighbors == "avoid" or k.pressNeighbors == "domino")) ? "-2px 0px" : "0px 0px")))
+                                    scale=((pressedRow == k.rowIdx and pressedCol == k.colIdx) ? (effPressEffect == "scale" ? 0.92 : (effPressEffect == "bounce" or effPressEffect == "jelly" or effPressEffect == "labelPop" ? 1.07 : 1)) : ((pressedRow == k.rowIdx and (pressedCol == k.colIdx - 1 or pressedCol == k.colIdx + 1) and effPressNeighbors == "shrink") ? 0.93 : 1))
+                                    translate=((pressedRow == k.rowIdx and pressedCol == k.colIdx) ? (effPressEffect == "lift" ? "0px -3px" : (effPressEffect == "sink" ? "0px 1.5px" : "0px 0px")) : ((pressedRow == k.rowIdx and pressedCol == k.colIdx - 1 and (effPressNeighbors == "avoid" or effPressNeighbors == "domino")) ? "2px 0px" : ((pressedRow == k.rowIdx and pressedCol == k.colIdx + 1 and (effPressNeighbors == "avoid" or effPressNeighbors == "domino")) ? "-2px 0px" : "0px 0px")))
                                     display="flex" flex-direction="column" align-items="center" justify-content="center" gap=0 padding="1px 3px"
                                     if k.subLabel != ""
                                       text k.subLabel font-size=7.5 color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? k.pressedFg : k.hintFg) align-self=(k.hintAlign == "left" ? "flex-start" : (k.hintAlign == "right" ? "flex-end" : "center"))
                                     text (previewShift and k.label.length == 1 ? k.label.toUpperCase() : k.label) font-size=(k.label.length > 3 ? 10 : 12) font-weight=600 color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? k.pressedFg : k.fg)
                                     if k.bottomHint != ""
                                       text k.bottomHint font-size=7.5 color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? k.pressedFg : k.hintFg) align-self=(k.bottomHintAlign == "left" ? "flex-start" : (k.bottomHintAlign == "right" ? "flex-end" : "center"))
+                      canvas surface=kbPressFx(pressFxSeq, pressFxRow, pressFxCol, pressFxRowCount, pressFxColCount, pressFxGlyph, effPressEffect, effPressOverlay, effPressNeighbors, effPressDuration, effPressColor) position="absolute" inset=0 width="100%" height="100%" pointer-events="none" testId="kb-press-fx-canvas"
                     if pressedSwipeInfo.trim() != ""
                       row padding="3px 10px" border-radius=8 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder
                         text `该键手势：${pressedSwipeInfo}` font-size=10 font-family="monospace" color=p.accent
@@ -1061,7 +1133,7 @@ component SkinTab
                     border-width=(th.active ? 2 : 1) border-style="solid" border-color=(th.active ? p.accent : p.hairline)
                     box-shadow=(th.active ? (p.isDark ? "0 8px 22px #00000048" : "0 6px 18px #0f172a14") : (p.isDark ? "0 2px 10px #0000002e" : "0 2px 8px #0f172a08"))
 
-                    button press=onApplyTheme(th.id) disabled=busy width="100%" padding=0 border-radius=10 overflow="hidden"
+                    button press=applyThemeCard(th.id) disabled=busy width="100%" padding=0 border-radius=10 overflow="hidden"
                       column width="100%" padding="10px 10px 8px 10px" gap=7 border-radius=10 box-sizing="border-box" position="relative" overflow="hidden"
                         background-color=(previewDark ? th.darkBg : th.lightBg)
                         background-image=(previewDark ? th.darkGradient : th.lightGradient)
@@ -1099,7 +1171,7 @@ component SkinTab
                         row padding="3px 8px" border-radius=999 background-color=p.accent
                           text "当前" font-size=10 font-weight=700 color=p.accentFg
                       else
-                        button press=onApplyTheme(th.id) disabled=busy
+                        button press=applyThemeCard(th.id) disabled=busy
                           background-color=p.controlBg border-radius=999 padding="3px 9px"
                           text "应用" font-size=10 font-weight=600 color=p.ink
 
@@ -1135,7 +1207,7 @@ component SkinTab
                       text "PC 候选框"
                     button role="radio" aria-checked=(diyScope == "mobile") press=setDiyScope("mobile") testId="diy-scope-mobile"
                       text "移动端键盘"
-                  button press=onTogglePreviewDark buttonStyle="bordered" -exact-control-size="small" testId="diy-switch-appearance"
+                  button press=toggleDarkAndResetFx buttonStyle="bordered" -exact-control-size="small" testId="diy-switch-appearance"
                     text (previewDark ? "切到浅色层" : "切到深色层")
                   button press=onOpenDirectory("themes", "") buttonStyle="bordered" -exact-control-size="small" testId="diy-open-themes-dir"
                     text "主题目录"
@@ -1514,14 +1586,17 @@ component SkinTab
                   row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
                     column gap=2
                       text "按键按压特效 (Press FX)" font-size=15 font-weight=700 color=p.ink
-                      text "与 Android / iOS / Flutter 共享同一份 v3 主题特效合约，点击上方手机键盘预览即可试打验证" font-size=12 color=p.muted
-                    row padding="3px 10px" border-radius=999 background-color=p.accentSoft
-                      text `时长 ${round(preview.editor.pressDuration)} ms` font-size=11 font-weight=700 color=p.accent
+                      text "修改任意特效会自动在上方手机键盘实时演示，也可直接点击预览键盘任意按键或右侧按钮试看" font-size=12 color=p.muted
+                    row gap=8 align-items="center"
+                      row padding="3px 10px" border-radius=999 background-color=p.accentSoft
+                        text `时长 ${round(effPressDuration)} ms` font-size=11 font-weight=700 color=p.accent
+                      button press=triggerPressFxDemo buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="press-fx-demo-btn"
+                        text "试按预览动效"
 
                   view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=12
                     column gap=5
                       text "键帽主体特效 (pressEffect)" font-size=12 font-weight=600 color=p.muted
-                      select value=preview.editor.pressEffect change=setPressEffect aria-label="键帽特效" testId="press-effect-select" width="100%"
+                      select value=effPressEffect change=setPressEffect aria-label="键帽特效" testId="press-effect-select" width="100%"
                         option "下沉 (sink)" value="sink"
                         option "无 (none)" value="none"
                         option "缩放 (scale)" value="scale"
@@ -1537,7 +1612,7 @@ component SkinTab
 
                     column gap=5
                       text "粒子叠加特效 (pressOverlay)" font-size=12 font-weight=600 color=p.muted
-                      select value=preview.editor.pressOverlay change=setPressOverlay aria-label="叠加特效" testId="press-overlay-select" width="100%"
+                      select value=effPressOverlay change=setPressOverlay aria-label="叠加特效" testId="press-overlay-select" width="100%"
                         option "无 (none)" value="none"
                         option "光环 (ring)" value="ring"
                         option "火花 (sparkle)" value="sparkle"
@@ -1550,7 +1625,7 @@ component SkinTab
 
                     column gap=5
                       text "邻键联动特效 (pressNeighbors)" font-size=12 font-weight=600 color=p.muted
-                      select value=preview.editor.pressNeighbors change=setPressNeighbors aria-label="邻键特效" testId="press-neighbors-select" width="100%"
+                      select value=effPressNeighbors change=setPressNeighbors aria-label="邻键特效" testId="press-neighbors-select" width="100%"
                         option "无 (none)" value="none"
                         option "避让 (avoid)" value="avoid"
                         option "收缩 (shrink)" value="shrink"
@@ -1559,11 +1634,11 @@ component SkinTab
 
                   view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=12
                     column gap=4
-                      text `按压动画时长 (${round(preview.editor.pressDuration)} ms)` font-size=12 font-weight=600 color=p.muted
-                      input type="range" value=preview.editor.pressDuration min=0 max=200 step=5 change=setPressDuration accent-color=p.accent aria-label="按压时长" testId="press-duration-slider" width="100%"
+                      text `按压动画时长 (${round(effPressDuration)} ms)` font-size=12 font-weight=600 color=p.muted
+                      input type="range" value=effPressDuration min=0 max=200 step=5 change=setPressDuration accent-color=p.accent aria-label="按压时长" testId="press-duration-slider" width="100%"
                     column gap=4
                       row align-items="center" justify-content="space-between"
-                        text `特效色 (${preview.editor.pressEffectColor != "" ? preview.editor.pressEffectColor : "跟随强调色"})` font-size=12 font-weight=600 color=p.muted
+                        text `特效色 (${(pressFxColorOverride != "" ? pressFxColorOverride : preview.editor.pressEffectColor) != "" ? (pressFxColorOverride != "" ? pressFxColorOverride : preview.editor.pressEffectColor) : "跟随强调色"})` font-size=12 font-weight=600 color=p.muted
                         button press=setPressEffectColor("") disabled=busy
                           background-color=p.controlBg border-radius=7 padding="2px 8px"
                           text "跟随强调色" font-size=10 color=p.muted

@@ -158,7 +158,7 @@ component KeyTaoApp
   ))
 
   mutation op as shape ActionResult queue refreshes palette, summary, schemas, switches, imeUi, livePreview, packages, unifiedSchemes, localImport, packageSchemas, grammar, themes, keyboards, keyboardDoc, preview, libPackageSchemas, accountStats, userWords, dictPage, dictChain, pendingSync, submissionPreview, rimeSync, orphans, mobileKeySounds, appUpdate, logs, feed then afterOp
-  mutation audioOp as shape ActionResult parallel
+  mutation audioOp as shape ActionResult queue then afterAudioOp
 
   derive isBusy = pending(op) or feed.busy
 
@@ -184,6 +184,9 @@ component KeyTaoApp
 
   action afterOp
     notice = match op { case some(r) => r.message, case none => "" }
+
+  action afterAudioOp
+    notice = match audioOp { case some(r) => (not r.ok ? r.message : notice), case none => notice }
 
   action refreshAll
     refresh palette

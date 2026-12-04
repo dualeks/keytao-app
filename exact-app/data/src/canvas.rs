@@ -4,12 +4,17 @@
 //! - `schemeKeycaps(name: string, accent: string, dark: bool)`: sculpted 3D dual keycap cluster.
 //! - `miniKeycap(glyph: string, accent: string, dark: bool)`: crisp single 3D keycap icon badge.
 //! - `kbTexture(pattern: string, color: string, scale: number)`: Canvas Engine v2 procedural keyboard background texture (`grain`, `dots`, `grid`, `scanlines`).
+//! - `kbPressFx(...)`: 60fps Canvas 2D live preview for all 12 pressEffect body modes, 8 pressOverlay particle/text modes, 4 pressNeighbors modes, pressDuration, and pressEffectColor.
 
 use exact_runner::{
     exact_canvas::{Context2d, DrawError, Frame},
     Value,
 };
-use std::f64::consts::TAU;
+use std::{
+    f64::consts::{PI, TAU},
+    sync::{Mutex, OnceLock},
+    time::Instant,
+};
 
 pub fn draw(
     surface: &str,
@@ -22,6 +27,7 @@ pub fn draw(
         "schemeKeycaps" => draw_scheme_keycaps(args, ctx, frame),
         "miniKeycap" => draw_mini_keycap(args, ctx, frame),
         "kbTexture" => draw_kb_texture(args, ctx, frame),
+        "kbPressFx" => draw_kb_press_fx(args, ctx, frame),
         _ => Err(DrawError::Message(format!("unknown 2D surface `{surface}`"))),
     }
 }
@@ -494,4 +500,599 @@ fn relative_luminance(r: u8, g: u8, b: u8) -> f64 {
         }
     }
     0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+#[derive(Debug)]
+struct PressFxAnimState {
+    last_seq: u64,
+    started: Instant,
+}
+
+fn press_fx_anim_state() -> &'static Mutex<PressFxAnimState> {
+    static STATE: OnceLock<Mutex<PressFxAnimState>> = OnceLock::new();
+    STATE.get_or_init(|| {
+        Mutex::new(PressFxAnimState {
+            last_seq: 0,
+            started: Instant::now(),
+        })
+    })
+}
+
+fn ease_out_cubic(t: f64) -> f64 {
+    let u = (1.0 - t.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    1.0 - u * u * u
+}
+
+fn hsv_to_rgb(h_deg: f64, s: f64, v: f64) -> (u8, u8, u8) {
+    let h = ((h_deg % 360.0) + 360.0) % 360.0;
+    let c = v * s;
+    let x = c * (1.0 - (((h / 60.0) % 2.0) - 1.0).abs());
+    let m = v - c;
+    let (r1, g1, b1) = if h < 60.0 {
+        (c, x, 0.0)
+    } else if h < 120.0 {
+        (x, c, 0.0)
+    } else if h < 180.0 {
+        (0.0, c, x)
+    } else if h < 240.0 {
+        (0.0, x, c)
+    } else if h < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    (
+        ((r1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+        ((g1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+        ((b1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+    )
+}
+
+fn rgb_to_hue(r: u8, g: u8, b: u8) -> f64 {
+    let rf = r as f64 / 255.0;
+    let gf = g as f64 / 255.0;
+    let bf = b as f64 / 255.0;
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let d = max - min;
+    if d < 1e-5 {
+        return 215.0;
+    }
+    let h = if (max - rf).abs() < 1e-5 {
+        60.0 * (((gf - bf) / d) % 6.0)
+    } else if (max - gf).abs() < 1e-5 {
+        60.0 * (((bf - rf) / d) + 2.0)
+    } else {
+        60.0 * (((rf - gf) / d) + 4.0)
+    };
+    (h + 360.0) % 360.0
+}
+
+const PRESS_JITTER: [f64; 12] = [
+    0.12, 0.83, 0.45, 0.67, 0.29, 0.91, 0.05, 0.58, 0.36, 0.74, 0.18, 0.97,
+];
+
+const CONFETTI_RGB: [(u8, u8, u8); 5] = [
+    (0xff, 0x6f, 0xa5),
+    (0x3c, 0xcf, 0xa8),
+    (0xff, 0xc9, 0x3c),
+    (0x6c, 0x8c, 0xff),
+    (0xb9, 0x8c, 0xff),
+];
+
+/// 60fps interactive press-effects overlay canvas covering the mobile keyboard preview.
+fn draw_kb_press_fx(args: &[Value], ctx: &Context2d, frame: &Frame) -> Result<bool, DrawError> {
+    let w = frame.width;
+    let h = frame.height;
+    if w <= 0.0 || h <= 0.0 {
+        return Ok(false);
+    }
+    ctx.clear_rect(0.0, 0.0, w, h);
+
+    let seq = args.first().and_then(Value::as_number).unwrap_or(0.0).max(0.0) as u64;
+    if seq == 0 {
+        return Ok(false);
+    }
+
+    let row = args.get(1).and_then(Value::as_number).unwrap_or(1.0).max(0.0);
+    let col = args.get(2).and_then(Value::as_number).unwrap_or(4.0).max(0.0);
+    let row_count = args.get(3).and_then(Value::as_number).unwrap_or(4.0).clamp(1.0, 8.0);
+    let col_count = args.get(4).and_then(Value::as_number).unwrap_or(9.0).clamp(1.0, 14.0);
+    let raw_glyph = args.get(5).and_then(Value::as_str).unwrap_or("G");
+    let glyph: String = raw_glyph
+        .chars()
+        .find(|c| !c.is_whitespace())
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "键".to_string());
+    let press_effect = args.get(6).and_then(Value::as_str).unwrap_or("sink");
+    let press_overlay = args.get(7).and_then(Value::as_str).unwrap_or("none");
+    let press_neighbors = args.get(8).and_then(Value::as_str).unwrap_or("none");
+    let press_duration = args
+        .get(9)
+        .and_then(Value::as_number)
+        .unwrap_or(80.0)
+        .clamp(0.0, 200.0);
+    let raw_color = args.get(10).and_then(Value::as_str).unwrap_or("#2563EB");
+    let (r, g, b) = parse_hex_rgb(raw_color).unwrap_or((37, 99, 235));
+
+    let elapsed_ms = {
+        let mut st = press_fx_anim_state()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if st.last_seq != seq {
+            st.last_seq = seq;
+            st.started = Instant::now();
+        }
+        st.started.elapsed().as_secs_f64() * 1000.0
+    };
+
+    let instant = press_duration < 1.0;
+    let body_ms = if instant {
+        130.0
+    } else {
+        (press_duration * 2.6).clamp(180.0, 520.0)
+    };
+    let overlay_ms = if instant || press_overlay == "none" {
+        0.0
+    } else {
+        match press_overlay {
+            "ring" => (press_duration * 2.3).clamp(210.0, 560.0),
+            "sparkle" | "confetti" => (press_duration * 2.8).clamp(250.0, 640.0),
+            "stars" => (press_duration * 3.1).clamp(280.0, 680.0),
+            _ => (press_duration * 3.4).clamp(320.0, 740.0),
+        }
+    };
+    let neighbor_ms = if instant || press_neighbors == "none" {
+        0.0
+    } else if press_neighbors == "domino" {
+        (press_duration * 3.2).clamp(280.0, 680.0)
+    } else {
+        (press_duration * 2.4).clamp(210.0, 560.0)
+    };
+    let total_ms = body_ms.max(overlay_ms).max(neighbor_ms);
+    if elapsed_ms >= total_ms {
+        return Ok(false);
+    }
+
+    // Geometry aligned with `mobile-keyboard-preview` in `skin.contract`:
+    // top bar ~30px, key area padding 8px top/bottom, 6px left/right, row gap 6px, col gap 4px.
+    let bar_h = 30.0f64.min(h * 0.25);
+    let pad_x = 6.0;
+    let pad_top = 8.0;
+    let pad_bottom = 8.0;
+    let row_gap = 6.0;
+    let col_gap = 4.0;
+    let avail_h = (h - bar_h - pad_top - pad_bottom).max(32.0);
+    let key_h = ((avail_h - row_gap * (row_count - 1.0).max(0.0)) / row_count).clamp(24.0, 48.0);
+    let avail_w = (w - pad_x * 2.0).max(40.0);
+    let key_w = ((avail_w - col_gap * (col_count - 1.0).max(0.0)) / col_count).clamp(18.0, avail_w);
+    let clamped_row = row.min((row_count - 1.0).max(0.0));
+    let clamped_col = col.min((col_count - 1.0).max(0.0));
+    let kx = pad_x + clamped_col * (key_w + col_gap);
+    let ky = bar_h + pad_top + clamped_row * (key_h + row_gap);
+    let cx = kx + key_w * 0.5;
+    let cy = ky + key_h * 0.5;
+    let kr = 7.0;
+    let seed = (seq as usize) % PRESS_JITTER.len();
+
+    ctx.save();
+
+    // 1) Neighbor联动 FX Layer (avoid / shrink / domino / shake)
+    if neighbor_ms > 0.0 && elapsed_ms < neighbor_ms {
+        let nt = (elapsed_ms / neighbor_ms).clamp(0.0, 1.0);
+        let bell = (PI * nt).sin();
+        match press_neighbors {
+            "avoid" => {
+                let offsets = [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)];
+                ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.55 * bell));
+                ctx.set_line_width(1.8);
+                for (dc, dr) in offsets {
+                    let nc = clamped_col + dc;
+                    let nr = clamped_row + dr;
+                    if nc < 0.0 || nc >= col_count || nr < 0.0 || nr >= row_count {
+                        continue;
+                    }
+                    let nx = pad_x + nc * (key_w + col_gap) + dc * 4.5 * bell;
+                    let ny = bar_h + pad_top + nr * (key_h + row_gap) + dr * 3.5 * bell;
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(nx, ny, key_w, key_h, kr);
+                    ctx.stroke();
+                }
+            }
+            "shrink" => {
+                let offsets = [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)];
+                let inset = 3.2 * bell;
+                ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.55 * bell));
+                ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.12 * bell));
+                ctx.set_line_width(1.6);
+                for (dc, dr) in offsets {
+                    let nc = clamped_col + dc;
+                    let nr = clamped_row + dr;
+                    if nc < 0.0 || nc >= col_count || nr < 0.0 || nr >= row_count {
+                        continue;
+                    }
+                    let nx = pad_x + nc * (key_w + col_gap) + inset;
+                    let ny = bar_h + pad_top + nr * (key_h + row_gap) + inset;
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(
+                        nx,
+                        ny,
+                        (key_w - inset * 2.0).max(4.0),
+                        (key_h - inset * 2.0).max(4.0),
+                        (kr - 1.5).max(2.0),
+                    );
+                    ctx.fill();
+                    ctx.stroke();
+                }
+            }
+            "domino" => {
+                let diag = (w * w + h * h).sqrt().max(1.0);
+                let rows_i = row_count as i32;
+                let cols_i = col_count as i32;
+                for ri in 0..rows_i {
+                    for ci in 0..cols_i {
+                        if (ri as f64 - clamped_row).abs() < 0.5
+                            && (ci as f64 - clamped_col).abs() < 0.5
+                        {
+                            continue;
+                        }
+                        let nx = pad_x + (ci as f64) * (key_w + col_gap);
+                        let ny = bar_h + pad_top + (ri as f64) * (key_h + row_gap);
+                        let dist = ((nx + key_w * 0.5 - cx).hypot(ny + key_h * 0.5 - cy)) / diag;
+                        let local = ((nt - dist * 0.55) / 0.42).clamp(0.0, 1.0);
+                        if local <= 0.0 || local >= 1.0 {
+                            continue;
+                        }
+                        let k = (PI * local).sin();
+                        let dy = 3.0 * k;
+                        ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.22 * k));
+                        ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.55 * k));
+                        ctx.set_line_width(1.3);
+                        ctx.begin_path();
+                        let _ = ctx.round_rect_with_f64(nx, ny + dy, key_w, key_h, kr);
+                        ctx.fill();
+                        ctx.stroke();
+                    }
+                }
+            }
+            "shake" => {
+                let amp = (1.0 - nt) * (nt * 5.0 * PI).sin();
+                let shift = amp * 5.0;
+                ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.65 * (1.0 - nt)));
+                ctx.set_line_width(2.5);
+                ctx.begin_path();
+                ctx.move_to((2.0 + shift).max(1.0), bar_h + 6.0);
+                ctx.line_to((2.0 + shift).max(1.0), h - 6.0);
+                ctx.move_to((w - 2.0 + shift).min(w - 1.0), bar_h + 6.0);
+                ctx.line_to((w - 2.0 + shift).min(w - 1.0), h - 6.0);
+                ctx.stroke();
+            }
+            _ => {}
+        }
+    }
+
+    // 2) Keycap Body FX Layer (all 12 pressEffect modes)
+    if elapsed_ms < body_ms {
+        let bt = (elapsed_ms / body_ms).clamp(0.0, 1.0);
+        let bell = (PI * bt).sin();
+        let fade = 1.0 - bt;
+        if instant {
+            ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, 0.28)"));
+            ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, 0.72)"));
+            ctx.set_line_width(1.5);
+            ctx.begin_path();
+            let _ = ctx.round_rect_with_f64(kx, ky, key_w, key_h, kr);
+            ctx.fill();
+            ctx.stroke();
+        } else {
+            match press_effect {
+                "sink" => {
+                    let dy = 2.5 * bell;
+                    ctx.set_fill_style_str(&format!("rgba(0, 0, 0, {:.3})", 0.16 * bell));
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(kx, ky + dy, key_w, key_h, kr);
+                    ctx.fill();
+                    ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.45 * bell));
+                    ctx.set_line_width(1.4);
+                    ctx.stroke();
+                }
+                "none" => {
+                    ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.18 * bell));
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(kx, ky, key_w, key_h, kr);
+                    ctx.fill();
+                }
+                "scale" => {
+                    let s = 1.0 - 0.11 * bell;
+                    let sw = key_w * s;
+                    let sh = key_h * s;
+                    ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.22 * bell));
+                    ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.75 * bell));
+                    ctx.set_line_width(1.8);
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(cx - sw * 0.5, cy - sh * 0.5, sw, sh, kr * s);
+                    ctx.fill();
+                    ctx.stroke();
+                }
+                "bounce" => {
+                    let s = if bt < 0.42 {
+                        1.0 - 0.13 * (bt / 0.42)
+                    } else {
+                        let u = (bt - 0.42) / 0.58;
+                        0.87 + 0.25 * (PI * u).sin() + 0.13 * u
+                    };
+                    let sw = key_w * s;
+                    let sh = key_h * s;
+                    ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.20 * fade));
+                    ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.85 * fade));
+                    ctx.set_line_width(2.0);
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(cx - sw * 0.5, cy - sh * 0.5, sw, sh, kr);
+                    ctx.fill();
+                    ctx.stroke();
+                }
+                "jelly" => {
+                    let (sx, sy) = if bt < 0.3 {
+                        let u = bt / 0.3;
+                        (1.0 + 0.20 * u, 1.0 - 0.18 * u)
+                    } else if bt < 0.55 {
+                        let u = (bt - 0.3) / 0.25;
+                        (1.20 - 0.30 * u, 0.82 + 0.28 * u)
+                    } else if bt < 0.78 {
+                        let u = (bt - 0.55) / 0.23;
+                        (0.90 + 0.16 * u, 1.10 - 0.15 * u)
+                    } else {
+                        let u = (bt - 0.78) / 0.22;
+                        (1.06 - 0.06 * u, 0.95 + 0.05 * u)
+                    };
+                    let sw = key_w * sx;
+                    let sh = key_h * sy;
+                    ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.22 * fade));
+                    ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.85 * fade));
+                    ctx.set_line_width(2.0);
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(cx - sw * 0.5, cy - sh * 0.5, sw, sh, kr);
+                    ctx.fill();
+                    ctx.stroke();
+                }
+                "lift" => {
+                    let lift = -4.5 * bell;
+                    ctx.save();
+                    ctx.set_shadow_color(&format!("rgba(0, 0, 0, {:.3})", 0.35 * bell));
+                    ctx.set_shadow_blur(8.0);
+                    ctx.set_shadow_offset_y(4.0 * bell);
+                    ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.16 * bell));
+                    ctx.set_stroke_style_str(&format!("rgba(255, 255, 255, {:.3})", 0.75 * bell));
+                    ctx.set_line_width(1.6);
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(kx, ky + lift, key_w, key_h, kr);
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.restore();
+                }
+                "glow" => {
+                    ctx.save();
+                    ctx.set_shadow_color(&format!("rgba({r}, {g}, {b}, {:.3})", 0.92 * bell));
+                    ctx.set_shadow_blur(14.0 * bell);
+                    ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.28 * bell));
+                    ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.90 * bell));
+                    ctx.set_line_width(2.2);
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(kx, ky, key_w, key_h, kr);
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.restore();
+                }
+                "flash" => {
+                    ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.72 * fade));
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(kx, ky, key_w, key_h, kr);
+                    ctx.fill();
+                }
+                "ripple" => {
+                    ctx.save();
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(kx, ky, key_w, key_h, kr);
+                    ctx.clip();
+                    let max_r = (key_w * 0.5).hypot(key_h * 0.5) * 1.15;
+                    ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.55 * fade));
+                    ctx.begin_path();
+                    let _ = ctx.arc(cx, cy, max_r * ease_out_cubic(bt), 0.0, TAU);
+                    ctx.fill();
+                    ctx.restore();
+                }
+                "outline" => {
+                    ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.95 * fade));
+                    ctx.set_line_width((3.0 * bell).max(1.2));
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(kx + 1.0, ky + 1.0, (key_w - 2.0).max(4.0), (key_h - 2.0).max(4.0), kr);
+                    ctx.stroke();
+                }
+                "labelPop" => {
+                    let lift = -14.0 * bell;
+                    let scale = 1.0 + 0.55 * bell;
+                    ctx.save();
+                    let _ = ctx.translate(cx, cy + lift);
+                    let _ = ctx.scale(scale, scale);
+                    ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.24 * bell));
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(-12.0, -12.0, 24.0, 24.0, 7.0);
+                    ctx.fill();
+                    ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.98 * fade.max(bell)));
+                    ctx.set_font("700 16px -apple-system, sans-serif");
+                    ctx.set_text_align("center");
+                    ctx.set_text_baseline("middle");
+                    let _ = ctx.fill_text(&glyph, 0.0, 0.0);
+                    ctx.restore();
+                }
+                "colorCycle" => {
+                    let base_h = rgb_to_hue(r, g, b);
+                    let hue = (base_h + 47.0 * (seq as f64) + 120.0 * bt) % 360.0;
+                    let (cr, cg, cb) = hsv_to_rgb(hue, 0.85, 0.96);
+                    ctx.set_fill_style_str(&format!("rgba({cr}, {cg}, {cb}, {:.3})", 0.56 * fade));
+                    ctx.set_stroke_style_str(&format!("rgba({cr}, {cg}, {cb}, {:.3})", 0.92 * fade));
+                    ctx.set_line_width(1.8);
+                    ctx.begin_path();
+                    let _ = ctx.round_rect_with_f64(kx, ky, key_w, key_h, kr);
+                    ctx.fill();
+                    ctx.stroke();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // 3) Particle / Text Overlay FX Layer (all 8 pressOverlay modes)
+    if overlay_ms > 0.0 && elapsed_ms < overlay_ms {
+        let ot = (elapsed_ms / overlay_ms).clamp(0.0, 1.0);
+        let fade = 1.0 - ot;
+        match press_overlay {
+            "ring" => {
+                let k = 1.0 + 0.80 * ease_out_cubic(ot);
+                let rw = key_w * k;
+                let rh = key_h * k;
+                ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.92 * fade));
+                ctx.set_line_width(2.2);
+                ctx.begin_path();
+                let _ = ctx.round_rect_with_f64(cx - rw * 0.5, cy - rh * 0.5, rw, rh, kr * k);
+                ctx.stroke();
+            }
+            "sparkle" => {
+                let e = ease_out_cubic(ot);
+                ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", fade));
+                for i in 0..8 {
+                    let j = PRESS_JITTER[(i + seed) % PRESS_JITTER.len()];
+                    let angle = (i as f64) * (PI / 4.0) + 0.5 * j;
+                    let dist = (28.0 + 22.0 * j) * e;
+                    let px = cx + angle.cos() * dist;
+                    let py = cy + angle.sin() * dist;
+                    let rad = 3.4 * (1.0 - 0.5 * ot);
+                    ctx.begin_path();
+                    let _ = ctx.arc(px, py, rad, 0.0, TAU);
+                    ctx.fill();
+                }
+            }
+            "confetti" => {
+                let e = ease_out_cubic(ot);
+                for i in 0..12 {
+                    let j = PRESS_JITTER[(i + seed) % PRESS_JITTER.len()];
+                    let angle = (i as f64) * (PI / 6.0) + 0.5 * j;
+                    let dist = (28.0 + 24.0 * j) * e;
+                    let px = cx + angle.cos() * dist;
+                    let py = cy + angle.sin() * dist + 20.0 * ot * ot;
+                    let (cr, cg, cb) = CONFETTI_RGB[i % CONFETTI_RGB.len()];
+                    ctx.save();
+                    let _ = ctx.translate(px, py);
+                    let _ = ctx.rotate(j * TAU * ot);
+                    ctx.set_fill_style_str(&format!("rgba({cr}, {cg}, {cb}, {:.3})", fade));
+                    ctx.fill_rect(-2.5, -4.5, 5.0, 9.0);
+                    ctx.restore();
+                }
+            }
+            "stars" => {
+                let star_life = (overlay_ms - 140.0).max(120.0);
+                for i in 0..5 {
+                    let age = elapsed_ms - 36.0 * (i as f64);
+                    if age < 0.0 || age >= star_life {
+                        continue;
+                    }
+                    let p = age / star_life;
+                    let j = PRESS_JITTER[(i + seed) % PRESS_JITTER.len()];
+                    let j2 = PRESS_JITTER[(2 * i + 7 + seed) % PRESS_JITTER.len()];
+                    let px = cx + (j - 0.5) * 1.9 * key_w;
+                    let py = cy + (j2 - 0.5) * 1.7 * key_h;
+                    let sz = (10.0 + 8.0 * j) * (0.2 + 0.8 * p);
+                    let alpha = if p < 0.3 { p / 0.3 } else { (1.0 - p) / 0.7 };
+                    ctx.save();
+                    let _ = ctx.translate(px, py);
+                    let _ = ctx.rotate((PI * 0.5) * p);
+                    ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", alpha));
+                    ctx.begin_path();
+                    ctx.move_to(0.0, -0.5 * sz);
+                    ctx.line_to(0.14 * sz, -0.14 * sz);
+                    ctx.line_to(0.5 * sz, 0.0);
+                    ctx.line_to(0.14 * sz, 0.14 * sz);
+                    ctx.line_to(0.0, 0.5 * sz);
+                    ctx.line_to(-0.14 * sz, 0.14 * sz);
+                    ctx.line_to(-0.5 * sz, 0.0);
+                    ctx.line_to(-0.14 * sz, -0.14 * sz);
+                    ctx.close_path();
+                    ctx.fill();
+                    ctx.restore();
+                }
+            }
+            "bubble" => {
+                let by = cy - 42.0 * ot;
+                let s = 1.0 + 0.45 * ot;
+                ctx.save();
+                let _ = ctx.translate(cx, by);
+                let _ = ctx.scale(s, s);
+                ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.18 * fade));
+                ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.70 * fade));
+                ctx.set_line_width(1.4);
+                ctx.begin_path();
+                let _ = ctx.arc(0.0, 0.0, 12.0, 0.0, TAU);
+                ctx.fill();
+                ctx.stroke();
+                ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", fade));
+                ctx.set_font("700 15px -apple-system, sans-serif");
+                ctx.set_text_align("center");
+                ctx.set_text_baseline("middle");
+                let _ = ctx.fill_text(&glyph, 0.0, 0.0);
+                ctx.restore();
+            }
+            "wave" => {
+                let max_r = cx.max(w - cx).hypot(cy.max(h - cy));
+                ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.82 * fade));
+                ctx.set_line_width(3.0);
+                ctx.begin_path();
+                let _ = ctx.arc(cx, cy, max_r * ot, 0.0, TAU);
+                ctx.stroke();
+            }
+            "ink" => {
+                let scale = 0.25 + 1.15 * ease_out_cubic(ot);
+                for i in 0..3 {
+                    let j = PRESS_JITTER[(i + seed) % PRESS_JITTER.len()];
+                    let rx = key_w * (0.48 + 0.36 * j) * scale;
+                    let ry = rx * (0.78 + 0.38 * j);
+                    ctx.save();
+                    let _ = ctx.translate(cx, cy);
+                    let _ = ctx.rotate(j * TAU);
+                    ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.36 * fade));
+                    ctx.begin_path();
+                    let _ = ctx.ellipse(0.0, 0.0, rx, ry, 0.0, 0.0, TAU);
+                    ctx.fill();
+                    ctx.restore();
+                }
+            }
+            "charFly" => {
+                let e = ease_out_cubic(ot);
+                let ax = 36.0;
+                let ay = bar_h * 0.5;
+                let fx = cx + (ax - cx) * e;
+                let fy = cy + (ay - cy) * e - 18.0 * (PI * e).sin();
+                let s = 1.05 - 0.38 * ot;
+                // Faint trajectory trail
+                ctx.set_stroke_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", 0.38 * fade));
+                ctx.set_line_width(1.8);
+                ctx.begin_path();
+                ctx.move_to(cx, cy);
+                ctx.line_to(fx, fy);
+                ctx.stroke();
+                ctx.save();
+                let _ = ctx.translate(fx, fy);
+                let _ = ctx.scale(s, s);
+                ctx.set_fill_style_str(&format!("rgba({r}, {g}, {b}, {:.3})", fade));
+                ctx.set_font("700 17px -apple-system, sans-serif");
+                ctx.set_text_align("center");
+                ctx.set_text_baseline("middle");
+                let _ = ctx.fill_text(&glyph, 0.0, 0.0);
+                ctx.restore();
+            }
+            _ => {}
+        }
+    }
+
+    ctx.restore();
+    Ok(true)
 }

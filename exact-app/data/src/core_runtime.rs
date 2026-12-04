@@ -1960,6 +1960,18 @@ fn load_mobile_key_sounds(state: &RuntimeState) -> MobileKeySoundModel {
         &state.host.root,
         String::new(),
     );
+    if state.host.root.is_dir() {
+        let _ = keytao_app_core::ime_settings::ensure_builtin_key_sounds_materialized(
+            &state.host.root,
+            "system",
+        );
+        if keytao_app_core::ime_settings::is_synthesizable_key_sound_profile(&s.profile) {
+            let _ = keytao_app_core::ime_settings::ensure_builtin_key_sounds_materialized(
+                &state.host.root,
+                &s.profile,
+            );
+        }
+    }
     let library = s
         .library
         .into_iter()
@@ -3470,31 +3482,71 @@ fn preview_key_sound(state: &RuntimeState, profile: &str, slot: &str) -> ActionR
             )
             .volume as f32
                 / 100.0;
-            #[cfg(target_os = "macos")]
-            {
-                let _ = std::process::Command::new("afplay")
-                    .arg("-v")
-                    .arg(format!("{:.2}", vol.clamp(0.05, 1.0)))
-                    .arg(&path)
-                    .spawn();
+            if vol <= 0.0 {
+                return ActionResult {
+                    ok: true,
+                    message: "当前按键音量为 0%（已静音）".into(),
+                };
             }
-            #[cfg(target_os = "linux")]
-            {
-                let _ = vol;
-                if std::process::Command::new("paplay").arg(&path).spawn().is_err() {
-                    let _ = std::process::Command::new("aplay").arg(&path).spawn();
+            let spawn_err: Option<String> = {
+                #[cfg(target_os = "macos")]
+                {
+                    std::process::Command::new("afplay")
+                        .arg("-v")
+                        .arg(format!("{:.2}", vol.clamp(0.05, 1.0)))
+                        .arg(&path)
+                        .spawn()
+                        .err()
+                        .map(|e| format!("无法启动 afplay：{e}"))
                 }
-            }
-            #[cfg(windows)]
-            {
-                let _ = vol;
-                let escaped = path.to_string_lossy().replace('\'', "''");
-                let ps = format!(
-                    "(New-Object Media.SoundPlayer '{escaped}').PlaySync()"
-                );
-                let _ = std::process::Command::new("powershell")
-                    .args(["-NoProfile", "-Command", &ps])
-                    .spawn();
+                #[cfg(target_os = "linux")]
+                {
+                    let pa_vol = (vol.clamp(0.05, 1.0) * 65536.0).round() as u32;
+                    let tried = std::process::Command::new("paplay")
+                        .arg(format!("--volume={pa_vol}"))
+                        .arg(&path)
+                        .spawn()
+                        .or_else(|_| {
+                            std::process::Command::new("ffplay")
+                                .args(["-nodisp", "-autoexit", "-loglevel", "quiet"])
+                                .arg(&path)
+                                .spawn()
+                        })
+                        .or_else(|_| {
+                            std::process::Command::new("aplay")
+                                .arg("-q")
+                                .arg(&path)
+                                .spawn()
+                        });
+                    tried.err().map(|e| format!("无法播放音频（需要 paplay / ffplay / aplay）：{e}"))
+                }
+                #[cfg(windows)]
+                {
+                    let lower = path.to_string_lossy().to_ascii_lowercase();
+                    let script = if lower.ends_with(".wav") {
+                        "(New-Object Media.SoundPlayer $env:KEYTAO_SOUND_FILE).PlaySync()"
+                    } else {
+                        "Add-Type -AssemblyName presentationCore; $p = New-Object System.Windows.Media.MediaPlayer; $p.Volume = [double]$env:KEYTAO_SOUND_VOL; $p.Open([Uri]$env:KEYTAO_SOUND_FILE); Start-Sleep -Milliseconds 120; $p.Play(); $ms = if ($p.NaturalDuration.HasTimeSpan) { [Math]::Min(2000, [int]$p.NaturalDuration.TimeSpan.TotalMilliseconds + 150) } else { 600 }; Start-Sleep -Milliseconds $ms; $p.Stop(); $p.Close()"
+                    };
+                    std::process::Command::new("powershell")
+                        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+                        .env("KEYTAO_SOUND_FILE", &path)
+                        .env("KEYTAO_SOUND_VOL", format!("{:.2}", vol.clamp(0.05, 1.0)))
+                        .spawn()
+                        .err()
+                        .map(|e| format!("无法播放音频：{e}"))
+                }
+                #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+                {
+                    let _ = vol;
+                    None
+                }
+            };
+            if let Some(err) = spawn_err {
+                return ActionResult {
+                    ok: false,
+                    message: err,
+                };
             }
             ActionResult {
                 ok: true,
@@ -3506,11 +3558,7 @@ fn preview_key_sound(state: &RuntimeState, profile: &str, slot: &str) -> ActionR
         }
         Ok(_) => ActionResult {
             ok: false,
-            message: if profile == "system" {
-                "系统默认按键音由移动设备系统直接播放".into()
-            } else {
-                "当前槽位尚未导入自定义音频".into()
-            },
+            message: "当前槽位尚未配置可试听的音频".into(),
         },
         Err(err) => ActionResult {
             ok: false,
