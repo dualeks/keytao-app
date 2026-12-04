@@ -49,7 +49,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends rustup \
     && EXACT_RUST="$(sed -n 's/^channel = "\(.*\)"/\1/p' /tmp/exact-rust-toolchain.toml)" \
     && rustup default "$KEYTAO_RUST" \
     && if [ -n "$EXACT_RUST" ] && [ "$EXACT_RUST" != "$KEYTAO_RUST" ]; then \
-         rustup toolchain install --no-self-update "$EXACT_RUST" --profile minimal; \
+         rustup toolchain install --no-self-update "$EXACT_RUST" --profile minimal -c llvm-tools; \
        fi \
     && rustup show
 

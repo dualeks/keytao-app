@@ -15,7 +15,6 @@ tar -C /app \
   --exclude='third_party/exact/.git' \
   --exclude='third_party/exact/node_modules' \
   --exclude='third_party/exact/target' \
-  --exclude='third_party/exact/docs' \
   --exclude='.git' \
   -cf - Cargo.toml Cargo.lock .cargo crates \
   docs/themes/recipes packaging/icons packaging/linux scripts \

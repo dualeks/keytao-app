@@ -159,6 +159,26 @@ impl SchemeHost for ExactHost {
     fn write_reload_stamp(&self, _root: &Path) -> Result<Option<PathBuf>, String> {
         keytao_core::ReloadStamp::write(&self.root).map(Some)
     }
+
+    #[cfg(target_os = "windows")]
+    fn publish_english_addon(&self) -> Result<(), String> {
+        keytao_app_core::windows_public_schemas::publish_english_addon(&self.core)
+    }
+
+    #[cfg(target_os = "windows")]
+    fn remove_public_schema(&self, id: &str, files: &[PathBuf]) -> Result<(), String> {
+        keytao_app_core::windows_public_schemas::remove_schema(id, files)
+    }
+
+    #[cfg(target_os = "windows")]
+    fn publish_english_settings(&self, enabled: bool) -> Result<(), String> {
+        ImeHost::publish_english_settings(self, enabled)
+    }
+
+    #[cfg(target_os = "windows")]
+    fn publish_wanxiang_sources(&self, files: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+        keytao_app_core::windows_public_schemas::publish_source_files(files)
+    }
 }
 
 #[derive(Default)]
@@ -1659,12 +1679,12 @@ async fn load_summary(state: &RuntimeState) -> AppSummary {
     ) = {
         match keytao_app_core::ime_status::windows::windows_ime_status(state.core.clone()).await {
             Ok(st) => {
-                let installed = st.registered && st.dll_exists;
-                let detail = if st.dll_path.is_empty() {
-                    st.user_data_dir
-                } else {
-                    st.dll_path
-                };
+                let installed = st.registered && st.registered_dll;
+                let detail = st
+                    .dll_path
+                    .filter(|p| !p.is_empty())
+                    .or_else(|| st.user_data_dir.filter(|p| !p.is_empty()))
+                    .unwrap_or_default();
                 (
                     false,
                     String::new(),

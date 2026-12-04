@@ -142,6 +142,7 @@ jobs:
         if: matrix.os_name != 'linux' && needs.prepare.outputs.exact-rust-toolchain != needs.prepare.outputs.rust-toolchain
         with:
           toolchain: ${{ needs.prepare.outputs.exact-rust-toolchain }}
+          components: llvm-tools
           targets: ${{ matrix.os_name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.os_name == 'windows' && 'x86_64-pc-windows-msvc' || '' }}
 
       - uses: Swatinem/rust-cache@v2
