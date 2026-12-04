@@ -159,6 +159,8 @@ pub struct AppState {
     pub follow_account_sync: bool,
     pub synced_schemes: BTreeSet<String>,
     pub last_scheme_sync_at: Option<String>,
+    #[serde(default)]
+    pub scheme_profile_dirty: bool,
     pub scheme_cloud_ids: BTreeMap<String, String>,
     pub last_deploy: Option<crate::deploy::DeployRecord>,
 }
@@ -193,6 +195,8 @@ struct StoredAppState {
     #[serde(default)]
     synced_schemes: BTreeSet<String>,
     last_scheme_sync_at: Option<String>,
+    #[serde(default)]
+    scheme_profile_dirty: bool,
     #[serde(default)]
     scheme_cloud_ids: BTreeMap<String, String>,
     last_deploy: Option<crate::deploy::DeployRecord>,
@@ -238,6 +242,7 @@ impl From<StoredAppState> for AppState {
             follow_account_sync: state.follow_account_sync,
             synced_schemes: state.synced_schemes,
             last_scheme_sync_at: state.last_scheme_sync_at,
+            scheme_profile_dirty: state.scheme_profile_dirty,
             scheme_cloud_ids: state.scheme_cloud_ids,
             last_deploy: state.last_deploy,
         }

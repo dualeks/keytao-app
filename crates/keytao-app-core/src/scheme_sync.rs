@@ -214,6 +214,18 @@ fn sanitize_settings(input: &Value) -> Value {
                     "backspace_gesture_mode",
                     &["selectThenDelete", "immediate"][..],
                 ),
+                (
+                    "key_sound_profile",
+                    &[
+                        "system",
+                        "mechanical_blue",
+                        "mechanical_brown",
+                        "mahjong_thock",
+                        "typewriter",
+                        "waterdrop",
+                        "custom",
+                    ][..],
+                ),
             ][..],
         ),
         (
@@ -223,7 +235,11 @@ fn sanitize_settings(input: &Value) -> Value {
                 "hide_candidate_panel",
                 "show_tray_mode_indicator",
             ][..],
-            &[("font_size", 10.0, 36.0), ("corner_radius", 0.0, 28.0)][..],
+            &[
+                ("font_size", 10.0, 36.0),
+                ("corner_radius", 0.0, 28.0),
+                ("candidate_panel_max_width", 240.0, 1200.0),
+            ][..],
             &[
                 ("color_scheme", &["auto", "light", "dark"][..]),
                 ("orientation", &["horizontal", "vertical"][..]),
@@ -261,6 +277,26 @@ fn sanitize_settings(input: &Value) -> Value {
                 .is_some_and(Value::is_null)
             {
                 settings["corner_radius"] = Value::Null;
+            }
+            if input[group]
+                .get("candidate_panel_max_width")
+                .is_some_and(Value::is_null)
+            {
+                settings["candidate_panel_max_width"] = Value::Null;
+            }
+            if let Some(theme_id) = input[group]["theme_id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|id| {
+                    !id.is_empty()
+                        && id.len() <= 128
+                        && !id.contains("..")
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+                })
+            {
+                settings["theme_id"] = json!(theme_id);
             }
             for key in ["accent_color", "background_color"] {
                 if input[group][key].as_str().is_some_and(|v| {
@@ -322,7 +358,8 @@ pub fn sync_state(core: &Core) -> Value {
     let state = core.state();
     json!({"settings":sanitize_settings(&state.scheme_sync_settings),
         "follow_account_sync":state.follow_account_sync,"synced_schemes":state.synced_schemes,
-        "last_sync_at":state.last_scheme_sync_at})
+        "last_sync_at":state.last_scheme_sync_at,
+        "profile_dirty":state.scheme_profile_dirty})
 }
 
 pub fn set_preferences(
@@ -346,8 +383,39 @@ pub fn set_preferences(
                 state.synced_schemes.remove(key);
             }
         }
-        if let Some(settings) = settings {
-            state.scheme_sync_settings = sanitize_settings(&settings);
+        if let Some(mut settings) = settings {
+            let explicit_dirty = settings.get("_sync_dirty").and_then(Value::as_bool);
+            let ack_sync_at = settings
+                .get("_ack_sync_at")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|v| !v.is_empty() && v.len() <= 64)
+                .map(str::to_owned);
+            let meta_only = settings
+                .get("_meta_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if let Some(map) = settings.as_object_mut() {
+                map.remove("_sync_dirty");
+                map.remove("_ack_sync_at");
+                map.remove("_meta_only");
+            }
+            if let Some(ts) = ack_sync_at {
+                state.last_scheme_sync_at = Some(ts);
+            }
+            if !meta_only {
+                let prev_synced = sanitize_profile_settings(&state.scheme_sync_settings);
+                let next_sanitized = sanitize_settings(&settings);
+                let next_synced = sanitize_profile_settings(&next_sanitized);
+                state.scheme_sync_settings = next_sanitized;
+                if let Some(dirty) = explicit_dirty {
+                    state.scheme_profile_dirty = dirty;
+                } else if next_synced != prev_synced {
+                    state.scheme_profile_dirty = true;
+                }
+            } else if let Some(dirty) = explicit_dirty {
+                state.scheme_profile_dirty = dirty;
+            }
         }
     })?;
     Ok(sync_state(core))
@@ -393,10 +461,15 @@ fn checked_profile(profile: Value) -> Result<SchemeProfile, CoreError> {
 
 pub async fn apply_profile_at(
     core: &Core,
-    profile: Value,
+    mut profile: Value,
     user_root: &Path,
     api_base: &str,
 ) -> Result<Value, CoreError> {
+    let cloud_update_at = profile
+        .as_object_mut()
+        .and_then(|map| map.remove("_cloud_update_at"))
+        .and_then(|value| value.as_str().map(str::trim).map(str::to_owned))
+        .filter(|value| !value.is_empty() && value.len() <= 64);
     let profile = checked_profile(profile)?;
     core.update_state(|state| {
         let mut settings = profile.settings.clone();
@@ -449,6 +522,12 @@ pub async fn apply_profile_at(
                 .await?;
         }
     }
+    core.update_state(|state| {
+        state.scheme_profile_dirty = false;
+        if let Some(ts) = cloud_update_at.as_ref() {
+            state.last_scheme_sync_at = Some(ts.clone());
+        }
+    })?;
     Ok(json!({"active_scheme":profile.active_scheme,"settings":profile.settings,"skipped":skipped}))
 }
 
@@ -476,25 +555,34 @@ pub(crate) async fn upload_profile_at(core: &Core, api_base: &str) -> Result<Val
     let response = crate::account::ApiClient::new(core, api_base)
         .request(reqwest::Method::PUT, "/api/user/scheme-profile", Some(body))
         .await?;
-    profile_response(core, response)
+    profile_response(core, response, true)
 }
 
 pub(crate) async fn fetch_profile_at(core: &Core, api_base: &str) -> Result<Value, CoreError> {
     let response = crate::account::ApiClient::new(core, api_base)
         .request(reqwest::Method::GET, "/api/user/scheme-profile", None)
         .await?;
-    profile_response(core, response)
+    profile_response(core, response, false)
 }
 
-fn profile_response(core: &Core, response: Value) -> Result<Value, CoreError> {
+fn profile_response(
+    core: &Core,
+    response: Value,
+    record_sync: bool,
+) -> Result<Value, CoreError> {
     let profile = if response["profile"].is_null() {
         Value::Null
     } else {
         serde_json::to_value(checked_profile(response["profile"].clone())?)?
     };
     let updated_at = response["updateAt"].as_str().map(str::to_owned);
-    if updated_at.is_some() {
-        core.update_state(|state| state.last_scheme_sync_at = updated_at.clone())?;
+    if record_sync {
+        core.update_state(|state| {
+            if let Some(ts) = updated_at.as_ref() {
+                state.last_scheme_sync_at = Some(ts.clone());
+            }
+            state.scheme_profile_dirty = false;
+        })?;
     }
     Ok(json!({"profile":profile,"updateAt":updated_at}))
 }

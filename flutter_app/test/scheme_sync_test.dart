@@ -11,7 +11,11 @@ class SyncCore implements RustLibApi {
   bool enabled = false;
   int accountId = 1;
   Map<String, dynamic>? cloudProfile;
+  String? cloudUpdateAt;
+  String? lastSyncAt;
+  bool profileDirty = false;
   Map<String, dynamic>? savedSettings;
+  final appliedThemes = <String>[];
   String? accentOverride;
   String? writtenAccent;
   double? radius;
@@ -53,16 +57,32 @@ class SyncCore implements RustLibApi {
       background = invocation.namedArguments[#backgroundColor] as String;
       return Future<ImeUiSettingsDto>.value(ui);
     }
+    if (method.contains('ApplyTheme')) {
+      final id = invocation.namedArguments[#id] as String;
+      appliedThemes.add(id);
+      return Future<void>.value();
+    }
     if (method.contains('GetSchemeSyncState') ||
         method.contains('SetSchemeSyncPreferences')) {
       if (invocation.namedArguments[#settingsJson] case final String json) {
-        savedSettings = jsonDecode(json) as Map<String, dynamic>;
+        final decoded = Map<String, dynamic>.from(jsonDecode(json) as Map);
+        final metaOnly = decoded.remove('_meta_only') == true;
+        final ack = decoded.remove('_ack_sync_at') as String?;
+        final dirty = decoded.remove('_sync_dirty') as bool?;
+        if (ack != null && ack.isNotEmpty) lastSyncAt = ack;
+        if (dirty != null) profileDirty = dirty;
+        if (!metaOnly) {
+          savedSettings = decoded;
+          if (dirty == null) profileDirty = true;
+        }
       }
       return Future<String>.value(
         jsonEncode({
           'settings': savedSettings ?? <String, dynamic>{},
           'follow_account_sync': enabled,
           'synced_schemes': ['keytao'],
+          'last_sync_at': lastSyncAt,
+          'profile_dirty': profileDirty,
         }),
       );
     }
@@ -72,15 +92,23 @@ class SyncCore implements RustLibApi {
       );
     }
     if (method.contains('FetchSchemeProfile')) {
-      return Future<String>.value(jsonEncode({'profile': cloudProfile}));
+      return Future<String>.value(
+        jsonEncode({
+          'profile': cloudProfile,
+          if (cloudUpdateAt != null) 'updateAt': cloudUpdateAt,
+        }),
+      );
     }
     if (method.contains('ExportSchemeProfile')) {
       return Future<String>.value(jsonEncode(profile));
     }
     if (method.contains('ApplySchemeProfile')) {
-      return Future<String>.value(
-        invocation.namedArguments[#profileJson] as String,
-      );
+      final raw = jsonDecode(invocation.namedArguments[#profileJson] as String)
+          as Map<String, dynamic>;
+      final ack = raw.remove('_cloud_update_at') as String?;
+      if (ack != null && ack.isNotEmpty) lastSyncAt = ack;
+      profileDirty = false;
+      return Future<String>.value(jsonEncode(raw));
     }
     if (method.contains('ListInstalledPackages')) {
       return Future<List<InstalledPackageDto>>.value([]);
@@ -92,8 +120,10 @@ class SyncCore implements RustLibApi {
       return Future<String>.value('{}');
     }
     if (method.contains('UploadSchemeProfile')) {
+      lastSyncAt = '2026-11-11T08:00:00Z';
+      profileDirty = false;
       return Future<String>.value(
-        jsonEncode({'profile': profile, 'updateAt': '2026-11-11T08:00:00Z'}),
+        jsonEncode({'profile': profile, 'updateAt': lastSyncAt}),
       );
     }
     throw StateError('Unexpected bridge call: $method');
@@ -408,4 +438,113 @@ void main() {
       hasLength(1),
     );
   });
+
+  testWidgets('switching theme records theme_id and auto-uploads to cloud', (
+    tester,
+  ) async {
+    api.enabled = true;
+    api.lastSyncAt = '2026-12-04T08:00:00Z';
+    api.cloudUpdateAt = '2026-12-04T08:00:00Z';
+    api.cloudProfile = {...api.profile};
+    await controller.loadSchemeSyncState();
+    await controller.reloadAccountSession();
+    expect(controller.pendingCloudProfile, isNull);
+
+    await controller.themeLibraryAction(
+      () async {},
+      refresh: true,
+      appliedThemeId: 'keytao.neumorphism',
+    );
+    expect(api.savedSettings!['ime_ui']['theme_id'], 'keytao.neumorphism');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(
+      api.calls.where((call) => call.contains('UploadSchemeProfile')),
+      hasLength(1),
+    );
+  });
+
+  testWidgets(
+    'unfinished local edit on unchanged cloud auto-uploads without prompting on reopen',
+    (tester) async {
+      api.enabled = true;
+      api.lastSyncAt = '2026-12-04T08:00:00Z';
+      api.profileDirty = true;
+      api.cloudUpdateAt = '2026-12-04T08:00:00Z';
+      api.profile['settings'] = {
+        'ime_ui': {'theme_id': 'keytao.neumorphism', 'color_scheme': 'dark'},
+      };
+      api.cloudProfile = {
+        ...api.profile,
+        'settings': {
+          'ime_ui': {'theme_id': 'keytao.default', 'color_scheme': 'auto'},
+        },
+      };
+
+      await controller.loadSchemeSyncState();
+      await controller.reloadAccountSession();
+      expect(controller.pendingCloudProfile, isNull);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(
+        api.calls.where((call) => call.contains('UploadSchemeProfile')),
+        hasLength(1),
+      );
+      expect(controller.lastSchemeSyncAt, '2026-11-11T08:00:00Z');
+    },
+  );
+
+  testWidgets(
+    'newer remote update prompts once, applies theme_id, or remembers dismissal on reopen',
+    (tester) async {
+      api.enabled = true;
+      api.lastSyncAt = '2026-12-04T08:00:00Z';
+      api.cloudUpdateAt = '2026-12-04T09:30:00Z';
+      api.profile['settings'] = {
+        'ime_ui': {'theme_id': 'keytao.default'},
+      };
+      api.cloudProfile = {
+        ...api.profile,
+        'settings': {
+          'ime_ui': {'theme_id': 'keytao.liquid_glass'},
+        },
+      };
+
+      await controller.loadSchemeSyncState();
+      await controller.reloadAccountSession();
+      expect(controller.pendingCloudProfile, isNotNull);
+      expect(controller.lastSchemeSyncAt, '2026-12-04T08:00:00Z');
+
+      // Dismissing records the cloud timestamp and schedules upload of local settings.
+      controller.dismissCloudProfileOffer();
+      expect(controller.pendingCloudProfile, isNull);
+      expect(api.lastSyncAt, '2026-12-04T09:30:00Z');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(
+        api.calls.where((call) => call.contains('UploadSchemeProfile')),
+        hasLength(1),
+      );
+
+      // Applying a newer cloud profile applies its theme_id too.
+      controller.dispose();
+      api.appliedThemes.clear();
+      api.lastSyncAt = '2026-12-04T08:00:00Z';
+      api.cloudUpdateAt = '2026-12-04T10:00:00Z';
+      controller = AppController(
+        info: const BridgeInfo(
+          platform: BridgePlatform.macOs,
+          appVersion: 'test',
+          userRoot: '/local/rime',
+        ),
+      );
+      await controller.loadSchemeSyncState();
+      await controller.reloadAccountSession();
+      expect(controller.pendingCloudProfile, isNotNull);
+      expect(await controller.applyCloudProfile(), isTrue);
+      expect(api.appliedThemes, ['keytao.liquid_glass']);
+      expect(controller.lastSchemeSyncAt, '2026-12-04T10:00:00Z');
+      expect(api.lastSyncAt, '2026-12-04T10:00:00Z');
+    },
+  );
 }

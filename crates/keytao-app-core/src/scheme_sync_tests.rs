@@ -416,3 +416,107 @@ async fn cloud_reference_for_another_scheme_is_rejected_before_storing() {
     assert!(error.to_string().contains("来源不匹配"), "{error}");
     assert!(core.state().installed_packages.is_empty());
 }
+
+#[tokio::test]
+async fn fetch_does_not_overwrite_last_sync_at_and_dirty_state_persists_across_restart() {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+    let (dir, core) = fixture();
+
+    // Theme & key sound profile sanitize cleanly and mark profile_dirty on disk.
+    let saved = set_preferences(
+        &core,
+        Some(true),
+        None,
+        None,
+        Some(json!({
+            "ime_ui": {
+                "theme_id": "keytao.neumorphism",
+                "color_scheme": "dark",
+                "candidate_panel_max_width": 640.0
+            },
+            "android": {
+                "key_sound_enabled": false,
+                "key_sound_profile": "mahjong_thock"
+            }
+        })),
+    )
+    .unwrap();
+    assert_eq!(saved["profile_dirty"], json!(true));
+    assert_eq!(saved["settings"]["ime_ui"]["theme_id"], "keytao.neumorphism");
+    assert_eq!(saved["settings"]["android"]["key_sound_profile"], "mahjong_thock");
+    assert_eq!(saved["last_sync_at"], Value::Null);
+
+    // Restarting before upload completes preserves profile_dirty = true on disk.
+    let env = core.env().clone();
+    drop(core);
+    let restarted = Core::new(env, Arc::new(Sink)).unwrap();
+    assert_eq!(sync_state(&restarted)["profile_dirty"], json!(true));
+    assert_eq!(sync_state(&restarted)["last_sync_at"], Value::Null);
+
+    // Fetch returns a remote timestamp, but MUST NOT overwrite last_sync_at or clear dirty.
+    let exported = export_profile(&restarted).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server_profile = exported.clone();
+    let task = tokio::spawn(async move {
+        for body in [
+            json!({"profile": server_profile, "updateAt": "2026-12-04T09:00:00Z"}),
+            json!({"profile": server_profile, "updateAt": "2026-12-04T10:00:00Z"}),
+        ] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut bytes = Vec::new();
+            loop {
+                let mut buffer = [0; 2048];
+                let count = stream.read(&mut buffer).await.unwrap();
+                assert_ne!(count, 0);
+                bytes.extend_from_slice(&buffer[..count]);
+                if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&bytes[..end]).to_lowercase();
+                    let length = headers
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length: "))
+                        .map(|v| v.parse::<usize>().unwrap())
+                        .unwrap_or(0);
+                    if bytes.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            let payload = body.to_string();
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                        payload.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        }
+    });
+
+    let fetched = fetch_profile_at(&restarted, &url).await.unwrap();
+    assert_eq!(fetched["updateAt"], "2026-12-04T09:00:00Z");
+    assert_eq!(sync_state(&restarted)["last_sync_at"], Value::Null);
+    assert_eq!(sync_state(&restarted)["profile_dirty"], json!(true));
+
+    // Upload succeeds -> records last_sync_at and clears profile_dirty.
+    let uploaded = upload_profile_at(&restarted, &url).await.unwrap();
+    task.await.unwrap();
+    assert_eq!(uploaded["updateAt"], "2026-12-04T10:00:00Z");
+    assert_eq!(sync_state(&restarted)["last_sync_at"], "2026-12-04T10:00:00Z");
+    assert_eq!(sync_state(&restarted)["profile_dirty"], json!(false));
+
+    // Applying a newer cloud profile with _cloud_update_at records timestamp & clears dirty.
+    let mut remote = exported;
+    remote["_cloud_update_at"] = json!("2026-12-04T11:30:00Z");
+    apply_profile_at(&restarted, remote, dir.path(), "http://127.0.0.1:1")
+        .await
+        .unwrap();
+    assert_eq!(sync_state(&restarted)["last_sync_at"], "2026-12-04T11:30:00Z");
+    assert_eq!(sync_state(&restarted)["profile_dirty"], json!(false));
+}
