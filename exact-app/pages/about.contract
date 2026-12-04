@@ -1,0 +1,308 @@
+use AppPaletteModel, AppUpdateModel, EventSnapshot, LogSnapshot, VersionsInfo from "../shapes.contract"
+
+component AboutTab
+  props
+    p: AppPaletteModel
+    isWide: bool
+    platform: string
+    versions: VersionsInfo
+    appUpdate: AppUpdateModel
+    logs: LogSnapshot
+    logSource: string
+    logMaxLines: number
+    feed: EventSnapshot
+    busy: bool
+    notice: string
+    onCheckAppUpdate: action
+    onSetPrereleases: action
+    onSetUpdateRuntime: action
+    onDownloadAppUpdate: action
+    onOpenAppUpdate: action
+    onOpenReleaseUrl: action
+    onCopyText: action
+    onOpenDirectory: action
+    onUninstallKeytao: action
+    onSetLogSettings: action
+    onSetLogSource: action
+    onSetLogMaxLines: action
+
+  state showUninstallConfirm = false
+  state clearUserDataOnUninstall = false
+  state showLicenses = false
+
+  action toggleLogEnabled(enabled: bool)
+    onSetLogSettings(enabled, logs.level)
+
+  action pickLogLevel(lvl: string)
+    onSetLogSettings(logs.enabled, lvl)
+
+  action beginUninstall
+    showUninstallConfirm = true
+
+  action cancelUninstall
+    showUninstallConfirm = false
+    clearUserDataOnUninstall = false
+
+  action setClearUserData(on: bool)
+    clearUserDataOnUninstall = on
+
+  action confirmUninstall
+    onUninstallKeytao(clearUserDataOnUninstall)
+
+  action toggleLicenses
+    showLicenses = not showLicenses
+
+  view
+    column flex=1 min-height=0 display="flex" flex-direction="column" background-color=p.ground
+      scroll id="content-about" flex=1 min-height=0 overflow-y="auto"
+        column width="100%" max-width="64rem" margin-left="auto" margin-right="auto" padding-top="calc(var(--exact-safe-area-inset-top) + 16px)" padding-left=24 padding-right=24 padding-bottom=36 gap=20 box-sizing="border-box"
+          if feed.busy or feed.error != "" or notice != ""
+            row gap=12 align-items="center" padding="11px 15px" border-radius=12 backgroundMaterial="glass" -exact-glass-tint=(feed.error != "" ? p.dangerBg : p.accentSoft)
+              if feed.busy
+                progress value=feed.percent max=100 aria-label="更新或任务进度" width=120
+              if feed.error != ""
+                text feed.error font-size=13 color=p.danger testId="about-error" flex=1 min-width=0
+              else if feed.busy and feed.message != ""
+                text feed.message font-size=13 color=p.ink testId="about-progress" flex=1 min-width=0
+              else if notice != ""
+                text notice font-size=13 color=p.ink testId="about-notice" flex=1 min-width=0
+
+          // Brand Hero Card with REAL Official KeyTao Logo PNG
+          row padding=20 border-radius=18 border-width=1 border-style="solid" border-color=p.accentBorder
+            background-image=`linear-gradient(135deg, ${p.heroStart} 0%, ${p.heroEnd} 100%)`
+            box-shadow=(p.isDark ? "0 10px 28px #00000044" : "0 8px 24px #0f172a10")
+            gap=16 align-items="center" flex-wrap="wrap"
+            if versions.appLogoUri != ""
+              image versions.appLogoUri width=64 height=64 border-radius=16 object-fit="contain" testId="about-app-logo"
+            else
+              canvas surface=miniKeycap("键", p.accent, p.isDark) width=60 height=60 border-radius=14
+            column flex=1 min-width=200 gap=5
+              row gap=10 align-items="center" flex-wrap="wrap"
+                text "KeyTao Alpha" font-size=22 font-weight=700 color=p.ink
+                row padding="3px 10px" border-radius=999 background-color=p.accent
+                  text "Exact 原生版" font-size=11 font-weight=700 color=p.accentFg
+                row padding="3px 10px" border-radius=999 background-color=p.controlBg
+                  text `v${versions.appVersion}` font-size=11 font-weight=600 color=p.ink testId="version-app"
+              text `用户数据目录：${versions.dataDir}` font-size=12 font-family="monospace" color=p.muted overflow-wrap="anywhere"
+
+          // Dual-Axis App Update Channels Card (Flutter / Exact × Stable / Alpha)
+          column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=14 testId="app-update-card"
+            row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
+              column flex=1 min-width=200 gap=3
+                row gap=8 align-items="center" flex-wrap="wrap"
+                  text "应用版本与双轴更新渠道" font-size=15 font-weight=700 color=p.ink
+                  row padding="2px 9px" border-radius=999 background-color=p.controlBg
+                    text `${appUpdate.runtime == "flutter" ? "Flutter" : "Exact"} · ${appUpdate.includesPrereleases ? "Alpha 测试版" : "Stable 正式版"}` font-size=11 font-weight=600 color=p.ink
+                  if appUpdate.hasUpdate
+                    row padding="2px 9px" border-radius=999 background-color=p.warningBg
+                      text `发现新版 ${appUpdate.tagName != "" ? appUpdate.tagName : appUpdate.latestVersion}` font-size=11 font-weight=700 color=p.warning
+                  else if appUpdate.checked
+                    row padding="2px 9px" border-radius=999 background-color=p.successBg
+                      text "已是最新" font-size=11 font-weight=600 color=p.success
+                text appUpdate.message font-size=12 color=p.muted
+                if appUpdate.releaseUrl != ""
+                  text appUpdate.releaseUrl font-size=11 font-family="monospace" color=p.accent overflow-wrap="anywhere"
+              row gap=8 align-items="center" flex-wrap="wrap"
+                if appUpdate.hasUpdate and (appUpdate.requiresUninstall or appUpdate.installMode == "uninstall_required")
+                  if appUpdate.releaseUrl != ""
+                    button press=onOpenReleaseUrl(appUpdate.releaseUrl) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="open-release-manual"
+                      image "symbol:download"
+                      text "前往发布页手动下载"
+                else if appUpdate.hasUpdate and appUpdate.latestVersion != "" and (appUpdate.installMode == "package" or appUpdate.installMode == "restart")
+                  if appUpdate.downloaded
+                    button press=onOpenAppUpdate(appUpdate.latestVersion, appUpdate.installMode == "restart") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="open-app-update"
+                      text (appUpdate.installMode == "restart" ? "立即重启安装" : "打开安装包")
+                  else
+                    button press=onDownloadAppUpdate(appUpdate.latestVersion) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="download-app-update"
+                      image "symbol:download"
+                      text "下载更新包"
+                else if appUpdate.hasUpdate and appUpdate.releaseUrl != ""
+                  button press=onOpenReleaseUrl(appUpdate.releaseUrl) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="open-release-link"
+                    image "symbol:download"
+                    text "前往下载"
+                button press=onCheckAppUpdate disabled=busy buttonStyle=(appUpdate.hasUpdate ? "bordered" : "bordered-prominent") accent-color=p.accent -exact-control-size="small" testId="check-app-update"
+                  image "symbol:refresh"
+                  text "检查应用更新"
+
+            if appUpdate.hasUpdate and (appUpdate.requiresUninstall or appUpdate.installMode == "uninstall_required")
+              column gap=8 padding="12px 14px" border-radius=12 background-color=p.warningBg border-width=1 border-style="solid" border-color=p.warning testId="cross-version-uninstall-warning"
+                text "跨版本 / 跨客户端架构切换：请先卸载当前版本后再安装" font-size=13 font-weight=700 color=p.warning
+                text `当前运行 ${appUpdate.currentRuntime == "flutter" ? "Flutter" : "Exact"} v${appUpdate.currentVersion}，目标为 ${appUpdate.runtime == "flutter" ? "Flutter" : "Exact"} ${appUpdate.tagName != "" ? appUpdate.tagName : appUpdate.latestVersion}。为避免不同版本线或主版本文件冲突，已禁用一键覆盖安装；请先彻底卸载当前已安装版本，再手动安装新版本（本机方案与词库数据会保留）。` font-size=12 color=p.ink line-height=1.45
+                if platform == "macos" and not showUninstallConfirm
+                  row gap=8 align-items="center"
+                    button press=beginUninstall disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="small" testId="warning-trigger-uninstall"
+                      image "symbol:delete"
+                      text "立即卸载当前 macOS 版本…"
+
+            // Two independent channel axes: Runtime Track (Exact vs Flutter) × Release Channel (Stable vs Alpha)
+            view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=12
+              column gap=8 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                column gap=2
+                  text "客户端版本线" font-size=13 font-weight=600 color=p.ink
+                  text "使用 exact-v* 与 v* 独立标签隔离，避免 Exact 与 Flutter 互相覆盖" font-size=11 color=p.muted
+                row role="radiogroup" aria-label="客户端版本线" accent-color=p.accent width="100%"
+                  button role="radio" aria-checked=(appUpdate.runtime != "flutter") press=onSetUpdateRuntime("exact") disabled=busy testId="update-runtime-exact"
+                    text "Exact (exact-v*)"
+                  button role="radio" aria-checked=(appUpdate.runtime == "flutter") press=onSetUpdateRuntime("flutter") disabled=busy testId="update-runtime-flutter"
+                    text "Flutter (v*)"
+
+              column gap=8 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                column gap=2
+                  text "发布频道" font-size=13 font-weight=600 color=p.ink
+                  text "Exact 6.0.0-alpha 阶段默认追踪测试版，可随时切回正式版" font-size=11 color=p.muted
+                row role="radiogroup" aria-label="发布频道" accent-color=p.accent width="100%"
+                  button role="radio" aria-checked=(not appUpdate.includesPrereleases) press=onSetPrereleases(false) disabled=busy testId="update-channel-stable"
+                    text "正式版 (Stable)"
+                  button role="radio" aria-checked=appUpdate.includesPrereleases press=onSetPrereleases(true) disabled=busy testId="update-channel-alpha"
+                    text "测试版 (Alpha)"
+
+          // Component Version Metric Cards Grid (3x2)
+          column gap=12
+            text "运行环境与组件版本" font-size=15 font-weight=700 color=p.ink
+            view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=12
+              column padding="14px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=4
+                text "librime 引擎" font-size=11 font-weight=600 color=p.muted
+                text versions.librimeVersion font-size=16 font-weight=700 color=p.ink
+              column padding="14px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=4
+                text "librime-lua" font-size=11 font-weight=600 color=p.muted
+                text versions.librimeLuaVersion font-size=16 font-weight=700 color=p.ink
+              column padding="14px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=4
+                text "OpenCC 繁简转换" font-size=11 font-weight=600 color=p.muted
+                text versions.openccVersion font-size=16 font-weight=700 color=p.ink
+              column padding="14px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=4
+                text "ime-jd (libjd)" font-size=11 font-weight=600 color=p.muted
+                text versions.libjdVersion font-size=16 font-weight=700 color=p.ink
+              column padding="14px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=4
+                text "UI 跨平台底座" font-size=11 font-weight=600 color=p.muted
+                text "Exact + Rust" font-size=16 font-weight=700 color=p.accent
+              column padding="14px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=4
+                text "当前联动皮肤" font-size=11 font-weight=600 color=p.muted
+                text p.skinName font-size=16 font-weight=700 color=p.accent
+
+          // Runtime Log Settings + 4-Tab Multi-Source Debug Console
+          column gap=12
+            column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
+              row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
+                column gap=2
+                  text "运行日志设置与诊断通道" font-size=15 font-weight=700 color=p.ink
+                  text `日志文件 ${logs.fileCount} 个 · 占用 ${logs.totalSizeLabel}${logs.logDir != "" ? ` · ${logs.logDir}` : ""}` font-size=11 color=p.muted overflow-wrap="anywhere"
+                row gap=10 align-items="center" flex-wrap="wrap"
+                  button press=onOpenDirectory("logs", "") buttonStyle="bordered" -exact-control-size="small" testId="about-open-log-dir"
+                    text "打开日志目录"
+                  if logs.logDir != ""
+                    button press=onCopyText(logs.logDir) buttonStyle="bordered" -exact-control-size="small" testId="about-copy-log-dir"
+                      text "复制路径"
+                  row gap=6 align-items="center"
+                    text "开启日志" font-size=12 font-weight=600 color=p.ink
+                    input type="checkbox" switch checked=logs.enabled change=toggleLogEnabled aria-label="开启运行日志" testId="toggle-log-enabled"
+                  row role="radiogroup" aria-label="日志级别" accent-color=p.accent -exact-control-size="small"
+                    button role="radio" aria-checked=(logs.level != "verbose") press=pickLogLevel("info") disabled=busy testId="log-lvl-info"
+                      text "info"
+                    button role="radio" aria-checked=(logs.level == "verbose") press=pickLogLevel("verbose") disabled=busy testId="log-lvl-verbose"
+                      text "verbose"
+
+              if logs.fileEntries.length > 0
+                row gap=6 flex-wrap="wrap"
+                  for fe in logs.fileEntries key=fe
+                    row padding="2px 8px" border-radius=6 background-color=p.codeBg
+                      text fe font-size=10 font-family="monospace" color=p.muted
+
+              row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
+                row role="radiogroup" aria-label="日志诊断通道" accent-color=p.accent -exact-control-size="small"
+                  for src in ["runtime", "ime", "app", "macos_ime"] key=src
+                    button role="radio" aria-checked=(logSource == src) press=onSetLogSource(src) testId=`log-src-${src}`
+                      text (src == "runtime" ? "结构化运行日志" : (src == "ime" ? "IME 日志" : (src == "app" ? "App 日志" : "macOS IME")))
+
+                row role="radiogroup" aria-label="显示日志行数" accent-color=p.accent -exact-control-size="small"
+                  for cnt in [80, 200, 500] key=`cnt-${cnt}`
+                    button role="radio" aria-checked=(logMaxLines == cnt) press=onSetLogMaxLines(cnt) testId=`log-lines-${cnt}`
+                      text `${cnt} 行`
+
+            column border-radius=16 overflow="hidden" background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairlineStrong
+              box-shadow=(p.isDark ? "0 8px 24px #00000048" : "0 6px 20px #0f172a12")
+              row padding="10px 14px" gap=8 align-items="center" background-color=p.surface border-bottom-width=1 border-bottom-style="solid" border-bottom-color=p.hairline
+                row gap=6 align-items="center"
+                  view width=9 height=9 border-radius=5 background-color=p.danger
+                  view width=9 height=9 border-radius=5 background-color=p.warning
+                  view width=9 height=9 border-radius=5 background-color=p.success
+                text `${logSource == "runtime" ? "结构化运行日志" : (logSource == "ime" ? "IME 引擎日志" : (logSource == "app" ? "App 运行日志" : "macOS IMKit 日志"))} · 显示 ${logs.lineCount} 行 · 级别 ${logs.level}` font-size=12 font-weight=600 color=p.ink flex=1
+                if logs.truncated
+                  text "已截断旧记录" font-size=11 color=p.warning
+
+              column padding="12px 14px" gap=6
+                if logs.lines.length == 0
+                  text "当前通道暂无日志输出" font-size=12 font-family="monospace" color=p.muted
+                else
+                  for line, idx in logs.lines key=`log-${idx}`
+                    row gap=8 padding="7px 10px" border-radius=8 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline overflow="hidden" align-items="flex-start"
+                      text `${idx + 1}` font-size=10 font-family="monospace" color=p.subtle width=28
+                      text line font-size=11 font-family="monospace" color=p.ink line-height=1.45 overflow-wrap="anywhere" flex=1 min-width=0
+
+          // Project Links, Open Source Licenses & Built-in macOS Uninstaller
+          view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=16
+            // Project Links & Open Source Licenses
+            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12 testId="about-links-card"
+              row align-items="center" justify-content="space-between" gap=8
+                text "项目资源与开源许可" font-size=15 font-weight=700 color=p.ink
+                button press=toggleLicenses buttonStyle="bordered" -exact-control-size="small" testId="toggle-licenses-btn"
+                  text (showLicenses ? "收起开源许可" : "查看开源许可")
+
+              row gap=8 flex-wrap="wrap"
+                button press=onOpenReleaseUrl("https://github.com/xkinput/keytao-app") buttonStyle="bordered" -exact-control-size="small"
+                  text "KeyTao App (GitHub)"
+                button press=onOpenReleaseUrl("https://keytao.rea.ink") buttonStyle="bordered" -exact-control-size="small"
+                  text "键道加词平台"
+                button press=onOpenReleaseUrl("https://github.com/xkinput/keytao-app/issues") buttonStyle="bordered" -exact-control-size="small"
+                  text "反馈问题 (Issues)"
+                button press=onOpenReleaseUrl("https://github.com/xkinput/KeyTao") buttonStyle="bordered" -exact-control-size="small"
+                  text "键道6 方案仓库"
+                button press=onOpenReleaseUrl("https://github.com/xkinput/keytao-next") buttonStyle="bordered" -exact-control-size="small"
+                  text "词库站 (keytao-next)"
+                button press=onOpenReleaseUrl("https://github.com/xkinput/keytao-bot") buttonStyle="bordered" -exact-control-size="small"
+                  text "加词机器人 (keytao-bot)"
+                button press=onOpenReleaseUrl("https://github.com/rime/librime") buttonStyle="bordered" -exact-control-size="small"
+                  text "Rime (librime)"
+                button press=onOpenReleaseUrl("https://github.com/hronro/ime-jd") buttonStyle="bordered" -exact-control-size="small"
+                  text "ime-jd 引擎"
+                button press=onOpenReleaseUrl("https://github.com/reaink") buttonStyle="bordered" -exact-control-size="small"
+                  text "开发者 Rea"
+
+              if showLicenses
+                column gap=8 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline testId="licenses-viewer"
+                  text "KeyTao 依赖以下开源项目构建：" font-size=12 font-weight=700 color=p.ink
+                  text "• KeyTao App & Core — MIT License (© KeyTao Contributors)" font-size=11 color=p.muted
+                  text "• librime / librime-lua / librime-octagram — BSD-3-Clause License (© Rime Input Method Engine)" font-size=11 color=p.muted
+                  text "• OpenCC — Apache-2.0 License (© Carbo Kuo)" font-size=11 color=p.muted
+                  text "• Exact Native UI Runtime — MIT / Apache-2.0" font-size=11 color=p.muted
+                  text "• Rust Ecosystem (tokio, reqwest, serde, sha2, zip, image, fontdb) — MIT / Apache-2.0" font-size=11 color=p.muted
+
+            // Built-in macOS Uninstaller (Safe 2-Step Confirmation + Optional Personal Data Wipe)
+            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=(showUninstallConfirm ? p.danger : p.hairline) gap=12 testId="about-uninstall-card"
+              row align-items="center" justify-content="space-between" gap=8
+                text "卸载 KeyTao" font-size=15 font-weight=700 color=p.ink
+                row padding="2px 9px" border-radius=999 background-color=p.controlBg
+                  text (platform == "macos" ? "macOS 应用内卸载" : platform) font-size=10 font-weight=600 color=p.muted
+              if platform == "macos"
+                text "安全卸载 /Applications/KeyTao.app 与 /Library/Input Methods/KeyTao.app（含 IMKit 输入法进程清理与 pkgutil 记录清理），默认保留个人方案与词库数据。" font-size=12 color=p.muted line-height=1.45
+                if not showUninstallConfirm
+                  row gap=8 align-items="center"
+                    button press=beginUninstall disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="small" testId="about-uninstall-begin"
+                      image "symbol:delete"
+                      text "卸载 KeyTao…"
+                else
+                  column gap=10 padding="12px 14px" border-radius=12 background-color=p.dangerBg border-width=1 border-style="solid" border-color=p.danger testId="about-uninstall-confirm-box"
+                    text "确认卸载 KeyTao？" font-size=13 font-weight=700 color=p.danger
+                    text "将校验 Bundle ID 后移除应用程序与系统输入法，并请求 macOS 管理员授权；完成后应用会自动退出。" font-size=11 color=p.ink line-height=1.45
+                    row align-items="center" justify-content="space-between" gap=10 padding="8px 10px" border-radius=8 background-color=p.surface
+                      column gap=1 flex=1 min-width=0
+                        text "同时清除本机个人资料" font-size=12 font-weight=600 color=p.ink
+                        text "将删除 ~/Library/keytao、自造词、DIY 皮肤与应用偏好" font-size=10 color=p.danger
+                      input type="checkbox" switch checked=clearUserDataOnUninstall change=setClearUserData aria-label="同时清除本机个人资料" testId="uninstall-clear-data"
+                    row gap=8 align-items="center" justify-content="flex-end"
+                      button press=cancelUninstall disabled=busy buttonStyle="bordered" -exact-control-size="small"
+                        text "取消"
+                      button press=confirmUninstall disabled=busy buttonStyle="bordered-prominent" accent-color=p.danger -exact-control-size="small" testId="about-uninstall-confirm"
+                        image "symbol:delete"
+                        text (clearUserDataOnUninstall ? "确认彻底卸载并清空资料" : "确认卸载（保留个人资料）")
+              else
+                text "Windows 请通过「系统设置 → 应用 → 安装的应用」卸载 KeyTao；Linux 请通过对应发行版包管理器卸载。" font-size=12 color=p.muted line-height=1.45

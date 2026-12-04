@@ -1,0 +1,11 @@
+/target/
+/build/
+/dist/
+/dist.*
+/dist-windows/
+/node_modules/
+/app.contract.d.ts
+/.exact/
+/.env.local
+/hosts/macos/.build/
+/hosts/macos/embed/

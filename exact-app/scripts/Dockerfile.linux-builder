@@ -1,0 +1,56 @@
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse \
+    PATH="/root/.bun/bin:/root/.cargo/bin:$PATH" \
+    EXACT_FEEDBACK=0 \
+    CI=true
+
+RUN set -e; for attempt in 1 2 3; do \
+        apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --fix-missing --no-install-recommends \
+            ca-certificates curl file git \
+            gcc g++ pkg-config \
+            python3 \
+            unzip xz-utils zip \
+            dpkg-dev rpm cpio \
+            cmake ninja-build \
+            mold \
+            clang libclang-dev \
+            liblzma-dev libglu1-mesa libegl1 libgl1 \
+            libwayland-dev \
+            libdbus-1-dev \
+            libboost-regex-dev libsnappy-dev \
+            libfreetype6-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            patchelf \
+            xdg-utils \
+        && break; \
+        [ "$attempt" -lt 3 ] || exit 1; \
+        sleep $((attempt * 5)); \
+    done \
+    && rm -rf /var/lib/apt/lists/* \
+    && command -v dpkg-deb dpkg-shlibdeps rpmbuild rpm2cpio cpio patchelf readelf
+
+# Pin Bun for Exact Contract validation / tooling inside the container.
+ARG BUN_VERSION=1.4.2
+RUN curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}" \
+    && bun --version
+
+# Install both the workspace Rust toolchain (keytao-linux-ime) and Exact's pinned toolchain (exact-app-linux).
+COPY rust-toolchain.toml /tmp/keytao-rust-toolchain.toml
+COPY third_party/exact/rust-toolchain.toml /tmp/exact-rust-toolchain.toml
+RUN apt-get update && apt-get install -y --no-install-recommends rustup \
+    && rm -rf /var/lib/apt/lists/* \
+    && KEYTAO_RUST="$(sed -n 's/^channel = "\(.*\)"/\1/p' /tmp/keytao-rust-toolchain.toml)" \
+    && EXACT_RUST="$(sed -n 's/^channel = "\(.*\)"/\1/p' /tmp/exact-rust-toolchain.toml)" \
+    && rustup default "$KEYTAO_RUST" \
+    && if [ -n "$EXACT_RUST" ] && [ "$EXACT_RUST" != "$KEYTAO_RUST" ]; then \
+         rustup toolchain install "$EXACT_RUST" --profile minimal; \
+       fi \
+    && rustup show
+
+COPY scripts/build-linux-librime.sh scripts/librime-versions.env scripts/prepare-ime-lm.sh /tmp/keytao-librime/
+RUN bash /tmp/keytao-librime/build-linux-librime.sh \
+    && rm -rf /tmp/keytao-librime
