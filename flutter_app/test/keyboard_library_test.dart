@@ -477,15 +477,13 @@ void main() {
         'label': '⇧',
         'action': {'type': 'shift'},
       });
-      c.documents[keyboard.id] = jsonEncode({
-        ...layout,
-        'asciiRows': [
-          [
-            {'label': 'p', 'value': 'p'},
-            {'label': 'En', 'action': {'type': 'mode', 'value': 'toggle'}},
-          ],
+      final asciiRows = [
+        [
+          {'label': 'p', 'value': 'p'},
+          {'label': 'En', 'action': {'type': 'mode', 'value': 'toggle'}},
         ],
-      });
+      ];
+      c.documents[keyboard.id] = jsonEncode({...layout, 'asciiRows': asciiRows});
 
       await tester.pumpWidget(
         _testApp(
@@ -593,7 +591,7 @@ void main() {
       expect(c.savedDocuments.length, 1);
       expect(c.savedDocuments.first.$1, 'keytao.qwerty26');
       expect(jsonDecode(c.savedDocuments.first.$2)['rows'][1][2]['icon'], 'filled');
-      expect(jsonDecode(c.savedDocuments.first.$2), isNot(contains('asciiRows')));
+      expect(jsonDecode(c.savedDocuments.first.$2)['asciiRows'], asciiRows);
       expect(tester.takeException(), isNull);
     },
   );

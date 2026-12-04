@@ -153,6 +153,73 @@ enum KeyboardPreviewGesture {
   swipeRight,
 }
 
+/// The command [gesture] fires on [key], following the runtime chains
+/// (design B4). Null on a vertical swipe means the key's tap action; null on a
+/// horizontal swipe means nothing fires.
+Map<String, dynamic>? keyGestureCommand(
+  Map<String, dynamic> key,
+  KeyboardPreviewGesture gesture, {
+  required bool ascii,
+  bool flickKeysEnabled = true,
+}) {
+  Map<String, dynamic>? command(Object? raw) =>
+      raw is Map ? Map<String, dynamic>.from(raw) : null;
+  final hint = key['hint'];
+  return switch (gesture) {
+    KeyboardPreviewGesture.swipeLeft || KeyboardPreviewGesture.swipeRight =>
+      command(key[gesture.name]),
+    KeyboardPreviewGesture.swipeUp || KeyboardPreviewGesture.swipeDown =>
+      command(key[gesture.name]) ??
+          (gesture == KeyboardPreviewGesture.swipeDown && !flickKeysEnabled
+              ? null
+              : (ascii ? command(key['asciiLongPress']) : null) ??
+                    command(key['longPress']) ??
+                    (hint is String && hint.length == 1
+                        ? {'type': 'input', 'value': hint}
+                        : null)),
+    _ => null,
+  };
+}
+
+/// Resolves a released drag on [key] with the runtime direction rule (design
+/// B8). A drag that ends in the key's tap action reports [KeyboardPreviewGesture.tap].
+({KeyboardPreviewGesture gesture, Map<String, dynamic>? command})
+resolveKeyDrag(
+  Map<String, dynamic> key,
+  double dx,
+  double dy, {
+  required bool ascii,
+  bool flickKeysEnabled = true,
+  double threshold = 18,
+}) {
+  const tap = (gesture: KeyboardPreviewGesture.tap, command: null);
+  final horizontal = key['swipeLeft'] is Map || key['swipeRight'] is Map;
+  final KeyboardPreviewGesture gesture;
+  if (horizontal && dx.abs() >= threshold && dx.abs() > dy.abs()) {
+    gesture = dx < 0
+        ? KeyboardPreviewGesture.swipeLeft
+        : KeyboardPreviewGesture.swipeRight;
+  } else if (dy.abs() >= threshold) {
+    gesture = dy < 0
+        ? KeyboardPreviewGesture.swipeUp
+        : KeyboardPreviewGesture.swipeDown;
+  } else {
+    return tap;
+  }
+  final command = keyGestureCommand(
+    key,
+    gesture,
+    ascii: ascii,
+    flickKeysEnabled: flickKeysEnabled,
+  );
+  final vertical =
+      gesture == KeyboardPreviewGesture.swipeUp ||
+      gesture == KeyboardPreviewGesture.swipeDown;
+  return command == null && vertical
+      ? tap
+      : (gesture: gesture, command: command);
+}
+
 class MobileKeyboardPreview extends StatelessWidget {
   const MobileKeyboardPreview({
     super.key,
@@ -451,6 +518,12 @@ class MobileKeyboardPreview extends StatelessWidget {
             keyboardSettings?.mnemonicHintsEnabled ??
             false);
     final numberRowMode = (layout?['numberRow'] as String?) ?? 'auto';
+    String hintPosition(Object? value, String fallback) =>
+        const {'left', 'center', 'right'}.contains(value)
+        ? value as String
+        : fallback;
+    final hintAlign = hintPosition(layout?['hintAlign'], 'left');
+    final bottomHintAlign = hintPosition(layout?['bottomHintAlign'], 'right');
     final nativeRows = _rawLayerRows(layout);
     final letterRows = nativeRows == null || nativeRows.isEmpty
         ? _bundledRows
@@ -745,9 +818,6 @@ class MobileKeyboardPreview extends StatelessWidget {
       };
       final activeMnemonic = showMnemonics ? spec.mnemonic : null;
       final groupStyle = resolveGroup(activeMnemonic?.group ?? spec.group);
-      final hint = keyboardSettings?.keyHintVisible == false
-          ? null
-          : (spec.slots?.topRight ?? spec.hint);
       final punctuation = _punctuation.contains(spec.label);
       final pressed =
           spec == stateSample &&
@@ -825,9 +895,25 @@ class MobileKeyboardPreview extends StatelessWidget {
           action == 'shift' && (spec.icon == 'filled' || shiftOn)
             ? Icon(AppIcons.arrowBigUpFilled, color: color, size: size)
             : Icon(icon, color: color, size: size);
-      final hintColor =
-          _parseHexColor(groupStyle?['hintForeground'] as String?) ??
-          _color(style, 'hintForeground');
+      final groupHintColor = _parseHexColor(
+        groupStyle?['hintForeground'] as String?,
+      );
+      final hintColor = groupHintColor ?? _color(style, 'hintForeground');
+      // 1-character hints use the swipe hint style, as on the runtimes.
+      final swipeHintStyle = style['swipeHintForeground'];
+      final swipeHintColor =
+          groupHintColor ??
+          (swipeHintStyle is Map<String, dynamic>
+              ? _rgbaColor(swipeHintStyle)
+              : hintColor);
+      String? visibleHint(String? text) =>
+          text == null ||
+              keyboardSettings?.keyHintVisible == false ||
+              text.length == 1 && style['swipeHintVisible'] == false
+          ? null
+          : text;
+      final hint = visibleHint(spec.slots?.topRight ?? spec.hint);
+      final bottomHint = visibleHint(spec.bottomHint);
       final borderColor =
           _parseHexColor(groupStyle?['borderColor'] as String?) ??
           _color(style, 'borderColor');
@@ -935,6 +1021,40 @@ class MobileKeyboardPreview extends StatelessWidget {
           spec.label == 'q' && path.startsWith('common.font.');
       final hintHighlighted =
           field == 'hintForeground' || field == 'hintFontScale';
+      Widget placeHint(String text, String align, {required bool top}) {
+        final child = edit(
+          themePreviewOutline(
+            Text(
+              text,
+              textScaler: TextScaler.noScaling,
+              style: textStyle(
+                10 * _metric(style, 'hintFontScale'),
+                text.length == 1 ? swipeHintColor : hintColor,
+                _weight(style['fontWeight']),
+              ),
+            ),
+            hintHighlighted,
+          ),
+          'mobile.keyboard.key.hintForeground',
+          '$label 提示字色',
+        );
+        return Positioned(
+          left: switch (align) {
+            'right' => null,
+            'center' => 0,
+            _ => 4,
+          },
+          right: switch (align) {
+            'left' => null,
+            'center' => 0,
+            _ => 4,
+          },
+          top: top ? 2 : null,
+          bottom: top ? null : 2,
+          child: align == 'center' ? Center(child: child) : child,
+        );
+      }
+
       Widget buildBody(Color foreground, _PressFrame? frame) {
         Widget legendMotion(Widget child) =>
             frame?.label(child, width) ?? child;
@@ -1005,7 +1125,7 @@ class MobileKeyboardPreview extends StatelessWidget {
               ],
             ),
           );
-        } else if (spec.slots != null && spec.slots!.hasContent) {
+        } else if (!asciiMode && spec.slots != null && spec.slots!.hasContent) {
           final slots = spec.slots!;
           final mainText = slots.labelSub != null
               ? '$label ${slots.labelSub}'
@@ -1146,26 +1266,13 @@ class MobileKeyboardPreview extends StatelessWidget {
                   ),
                 ),
               if (hint != null)
-                Positioned(
-                  left: 4,
-                  top: 2,
-                  child: edit(
-                    themePreviewOutline(
-                      Text(
-                        hint,
-                        textScaler: TextScaler.noScaling,
-                        style: textStyle(
-                          10 * _metric(style, 'hintFontScale'),
-                          hintColor,
-                          _weight(style['fontWeight']),
-                        ),
-                      ),
-                      hintHighlighted,
-                    ),
-                    'mobile.keyboard.key.hintForeground',
-                    '$label 提示字色',
-                  ),
+                placeHint(
+                  hint,
+                  spec.slots?.topRight != null ? 'right' : hintAlign,
+                  top: true,
                 ),
+              if (bottomHint != null)
+                placeHint(bottomHint, bottomHintAlign, top: false),
             ],
           );
         }
@@ -1174,8 +1281,7 @@ class MobileKeyboardPreview extends StatelessWidget {
       final idleBody = buildBody(foreground, null);
       final fx = fxActive ? _PressFx.parse(style, _rgbaColor) : null;
       final keySource =
-          fxActive &&
-              nativeRows != null &&
+          nativeRows != null &&
               nativeRows.isNotEmpty &&
               layerRow != null &&
               layerCol != null
@@ -2039,24 +2145,16 @@ class _InteractivePreviewKeyState extends State<_InteractivePreviewKey> {
   }
 
   void _finishDrag() {
-    final dx = _dragDelta.dx;
-    final dy = _dragDelta.dy;
-    const threshold = 18.0;
-    if (!_swiped && (dx.abs() >= threshold || dy.abs() >= threshold)) {
+    if (!_swiped) {
       _swiped = true;
-      if (dy.abs() >= dx.abs()) {
-        _gesture(
-          dy < 0
-              ? KeyboardPreviewGesture.swipeUp
-              : KeyboardPreviewGesture.swipeDown,
-        );
-      } else {
-        _gesture(
-          dx < 0
-              ? KeyboardPreviewGesture.swipeLeft
-              : KeyboardPreviewGesture.swipeRight,
-        );
-      }
+      _gesture(
+        resolveKeyDrag(
+          widget.keySource ?? const {},
+          _dragDelta.dx,
+          _dragDelta.dy,
+          ascii: widget.asciiMode,
+        ).gesture,
+      );
     }
     _setPressed(false);
     _dragDelta = Offset.zero;
@@ -2194,6 +2292,7 @@ class _PreviewKey {
     this.asciiLabel,
     this.asciiValue,
     this.hint,
+    this.bottomHint,
     this.action,
     this.asciiAction,
     this.icon,
@@ -2217,6 +2316,9 @@ class _PreviewKey {
         : null,
     hint: (key['hint'] as String?)?.isNotEmpty == true
         ? key['hint'] as String
+        : null,
+    bottomHint: (key['bottomHint'] as String?)?.isNotEmpty == true
+        ? key['bottomHint'] as String
         : null,
     action: (key['action'] as Map<String, dynamic>?)?['type'] as String?,
     asciiAction:
@@ -2254,6 +2356,7 @@ class _PreviewKey {
   final String? asciiLabel;
   final String? asciiValue;
   final String? hint;
+  final String? bottomHint;
   final String? action;
   final String? asciiAction;
   final String? icon;
