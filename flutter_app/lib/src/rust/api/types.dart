@@ -9,6 +9,48 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
+class AccountBadgeDto {
+  final String key;
+  final String name;
+
+  const AccountBadgeDto({required this.key, required this.name});
+
+  @override
+  int get hashCode => key.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountBadgeDto &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          name == other.name;
+}
+
+class AccountLevelDto {
+  final int value;
+  final String name;
+  final int approvedCount;
+
+  const AccountLevelDto({
+    required this.value,
+    required this.name,
+    required this.approvedCount,
+  });
+
+  @override
+  int get hashCode => value.hashCode ^ name.hashCode ^ approvedCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountLevelDto &&
+          runtimeType == other.runtimeType &&
+          value == other.value &&
+          name == other.name &&
+          approvedCount == other.approvedCount;
+}
+
 class AccountStatsDto {
   final int batchesCount;
   final int pullRequestsCount;
@@ -45,17 +87,26 @@ class AccountUserDto {
   final String? name;
   final String? nickname;
   final String? email;
+  final AccountLevelDto? level;
+  final List<AccountBadgeDto> badges;
 
   const AccountUserDto({
     required this.id,
     this.name,
     this.nickname,
     this.email,
+    this.level,
+    this.badges = const [],
   });
 
   @override
   int get hashCode =>
-      id.hashCode ^ name.hashCode ^ nickname.hashCode ^ email.hashCode;
+      id.hashCode ^
+      name.hashCode ^
+      nickname.hashCode ^
+      email.hashCode ^
+      level.hashCode ^
+      badges.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -65,7 +116,9 @@ class AccountUserDto {
           id == other.id &&
           name == other.name &&
           nickname == other.nickname &&
-          email == other.email;
+          email == other.email &&
+          level == other.level &&
+          badges == other.badges;
 }
 
 class AndroidImeInputSettingsDto {

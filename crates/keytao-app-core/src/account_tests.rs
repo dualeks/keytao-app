@@ -427,3 +427,74 @@ async fn me_marks_only_token_rejections_as_permission_errors() {
         .unwrap();
     assert!(matches!(error, CoreError::Other(_)));
 }
+
+#[tokio::test]
+async fn login_and_me_persist_level_and_badges_while_reading_legacy_users() {
+    let legacy: AppAuthUser = serde_json::from_value(json!({
+        "id": 9,
+        "name": "alice",
+        "nickname": null,
+        "email": null
+    }))
+    .unwrap();
+    assert_eq!(legacy.level, None);
+    assert!(legacy.badges.is_empty());
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_core(dir.path());
+    let expected_user = json!({
+        "id": 9,
+        "name": "alice",
+        "nickname": "小爱",
+        "email": "alice@example.com",
+        "level": { "value": 3, "name": "熟手", "approvedCount": 42 },
+        "badges": [
+            { "key": "sponsor", "name": "赞助者" },
+            { "key": "admin", "name": "管理员" }
+        ]
+    });
+    let expected = json!({ "token": "new-token", "user": expected_user });
+    let (url, server) = respond("200 OK", &expected.to_string()).await;
+    let session = keytao_login_at(&core, "alice".into(), "test-password".into(), &url)
+        .await
+        .unwrap();
+    server.await.unwrap();
+    assert_eq!(
+        session.user.level,
+        Some(AppAuthUserLevel {
+            value: 3,
+            name: "熟手".into(),
+            approved_count: 42,
+        })
+    );
+    assert_eq!(
+        session.user.badges,
+        vec![
+            AppAuthUserBadge {
+                key: "sponsor".into(),
+                name: "赞助者".into(),
+            },
+            AppAuthUserBadge {
+                key: "admin".into(),
+                name: "管理员".into(),
+            },
+        ]
+    );
+    let persisted = open_core(dir.path()).state().user.unwrap();
+    assert_eq!(persisted, expected_user);
+
+    let updated_user = json!({
+        "id": 9,
+        "name": "alice",
+        "nickname": "小爱",
+        "email": "alice@example.com",
+        "level": { "value": 4, "name": "骨干", "approvedCount": 120 },
+        "badges": [{ "key": "sponsor", "name": "赞助者" }]
+    });
+    let (url, server) = respond("200 OK", &updated_user.to_string()).await;
+    let refreshed = keytao_me_at(&core, "new-token".into(), &url).await.unwrap();
+    server.await.unwrap();
+    assert_eq!(refreshed.level.as_ref().map(|l| l.value), Some(4));
+    assert_eq!(refreshed.badges.len(), 1);
+    assert_eq!(open_core(dir.path()).state().user.unwrap(), updated_user);
+}

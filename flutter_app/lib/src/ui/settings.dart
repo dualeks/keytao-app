@@ -608,7 +608,7 @@ class _SettingsCardState extends State<SettingsCard> {
               : null,
         ),
         Text(
-          '开启后，最近上屏的文字以及输入中的编码和本地候选会发送到 KeyTao 服务器生成联想。',
+          '开启后，最近上屏的文字（以及开启输入中联想时的编码与本地候选）会发送到 KeyTao 服务器生成联想。',
           style: context.theme.typography.body.xs.copyWith(
             color: context.theme.colors.mutedForeground,
           ),
@@ -635,9 +635,9 @@ class _SettingsCardState extends State<SettingsCard> {
           SliderSetting(
             label: '延迟',
             value: settings.delayMs.toDouble(),
-            min: 0,
+            min: 200,
             max: 1000,
-            divisions: 20,
+            divisions: 16,
             unit: ' ms',
             onChanged: editable
                 ? (value) => c.saveCloudPrediction(delayMs: value.round())
@@ -2201,7 +2201,13 @@ class AccountCard extends StatelessWidget {
                 ),
               ],
             ),
-          if (c.accountUser != null) ...[
+          if (c.accountUser case final user?) ...[
+            if (AccountBadges.hasAny(user))
+              ValueRow(
+                user.nickname == null ? '账号' : '昵称',
+                c.accountName ?? '未设置',
+                trailing: AccountBadges(user: user),
+              ),
             if (c.accountMessage case final message?) StatusMessage(message),
             if (c.accountError case final error?) ErrorMessage(error),
             ActionRow(

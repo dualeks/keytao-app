@@ -60,7 +60,7 @@ fn update_ime_settings(
 const CLOUD_PREDICTION_SETTING: &str = "cloudPrediction";
 
 fn normalize_cloud_prediction_settings(mut settings: PredictionSettings) -> PredictionSettings {
-    settings.delay_ms = settings.delay_ms.min(2_000);
+    settings.delay_ms = settings.delay_ms.clamp(200, 2_000);
     settings.context_chars = settings.context_chars.clamp(4, 64);
     settings
 }
@@ -2940,9 +2940,21 @@ mod tests {
             get_cloud_prediction_settings(host()).unwrap(),
             PredictionSettings::default()
         );
+        assert!(!PredictionSettings::default().composing);
         let path = root.join(SETTINGS_FILE);
         std::fs::write(&path, br#"{"candidatePageSize":8,"cloudPrediction":[]}"#).unwrap();
         assert!(!get_cloud_prediction_settings(host()).unwrap().enabled);
+
+        let clamped = set_cloud_prediction_settings(
+            host(),
+            PredictionSettings {
+                enabled: true,
+                delay_ms: 0,
+                ..PredictionSettings::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(clamped.delay_ms, 200);
 
         let settings = PredictionSettings {
             enabled: true,

@@ -970,6 +970,19 @@ pub async fn account_refresh() -> Result<Option<AccountUserDto>, String> {
     account_session()
 }
 
+/// Fetches the latest account profile (nickname, level, badges) from `/api/auth/me`.
+pub async fn account_refresh_profile() -> Result<Option<AccountUserDto>, String> {
+    let state = runtime::state()?;
+    let _guard = state.install_lock.lock().await;
+    match keytao_app_core::account::refresh_profile(&state.core)
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        Some(user) => Ok(Some(runtime::dto(user)?)),
+        None => Ok(None),
+    }
+}
+
 pub async fn account_logout() -> Result<(), String> {
     let state = runtime::state()?;
     let _guard = state.install_lock.lock().await;

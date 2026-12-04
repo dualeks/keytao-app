@@ -55,7 +55,7 @@ impl Default for PredictionSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            composing: true,
+            composing: false,
             trigger: PredictionTrigger::Auto,
             delay_ms: 250,
             digit_select: false,

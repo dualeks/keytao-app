@@ -26,12 +26,31 @@ mod account_tests;
 #[path = "account_sync_tests.rs"]
 mod account_sync_tests;
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppAuthUserLevel {
+    pub value: u32,
+    pub name: String,
+    #[serde(default)]
+    pub approved_count: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AppAuthUserBadge {
+    pub key: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct AppAuthUser {
     pub id: i64,
     pub name: Option<String>,
     pub nickname: Option<String>,
     pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<AppAuthUserLevel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub badges: Vec<AppAuthUserBadge>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -669,6 +688,17 @@ pub async fn keytao_me(core: &Core, token: String) -> Result<AppAuthUser, CoreEr
         return Ok(user);
     }
     keytao_me_at(core, token, API_BASE).await
+}
+
+pub async fn refresh_profile(core: &Core) -> Result<Option<AppAuthUser>, CoreError> {
+    let Some(token) = core.state().auth_token else {
+        return Ok(None);
+    };
+    match keytao_me(core, token).await {
+        Ok(user) => Ok(Some(user)),
+        Err(CoreError::Permission(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub async fn get_account_stats(core: &Core) -> Result<AccountStats, CoreError> {

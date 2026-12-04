@@ -398,6 +398,10 @@ Future<AccountUserDto> accountLogin({
 Future<AccountUserDto?> accountRefresh() =>
     RustLib.instance.api.crateApiCoreAccountRefresh();
 
+/// Fetches the latest account profile (nickname, level, badges) from `/api/auth/me`.
+Future<AccountUserDto?> accountRefreshProfile() =>
+    RustLib.instance.api.crateApiCoreAccountRefreshProfile();
+
 Future<void> accountLogout() =>
     RustLib.instance.api.crateApiCoreAccountLogout();
 

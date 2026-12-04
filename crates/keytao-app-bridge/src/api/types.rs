@@ -756,11 +756,32 @@ pub struct KeyboardImportResultDto {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountLevelDto {
+    pub value: u32,
+    pub name: String,
+    #[serde(default)]
+    pub approved_count: u32,
+}
+
+#[derive(serde::Deserialize)]
+pub struct AccountBadgeDto {
+    pub key: String,
+    pub name: String,
+}
+
+#[flutter_rust_bridge::frb]
+#[derive(serde::Deserialize)]
 pub struct AccountUserDto {
     pub id: i64,
     pub name: Option<String>,
     pub nickname: Option<String>,
     pub email: Option<String>,
+    #[serde(default)]
+    pub level: Option<AccountLevelDto>,
+    #[serde(default)]
+    #[frb(default = "const []")]
+    pub badges: Vec<AccountBadgeDto>,
 }
 
 #[derive(serde::Deserialize)]

@@ -2254,7 +2254,7 @@ mod tests {
         smoke_fixture::write(&dir).unwrap();
         std::fs::write(
             dir.join(keytao_core::english_mode::SETTINGS_FILE),
-            r#"{"cloudPrediction":{"enabled":true,"trigger":"space"}}"#,
+            r#"{"cloudPrediction":{"enabled":true,"trigger":"space","composing":true}}"#,
         )
         .unwrap();
         ImeRuntime::with_dirs(&dir, dir.to_string_lossy().into_owned())

@@ -519,6 +519,7 @@ fn composing_prediction_publishes_while_engine_is_held_and_checks_live_state() {
     let generation = {
         let mut pending = lock_ignore_poison(&session.pending);
         pending.prediction.settings.enabled = true;
+        pending.prediction.settings.composing = true;
         pending.prediction.settings.delay_ms = 0;
         pending.prediction.generation
     };

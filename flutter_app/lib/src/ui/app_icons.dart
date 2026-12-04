@@ -54,6 +54,7 @@ abstract final class AppIcons {
   static const gridDots = IconData(0xeaba, fontFamily: _family);
   static const gripHorizontal = IconData(0xec00, fontFamily: _family);
   static const gripVertical = IconData(0xec01, fontFamily: _family);
+  static const heartFilled = IconData(0xf67c, fontFamily: _family);
   static const infoCircle = IconData(0xeac5, fontFamily: _family);
   static const keyboard = IconData(0xebd6, fontFamily: _family);
   static const layoutGrid = IconData(0xedba, fontFamily: _family);
@@ -81,6 +82,7 @@ abstract final class AppIcons {
   static const selector = IconData(0xeb1d, fontFamily: _family);
   static const settings = IconData(0xeb20, fontFamily: _family);
   static const share = IconData(0xeb21, fontFamily: _family);
+  static const shieldCheck = IconData(0xeb22, fontFamily: _family);
   static const star = IconData(0xeb2e, fontFamily: _family);
   static const tools = IconData(0xebca, fontFamily: _family);
   static const trash = IconData(0xeb41, fontFamily: _family);

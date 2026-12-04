@@ -903,9 +903,24 @@ class _AccountButton extends StatelessWidget {
           prefix: const Icon(AppIcons.user, size: 18),
           child: showName
               ? Flexible(
-                  child: Text(
-                    controller.accountName ?? label,
-                    overflow: TextOverflow.ellipsis,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 5,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          controller.accountName ?? label,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (controller.accountUser case final user?
+                          when AccountBadges.hasIcons(user))
+                        AccountBadges(
+                          user: user,
+                          showLevel: false,
+                          iconSize: 14,
+                        ),
+                    ],
                   ),
                 )
               : const SizedBox.shrink(),

@@ -8,6 +8,8 @@ import '../app/options.dart' show keytaoWordPlatformUrl;
 import '../app/strings.dart';
 import '../rust/api/core.dart' as core;
 import '../rust/api/types.dart';
+import 'app_icons.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 Future<void>? _activeAccountDialog;
@@ -104,6 +106,9 @@ class _LoginDialogState extends State<_LoginDialog> {
                 ValueRow(
                   user.nickname == null ? '账号' : '昵称',
                   c.accountName ?? '未设置',
+                  trailing: AccountBadges.hasAny(user)
+                      ? AccountBadges(user: user)
+                      : null,
                 ),
                 _AccountStats(key: ValueKey(user.id), controller: c),
               ],
@@ -182,6 +187,7 @@ class _AccountStatsState extends State<_AccountStats> {
   late Future<AccountStatsDto> _stats = _load();
 
   Future<AccountStatsDto> _load() async {
+    unawaited(widget.controller.refreshAccountProfile());
     try {
       return await core.getAccountStats();
     } catch (_) {
@@ -222,4 +228,74 @@ class _AccountStatsState extends State<_AccountStats> {
       );
     },
   );
+}
+
+class AccountBadges extends StatelessWidget {
+  const AccountBadges({
+    super.key,
+    required this.user,
+    this.showLevel = true,
+    this.iconSize = 15,
+  });
+
+  static const sponsorHeartColor = Color(0xFFF472B6);
+
+  final AccountUserDto user;
+  final bool showLevel;
+  final double iconSize;
+
+  static bool isKnownBadge(AccountBadgeDto badge) =>
+      badge.key == 'sponsor' || badge.key == 'admin';
+
+  static bool hasIcons(AccountUserDto user) => user.badges.any(isKnownBadge);
+
+  static bool hasAny(AccountUserDto user) =>
+      user.level != null || hasIcons(user);
+
+  @override
+  Widget build(BuildContext context) {
+    final level = showLevel ? user.level : null;
+    final icons = user.badges.where(isKnownBadge).toList(growable: false);
+    if (level == null && icons.isEmpty) return const SizedBox.shrink();
+
+    final palette = AppPalette.of(context);
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (level != null)
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: palette.surface,
+              border: Border.all(color: palette.hairline),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              child: Text(
+                'Lv${level.value} ${level.name}',
+                style: context.theme.typography.body.xs.copyWith(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: palette.ink,
+                ),
+              ),
+            ),
+          ),
+        for (final badge in icons)
+          FTooltip(
+            tipBuilder: (_, _) => Text(badge.name),
+            child: Icon(
+              badge.key == 'sponsor'
+                  ? AppIcons.heartFilled
+                  : AppIcons.shieldCheck,
+              size: iconSize,
+              color: badge.key == 'sponsor' ? sponsorHeartColor : palette.ink,
+              semanticLabel: badge.name,
+            ),
+          ),
+      ],
+    );
+  }
 }

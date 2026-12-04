@@ -4603,12 +4603,30 @@ class AppController extends ChangeNotifier {
       _setAccountUser(await core.accountSession());
       _changed();
       await core.accountRefresh();
+      await _refreshAccountProfileSilently();
     } catch (failure) {
       debugPrint('Account refresh failed: ${errorText(failure)}');
     } finally {
       await reloadAccountSession();
       _startUserDictionaryPull();
     }
+  }
+
+  Future<void> _refreshAccountProfileSilently() async {
+    if (accountUser == null) return;
+    try {
+      final refreshed = await core.accountRefreshProfile();
+      if (refreshed != null) {
+        _setAccountUser(refreshed);
+        _changed();
+      }
+    } catch (failure) {
+      debugPrint('Account profile refresh failed: ${errorText(failure)}');
+    }
+  }
+
+  Future<void> refreshAccountProfile() async {
+    await _refreshAccountProfileSilently();
   }
 
   Future<void> reloadAccountSession({bool checkSchemeProfile = true}) async {

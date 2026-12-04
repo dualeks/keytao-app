@@ -22,8 +22,8 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const QUIET: Duration = Duration::from_millis(350);
 const AUTO: &str = r#"{"enabled":true,"delayMs":0,"contextChars":4,"composing":false}"#;
 const SPACE: &str = r#"{"enabled":true,"trigger":"space","delayMs":0,"composing":false}"#;
-const COMPOSING: &str = r#"{"enabled":true,"delayMs":150}"#;
-const COMPOSING_SPACE: &str = r#"{"enabled":true,"trigger":"space","delayMs":150}"#;
+const COMPOSING: &str = r#"{"enabled":true,"delayMs":150,"composing":true}"#;
+const COMPOSING_SPACE: &str = r#"{"enabled":true,"trigger":"space","delayMs":150,"composing":true}"#;
 
 struct Request {
     query: PredictionRequest,
