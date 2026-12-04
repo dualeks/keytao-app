@@ -359,4 +359,53 @@ class KeytaoVoiceInputTest {
             KeytaoVoiceSupport.resolveSettingsActivityClass("org.example", "com.other.Settings"),
         )
     }
+
+    @Test
+    fun `no speech timeout triggers at 3 seconds after ready and resets once speech starts`() {
+        val voice = KeytaoVoiceInput()
+        val editor = Any()
+        val token = voice.start(editor)
+
+        // Not ready yet -> should not time out while the engine is still initializing.
+        assertFalse(voice.shouldTimeoutForNoSpeech(token, 10_000L))
+
+        // Engine ready at t = 1_000ms -> arms countdown once.
+        assertTrue(voice.markReady(token, 1_000L))
+        assertFalse(voice.markReady(token, 2_000L))
+
+        // Premature engine stop at t = 2_200ms (1.2s elapsed) gets 1_800ms remaining retry budget.
+        voice.transcribe()
+        assertEquals(1_800L, voice.consumePrematureNoSpeechRetry(token, 2_200L))
+        assertEquals(KeytaoVoiceInput.State.RECORDING, voice.state)
+        assertFalse(voice.shouldTimeoutForNoSpeech(token, 3_999L))
+
+        // Reaches 3s with no speech -> should auto-close cleanly and no longer retry.
+        assertTrue(voice.shouldTimeoutForNoSpeech(token, 4_000L))
+        assertNull(voice.consumePrematureNoSpeechRetry(token, 4_000L))
+
+        // Starting speech cancels no-speech timeout and blocks retries.
+        assertTrue(voice.markSpeechDetected(token))
+        assertFalse(voice.markSpeechDetected(token))
+        assertFalse(voice.shouldTimeoutForNoSpeech(token, 10_000L))
+        assertNull(voice.consumePrematureNoSpeechRetry(token, 2_500L))
+    }
+
+    @Test
+    fun `rms calibration ignores steady background noise and detects real speech`() {
+        val voice = KeytaoVoiceInput()
+        val token = voice.start()
+        assertTrue(voice.markReady(token, 1_000L))
+
+        // Steady ambient noise (~5 dB) does not falsely cancel the 3s silence timeout.
+        repeat(8) {
+            assertFalse(voice.onRmsLevel(token, 5.0f))
+        }
+        assertTrue(voice.shouldTimeoutForNoSpeech(token, 4_000L))
+
+        // Sustained vocal energy (+4 dB above ambient baseline) marks speech detected.
+        assertFalse(voice.onRmsLevel(token, 9.5f))
+        assertFalse(voice.onRmsLevel(token, 9.8f))
+        assertTrue(voice.onRmsLevel(token, 10.0f))
+        assertFalse(voice.shouldTimeoutForNoSpeech(token, 10_000L))
+    }
 }
