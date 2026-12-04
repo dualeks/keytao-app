@@ -1112,6 +1112,41 @@ do {
     expect(keyTaoSwipeDirection(dx: 50, dy: 10, threshold: 34, horizontalEnabled: false), .tap, "no left/right: sideways is a tap")
 }
 
+// Unified non-linear motion curve (cubic-bezier(0.22, 1.0, 0.36, 1.0))
+do {
+    expect(KeyTaoMotion.easeOut(-0.5), 0, "clamps negative progress to 0")
+    expect(KeyTaoMotion.easeOut(0), 0, "starts at 0")
+    expect(KeyTaoMotion.easeOut(1), 1, "ends at 1")
+    expect(KeyTaoMotion.easeOut(1.5), 1, "clamps overflow progress to 1")
+    var previous: CGFloat = 0
+    for step in 1...20 {
+        let t = CGFloat(step) / 20
+        let value = KeyTaoMotion.easeOut(t)
+        expect(value >= previous && value <= 1, true, "monotonic non-decreasing at t=\(t)")
+        previous = value
+    }
+    expect(KeyTaoMotion.easeOut(0.25) > 0.55, true, "emphasized ease-out moves briskly early")
+    expect(KeyTaoMotion.easeOut(0.50) > 0.85, true, "emphasized ease-out settles gently")
+}
+
+// Symbol search ranking and deduplication
+do {
+    let index = KeyTaoSymbolSearchIndex(entries: [
+        (symbol: "→", keywords: ["右箭头", "箭头", "arrow", "right"]),
+        (symbol: "↔", keywords: ["双向箭头", "左右箭头", "箭头", "arrow"]),
+        (symbol: "¥", keywords: ["人民币", "货币", "rmb"]),
+        (symbol: "→", keywords: ["重复条目"]),
+        (symbol: "【", keywords: ["中括号", "括号", "bracket"]),
+    ])
+    expect(index.search(query: "", limit: 10), ["→", "↔", "¥", "【"], "empty query deduplicates in order")
+    expect(index.search(query: "箭头", limit: 10), ["→", "↔"], "exact Chinese keyword matches all matching symbols")
+    expect(index.search(query: "ARROW", limit: 10), ["→", "↔"], "case-insensitive English keyword match")
+    expect(index.search(query: "→", limit: 10), ["→"], "exact symbol match")
+    expect(index.search(query: "人民", limit: 10), ["¥"], "prefix keyword match")
+    expect(index.search(query: "括号", limit: 10), ["【"], "substring/exact bracket match")
+    expect(index.search(query: "完全不匹配", limit: 10), [], "unmatched query returns empty")
+}
+
 if failures.isEmpty {
     print("interaction policy tests passed (\(checks) checks)")
 } else {

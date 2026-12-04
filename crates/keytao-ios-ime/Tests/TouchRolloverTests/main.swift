@@ -224,7 +224,8 @@ final class KeyTaoIOSKeyboardView: NSObject {
     func stackLayout(_ key: KeyRect) -> KeyTaoSymbolStackLayout {
         KeyTaoSymbolStackLayout(height: key.rect.height, count: key.spec.stack?.count ?? 0, requested: nil, gap: 0)
     }
-    func performPressFeedback() {}
+    func soundSlot(for key: TouchKeySpec) -> Int { 0 }
+    func performPressFeedback(slot: Int = 0) {}
     func backspaceGestureCommand(_ action: String, count: Int = 1) -> KeyTaoKeyCommand { .input(action) }
     func scheduleBackspaceRepeat(for identifier: ObjectIdentifier) {}
     func scheduleLongPressIfNeeded(for identifier: ObjectIdentifier) { longPressPending.insert(identifier) }

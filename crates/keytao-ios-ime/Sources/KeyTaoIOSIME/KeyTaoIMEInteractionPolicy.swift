@@ -328,6 +328,187 @@ struct KeyTaoEmojiSearchIndex {
     }
 }
 
+/// Global unified non-linear motion curve and timing constants matching Android `KeytaoMotion`.
+/// Uses emphasized ease-out cubic-bezier(0.22, 1.0, 0.36, 1.0).
+enum KeyTaoMotion {
+    static let panelTransitionDuration: TimeInterval = 0.22
+    static let tabSwitchDuration: TimeInterval = 0.18
+    static let popupEnterDuration: TimeInterval = 0.14
+    static let keyPressDuration: TimeInterval = 0.095
+
+    private static let x1: Double = 0.22
+    private static let y1: Double = 1.0
+    private static let x2: Double = 0.36
+    private static let y2: Double = 1.0
+
+    static func easeOut(_ progress: CGFloat) -> CGFloat {
+        if progress <= 0 { return 0 }
+        if progress >= 1 { return 1 }
+        let x = Double(progress)
+        var u = x
+        for _ in 0..<6 {
+            let inv = 1.0 - u
+            let bx = 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u
+            let dx = 3.0 * inv * inv * x1 + 6.0 * inv * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2)
+            if abs(dx) < 1e-6 { break }
+            u = max(0.0, min(1.0, u - (bx - x) / dx))
+        }
+        let inv = 1.0 - u
+        let by = 3.0 * inv * inv * u * y1 + 3.0 * inv * u * u * y2 + u * u * u
+        return CGFloat(max(0.0, min(1.0, by)))
+    }
+}
+
+struct KeyTaoSymbolSearchIndex {
+    static let defaultKeywords: [String: [String]] = [
+        "【": ["括号", "中括号", "方括号", "左括号", "bracket"],
+        "】": ["括号", "中括号", "方括号", "右括号", "bracket"],
+        "《": ["书名号", "左书名号", "括号", "book"],
+        "》": ["书名号", "右书名号", "括号", "book"],
+        "「": ["引号", "直角引号", "括号", "quote"],
+        "」": ["引号", "直角引号", "括号", "quote"],
+        "（": ["括号", "小括号", "圆括号", "左括号", "paren"],
+        "）": ["括号", "小括号", "圆括号", "右括号", "paren"],
+        "(": ["括号", "小括号", "英文括号", "paren"],
+        ")": ["括号", "小括号", "英文括号", "paren"],
+        "[": ["括号", "中括号", "方括号", "bracket"],
+        "]": ["括号", "中括号", "方括号", "bracket"],
+        "{": ["括号", "大括号", "花括号", "brace"],
+        "}": ["括号", "大括号", "花括号", "brace"],
+        "、": ["顿号", "标点", "中文"],
+        "：": ["冒号", "标点", "colon"],
+        "；": ["分号", "标点", "semicolon"],
+        "？": ["问号", "疑问", "question"],
+        "！": ["感叹号", "叹号", "exclamation"],
+        "…": ["省略号", "点点点", "ellipsis"],
+        "……": ["省略号", "点点点", "ellipsis"],
+        "—": ["破折号", "横线", "dash"],
+        "——": ["破折号", "长横线", "dash"],
+        "·": ["间隔号", "中点", "点", "dot"],
+        "～": ["波浪号", "波浪线", "tilde"],
+        "~": ["波浪号", "波浪线", "tilde"],
+        "+": ["加", "加号", "数学", "plus", "add"],
+        "-": ["减", "减号", "横线", "数学", "minus"],
+        "×": ["乘", "乘号", "叉", "数学", "multiply"],
+        "÷": ["除", "除号", "数学", "divide"],
+        "=": ["等于", "等号", "数学", "equal"],
+        "≠": ["不等于", "数学", "neq"],
+        "≈": ["约等于", "大约", "数学", "approx"],
+        "≤": ["小于等于", "数学", "le"],
+        "≥": ["大于等于", "数学", "ge"],
+        "±": ["正负", "加减", "数学", "pm"],
+        "√": ["根号", "开方", "对勾", "勾", "打勾", "数学", "sqrt", "check"],
+        "∞": ["无穷", "无限", "无穷大", "数学", "infinity"],
+        "π": ["圆周率", "派", "数学", "pi"],
+        "∑": ["求和", "西格玛", "数学", "sum", "sigma"],
+        "∫": ["积分", "数学", "integral"],
+        "°": ["度", "度数", "角度", "温度", "degree"],
+        "℃": ["摄氏度", "温度", "度", "celsius"],
+        "℉": ["华氏度", "温度", "度", "fahrenheit"],
+        "‰": ["千分号", "千分之", "数学", "permille"],
+        "%": ["百分号", "百分比", "percent"],
+        "¥": ["人民币", "元", "货币", "钱", "rmb", "cny", "yen"],
+        "￥": ["人民币", "元", "货币", "钱", "rmb", "cny"],
+        "$": ["美元", "美金", "货币", "钱", "dollar", "usd"],
+        "€": ["欧元", "货币", "钱", "euro", "eur"],
+        "£": ["英镑", "货币", "钱", "pound", "gbp"],
+        "→": ["右箭头", "箭头", "向右", "arrow", "right"],
+        "←": ["左箭头", "箭头", "向左", "arrow", "left"],
+        "↑": ["上箭头", "箭头", "向上", "arrow", "up"],
+        "↓": ["下箭头", "箭头", "向下", "arrow", "down"],
+        "↔": ["双向箭头", "左右箭头", "箭头", "arrow"],
+        "↗": ["右上箭头", "箭头", "arrow"],
+        "↘": ["右下箭头", "箭头", "arrow"],
+        "★": ["星星", "五角星", "实心星", "star"],
+        "☆": ["星星", "五角星", "空心星", "star"],
+        "♥": ["爱心", "心", "红心", "心形", "heart", "love"],
+        "♡": ["爱心", "空心", "心形", "heart"],
+        "✓": ["对勾", "打勾", "勾", "正确", "对", "check", "tick"],
+        "✔": ["对勾", "打勾", "勾", "正确", "对", "check", "tick"],
+        "✕": ["叉", "叉号", "错", "关闭", "cross", "x"],
+        "✖": ["叉", "叉号", "错", "乘", "cross"],
+        "✗": ["叉", "叉号", "错", "cross"],
+        "©": ["版权", "copyright"],
+        "®": ["注册商标", "商标", "registered"],
+        "™": ["商标", "tm", "trademark"],
+        "§": ["章节", "节号", "section"],
+        "※": ["参考", "米号", "注意", "note"],
+        "♪": ["音符", "音乐", "music", "note"],
+        "♫": ["音符", "音乐", "music"],
+        "☀": ["太阳", "晴天", "sun"],
+        "☁": ["云", "多云", "cloud"],
+        "☂": ["雨伞", "下雨", "umbrella"],
+        "❄": ["雪花", "下雪", "snow"],
+        "✿": ["花", "小花", "flower"],
+        "❀": ["花", "小花", "flower"],
+        "①": ["序号", "一", "圆圈", "数字", "1"],
+        "②": ["序号", "二", "圆圈", "数字", "2"],
+        "③": ["序号", "三", "圆圈", "数字", "3"],
+        "④": ["序号", "四", "圆圈", "数字", "4"],
+        "⑤": ["序号", "五", "圆圈", "数字", "5"],
+        "⑥": ["序号", "六", "圆圈", "数字", "6"],
+        "⑦": ["序号", "七", "圆圈", "数字", "7"],
+        "⑧": ["序号", "八", "圆圈", "数字", "8"],
+        "⑨": ["序号", "九", "圆圈", "数字", "9"],
+        "⑩": ["序号", "十", "圆圈", "数字", "10"],
+        "Ⅰ": ["罗马", "序号", "一", "roman", "1"],
+        "Ⅱ": ["罗马", "序号", "二", "roman", "2"],
+        "Ⅲ": ["罗马", "序号", "三", "roman", "3"],
+        "Ⅳ": ["罗马", "序号", "四", "roman", "4"],
+        "Ⅴ": ["罗马", "序号", "五", "roman", "5"],
+    ]
+
+    private let entries: [(symbol: String, keywords: [String])]
+
+    init(entries: [(symbol: String, keywords: [String])]) {
+        self.entries = entries.map { item in
+            (item.symbol, item.keywords.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        }
+    }
+
+    func search(query: String, limit: Int = 24) -> [String] {
+        guard limit > 0, !entries.isEmpty else { return [] }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if needle.isEmpty {
+            var seen = Set<String>()
+            var result: [String] = []
+            for entry in entries where seen.insert(entry.symbol).inserted {
+                result.append(entry.symbol)
+                if result.count >= limit { break }
+            }
+            return result
+        }
+        var matches: [(symbol: String, rank: Int, order: Int)] = []
+        for (order, entry) in entries.enumerated() {
+            let sym = entry.symbol.lowercased()
+            let rank: Int
+            if sym == needle {
+                rank = 0
+            } else if entry.keywords.contains(needle) {
+                rank = 1
+            } else if sym.hasPrefix(needle) || entry.keywords.contains(where: { $0.hasPrefix(needle) }) {
+                rank = 2
+            } else if sym.contains(needle) || entry.keywords.contains(where: { $0.contains(needle) }) {
+                rank = 3
+            } else {
+                continue
+            }
+            matches.append((entry.symbol, rank, order))
+        }
+        matches.sort {
+            if $0.rank != $1.rank { return $0.rank < $1.rank }
+            return $0.order < $1.order
+        }
+        var seen = Set<String>()
+        var result: [String] = []
+        for match in matches where seen.insert(match.symbol).inserted {
+            result.append(match.symbol)
+            if result.count >= limit { break }
+        }
+        return result
+    }
+}
+
 public enum KeyTaoDeleteSpeed: String, Codable {
     case slow
     case standard

@@ -480,4 +480,42 @@ class KeytaoImeInteractionPolicyTest {
             assertEquals(if (english) "E" else "P", resolve(swipeKey(swipes = false), 0f, -50f, english, flick = false)?.value)
         }
     }
+
+    @Test
+    fun `unified non-linear motion curve is monotonic clamped and emphasized ease-out`() {
+        assertEquals(0f, KeytaoMotion.easeOut(-0.5f))
+        assertEquals(0f, KeytaoMotion.easeOut(0f))
+        assertEquals(1f, KeytaoMotion.easeOut(1f))
+        assertEquals(1f, KeytaoMotion.easeOut(1.5f))
+
+        var previous = 0f
+        for (step in 1..20) {
+            val t = step / 20f
+            val value = KeytaoMotion.easeOut(t)
+            assertTrue("easeOut($t)=$value should be >= $previous", value >= previous)
+            assertTrue("easeOut($t)=$value should be in [0, 1]", value in 0f..1f)
+            previous = value
+        }
+        // Emphasized ease-out cubic-bezier(0.22, 1.0, 0.36, 1.0) accelerates quickly early and decelerates gently
+        assertTrue("easeOut(0.25) should be well ahead of linear", KeytaoMotion.easeOut(0.25f) > 0.55f)
+        assertTrue("easeOut(0.50) should be strongly eased out", KeytaoMotion.easeOut(0.50f) > 0.85f)
+    }
+
+    @Test
+    fun `symbol search ranks exact symbol then exact keyword then prefix then substring`() {
+        val entries = listOf(
+            "→" to listOf("右箭头", "箭头", "arrow", "right"),
+            "↔" to listOf("双向箭头", "左右箭头", "箭头", "arrow"),
+            "¥" to listOf("人民币", "货币", "rmb"),
+            "→" to listOf("重复条目"),
+            "【" to listOf("中括号", "括号", "bracket"),
+        )
+        assertEquals(listOf("→", "↔", "¥", "【"), rankSymbolSearch(entries, "", limit = 10))
+        assertEquals(listOf("→", "↔"), rankSymbolSearch(entries, "箭头", limit = 10))
+        assertEquals(listOf("→", "↔"), rankSymbolSearch(entries, "ARROW", limit = 10))
+        assertEquals(listOf("→"), rankSymbolSearch(entries, "→", limit = 10))
+        assertEquals(listOf("¥"), rankSymbolSearch(entries, "人民", limit = 10))
+        assertEquals(listOf("【"), rankSymbolSearch(entries, "括号", limit = 10))
+        assertEquals(emptyList<String>(), rankSymbolSearch(entries, "完全不匹配", limit = 10))
+    }
 }
