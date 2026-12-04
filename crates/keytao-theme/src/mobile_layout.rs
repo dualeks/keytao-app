@@ -145,10 +145,16 @@ pub struct MobileLayout {
     pub outer_inset: f32,
     pub max_key_height: f32,
     pub symbol_auto_return: bool,
+    /// Top hint position: left|center|right; None or unknown means left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint_align: Option<String>,
+    /// Bottom hint position: left|center|right; None or unknown means right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom_hint_align: Option<String>,
     pub phrases: Vec<String>,
     pub floating: MobileFloatingLayout,
     pub rows: Vec<Vec<MobileKey>>,
-    /// Built-in QWERTY rows used in English mode regardless of the selected layout.
+    /// English letter rows: the keyboard's own `asciiRows`, else the bundled QWERTY.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ascii_rows: Vec<Vec<MobileKey>>,
     pub number_rows: Vec<Vec<MobileKey>>,
@@ -188,6 +194,9 @@ pub struct MobileKey {
     pub rime_value: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// Display-only bottom hint; never part of any gesture fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom_hint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -298,6 +307,8 @@ impl Default for MobileLayout {
             outer_inset: 6.0,
             max_key_height: 54.0,
             symbol_auto_return: false,
+            hint_align: None,
+            bottom_hint_align: None,
             phrases: vec!["谢谢", "好的", "收到", "稍等", "我在路上"]
                 .into_iter()
                 .map(str::to_owned)
@@ -456,6 +467,11 @@ fn sanitize(mut layout: MobileLayout) -> MobileLayout {
     layout.vertical_gap = clamp(layout.vertical_gap, 0.0, 24.0);
     layout.outer_inset = clamp(layout.outer_inset, 0.0, 32.0);
     layout.max_key_height = clamp(layout.max_key_height, 36.0, 84.0);
+    for align in [&mut layout.hint_align, &mut layout.bottom_hint_align] {
+        if !matches!(align.as_deref(), Some("left" | "center" | "right")) {
+            *align = None;
+        }
+    }
     for key in layout.rows.iter_mut()
         .chain(&mut layout.ascii_rows)
         .chain(&mut layout.number_rows)
@@ -551,9 +567,12 @@ pub(crate) struct PartialMobileLayout {
     #[serde(alias = "maxKeyHeightDp")]
     max_key_height: Option<f32>,
     symbol_auto_return: Option<bool>,
+    hint_align: Option<String>,
+    bottom_hint_align: Option<String>,
     phrases: Option<Vec<String>>,
     floating: Option<PartialMobileFloatingLayout>,
     rows: Option<Vec<Vec<MobileKey>>>,
+    ascii_rows: Option<Vec<Vec<MobileKey>>>,
     number_rows: Option<Vec<Vec<MobileKey>>>,
     symbol_rows: Option<Vec<Vec<MobileKey>>>,
     #[serde(
@@ -634,9 +653,12 @@ impl PartialMobileLayout {
             || self.outer_inset.is_some()
             || self.max_key_height.is_some()
             || self.symbol_auto_return.is_some()
+            || self.hint_align.is_some()
+            || self.bottom_hint_align.is_some()
             || self.phrases.is_some()
             || self.floating.is_some()
             || self.rows.is_some()
+            || self.ascii_rows.as_ref().is_some_and(|rows| !rows.is_empty())
             || self.number_rows.is_some()
             || self.symbol_rows.is_some()
             || self
@@ -683,11 +705,21 @@ impl MobileLayout {
         assign(&mut self.outer_inset, partial.outer_inset);
         assign(&mut self.max_key_height, partial.max_key_height);
         assign(&mut self.symbol_auto_return, partial.symbol_auto_return);
+        assign(&mut self.hint_align, partial.hint_align.map(Some));
+        assign(
+            &mut self.bottom_hint_align,
+            partial.bottom_hint_align.map(Some),
+        );
         assign(&mut self.phrases, partial.phrases);
         if let Some(floating) = partial.floating {
             self.floating.apply(floating);
         }
         assign(&mut self.rows, partial.rows);
+        // An empty asciiRows keeps the inherited English rows.
+        assign(
+            &mut self.ascii_rows,
+            partial.ascii_rows.filter(|rows| !rows.is_empty()),
+        );
         assign(&mut self.number_rows, partial.number_rows);
         assign(&mut self.symbol_rows, partial.symbol_rows);
         if let Some(layers) = partial.layers {
@@ -757,6 +789,72 @@ mod tests {
                 serde_json::from_str(&mobile_layout_json(&layout).unwrap()).unwrap();
             assert_ne!(json["rows"], expected);
             assert_eq!(json["asciiRows"], expected);
+        }
+    }
+
+    /// Resolves `source` through the library/editor path and the IME path.
+    fn resolve_both_paths(source: &str) -> [serde_json::Value; 2] {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "keytao-keyboard-both-{}-{}.yaml",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::write(&path, source).unwrap();
+        let from_paths = resolve_mobile_layout_from_paths(None, Some(&path)).unwrap();
+        fs::remove_file(path).ok();
+        [resolve_mobile_layout_from_yaml(source), from_paths]
+            .map(|layout| serde_json::from_str(&mobile_layout_json(&layout).unwrap()).unwrap())
+    }
+
+    fn default_rows_json() -> serde_json::Value {
+        let layout = resolve_mobile_layout_from_paths(None, None).unwrap();
+        serde_json::from_str::<serde_json::Value>(&mobile_layout_json(&layout).unwrap()).unwrap()
+            ["rows"]
+            .take()
+    }
+
+    #[test]
+    fn file_ascii_rows_replace_bundled_qwerty_on_both_resolve_paths() {
+        let english = serde_json::json!([[
+            {"label": "A", "value": "a", "hint": "1", "swipeLeft": {"type": "input", "value": "1"}}
+        ]]);
+        for json in resolve_both_paths(
+            "rows: [[{label: 自, value: z}]]\nasciiRows: [[{label: A, value: a, hint: '1', swipeLeft: {type: input, value: '1'}}]]",
+        ) {
+            assert_eq!(json["asciiRows"], english);
+            assert_eq!(json["rows"][0][0]["label"], "自");
+        }
+        for json in resolve_both_paths("rows: [[{label: 自, value: z}]]\nasciiRows: []") {
+            assert_eq!(json["asciiRows"], default_rows_json());
+        }
+    }
+
+    #[test]
+    fn file_with_only_ascii_rows_is_applied() {
+        for json in resolve_both_paths("asciiRows: [[{label: A, value: a}]]") {
+            assert_eq!(
+                json["asciiRows"],
+                serde_json::json!([[{"label": "A", "value": "a"}]])
+            );
+            assert_eq!(json["rows"], default_rows_json());
+        }
+    }
+
+    #[test]
+    fn new_hint_fields_parse_and_unknown_align_means_default() {
+        for json in resolve_both_paths(
+            "meta: {id: my.hints, name: Hints}\nhintAlign: diagonal\nbottomHintAlign: center\nrows: [[{label: 自, value: z, bottomHint: Z}]]",
+        ) {
+            assert_eq!(json["id"], "my.hints");
+            assert_eq!(json["rows"][0][0]["bottomHint"], "Z");
+            assert_eq!(json["hintAlign"], serde_json::Value::Null);
+            assert_eq!(json["bottomHintAlign"], "center");
+        }
+        for json in resolve_both_paths("hintAlign: right") {
+            assert_eq!(json["hintAlign"], "right");
+            assert_eq!(json["rows"], default_rows_json());
         }
     }
 
