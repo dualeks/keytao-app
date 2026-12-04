@@ -127,6 +127,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
   String _target = 'light';
   String? _error;
   int _pressFxDemoNonce = 0;
+  (int, int)? _focusedPreviewKey;
   final Map<String, String> _textDrafts = {};
   final Map<String, bool> _expandedGroups = {};
   final _controlKeys = {false: GlobalKey(), true: GlobalKey()};
@@ -390,6 +391,54 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
   bool _isPressFxField(String path) =>
       path.startsWith('mobile.keyboard.key.press');
 
+  String _fieldCategory(String path) {
+    if (_isPressFxField(path)) return 'mobile.keyboard.key.press';
+    if (path.startsWith('mobile.keyboard.key.') ||
+        path.startsWith('mobile.keyboard.keyStates.selected.')) {
+      return 'mobile.keyboard.key';
+    }
+    for (final prefix in const [
+      'mobile.keyboard.keyTypes.space.',
+      'mobile.keyboard.keyTypes.enter.',
+      'mobile.keyboard.keyTypes.backspace.',
+      'mobile.keyboard.keyTypes.shift.',
+      'mobile.keyboard.keyTypes.function.',
+      'mobile.keyboard.keyClasses.accent.',
+      'mobile.keyboard.keyClasses.accentPunctuation.',
+      'mobile.keyboard.keyStates.shiftOn.',
+      'mobile.keyboard.toolbar.',
+      'mobile.candidateBar.',
+    ]) {
+      if (path.startsWith(prefix)) return prefix;
+    }
+    return path;
+  }
+
+  void _onFocusPreviewKey(int row, int col) {
+    if (!mounted) return;
+    if (_focusedPreviewKey != (row, col)) {
+      setState(() => _focusedPreviewKey = (row, col));
+    }
+  }
+
+  void _ensureVisibleVertically(BuildContext target) {
+    final renderObject = target.findRenderObject();
+    if (renderObject == null) return;
+    ScrollableState? scrollable = Scrollable.maybeOf(target);
+    while (scrollable != null && scrollable.position.axis != Axis.vertical) {
+      scrollable = Scrollable.maybeOf(scrollable.context);
+    }
+    if (scrollable == null) return;
+    scrollable.position.ensureVisible(
+      renderObject,
+      alignment: 0.15,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
+      curve: Curves.easeOut,
+    );
+  }
+
   void _triggerPressFxDemo() {
     if (!mounted) return;
     setState(() => _pressFxDemoNonce++);
@@ -403,6 +452,11 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
         _expandedGroups['mobile.keyEffects'] == true ||
         (_activeField != null && _isPressFxField(_activeField!));
     if (editingPressFx && path.startsWith('mobile.keyboard.key')) {
+      return;
+    }
+    // Tapping another key of the same type only updates the focused preview key
+    // (already recorded by _onFocusPreviewKey) without force-scrolling or jumping fields.
+    if (_activeField != null && _fieldCategory(_activeField!) == _fieldCategory(path)) {
       return;
     }
     final tab = _mobile;
@@ -428,14 +482,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
       final focus = _findElement(target, const ValueKey('theme-field-focus'));
       if (focus == null) return;
       Focus.of(focus, createDependency: false).requestFocus();
-      Scrollable.ensureVisible(
-        focus,
-        alignment: .15,
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
-      );
+      _ensureVisibleVertically(focus);
     });
   }
 
@@ -1369,26 +1416,60 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     if (_controller.isMobile) {
       return _mobileEditor(settings);
     }
+    final palette = AppPalette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 4,
+      spacing: 6,
       children: [
         ...settings,
-        Expanded(
-          child: FTabs(
-            expands: true,
-            contentPhysics: const NeverScrollableScrollPhysics(),
-            style: const FTabsStyleDelta.delta(spacing: 6, minHeight: 32),
-            control: FTabControl.lifted(
-              index: _mobile ? 1 : 0,
-              onChange: (index) => _switchTab(index == 1),
-            ),
+        // Segmented PC / 移动端 switcher without TabBarView's horizontal PageView
+        // so focusing or scrolling controls never causes horizontal tab jitter.
+        Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: palette.ground,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: palette.hairline),
+          ),
+          child: Row(
+            spacing: 4,
             children: [
-              FTabEntry(label: const Text('PC'), child: _tabContent(false)),
-              FTabEntry(label: const Text('移动端'), child: _tabContent(true)),
+              for (final (mobile, title) in const [(false, 'PC'), (true, '移动端')])
+                Expanded(
+                  child: FTappable(
+                    onPress: _mobile == mobile ? null : () => _switchTab(mobile),
+                    child: Container(
+                      height: 30,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: _mobile == mobile
+                            ? palette.surface
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(
+                          color: _mobile == mobile
+                              ? palette.hairline
+                              : Colors.transparent,
+                        ),
+                      ),
+                      child: Text(
+                        title,
+                        style: context.theme.typography.body.sm.copyWith(
+                          fontWeight: _mobile == mobile
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: _mobile == mobile
+                              ? palette.ink
+                              : palette.muted,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
+        Expanded(child: _tabContent(_mobile)),
         if (_error case final error?) ErrorMessage(error),
       ],
     );
@@ -1832,6 +1913,8 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
               highlightPath: _highlightPath,
               onEditField: _focusPreviewField,
               pressFxDemoNonce: _pressFxDemoNonce,
+              focusedPreviewKey: _focusedPreviewKey,
+              onFocusPreviewKey: _onFocusPreviewKey,
               theme: _resolved,
               fontCatalog: _fonts,
               keyboard: true,

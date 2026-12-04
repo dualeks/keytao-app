@@ -701,6 +701,16 @@ void main() {
         find.byKey(const ValueKey('keyboard-key-inspector')),
         findsOneWidget,
       );
+      // Verify desktop two-pane studio workbench: phone-proportioned preview on left, inspector beside it on right!
+      final previewRect = tester.getRect(
+        find.byType(MobileKeyboardPreview).first,
+      );
+      final inspectorRect = tester.getRect(
+        find.byKey(const ValueKey('keyboard-key-inspector')),
+      );
+      expect(previewRect.width, lessThanOrEqualTo(400));
+      expect(previewRect.height, lessThanOrEqualTo(370));
+      expect(inspectorRect.left, greaterThan(previewRect.right));
       expect(tester.takeException(), isNull);
     },
   );

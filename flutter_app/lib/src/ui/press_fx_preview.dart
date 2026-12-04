@@ -401,6 +401,7 @@ class _PressFxHost extends StatefulWidget {
     required this.font,
     required this.allowsNeighbors,
     this.demoNonce = 0,
+    this.focusedPreviewKey,
     required this.child,
   });
 
@@ -408,6 +409,7 @@ class _PressFxHost extends StatefulWidget {
   final TextStyle font;
   final bool allowsNeighbors;
   final int demoNonce;
+  final (int, int)? focusedPreviewKey;
   final Widget child;
 
   @override
@@ -423,7 +425,9 @@ class _PressFxHostState extends State<_PressFxHost>
     super.initState();
     if (widget.demoNonce > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) controller.demoPress();
+        if (mounted) {
+          controller.demoPress(preferredKey: widget.focusedPreviewKey);
+        }
       });
     }
   }
@@ -433,7 +437,9 @@ class _PressFxHostState extends State<_PressFxHost>
     super.didUpdateWidget(oldWidget);
     if (widget.demoNonce != oldWidget.demoNonce && widget.demoNonce > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) controller.demoPress();
+        if (mounted) {
+          controller.demoPress(preferredKey: widget.focusedPreviewKey);
+        }
       });
     }
   }
@@ -496,20 +502,28 @@ class _PressFxKeyBinding extends ChangeNotifier {
   double radius = 0;
   String? glyph;
   bool plainTap = false;
+  int? layerRow;
+  int? layerCol;
   int? _pointer;
   _PressStroke? _released;
   String? _glyphBeforeUp;
+  int _pressedAtMs = 0;
+  Timer? _minHoldReleaseTimer;
 
   void configure({
     _PressFx? fx,
     double radius = 0,
     String? glyph,
     bool plainTap = false,
+    int? layerRow,
+    int? layerCol,
   }) {
     this.fx = fx;
     this.radius = radius;
     this.glyph = glyph;
     this.plainTap = plainTap;
+    this.layerRow = layerRow;
+    this.layerCol = layerCol;
   }
 
   Rect? rectIn(RenderBox surface) {
@@ -523,10 +537,14 @@ class _PressFxKeyBinding extends ChangeNotifier {
     _PressFx? fx,
     double radius, {
     String? autoGlyph,
+    int minVisualHoldMs = 0,
   }) => Listener(
     onPointerDown: (event) {
       if (_pointer != null) return;
+      _minHoldReleaseTimer?.cancel();
+      _minHoldReleaseTimer = null;
       _pointer = event.pointer;
+      _pressedAtMs = DateTime.now().millisecondsSinceEpoch;
       _released = null;
       _glyphBeforeUp = null;
       controller.press(
@@ -540,13 +558,32 @@ class _PressFxKeyBinding extends ChangeNotifier {
     onPointerUp: (event) {
       if (event.pointer != _pointer) return;
       _pointer = null;
-      _released = controller.release(this);
       final glyph = _glyphBeforeUp ?? autoGlyph;
+      final elapsed = DateTime.now().millisecondsSinceEpoch - _pressedAtMs;
+      final holdRemaining = minVisualHoldMs - elapsed;
+      if (minVisualHoldMs > 0 &&
+          holdRemaining > 0 &&
+          !MediaQuery.disableAnimationsOf(context)) {
+        _minHoldReleaseTimer?.cancel();
+        _minHoldReleaseTimer = Timer(
+          Duration(milliseconds: holdRemaining),
+          () {
+            _minHoldReleaseTimer = null;
+            if (!controller.keys.contains(this)) return;
+            _released = controller.release(this);
+            if (glyph != null) showGlyph(glyph);
+          },
+        );
+        return;
+      }
+      _released = controller.release(this);
       if (glyph != null) showGlyph(glyph);
     },
     onPointerCancel: (event) {
       if (event.pointer != _pointer) return;
       _pointer = null;
+      _minHoldReleaseTimer?.cancel();
+      _minHoldReleaseTimer = null;
       controller.release(this);
     },
     child: child,
@@ -627,6 +664,8 @@ class _PressFxKeyBinding extends ChangeNotifier {
 
   @override
   void dispose() {
+    _minHoldReleaseTimer?.cancel();
+    _minHoldReleaseTimer = null;
     controller.remove(this);
     super.dispose();
   }
@@ -665,7 +704,7 @@ class _PressFxController extends ChangeNotifier {
   RenderBox? get _surface =>
       surfaceKey.currentContext?.findRenderObject() as RenderBox?;
 
-  void demoPress() {
+  void demoPress({(int, int)? preferredKey}) {
     _demoReleaseTimer?.cancel();
     _demoReleaseTimer = null;
     if (_demoTarget != null) {
@@ -674,6 +713,18 @@ class _PressFxController extends ChangeNotifier {
     }
     final surface = _surface;
     if (surface == null || !surface.hasSize || keys.isEmpty) return;
+    _PressFxKeyBinding? preferred;
+    if (preferredKey != null) {
+      for (final candidate in keys) {
+        if (candidate.fx != null &&
+            candidate.layerRow == preferredKey.$1 &&
+            candidate.layerCol == preferredKey.$2 &&
+            candidate.rectIn(surface) != null) {
+          preferred = candidate;
+          break;
+        }
+      }
+    }
     final desired = Offset(
       surface.size.width * 0.5,
       barHeight + (surface.size.height - barHeight) * 0.42,
@@ -682,24 +733,26 @@ class _PressFxController extends ChangeNotifier {
     double bestPlainDist = double.infinity;
     _PressFxKeyBinding? bestAny;
     double bestAnyDist = double.infinity;
-    for (final candidate in keys) {
-      if (candidate.fx == null) continue;
-      final rect = candidate.rectIn(surface);
-      if (rect == null || rect.isEmpty) continue;
-      final dist = (rect.center - desired).distanceSquared;
-      if (dist < bestAnyDist) {
-        bestAnyDist = dist;
-        bestAny = candidate;
-      }
-      final g = candidate.glyph;
-      if (candidate.plainTap && g != null && g.characters.length == 1) {
-        if (dist < bestPlainDist) {
-          bestPlainDist = dist;
-          bestPlain = candidate;
+    if (preferred == null) {
+      for (final candidate in keys) {
+        if (candidate.fx == null) continue;
+        final rect = candidate.rectIn(surface);
+        if (rect == null || rect.isEmpty) continue;
+        final dist = (rect.center - desired).distanceSquared;
+        if (dist < bestAnyDist) {
+          bestAnyDist = dist;
+          bestAny = candidate;
+        }
+        final g = candidate.glyph;
+        if (candidate.plainTap && g != null && g.characters.length == 1) {
+          if (dist < bestPlainDist) {
+            bestPlainDist = dist;
+            bestPlain = candidate;
+          }
         }
       }
     }
-    final target = bestPlain ?? bestAny;
+    final target = preferred ?? bestPlain ?? bestAny;
     final fx = target?.fx;
     if (target == null || fx == null) return;
     final rect = target.rectIn(surface);

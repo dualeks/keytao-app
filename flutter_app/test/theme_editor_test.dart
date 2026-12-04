@@ -735,9 +735,81 @@ void main() {
       await tester.pump(const Duration(milliseconds: 120));
       await tester.pumpAndSettle();
 
-      // Tapping a preview key directly replays press FX cleanly.
-      await tester.tap(fxKey);
+      // Tapping a letter key (g) triggers visible press feedback without shifting the tab bar,
+      // focuses THAT exact key (not hardcoded q), and tapping another same-type key (h)
+      // only switches focusedPreviewKey without resetting active field or scrolling back.
+      final mobileTabBefore = tester.getRect(find.text('移动端'));
+      final gKey = find.byKey(const ValueKey('keyboard-preview-key-g'));
+      final hKey = find.byKey(const ValueKey('keyboard-preview-key-h'));
+      final qKey = find.byKey(const ValueKey('keyboard-preview-key-q'));
+      final gIdleColor =
+          (tester.widget<Container>(gKey).decoration as BoxDecoration?)?.color;
+      await tester.tap(gKey);
       await tester.pump(const Duration(milliseconds: 50));
+      final gPressedColor =
+          (tester.widget<Container>(gKey).decoration as BoxDecoration?)?.color;
+      expect(gPressedColor, isNot(gIdleColor));
+      expect(tester.getRect(find.text('移动端')), mobileTabBefore);
+      await tester.pumpAndSettle();
+      // Close 按键特效 so key-type focus applies, then tap g and h to verify focused key follows tap!
+      await tester.tap(groupTitle);
+      await tester.pumpAndSettle();
+      await tester.tap(gKey);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.text('移动端')), mobileTabBefore);
+      expect(
+        tester
+            .widget<MobileKeyboardPreview>(find.byType(MobileKeyboardPreview))
+            .focusedPreviewKey,
+        (1, 4),
+      );
+      expect(
+        (tester.widget<Container>(qKey).foregroundDecoration as BoxDecoration?)
+            ?.border,
+        isNull,
+      );
+      // Focus a different field in the same ordinary-key category (pressedBackground),
+      // then tap h: highlightPath stays on pressedBackground while focus moves to h.
+      final keyDetailsTitle = find.text('按键细节');
+      await tester.ensureVisible(keyDetailsTitle);
+      await tester.tap(keyDetailsTitle);
+      await tester.pumpAndSettle();
+      final pressedBgControl = find.byKey(
+        const ValueKey(('theme-control', 'mobile.keyboard.key.pressedBackground')),
+      );
+      await tester.ensureVisible(pressedBgControl);
+      await tester.tap(find.descendant(of: pressedBgControl, matching: find.text('按下底色')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<MobileKeyboardPreview>(find.byType(MobileKeyboardPreview))
+            .highlightPath,
+        'mobile.keyboard.key.pressedBackground',
+      );
+      await tester.tap(hKey);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<MobileKeyboardPreview>(find.byType(MobileKeyboardPreview))
+            .focusedPreviewKey,
+        (1, 5),
+      );
+      expect(
+        tester
+            .widget<MobileKeyboardPreview>(find.byType(MobileKeyboardPreview))
+            .highlightPath,
+        'mobile.keyboard.key.pressedBackground',
+      );
+      expect(
+        (tester.widget<Container>(qKey).foregroundDecoration as BoxDecoration?)
+            ?.border,
+        isNull,
+      );
+      expect(tester.getRect(find.text('移动端')), mobileTabBefore);
+
+      // Re-open 按键特效 and test changing pressOverlay & pressEffect.
+      await tester.ensureVisible(groupTitle);
+      await tester.tap(groupTitle);
       await tester.pumpAndSettle();
 
       // Changing pressOverlay to charFly (even without custom pressEffectColor) triggers live preview cleanly.

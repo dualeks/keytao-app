@@ -600,15 +600,26 @@ class _SettingsCardState extends State<SettingsCard> {
       ],
       Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border.all(color: AppPalette.of(context).hairline),
+          constraints: const BoxConstraints(maxWidth: 390, maxHeight: 360),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              width: 390,
+              child: ClipRRect(
                 borderRadius: BorderRadius.circular(14),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border.all(color: AppPalette.of(context).hairline),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: _preview(
+                    context,
+                    keyboard: true,
+                    appearance: appearance,
+                  ),
+                ),
               ),
-              child: _preview(context, keyboard: true, appearance: appearance),
             ),
           ),
         ),
@@ -616,26 +627,93 @@ class _SettingsCardState extends State<SettingsCard> {
     ],
   );
 
-  Widget _desktopPreviewSwitchBar(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-    child: Align(
-      alignment: Alignment.centerLeft,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: BigTextRadioGroup<String>(
-          key: const ValueKey('desktop-skin-preview-mode'),
-          label: '预览视图',
-          value: _desktopSkinPreview,
-          options: const {
+  Widget _floatingPreviewSwitcher(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final accent = ChromeAccent.of(context);
+    return Container(
+      key: const ValueKey('desktop-skin-preview-mode'),
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: palette.surface.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: palette.hairline),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x18000000),
+            blurRadius: 10,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 2,
+        children: [
+          for (final entry in const {
             'desktop': '桌面候选框',
             'mobile': '移动端键盘',
             'both': '双端预览',
-          },
-          onChanged: (value) => setState(() => _desktopSkinPreview = value),
-        ),
+          }.entries)
+            FTappable(
+              onPress: _desktopSkinPreview == entry.key
+                  ? null
+                  : () => setState(() => _desktopSkinPreview = entry.key),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: _desktopSkinPreview == entry.key
+                      ? accent.withValues(alpha: 0.16)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(
+                    color: _desktopSkinPreview == entry.key
+                        ? accent.withValues(alpha: 0.55)
+                        : Colors.transparent,
+                  ),
+                ),
+                child: Text(
+                  entry.value,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: _desktopSkinPreview == entry.key
+                        ? FontWeight.w600
+                        : FontWeight.w500,
+                    color: _desktopSkinPreview == entry.key
+                        ? accent
+                        : palette.muted,
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
-    ),
-  );
+    );
+  }
+
+  Widget _withFloatingPreviewSwitcher(
+    BuildContext context,
+    Widget child, {
+    required bool show,
+    bool padTop = false,
+  }) {
+    if (!show) return child;
+    return Stack(
+      children: [
+        if (padTop)
+          Padding(padding: const EdgeInsets.only(top: 40), child: child)
+        else
+          child,
+        Positioned(
+          top: 10,
+          right: 12,
+          child: _floatingPreviewSwitcher(context),
+        ),
+      ],
+    );
+  }
 
   Widget _skin(BuildContext context) {
     final c = controller;
@@ -659,13 +737,31 @@ class _SettingsCardState extends State<SettingsCard> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (showDesktopSwitcher) _desktopPreviewSwitchBar(context),
         if (inlineMacControls)
           LayoutBuilder(
             builder: (context, constraints) {
               final controls = _candidateSettings();
-              if (!showPanel) return controls;
-              final preview = _preview(context);
+              if (!showPanel) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (showDesktopSwitcher)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: _floatingPreviewSwitcher(context),
+                        ),
+                      ),
+                    controls,
+                  ],
+                );
+              }
+              final preview = _withFloatingPreviewSwitcher(
+                context,
+                _preview(context),
+                show: showDesktopSwitcher,
+              );
               return constraints.maxWidth >= 660
                   ? Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -681,74 +777,96 @@ class _SettingsCardState extends State<SettingsCard> {
             },
           )
         else if (showMobilePreview && showDesktopPreview)
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final desktopPreview = _preview(context);
-              final mobilePreview = Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                child: _framedMobilePreview(context),
-              );
-              return constraints.maxWidth >= 900
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Expanded(child: desktopPreview),
-                        Expanded(child: mobilePreview),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [desktopPreview, mobilePreview],
-                    );
-            },
+          _withFloatingPreviewSwitcher(
+            context,
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final desktopPreview = _preview(context);
+                final mobilePreview = Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: _framedMobilePreview(context),
+                );
+                return constraints.maxWidth >= 900
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(child: desktopPreview),
+                          Expanded(child: mobilePreview),
+                        ],
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [desktopPreview, mobilePreview],
+                      );
+              },
+            ),
+            show: showDesktopSwitcher,
+            padTop: true,
           )
         else if (showMobilePreview)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: LayoutBuilder(
+          _withFloatingPreviewSwitcher(
+            context,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  if (constraints.maxWidth >= 860) {
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 16,
+                      children: [
+                        for (final scheme in const [
+                          UiColorSchemeDto.light,
+                          UiColorSchemeDto.dark,
+                        ])
+                          Expanded(
+                            child: _framedMobilePreview(
+                              context,
+                              appearance: scheme,
+                            ),
+                          ),
+                      ],
+                    );
+                  }
+                  return _framedMobilePreview(context);
+                },
+              ),
+            ),
+            show: showDesktopSwitcher,
+            padTop: true,
+          )
+        else if (showDesktopPreview)
+          _withFloatingPreviewSwitcher(
+            context,
+            LayoutBuilder(
               builder: (context, constraints) {
-                if (constraints.maxWidth >= 860) {
+                if (!c.isMobile && constraints.maxWidth >= 800) {
                   return Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 16,
                     children: [
                       for (final scheme in const [
                         UiColorSchemeDto.light,
                         UiColorSchemeDto.dark,
                       ])
-                        Expanded(
-                          child: _framedMobilePreview(
-                            context,
-                            appearance: scheme,
-                          ),
-                        ),
+                        Expanded(child: _preview(context, appearance: scheme)),
                     ],
                   );
                 }
-                return _framedMobilePreview(context);
+                return _preview(context, keyboard: c.isMobile);
               },
             ),
+            show: showDesktopSwitcher,
           )
-        else if (showDesktopPreview)
-          LayoutBuilder(
-            builder: (context, constraints) {
-              if (!c.isMobile && constraints.maxWidth >= 800) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (final scheme in const [
-                      UiColorSchemeDto.light,
-                      UiColorSchemeDto.dark,
-                    ])
-                      Expanded(child: _preview(context, appearance: scheme)),
-                  ],
-                );
-              }
-              return _preview(context, keyboard: c.isMobile);
-            },
+        else if (showDesktopSwitcher)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: _floatingPreviewSwitcher(context),
+            ),
           ),
         HairlineGridSection(
           minCellWidth: 420,
@@ -1018,7 +1136,9 @@ class _SettingsCardState extends State<SettingsCard> {
             willChange: false,
             painter: _PreviewDots(AppPalette.of(context).hairline),
             child: Container(
-              constraints: BoxConstraints(minHeight: widget.appearance ? 240 : 128),
+              constraints: BoxConstraints(
+                minHeight: widget.appearance ? 240 : 128,
+              ),
               alignment: Alignment.center,
               padding: EdgeInsets.symmetric(
                 horizontal: MediaQuery.sizeOf(context).width >= 720 ? 24 : 0,

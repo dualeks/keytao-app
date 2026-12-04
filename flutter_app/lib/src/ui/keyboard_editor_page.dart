@@ -1269,33 +1269,298 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
         'dark';
     final hasMnemonics = _layout['hasMnemonics'] == true;
 
+    Widget buildKeyboardSwitcher() => SizedBox(
+      height: 32,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: keyboards.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, index) {
+          final kb = keyboards[index];
+          final selected = kb.id == _selectedId;
+          final isRec = recommended.any((k) => k.id == kb.id);
+          return FTappable(
+            key: ValueKey('detail-kb-chip-${kb.id}'),
+            onPress: selected ? null : () => _loadDocument(kb.id),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: selected
+                    ? accent.withValues(alpha: 0.14)
+                    : palette.surface,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: selected ? accent : palette.hairline,
+                  width: selected ? 1.5 : 1,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 5,
+                children: [
+                  if (kb.current)
+                    Icon(AppIcons.check, size: 12, color: accent),
+                  Text(
+                    kb.name,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected ? accent : palette.ink,
+                    ),
+                  ),
+                  if (isRec) _SmallTag('推荐', accent),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    Widget buildManagementActions() => Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _ActionChip('复制副本', AppIcons.filePlus, _busy ? null : _duplicate),
+        if (!_isBuiltIn)
+          _ActionChip('重命名', AppIcons.pencil, _busy ? null : _rename),
+        _ActionChip(
+          '复制分享串',
+          AppIcons.copy,
+          _busy ? null : () => _export(copy: true),
+        ),
+        _ActionChip('导出文件', AppIcons.download, _busy ? null : () => _export()),
+        _ActionChip('粘贴导入', AppIcons.clipboard, _busy ? null : _pasteImport),
+        _ActionChip('导入文件', AppIcons.upload, _busy ? null : _fileImport),
+        _ActionChip('原始 JSON', AppIcons.code, _busy ? null : _openRawJsonDialog),
+        if (!_isBuiltIn)
+          _ActionChip('删除', AppIcons.trash, _busy ? null : _delete),
+      ],
+    );
+
+    Widget buildModeAndToggles() => Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _ModeChip(
+          key: const ValueKey('mode-edit-keys'),
+          label: '编辑按键',
+          icon: AppIcons.adjustmentsHorizontal,
+          selected: _mode == _EditorMode.editKeys,
+          onTap: () => setState(() => _mode = _EditorMode.editKeys),
+        ),
+        _ModeChip(
+          key: const ValueKey('mode-test-keyboard'),
+          label: '效果测试',
+          icon: AppIcons.playerPlay,
+          selected: _mode == _EditorMode.testKeyboard,
+          onTap: () => setState(() => _mode = _EditorMode.testKeyboard),
+        ),
+        _ModeChip(
+          key: const ValueKey('mode-layout-settings'),
+          label: '整体布局',
+          icon: AppIcons.layoutGrid,
+          selected: _mode == _EditorMode.layoutSettings,
+          onTap: () => setState(() => _mode = _EditorMode.layoutSettings),
+        ),
+        const SizedBox(width: 2),
+        _TogglePill(
+          label: isDarkPreview ? '深色' : '浅色',
+          active: isDarkPreview,
+          onTap: () => setState(() => _previewDarkOverride = !isDarkPreview),
+        ),
+        _TogglePill(
+          label: _asciiMode ? '英文' : '中文',
+          active: _asciiMode,
+          onTap: () => setState(() => _setPreviewLanguage(!_asciiMode)),
+        ),
+        _TogglePill(
+          label: 'Shift',
+          active: _shifted,
+          onTap: () => setState(() => _shifted = !_shifted),
+        ),
+        if (hasMnemonics)
+          _TogglePill(
+            label: '助记',
+            active: _showMnemonics,
+            onTap: () => setState(() => _showMnemonics = !_showMnemonics),
+          ),
+      ],
+    );
+
+    Widget buildLayerStrip() {
+      final layers = _allLayerNames;
+      return SizedBox(
+        height: 30,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: layers.length + 1,
+          separatorBuilder: (_, _) => const SizedBox(width: 6),
+          itemBuilder: (context, index) {
+            if (index == layers.length) {
+              return _ActionChip('新建层', AppIcons.plus, _addLayerDialog);
+            }
+            final layer = layers[index];
+            return _LayerChip(
+              key: ValueKey('layer-chip-$layer'),
+              label: _layerLabel(layer),
+              selected: _layerName == layer,
+              onTap: () {
+                final rows = _rowsForLayer(_layout, layer);
+                setState(() {
+                  _layerName = layer;
+                  _selectedKey = rows.isNotEmpty && rows.first.isNotEmpty
+                      ? (0, 0)
+                      : null;
+                });
+              },
+              onDelete: const {'letters', 'numbers', 'symbols'}.contains(layer)
+                  ? null
+                  : () => _deleteCustomLayer(layer),
+            );
+          },
+        ),
+      );
+    }
+
+    Widget buildPreviewCard({required bool wide}) => Container(
+      key: const ValueKey('keyboard-detail-live-preview'),
+      padding: EdgeInsets.all(wide ? 12 : 8),
+      decoration: BoxDecoration(
+        color: palette.ground,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: palette.hairline),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          Row(
+            spacing: 8,
+            children: [
+              Expanded(
+                child: Text(
+                  _mode == _EditorMode.editKeys
+                      ? '点击键盘任意按键即可选中编辑'
+                      : _mode == _EditorMode.testKeyboard
+                      ? '支持点击、长按候选和四向滑动测试'
+                      : '调整布局参数后实时预览比例与间距',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.theme.typography.body.xs.copyWith(
+                    color: palette.muted,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '实时预览 · ${_layerLabel(_layerName)}',
+                  style: context.theme.typography.body.xs.copyWith(
+                    color: accent,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          // Constrain mobile keyboard preview to realistic phone proportions on desktop.
+          Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: wide ? 390 : 420,
+                maxHeight: wide ? 360 : 380,
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  width: 390,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: MobileKeyboardPreview(
+                      userRoot: _controller.info.userRoot,
+                      key: ValueKey(
+                        'live-preview-$_selectedId-$_layerName-$_editRevision',
+                      ),
+                      theme: previewTheme,
+                      schemeName: widget.schemeName,
+                      layoutOverride: _previewLayout,
+                      layerName: _layerName,
+                      asciiMode: _asciiMode,
+                      shifted: _shifted,
+                      spaceVoiceAvailable:
+                          _controller.previewSpaceVoiceAvailable,
+                      mnemonicHintsOverride: _showMnemonics,
+                      selectedKey: _mode == _EditorMode.editKeys
+                          ? _selectedKey
+                          : null,
+                      selectedKeyColor: accent,
+                      showToolbar: false,
+                      fullHeight: true,
+                      onKeyTap: _mode == _EditorMode.editKeys
+                          ? (row, col) =>
+                                setState(() => _selectedKey = (row, col))
+                          : null,
+                      onStackItemTap: _mode == _EditorMode.testKeyboard
+                          ? (item) => _tapTestKey(item, '符号栏')
+                          : null,
+                      onKeyGesture: _mode == _EditorMode.testKeyboard
+                          ? _handleTestGesture
+                          : null,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
     return Scaffold(
       key: const ValueKey('keyboard-detail-page'),
       backgroundColor: palette.surface,
       body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Top bar
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: palette.hairline)),
-              ),
-              child: Row(
-                spacing: 8,
-                children: [
-                  FButton.icon(
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.sm,
-                    onPress: () => Navigator.of(context).pop(),
-                    child: const Icon(AppIcons.arrowLeft, size: 18),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= 840;
+            final leftPaneWidth = (constraints.maxWidth * 0.43).clamp(
+              380.0,
+              448.0,
+            );
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Top bar
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
                   ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(color: palette.hairline),
+                    ),
+                  ),
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      FButton.icon(
+                        variant: FButtonVariant.ghost,
+                        size: FButtonSizeVariant.sm,
+                        onPress: () => Navigator.of(context).pop(),
+                        child: const Icon(AppIcons.arrowLeft, size: 18),
+                      ),
+                      Expanded(
+                        child: Row(
                           spacing: 6,
                           children: [
                             Flexible(
@@ -1303,7 +1568,8 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                                 (_layout['name'] as String?) ?? '键盘详情与编辑',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: context.theme.typography.body.md.copyWith(fontWeight: FontWeight.w600),
+                                style: context.theme.typography.body.md
+                                    .copyWith(fontWeight: FontWeight.w600),
                               ),
                             ),
                             if (_dirty)
@@ -1314,328 +1580,215 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                               _SmallTag('自定义', accent),
                           ],
                         ),
-                      ],
-                    ),
-                  ),
-                  if (!_isCurrent && !_dirty)
-                    ActionButton(
-                      '启用',
-                      onPress: _busy || _loading ? null : _applyCurrent,
-                    ),
-                  ActionButton(
-                    _isBuiltIn ? '保存为自定义' : '保存',
-                    primary: true,
-                    onPress: _busy || _loading || !_dirty
-                        ? null
-                        : () => _save(apply: true),
-                  ),
-                ],
-              ),
-            ),
-            if (_loading)
-              const Expanded(child: Center(child: FProgress()))
-            else
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
-                  children: [
-                    // Keyboard switcher strip
-                    SizedBox(
-                      height: 36,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: keyboards.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 6),
-                        itemBuilder: (context, index) {
-                          final kb = keyboards[index];
-                          final selected = kb.id == _selectedId;
-                          final isRec = recommended.any((k) => k.id == kb.id);
-                          return FTappable(
-                            key: ValueKey('detail-kb-chip-${kb.id}'),
-                            onPress: selected ? null : () => _loadDocument(kb.id),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: selected
-                                    ? accent.withValues(alpha: 0.14)
-                                    : palette.surface,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: selected ? accent : palette.hairline,
-                                  width: selected ? 1.5 : 1,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                spacing: 5,
-                                children: [
-                                  if (kb.current)
-                                    Icon(
-                                      AppIcons.check,
-                                      size: 13,
-                                      color: accent,
-                                    ),
-                                  Text(
-                                    kb.name,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: selected
-                                          ? FontWeight.w600
-                                          : FontWeight.w500,
-                                      color: selected ? accent : palette.ink,
-                                    ),
-                                  ),
-                                  if (isRec) _SmallTag('推荐', accent),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    // Quick management toolbar
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        _ActionChip(
-                          '复制副本',
-                          AppIcons.filePlus,
-                          _busy ? null : _duplicate,
-                        ),
-                        if (!_isBuiltIn)
-                          _ActionChip(
-                            '重命名',
-                            AppIcons.pencil,
-                            _busy ? null : _rename,
-                          ),
-                        _ActionChip(
-                          '复制分享串',
-                          AppIcons.copy,
-                          _busy ? null : () => _export(copy: true),
-                        ),
-                        _ActionChip(
-                          '导出文件',
-                          AppIcons.download,
-                          _busy ? null : () => _export(),
-                        ),
-                        _ActionChip(
-                          '粘贴导入',
-                          AppIcons.clipboard,
-                          _busy ? null : _pasteImport,
-                        ),
-                        _ActionChip(
-                          '导入文件',
-                          AppIcons.upload,
-                          _busy ? null : _fileImport,
-                        ),
+                      if (isWide) ...[
                         _ActionChip(
                           '原始 JSON',
                           AppIcons.code,
                           _busy ? null : _openRawJsonDialog,
                         ),
-                        if (!_isBuiltIn)
-                          _ActionChip(
-                            '删除',
-                            AppIcons.trash,
-                            _busy ? null : _delete,
-                          ),
+                        _ActionChip(
+                          '复制副本',
+                          AppIcons.filePlus,
+                          _busy ? null : _duplicate,
+                        ),
                       ],
-                    ),
-                    if (_status case final msg?) ...[
-                      const SizedBox(height: 8),
-                      StatusMessage(msg, icon: AppIcons.circleCheck),
+                      if (!_isCurrent && !_dirty)
+                        ActionButton(
+                          '启用',
+                          onPress: _busy || _loading ? null : _applyCurrent,
+                        ),
+                      ActionButton(
+                        _isBuiltIn ? '保存为自定义' : '保存',
+                        primary: true,
+                        onPress: _busy || _loading || !_dirty
+                            ? null
+                            : () => _save(apply: true),
+                      ),
                     ],
-                    if (_error case final msg?) ...[
-                      const SizedBox(height: 8),
-                      ErrorMessage(msg),
-                    ],
-                    const SizedBox(height: 10),
-                    // Mode switcher + Preview toggles
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                  ),
+                ),
+                if (_loading)
+                  const Expanded(child: Center(child: FProgress()))
+                else if (isWide)
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _ModeChip(
-                          key: const ValueKey('mode-edit-keys'),
-                          label: '编辑按键',
-                          icon: AppIcons.adjustmentsHorizontal,
-                          selected: _mode == _EditorMode.editKeys,
-                          onTap: () =>
-                              setState(() => _mode = _EditorMode.editKeys),
-                        ),
-                        _ModeChip(
-                          key: const ValueKey('mode-test-keyboard'),
-                          label: '效果测试',
-                          icon: AppIcons.playerPlay,
-                          selected: _mode == _EditorMode.testKeyboard,
-                          onTap: () =>
-                              setState(() => _mode = _EditorMode.testKeyboard),
-                        ),
-                        _ModeChip(
-                          key: const ValueKey('mode-layout-settings'),
-                          label: '整体布局',
-                          icon: AppIcons.layoutGrid,
-                          selected: _mode == _EditorMode.layoutSettings,
-                          onTap: () => setState(
-                            () => _mode = _EditorMode.layoutSettings,
+                        // Slim single-row keyboard profile strip + compact management actions
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
                           ),
-                        ),
-                        const SizedBox(width: 4),
-                        _TogglePill(
-                          label: isDarkPreview ? '深色' : '浅色',
-                          active: isDarkPreview,
-                          onTap: () => setState(
-                            () => _previewDarkOverride = !isDarkPreview,
-                          ),
-                        ),
-                        _TogglePill(
-                          label: _asciiMode ? '英文' : '中文',
-                          active: _asciiMode,
-                          onTap: () =>
-                              setState(() => _setPreviewLanguage(!_asciiMode)),
-                        ),
-                        _TogglePill(
-                          label: 'Shift',
-                          active: _shifted,
-                          onTap: () => setState(() => _shifted = !_shifted),
-                        ),
-                        if (hasMnemonics)
-                          _TogglePill(
-                            label: '助记',
-                            active: _showMnemonics,
-                            onTap: () => setState(
-                              () => _showMnemonics = !_showMnemonics,
+                          decoration: BoxDecoration(
+                            color: palette.ground,
+                            border: Border(
+                              bottom: BorderSide(color: palette.hairline),
                             ),
                           ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    // Layer switcher row
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        for (final layer in _allLayerNames)
-                          _LayerChip(
-                            key: ValueKey('layer-chip-$layer'),
-                            label: _layerLabel(layer),
-                            selected: _layerName == layer,
-                            onTap: () {
-                              final rows = _rowsForLayer(_layout, layer);
-                              setState(() {
-                                _layerName = layer;
-                                _selectedKey =
-                                    rows.isNotEmpty && rows.first.isNotEmpty
-                                    ? (0, 0)
-                                    : null;
-                              });
-                            },
-                            onDelete:
-                                const {
-                                  'letters',
-                                  'numbers',
-                                  'symbols',
-                                }.contains(layer)
-                                ? null
-                                : () => _deleteCustomLayer(layer),
-                          ),
-                        _ActionChip('新建层', AppIcons.plus, _addLayerDialog),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    // Test input box (shown in Effect Test mode above preview)
-                    if (_mode == _EditorMode.testKeyboard) ...[
-                      _buildTestArea(context, palette, accent),
-                      const SizedBox(height: 8),
-                    ],
-                    // Full Live Preview Keyboard
-                    Container(
-                      key: const ValueKey('keyboard-detail-live-preview'),
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: palette.hairline),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: 6,
-                        children: [
-                          Row(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            spacing: 6,
                             children: [
-                              Expanded(
-                                child: Text(
-                                  _mode == _EditorMode.editKeys
-                                      ? '点击下方键盘上的任意按键即可选中并实时编辑'
-                                      : _mode == _EditorMode.testKeyboard
-                                      ? '支持点击、长按（候选弹窗）和上下左右滑动实时测试'
-                                      : '修改整体参数与分组配色后立即实时预览',
-                                  style: context.theme.typography.body.xs
-                                      .copyWith(color: palette.muted),
+                              Row(
+                                spacing: 12,
+                                children: [
+                                  Expanded(child: buildKeyboardSwitcher()),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    children: [
+                                      if (!_isBuiltIn)
+                                        _ActionChip(
+                                          '重命名',
+                                          AppIcons.pencil,
+                                          _busy ? null : _rename,
+                                        ),
+                                      _ActionChip(
+                                        '分享串',
+                                        AppIcons.copy,
+                                        _busy
+                                            ? null
+                                            : () => _export(copy: true),
+                                      ),
+                                      _ActionChip(
+                                        '导出',
+                                        AppIcons.download,
+                                        _busy ? null : () => _export(),
+                                      ),
+                                      _ActionChip(
+                                        '粘贴导入',
+                                        AppIcons.clipboard,
+                                        _busy ? null : _pasteImport,
+                                      ),
+                                      _ActionChip(
+                                        '导入文件',
+                                        AppIcons.upload,
+                                        _busy ? null : _fileImport,
+                                      ),
+                                      if (!_isBuiltIn)
+                                        _ActionChip(
+                                          '删除',
+                                          AppIcons.trash,
+                                          _busy ? null : _delete,
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              if (_status case final msg?)
+                                StatusMessage(msg, icon: AppIcons.circleCheck),
+                              if (_error case final msg?) ErrorMessage(msg),
+                            ],
+                          ),
+                        ),
+                        // Desktop Two-Pane Studio Workbench: Phone Preview (Left) + Inspector (Right)
+                        Expanded(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              SizedBox(
+                                width: leftPaneWidth,
+                                child: SingleChildScrollView(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    14,
+                                    12,
+                                    12,
+                                    20,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    spacing: 10,
+                                    children: [
+                                      buildModeAndToggles(),
+                                      buildLayerStrip(),
+                                      buildPreviewCard(wide: true),
+                                    ],
+                                  ),
                                 ),
                               ),
-                              Text(
-                                '实时预览 · ${_layerLabel(_layerName)}',
-                                style: context.theme.typography.body.xs
-                                    .copyWith(
-                                      color: accent,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                              VerticalDivider(
+                                width: 1,
+                                thickness: 1,
+                                color: palette.hairline,
+                              ),
+                              Expanded(
+                                child: SingleChildScrollView(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    14,
+                                    12,
+                                    16,
+                                    24,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    spacing: 12,
+                                    children: [
+                                      if (_mode == _EditorMode.editKeys)
+                                        _buildKeyInspector(
+                                          context,
+                                          palette,
+                                          accent,
+                                        )
+                                      else if (_mode ==
+                                          _EditorMode.testKeyboard)
+                                        _buildTestArea(context, palette, accent)
+                                      else
+                                        _buildLayoutSettings(
+                                          context,
+                                          palette,
+                                          accent,
+                                        ),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ],
                           ),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: MobileKeyboardPreview(
-                              userRoot: _controller.info.userRoot,
-                              key: ValueKey(
-                                'live-preview-$_selectedId-$_layerName-$_editRevision',
-                              ),
-                              theme: previewTheme,
-                              schemeName: widget.schemeName,
-                              layoutOverride: _previewLayout,
-                              layerName: _layerName,
-                              asciiMode: _asciiMode,
-                              shifted: _shifted,
-                              spaceVoiceAvailable: _controller.previewSpaceVoiceAvailable,
-                              mnemonicHintsOverride: _showMnemonics,
-                              selectedKey: _mode == _EditorMode.editKeys
-                                  ? _selectedKey
-                                  : null,
-                              selectedKeyColor: accent,
-                              showToolbar: false,
-                              fullHeight: true,
-                              onKeyTap: _mode == _EditorMode.editKeys
-                                  ? (row, col) => setState(
-                                      () => _selectedKey = (row, col),
-                                    )
-                                  : null,
-                              onStackItemTap: _mode == _EditorMode.testKeyboard
-                                  ? (item) => _tapTestKey(item, '符号栏')
-                                  : null,
-                              onKeyGesture: _mode == _EditorMode.testKeyboard
-                                  ? _handleTestGesture
-                                  : null,
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 12),
-                    if (_mode == _EditorMode.editKeys)
-                      _buildKeyInspector(context, palette, accent)
-                    else if (_mode == _EditorMode.layoutSettings)
-                      _buildLayoutSettings(context, palette, accent),
-                  ],
-                ),
-              ),
-          ],
+                  )
+                else
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
+                      children: [
+                        buildKeyboardSwitcher(),
+                        const SizedBox(height: 8),
+                        buildManagementActions(),
+                        if (_status case final msg?) ...[
+                          const SizedBox(height: 8),
+                          StatusMessage(msg, icon: AppIcons.circleCheck),
+                        ],
+                        if (_error case final msg?) ...[
+                          const SizedBox(height: 8),
+                          ErrorMessage(msg),
+                        ],
+                        const SizedBox(height: 10),
+                        buildModeAndToggles(),
+                        const SizedBox(height: 8),
+                        buildLayerStrip(),
+                        const SizedBox(height: 10),
+                        if (_mode == _EditorMode.testKeyboard) ...[
+                          _buildTestArea(context, palette, accent),
+                          const SizedBox(height: 8),
+                        ],
+                        buildPreviewCard(wide: false),
+                        const SizedBox(height: 12),
+                        if (_mode == _EditorMode.editKeys)
+                          _buildKeyInspector(context, palette, accent)
+                        else if (_mode == _EditorMode.layoutSettings)
+                          _buildLayoutSettings(context, palette, accent),
+                      ],
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       ),
     );

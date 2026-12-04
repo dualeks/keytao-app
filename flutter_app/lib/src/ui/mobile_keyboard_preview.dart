@@ -250,6 +250,8 @@ class MobileKeyboardPreview extends StatelessWidget {
     this.keyboardSettings,
     this.onEditField,
     this.pressFxDemoNonce = 0,
+    this.focusedPreviewKey,
+    this.onFocusPreviewKey,
   });
 
   final Map<String, dynamic> theme;
@@ -279,6 +281,8 @@ class MobileKeyboardPreview extends StatelessWidget {
   final AndroidImeInputSettingsDto? keyboardSettings;
   final ValueChanged<String>? onEditField;
   final int pressFxDemoNonce;
+  final (int, int)? focusedPreviewKey;
+  final void Function(int row, int col)? onFocusPreviewKey;
 
   static const _letterRows = [
     ('qwertyuiop', '1234567890'),
@@ -702,7 +706,67 @@ class MobileKeyboardPreview extends StatelessWidget {
       _ => _color(baseKey, 'pressedBackground'),
     };
     final surfaceShadow = _keyShadows(baseKey);
-    Widget edit(Widget child, String field, String label) {
+    final accentField = path.startsWith('mobile.keyboard.keyClasses.accent.');
+    final sampleAccent =
+        accentField && !rows.expand((row) => row).any((key) => key.accent);
+    String targetForSpec(_PreviewKey spec, {bool accentSampleFlag = false}) {
+      final act = asciiMode ? (spec.asciiAction ?? spec.action) : spec.action;
+      final fn = const {
+        'mode',
+        'keyboardMode',
+        'space',
+        'enter',
+        'backspace',
+      }.contains(act);
+      final punct = _punctuation.contains(spec.label);
+      return switch ((punct, spec.accent || accentSampleFlag, act)) {
+        (true, _, _) when !accentSampleFlag =>
+          'mobile.keyboard.keyClasses.accentPunctuation.',
+        (_, true, _) => 'mobile.keyboard.keyClasses.accent.',
+        (_, _, 'space') => 'mobile.keyboard.keyTypes.space.',
+        (_, _, 'enter') => 'mobile.keyboard.keyTypes.enter.',
+        (_, _, 'backspace') => 'mobile.keyboard.keyTypes.backspace.',
+        (_, _, 'shift') => 'mobile.keyboard.keyTypes.shift.',
+        _ when fn => 'mobile.keyboard.keyTypes.function.',
+        _ => 'mobile.keyboard.key.',
+      };
+    }
+
+    _PreviewKey? focusedSpec;
+    String? focusedTarget;
+    bool focusedIsPlain = false;
+    if (focusedPreviewKey case (final fRow, final fCol)) {
+      final rowIndex = fRow + rowOffset;
+      if (rowIndex >= 0 &&
+          rowIndex < rows.length &&
+          fCol >= 0 &&
+          fCol < rows[rowIndex].length) {
+        final cand = rows[rowIndex][fCol];
+        focusedSpec = cand;
+        focusedTarget = targetForSpec(
+          cand,
+          accentSampleFlag: sampleAccent && cand.label == '，',
+        );
+        focusedIsPlain =
+            (cand.action == null ||
+                cand.action == 'input' ||
+                cand.action == 'rimeInput') &&
+            !cand.accent &&
+            cand.stack.isEmpty &&
+            !_punctuation.contains(cand.label);
+      }
+    }
+    final activePlainSample = focusedIsPlain && focusedSpec != null
+        ? focusedSpec
+        : stateSample;
+
+    Widget edit(
+      Widget child,
+      String field,
+      String label, {
+      int? focusRow,
+      int? focusCol,
+    }) {
       final callback = onEditField;
       if (callback == null) return child;
       return Semantics(
@@ -710,7 +774,12 @@ class MobileKeyboardPreview extends StatelessWidget {
         label: label,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => callback(field),
+          onTap: () {
+            if (focusRow != null && focusCol != null) {
+              onFocusPreviewKey?.call(focusRow, focusCol);
+            }
+            callback(field);
+          },
           child: child,
         ),
       );
@@ -757,6 +826,7 @@ class MobileKeyboardPreview extends StatelessWidget {
             glyph: glyph,
             plainTap: plainTap,
             pressRadius: pressRadius,
+            minVisualHoldMs: onEditField != null ? 120 : 0,
           );
         }
         return buildKey(false);
@@ -794,6 +864,8 @@ class MobileKeyboardPreview extends StatelessWidget {
           plainTap: plainTap,
           asciiMode: asciiMode,
           pressRadius: pressRadius,
+          layerRow: layerRow,
+          layerCol: layerCol,
         );
       }
       if (pressFxKey) {
@@ -804,6 +876,9 @@ class MobileKeyboardPreview extends StatelessWidget {
           glyph: glyph,
           plainTap: plainTap,
           pressRadius: pressRadius,
+          layerRow: layerRow,
+          layerCol: layerCol,
+          minVisualHoldMs: onEditField != null ? 120 : 0,
         );
         if (onKeyTap != null) {
           return GestureDetector(
@@ -864,10 +939,10 @@ class MobileKeyboardPreview extends StatelessWidget {
       final groupStyle = resolveGroup(activeMnemonic?.group ?? spec.group);
       final punctuation = _punctuation.contains(spec.label);
       final pressed =
-          spec == stateSample &&
+          spec == activePlainSample &&
           path == 'mobile.keyboard.key.pressedBackground';
       final selected =
-          spec == stateSample &&
+          spec == activePlainSample &&
           path == 'mobile.keyboard.keyStates.selected.background';
       final shiftOn =
           action == 'shift' &&
@@ -1028,20 +1103,14 @@ class MobileKeyboardPreview extends StatelessWidget {
           layerCol,
         );
       }
-      final target = switch ((
-        punctuation,
-        spec.accent || accentSample,
-        action,
-      )) {
-        (true, _, _) when !accentSample =>
-          'mobile.keyboard.keyClasses.accentPunctuation.',
-        (_, true, _) => 'mobile.keyboard.keyClasses.accent.',
-        (_, _, 'space') => 'mobile.keyboard.keyTypes.space.',
-        (_, _, 'enter') => 'mobile.keyboard.keyTypes.enter.',
-        _ when function => 'mobile.keyboard.keyTypes.function.',
-        _ => 'mobile.keyboard.key.',
-      };
-      final sample =
+      final target = targetForSpec(spec, accentSampleFlag: accentSample);
+      final isFocusedKey =
+          focusedPreviewKey != null &&
+          layerRow != null &&
+          layerCol != null &&
+          focusedPreviewKey!.$1 == layerRow &&
+          focusedPreviewKey!.$2 == layerCol;
+      final defaultSample =
           spec.label == 'q' ||
           spec.label == '，' ||
           action == 'space' ||
@@ -1049,6 +1118,8 @@ class MobileKeyboardPreview extends StatelessWidget {
           action == 'keyboardMode' ||
           spec.accent ||
           accentSample;
+      final sample = focusedTarget == target ? isFocusedKey : defaultSample;
+      final isPlainSample = spec == activePlainSample;
       final backgroundTarget = switch (action) {
         'shift' when shiftOn => 'mobile.keyboard.keyStates.shiftOn.background',
         'backspace' || 'shift' when !spec.accent =>
@@ -1062,7 +1133,7 @@ class MobileKeyboardPreview extends StatelessWidget {
       final legend =
           field == 'foreground' ||
           field == 'fontScale' ||
-          spec.label == 'q' && path.startsWith('common.font.');
+          isPlainSample && path.startsWith('common.font.');
       final hintHighlighted =
           field == 'hintForeground' || field == 'hintFontScale';
       Widget placeHint(String text, String align, {required bool top}) {
@@ -1081,6 +1152,8 @@ class MobileKeyboardPreview extends StatelessWidget {
           ),
           'mobile.keyboard.key.hintForeground',
           '$label 提示字色',
+          focusRow: layerRow,
+          focusCol: layerCol,
         );
         return Positioned(
           left: switch (align) {
@@ -1295,8 +1368,12 @@ class MobileKeyboardPreview extends StatelessWidget {
                             drawIcon(24 * fontScale, foreground),
                             legend,
                           ),
-                    '${target}foreground',
+                    (action == 'shift' || action == 'backspace') && !spec.accent
+                        ? backgroundTarget
+                        : '${target}foreground',
                     '$label 字色',
+                    focusRow: layerRow,
+                    focusCol: layerCol,
                   ),
                 ),
               ),
@@ -1344,7 +1421,7 @@ class MobileKeyboardPreview extends StatelessWidget {
             selected ||
             (action == 'backspace' || action == 'shift') &&
                 path == backgroundTarget ||
-            spec.label == 'q' && path == 'common.cornerRadius',
+            isPlainSample && path == 'common.cornerRadius',
       );
       return wrapInteractiveKey(
         (touchPressed, [frame]) {
@@ -1393,6 +1470,8 @@ class MobileKeyboardPreview extends StatelessWidget {
             ),
             backgroundTarget,
             '${spec.label} 底色',
+            focusRow: layerRow,
+            focusCol: layerCol,
           );
           return frame?.overKey(child, radius) ?? child;
         },
@@ -1408,10 +1487,6 @@ class MobileKeyboardPreview extends StatelessWidget {
         pressRadius: fxActive ? _metric(style, 'cornerRadius') : 0,
       );
     }
-
-    final accentField = path.startsWith('mobile.keyboard.keyClasses.accent.');
-    final sampleAccent =
-        accentField && !rows.expand((row) => row).any((key) => key.accent);
 
     double rowWidthFor(List<_PreviewKey> row, int index) {
       final gapWidth = horizontalGap * (row.length - 1);
@@ -2070,6 +2145,7 @@ class MobileKeyboardPreview extends StatelessWidget {
         allowsNeighbors:
             !_isPressFxSymbolLayer(layerName) || letterRows.length < 3,
         demoNonce: pressFxDemoNonce,
+        focusedPreviewKey: focusedPreviewKey,
         child: keyboardSurface,
       );
     }
@@ -2132,6 +2208,8 @@ class _InteractivePreviewKey extends StatefulWidget {
     required this.plainTap,
     required this.asciiMode,
     required this.pressRadius,
+    this.layerRow,
+    this.layerCol,
   });
 
   final ValueChanged<KeyboardPreviewGesture> onGesture;
@@ -2143,6 +2221,8 @@ class _InteractivePreviewKey extends StatefulWidget {
   final bool plainTap;
   final bool asciiMode;
   final double pressRadius;
+  final int? layerRow;
+  final int? layerCol;
 
   @override
   State<_InteractivePreviewKey> createState() => _InteractivePreviewKeyState();
@@ -2221,6 +2301,8 @@ class _InteractivePreviewKeyState extends State<_InteractivePreviewKey> {
       radius: widget.pressRadius,
       glyph: widget.glyph,
       plainTap: widget.plainTap,
+      layerRow: widget.layerRow,
+      layerCol: widget.layerCol,
     );
     final idle = fx == null
         ? AnimatedOpacity(
@@ -2266,6 +2348,9 @@ class _PressFxPreviewKey extends StatefulWidget {
     this.glyph,
     required this.plainTap,
     required this.pressRadius,
+    this.layerRow,
+    this.layerCol,
+    this.minVisualHoldMs = 0,
   });
 
   final Widget Function(bool, [_PressFrame?]) buildChild;
@@ -2273,6 +2358,9 @@ class _PressFxPreviewKey extends StatefulWidget {
   final String? glyph;
   final bool plainTap;
   final double pressRadius;
+  final int? layerRow;
+  final int? layerCol;
+  final int minVisualHoldMs;
 
   @override
   State<_PressFxPreviewKey> createState() => _PressFxPreviewKeyState();
@@ -2308,6 +2396,8 @@ class _PressFxPreviewKeyState extends State<_PressFxPreviewKey> {
       radius: widget.pressRadius,
       glyph: widget.glyph,
       plainTap: widget.plainTap,
+      layerRow: widget.layerRow,
+      layerCol: widget.layerCol,
     );
     final autoGlyph =
         widget.glyph != null && widget.glyph!.characters.length == 1
@@ -2318,6 +2408,7 @@ class _PressFxPreviewKeyState extends State<_PressFxPreviewKey> {
       widget.fx,
       widget.pressRadius,
       autoGlyph: autoGlyph,
+      minVisualHoldMs: widget.minVisualHoldMs,
     );
   }
 }
