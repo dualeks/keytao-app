@@ -488,6 +488,63 @@ func keyTaoCandidateWordActions(hasTarget: Bool, hasPackage: Bool, canDelete: Bo
     return actions
 }
 
+enum KeyTaoSwipeDirection: Equatable {
+    case tap, up, down, left, right
+}
+
+/// Same rule as Android's swipeDirection: left/right only count on keys that set one;
+/// otherwise dy alone decides, as before.
+func keyTaoSwipeDirection(dx: CGFloat, dy: CGFloat, threshold: CGFloat, horizontalEnabled: Bool) -> KeyTaoSwipeDirection {
+    if horizontalEnabled, abs(dx) >= threshold, abs(dx) > abs(dy) {
+        return dx < 0 ? .left : .right
+    }
+    if abs(dy) >= threshold {
+        return dy < 0 ? .up : .down
+    }
+    return .tap
+}
+
+/// The fields of one key that a swipe can resolve to.
+struct KeyTaoSwipeKey<Command> {
+    var swipeUp: Command?
+    var swipeDown: Command?
+    var swipeLeft: Command?
+    var swipeRight: Command?
+    var asciiLongPress: Command?
+    var longPress: Command?
+    var hint: String?
+}
+
+/// Up: swipeUp → [en]asciiLongPress → longPress → 1-char hint → tap.
+/// Down: swipeDown → tap when flick keys are off → the same fallback as up.
+/// Left/right: their own command only; nil means the swipe does nothing.
+func keyTaoSwipeCommand<Command>(
+    _ direction: KeyTaoSwipeDirection,
+    key: KeyTaoSwipeKey<Command>,
+    english: Bool,
+    flickKeysEnabled: Bool,
+    tap: Command,
+    input: (String) -> Command
+) -> Command? {
+    switch direction {
+    case .tap:
+        return tap
+    case .left:
+        return key.swipeLeft
+    case .right:
+        return key.swipeRight
+    case .up:
+        if let command = key.swipeUp { return command }
+    case .down:
+        if let command = key.swipeDown { return command }
+        if !flickKeysEnabled { return tap }
+    }
+    if english, let command = key.asciiLongPress { return command }
+    if let command = key.longPress { return command }
+    if let hint = key.hint, hint.count == 1 { return input(hint) }
+    return tap
+}
+
 public enum KeyTaoIMEInteractionTuning {
     public static let longPressDelayMinMs = 100
     public static let longPressDelayDefaultMs = 300

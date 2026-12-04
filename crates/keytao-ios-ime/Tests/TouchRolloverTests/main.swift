@@ -214,7 +214,8 @@ final class KeyTaoIOSKeyboardView: NSObject {
     func recordRuntimeDisplayFrame(_ timestamp: CFTimeInterval, previous: CFTimeInterval) {}
     func invalidateLayoutAndDisplay() {}
     func update(state: KeyTaoImeState) { self.state = state }
-    func resolveCommand(_ key: TouchKeySpec, deltaY: CGFloat, rect: CGRect? = nil, releaseY: CGFloat? = nil) -> KeyTaoKeyCommand { applyShift(key.command) }
+    func resolveCommand(_ key: TouchKeySpec, deltaX: CGFloat = 0, deltaY: CGFloat, rect: CGRect? = nil, releaseY: CGFloat? = nil) -> KeyTaoKeyCommand? { applyShift(key.command) }
+    func horizontalSwipeEnabled(_ key: TouchKeySpec) -> Bool { false }
     func actionForMode(_ key: TouchKeySpec) -> KeyTaoKeyCommand { key.command }
     func isBackspaceKey(_ key: TouchKeySpec) -> Bool { false }
     func isSpaceKey(_ key: TouchKeySpec) -> Bool { false }

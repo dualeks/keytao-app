@@ -2188,8 +2188,8 @@ final class KeyTaoIOSKeyboardView: UIView {
         let offset = stackOffsets[keyIndex] ?? 0
         let chordEnabled: Bool
         // chord_composer rejects shifted letters; keep Shift on the normal input path.
-        if stack.isEmpty && state.chordComposer && !isEnglishMode && shiftState == .off && !isEmojiSearching {
-            let command = resolveCommand(key.spec, deltaY: 0)
+        if stack.isEmpty && state.chordComposer && !isEnglishMode && shiftState == .off && !isEmojiSearching,
+           let command = resolveCommand(key.spec, deltaY: 0) {
             chordEnabled = [KeyTaoCommandType.input, KeyTaoCommandType.rimeInput].contains(command.type)
                 && delegate?.keyboardViewWillBeginChord(self) == true
         } else {
@@ -2231,8 +2231,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         performPressFeedback()
         #endif
         if !stack.isEmpty { return }
-        if chordEnabled {
-            let command = resolveCommand(key.spec, deltaY: 0)
+        if chordEnabled, let command = resolveCommand(key.spec, deltaY: 0) {
             if let event = chordTouches.begin(
                 identifier,
                 text: command.value,
@@ -2312,8 +2311,13 @@ final class KeyTaoIOSKeyboardView: UIView {
         if handleSpaceCursorDrag(identifier: identifier, at: point) {
             return
         }
-        let deltaY = point.y - currentTouch.touchStart.y
-        if abs(deltaY) >= config.swipeThresholdDp {
+        let direction = keyTaoSwipeDirection(
+            dx: point.x - currentTouch.touchStart.x,
+            dy: point.y - currentTouch.touchStart.y,
+            threshold: config.swipeThresholdDp,
+            horizontalEnabled: horizontalSwipeEnabled(currentTouch.originKey.spec)
+        )
+        if direction != .tap {
             if currentTouch.keyIndex != currentTouch.originKeyIndex {
                 stopLongPressAndRepeat(for: identifier)
                 activeTouches.move(identifier) { touch in
@@ -2374,7 +2378,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         if let event = chordTouches.end(identifier) {
             delegate?.keyboardView(self, didTriggerChordKey: event)
-            clearOneShotShift(after: resolveCommand(finishedTouch.key.spec, deltaY: 0))
+            if let command = resolveCommand(finishedTouch.key.spec, deltaY: 0) {
+                clearOneShotShift(after: command)
+            }
             return
         }
         if var panel = finishedTouch.alternatePanel {
@@ -2411,10 +2417,15 @@ final class KeyTaoIOSKeyboardView: UIView {
             return
         }
         let composingSpace = isSpaceKey(finishedTouch.key.spec) && hasActiveComposition
-        let command = resolveCommand(
+        // A left/right swipe only counts on the key the touch started on, never after a slide-retarget.
+        let onOriginKey = finishedTouch.keyIndex == finishedTouch.originKeyIndex
+        guard let command = resolveCommand(
             finishedTouch.key.spec,
+            deltaX: onOriginKey ? point.x - finishedTouch.touchStart.x : 0,
             deltaY: composingSpace ? 0 : point.y - finishedTouch.touchStart.y
-        )
+        ) else {
+            return
+        }
         if isConfirmationCommand(command) {
             performMediumFeedback(playSound: false)
         }
@@ -2454,6 +2465,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func retargetKeyIfNeeded(identifier: ObjectIdentifier, at point: CGPoint) -> Bool {
         guard let touch = activeTouches[identifier],
               isCharacterKey(touch.originKey.spec),
+              !horizontalSwipeEnabled(touch.originKey.spec),
               isCharacterKey(touch.key.spec) else {
             return false
         }
@@ -2527,6 +2539,15 @@ final class KeyTaoIOSKeyboardView: UIView {
             return true
         }
         let deltaY = point.y - touch.touchStart.y
+        let direction = keyTaoSwipeDirection(
+            dx: point.x - touch.touchStart.x,
+            dy: deltaY,
+            threshold: config.swipeThresholdDp,
+            horizontalEnabled: horizontalSwipeEnabled(touch.originKey.spec)
+        )
+        if direction == .left || direction == .right {
+            return true
+        }
         guard abs(deltaY) >= config.swipeThresholdDp else {
             return false
         }
@@ -3057,7 +3078,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func activateAccessibilityKey(_ key: KeyRect) {
-        let command = resolveCommand(key.spec, deltaY: 0)
+        guard let command = resolveCommand(key.spec, deltaY: 0) else { return }
         performPressFeedback()
         dispatchKeyCommand(command)
         clearOneShotShift(after: command)
@@ -4707,21 +4728,48 @@ final class KeyTaoIOSKeyboardView: UIView {
             drawText(label, in: keyRect, color: color, font: font, alignment: .center)
         }
 
-        let effectiveHint = key.slots?.topRight ?? key.hint
-        if config.keyHintVisible, let hint = effectiveHint, !hint.isEmpty,
-           hint.count != 1 || style.swipeHintVisible {
-            let hintFont = themedFont(size: keyHintSize(keySize: keyRect.size) * style.hintFontScale, weight: style.fontWeight)
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: hintFont,
-                .foregroundColor: (hint.count == 1 ? style.swipeHintForeground : style.hintForeground).uiColor,
-            ]
-            let size = hint.size(withAttributes: attributes)
-            hint.draw(
-                at: CGPoint(x: key.slots?.topRight == nil ? keyRect.minX + 4 : keyRect.maxX - size.width - 4,
-                            y: keyRect.minY + 1.5),
-                withAttributes: attributes
-            )
+        guard config.keyHintVisible else { return }
+        let topHint = visibleKeyHint(key.slots?.topRight ?? key.hint, style: style)
+        let bottomHint = visibleKeyHint(key.bottomHint, style: style)
+        guard topHint != nil || bottomHint != nil else { return }
+        let hintFont = themedFont(size: keyHintSize(keySize: keyRect.size) * style.hintFontScale, weight: style.fontWeight)
+        if let topHint {
+            // slots.topRight keeps its old right-hand place.
+            let align = key.slots?.topRight == nil ? config.hintAlign : "right"
+            drawKeyHint(topHint, align: align, top: true, rect: keyRect, font: hintFont, style: style)
         }
+        if let bottomHint {
+            drawKeyHint(bottomHint, align: config.bottomHintAlign, top: false, rect: keyRect, font: hintFont, style: style)
+        }
+    }
+
+    /// The hint to draw, or nil when it is empty or a 1-char swipe hint the theme hides.
+    private func visibleKeyHint(_ hint: String?, style: KeyTaoImeTheme.KeyStyle) -> String? {
+        guard let hint, !hint.isEmpty, hint.count != 1 || style.swipeHintVisible else { return nil }
+        return hint
+    }
+
+    private func drawKeyHint(
+        _ hint: String,
+        align: String,
+        top: Bool,
+        rect: CGRect,
+        font: UIFont,
+        style: KeyTaoImeTheme.KeyStyle
+    ) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: (hint.count == 1 ? style.swipeHintForeground : style.hintForeground).uiColor,
+        ]
+        let size = hint.size(withAttributes: attributes)
+        let x: CGFloat
+        switch align {
+        case "center": x = rect.midX - size.width / 2
+        case "right": x = rect.maxX - size.width - 4
+        default: x = rect.minX + 4
+        }
+        let y: CGFloat = top ? rect.minY + 1.5 : rect.maxY - size.height - 1.5
+        hint.draw(at: CGPoint(x: x, y: y), withAttributes: attributes)
     }
 
     private func drawSlottedKeyLabel(
@@ -5028,12 +5076,20 @@ final class KeyTaoIOSKeyboardView: UIView {
               !functionPanelActive else {
             return nil
         }
+        // As on release: left/right only while the touch is still on the key it started on.
+        let deltaX = touch.keyIndex == touch.originKeyIndex ? touch.currentTouchPoint.x - touch.touchStart.x : 0
         let deltaY = touch.currentTouchPoint.y - touch.touchStart.y
-        let key = abs(deltaY) >= config.swipeThresholdDp ? touch.originKey : touch.key
+        let swiping = keyTaoSwipeDirection(
+            dx: deltaX,
+            dy: deltaY,
+            threshold: config.swipeThresholdDp,
+            horizontalEnabled: horizontalSwipeEnabled(touch.originKey.spec)
+        ) != .tap
+        let key = swiping ? touch.originKey : touch.key
         guard isCharacterKey(key.spec) else {
             return nil
         }
-        if abs(deltaY) < config.swipeThresholdDp {
+        if !swiping {
             let retainedRect = key.rect.insetBy(
                 dx: -KeyTaoIMEInteractionTuning.slideRetargetHysteresis,
                 dy: -KeyTaoIMEInteractionTuning.slideRetargetHysteresis
@@ -5042,8 +5098,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 return nil
             }
         }
-        let command = resolveCommand(key.spec, deltaY: deltaY)
-        guard [
+        guard let command = resolveCommand(key.spec, deltaX: deltaX, deltaY: deltaY), [
             KeyTaoCommandType.input,
             KeyTaoCommandType.directInput,
             KeyTaoCommandType.rimeInput,
@@ -7603,55 +7658,43 @@ final class KeyTaoIOSKeyboardView: UIView {
         state.hasComposition || !(state.candidatePanel.preedit ?? "").isEmpty
     }
 
+    /// nil only for a left/right swipe the key leaves unset: that swipe does nothing.
     private func resolveCommand(
         _ key: KeyTaoKeySpec,
+        deltaX: CGFloat = 0,
         deltaY: CGFloat
-    ) -> KeyTaoKeyCommand {
-        let threshold = config.swipeThresholdDp
-        let command: KeyTaoKeyCommand
-        if deltaY < -threshold {
-            command = resolveSwipeUpCommand(key)
-        } else if deltaY > threshold {
-            command = resolveSwipeDownCommand(key)
-        } else {
-            command = actionForMode(key)
+    ) -> KeyTaoKeyCommand? {
+        let direction = keyTaoSwipeDirection(
+            dx: deltaX,
+            dy: deltaY,
+            threshold: config.swipeThresholdDp,
+            horizontalEnabled: horizontalSwipeEnabled(key)
+        )
+        let swipeKey = KeyTaoSwipeKey(
+            swipeUp: key.swipeUp,
+            swipeDown: key.swipeDown,
+            swipeLeft: key.swipeLeft,
+            swipeRight: key.swipeRight,
+            asciiLongPress: key.asciiLongPress,
+            longPress: key.longPress,
+            hint: key.hint
+        )
+        guard let command = keyTaoSwipeCommand(
+            direction,
+            key: swipeKey,
+            english: isEnglishMode,
+            flickKeysEnabled: config.flickKeysEnabled,
+            tap: actionForMode(key),
+            input: KeyTaoKeyCommand.input
+        ) else {
+            return nil
         }
         return applyShift(command)
     }
 
-    private func resolveSwipeUpCommand(_ key: KeyTaoKeySpec) -> KeyTaoKeyCommand {
-        if let swipeUp = key.swipeUp {
-            return swipeUp
-        }
-        if isEnglishMode, let asciiLongPress = key.asciiLongPress {
-            return asciiLongPress
-        }
-        if let longPress = key.longPress {
-            return longPress
-        }
-        if let hint = key.hint, hint.count == 1 {
-            return .input(hint)
-        }
-        return actionForMode(key)
-    }
-
-    private func resolveSwipeDownCommand(_ key: KeyTaoKeySpec) -> KeyTaoKeyCommand {
-        if let swipeDown = key.swipeDown {
-            return swipeDown
-        }
-        guard config.flickKeysEnabled else {
-            return actionForMode(key)
-        }
-        if isEnglishMode, let asciiLongPress = key.asciiLongPress {
-            return asciiLongPress
-        }
-        if let longPress = key.longPress {
-            return longPress
-        }
-        if let hint = key.hint, hint.count == 1 {
-            return .input(hint)
-        }
-        return actionForMode(key)
+    /// Space and backspace keep their built-in drags, so their left/right swipes never fire.
+    private func horizontalSwipeEnabled(_ key: KeyTaoKeySpec) -> Bool {
+        (key.swipeLeft != nil || key.swipeRight != nil) && !isSpaceKey(key) && !isBackspaceKey(key)
     }
 
     private func resolveLongPressCommand(_ key: KeyTaoKeySpec) -> KeyTaoKeyCommand {
@@ -8273,8 +8316,10 @@ final class KeyTaoIOSKeyboardView: UIView {
         if isBackspaceKey(touch.key.spec),
            KeyTaoBackspaceRepeatPolicy(profile: backspaceRepeatProfile()).granularity(at: holdDurationMs) == .segment {
             command = backspaceGestureCommand("deleteSegment")
+        } else if let resolved = resolveCommand(touch.key.spec, deltaY: 0) {
+            command = resolved
         } else {
-            command = resolveCommand(touch.key.spec, deltaY: 0)
+            return
         }
         performConfiguredHaptic()
         delegate?.keyboardView(self, didTrigger: command)

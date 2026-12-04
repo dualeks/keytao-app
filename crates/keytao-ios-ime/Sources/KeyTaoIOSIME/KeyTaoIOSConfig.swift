@@ -155,6 +155,8 @@ public struct KeyTaoKeySpec: Codable, Equatable {
     public var value: String?
     public var rimeValue: String?
     public var hint: String?
+    /// Bottom hint text; display only, never a gesture fallback.
+    public var bottomHint: String?
     public var weight: CGFloat?
     public var style: String?
     public var group: String?
@@ -184,6 +186,7 @@ public struct KeyTaoKeySpec: Codable, Equatable {
         value: String? = nil,
         rimeValue: String? = nil,
         hint: String? = nil,
+        bottomHint: String? = nil,
         weight: CGFloat? = nil,
         style: String? = nil,
         group: String? = nil,
@@ -210,6 +213,7 @@ public struct KeyTaoKeySpec: Codable, Equatable {
         self.value = value
         self.rimeValue = rimeValue
         self.hint = hint
+        self.bottomHint = bottomHint
         self.weight = weight
         self.style = style
         self.group = group
@@ -345,6 +349,10 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
     public var hasMnemonics: Bool
     public var numberRow: String
     public var keyGroups: [String: KeyTaoKeyGroup]
+    /// Top hint position: left (default), center or right.
+    public var hintAlign: String
+    /// Bottom hint position: left, center or right (default).
+    public var bottomHintAlign: String
 
     public var effectiveKeyboardHeightDp: CGFloat {
         keyboardHeightDp * numberRowHeightFactor * keyboardHeightScaleFactor
@@ -414,6 +422,8 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         case hasMnemonics
         case numberRow
         case keyGroups
+        case hintAlign
+        case bottomHintAlign
     }
 
     private enum HapticsCodingKeys: String, CodingKey {
@@ -470,7 +480,9 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         name: String = "标准 26 键",
         hasMnemonics: Bool = false,
         numberRow: String = "auto",
-        keyGroups: [String: KeyTaoKeyGroup] = [:]
+        keyGroups: [String: KeyTaoKeyGroup] = [:],
+        hintAlign: String = "left",
+        bottomHintAlign: String = "right"
     ) {
         self.keyboardHeightDp = keyboardHeightDp
         self.candidateBarHeightDp = candidateBarHeightDp
@@ -525,6 +537,8 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         self.hasMnemonics = hasMnemonics || self.rows.contains { row in row.contains { $0.mnemonic?.isNonEmpty == true } }
         self.numberRow = ["auto", "embedded", "hidden"].contains(numberRow) ? numberRow : "auto"
         self.keyGroups = keyGroups
+        self.hintAlign = Self.normalizeHintAlign(hintAlign, fallback: "left")
+        self.bottomHintAlign = Self.normalizeHintAlign(bottomHintAlign, fallback: "right")
     }
 
     public init(from decoder: Decoder) throws {
@@ -684,6 +698,11 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         let decodedNumberRow = (try? container.decode(String.self, forKey: .numberRow)) ?? "auto"
         self.numberRow = ["auto", "embedded", "hidden"].contains(decodedNumberRow) ? decodedNumberRow : "auto"
         self.keyGroups = (try? container.decode([String: KeyTaoKeyGroup].self, forKey: .keyGroups)) ?? [:]
+        self.hintAlign = Self.normalizeHintAlign(try? container.decode(String.self, forKey: .hintAlign), fallback: "left")
+        self.bottomHintAlign = Self.normalizeHintAlign(
+            try? container.decode(String.self, forKey: .bottomHintAlign),
+            fallback: "right"
+        )
     }
 
     // theme.yaml no longer carries the mobile layout; keyboard.yaml resolved
@@ -803,6 +822,14 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         if !keyGroups.isEmpty {
             try container.encode(keyGroups, forKey: .keyGroups)
         }
+        try container.encode(hintAlign, forKey: .hintAlign)
+        try container.encode(bottomHintAlign, forKey: .bottomHintAlign)
+    }
+
+    /// Strings, not an enum: an unknown value must fall back instead of failing the whole decode.
+    static func normalizeHintAlign(_ value: String?, fallback: String) -> String {
+        guard let value, ["left", "center", "right"].contains(value) else { return fallback }
+        return value
     }
 
     private static func decode(url: URL) -> KeyTaoIOSImeConfig? {
@@ -863,7 +890,9 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
             name: keyboard.name ?? Self.fallback.name,
             hasMnemonics: keyboard.hasMnemonics ?? false,
             numberRow: keyboard.numberRow ?? "auto",
-            keyGroups: keyboard.keyGroups ?? [:]
+            keyGroups: keyboard.keyGroups ?? [:],
+            hintAlign: keyboard.hintAlign ?? "left",
+            bottomHintAlign: keyboard.bottomHintAlign ?? "right"
         )
     }
 
@@ -922,7 +951,11 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
             screenHeight: screenHeight,
             keyboardHeight: effectiveKeyboardHeightDp,
             candidateBarHeight: candidateBarHeightDp,
-            rowCount: max(rows.count + (numberRowEnabled && numberRow != "hidden" ? 1 : 0), numberRows.count, customRowCount),
+            rowCount: max(
+                max(rows.count, asciiRows.count) + (numberRowEnabled && numberRow != "hidden" ? 1 : 0),
+                numberRows.count,
+                customRowCount
+            ),
             verticalGap: verticalGapDp
         )
         let scale = heights.keyboard / effectiveKeyboardHeightDp
@@ -1265,6 +1298,8 @@ private struct KeyTaoThemeKeyboard: Decodable {
     var hasMnemonics: Bool?
     var numberRow: String?
     var keyGroups: [String: KeyTaoKeyGroup]?
+    var hintAlign: String?
+    var bottomHintAlign: String?
     var height: CGFloat?
     var candidateBarHeight: CGFloat?
     var clipboardRowHeight: CGFloat?
