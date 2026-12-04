@@ -722,7 +722,7 @@ fn layout_to_source_yaml(layout: &MobileLayout) -> Result<String, String> {
     object.remove("author");
     object.remove("description");
     object.remove("recommendedSchemas");
-    object.remove("asciiRows");
+    let ascii_rows = object.remove("asciiRows");
     object.remove("hasMnemonics");
     object.remove("clipboardRowHeight");
     object.remove("clipboardDeleteHitWidth");
@@ -764,6 +764,22 @@ fn layout_to_source_yaml(layout: &MobileLayout) -> Result<String, String> {
         );
     }
     object.insert("meta".into(), Value::Object(meta));
+
+    // English rows are written only when they resolve differently from what this
+    // file inherits without them, so an untouched English layer keeps following DK.
+    if let Some(ascii_rows) = ascii_rows {
+        let resolved_ascii_rows = |value: &Value| -> Result<Value, String> {
+            let yaml =
+                serde_yaml::to_string(value).map_err(|e| format!("序列化键盘 YAML 失败: {e}"))?;
+            serde_json::to_value(resolve_mobile_layout_from_yaml(&yaml).ascii_rows)
+                .map_err(|e| format!("序列化键盘配置失败: {e}"))
+        };
+        let mut with_ascii_rows = value.clone();
+        with_ascii_rows["asciiRows"] = ascii_rows;
+        if resolved_ascii_rows(&with_ascii_rows)? != resolved_ascii_rows(&value)? {
+            value = with_ascii_rows;
+        }
+    }
 
     let canonical = canonical_keyboard_json(&value)?;
     if canonical.len() > MAX_KEYBOARD_SOURCE_BYTES {
@@ -975,6 +991,91 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("keyboard.yaml");
         (dir, path)
+    }
+
+    /// Every layout JSON the IME, library and editor read for shipped keyboards,
+    /// one `name\tjson` line each, generated from base b965ed99.
+    fn layout_golden() -> String {
+        use crate::mobile_layout::{resolve_mobile_layout_from_paths, DEFAULT_MOBILE_LAYOUT_YAML};
+        let (dir, path) = temp_keyboard_path("golden");
+        let json = |layout: &MobileLayout| mobile_layout_json(layout).unwrap();
+        let mut out = format!(
+            "default paths\t{}\ndefault yaml\t{}\n",
+            json(&resolve_mobile_layout_from_paths(None, None).unwrap()),
+            json(&resolve_mobile_layout_from_yaml(DEFAULT_MOBILE_LAYOUT_YAML)),
+        );
+        for (id, yaml) in BUILT_IN_KEYBOARDS {
+            fs::write(&path, compile_keyboard_yaml(id, yaml).unwrap()).unwrap();
+            let layout = resolve_mobile_layout_from_yaml(yaml);
+            out += &format!(
+                "{id} yaml\t{}\n{id} ime\t{}\n{id} preview\t{}\n",
+                json(&layout),
+                json(&resolve_mobile_layout_from_paths(None, Some(&path)).unwrap()),
+                mobile_layout_preview_json(&layout).unwrap(),
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+        out
+    }
+
+    #[test]
+    fn built_in_layout_json_is_byte_identical_to_base_golden() {
+        let golden = include_str!("../tests/fixtures/keyboard-layouts-golden.txt");
+        let actual = layout_golden();
+        for (actual, expected) in actual.lines().zip(golden.lines()) {
+            let name = expected.split('\t').next().unwrap();
+            assert!(actual == expected, "{name} layout JSON differs from base");
+        }
+        assert_eq!(actual.lines().count(), golden.lines().count());
+    }
+
+    #[test]
+    fn save_writes_ascii_rows_only_when_changed_and_round_trips_hint_fields() {
+        let (dir, path) = temp_keyboard_path("ascii-save");
+        let source =
+            |id: &str| fs::read_to_string(keyboards_dir(&path).join(format!("{id}.yaml"))).unwrap();
+        let document = |id: &str| -> Value {
+            serde_json::from_str(&get_keyboard_document(&path, id).unwrap().layout_json).unwrap()
+        };
+
+        // A Chinese-only edit, including the ⇧/⌫ icons sanitize copies into the English rows.
+        let mut layout = document("keytao.keytao30");
+        layout["rows"][0][0]["label"] = "Q!".into();
+        layout["rows"][2][0]["icon"] = "filled".into();
+        layout["rows"][2][8]["icon"] = "label".into();
+        layout["rows"][2][8]["label"] = "删".into();
+        let saved =
+            save_keyboard_document(&path, "keytao.keytao30", &layout.to_string(), false).unwrap();
+        assert!(
+            !source(&saved.id).contains("asciiRows"),
+            "unmodified asciiRows was written"
+        );
+
+        // An English edit is written and resolves back identically on the editor and IME paths.
+        let mut edited = document(&saved.id);
+        edited["asciiRows"][0][0]["swipeDown"] = serde_json::json!({"type": "input", "value": "1"});
+        edited["asciiRows"][0][0]["bottomHint"] = "1".into();
+        edited["rows"][0][0]["bottomHint"] = "Q".into();
+        edited["hintAlign"] = "center".into();
+        edited["bottomHintAlign"] = "left".into();
+        save_keyboard_document(&path, &saved.id, &edited.to_string(), true).unwrap();
+        assert!(
+            source(&saved.id).contains("asciiRows"),
+            "modified asciiRows was not written"
+        );
+        let ime: Value = serde_json::from_str(
+            &mobile_layout_json(
+                &crate::mobile_layout::resolve_mobile_layout_from_paths(None, Some(&path)).unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        for reloaded in [document(&saved.id), ime] {
+            for key in ["asciiRows", "rows", "hintAlign", "bottomHintAlign"] {
+                assert_eq!(reloaded[key], edited[key], "{key}");
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
