@@ -6,7 +6,9 @@ use std::os::raw::c_char;
 use std::os::raw::c_void;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
+use std::sync::{
+    Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError,
+};
 
 use keytao_core::{
     key_policy, DeploymentState, EngineCapabilities, ImeRuntime, ImeRuntimeSession, ImeState,
@@ -47,6 +49,9 @@ static GLOBAL: Mutex<Global> = Mutex::new(Global {
     runtime: None,
     focused: None,
 });
+
+type StateCallback = (extern "C" fn(*mut c_void), usize);
+static STATE_CALLBACK: Mutex<Option<StateCallback>> = Mutex::new(None);
 
 struct DeploymentStatus {
     root: PathBuf,
@@ -128,6 +133,18 @@ impl ReloadSignal {
 struct SessionHandle {
     session: ImeRuntimeSession,
     epoch: u64,
+}
+
+impl SessionHandle {
+    fn new(session: ImeRuntimeSession, epoch: u64) -> Self {
+        session.set_state_callback(Some(Arc::new(|| {
+            let callback = *lock_ignore_poison(&STATE_CALLBACK);
+            if let Some((callback, ctx)) = callback {
+                callback(std::ptr::with_exposed_provenance_mut(ctx));
+            }
+        })));
+        Self { session, epoch }
+    }
 }
 
 /// A handle that is still current, plus the read guard that keeps keytao_init()
@@ -609,6 +626,10 @@ pub extern "C" fn keytao_init(user_dir: *const c_char, shared_dir: *const c_char
         // A package switch during startup has to remain pending.
         let signal_at_start = ReloadSignal::new(&dirs.user);
         let runtime = ImeRuntime::with_dirs(user, shared).with_ime_host();
+        #[cfg(target_os = "macos")]
+        if let Some(provider) = keytao_app_core::prediction::HttpPredictionProvider::for_macos() {
+            runtime.set_prediction_provider(Some(Arc::new(provider)));
+        }
         if let Err(e) = runtime.init_without_deploy() {
             log_error(format_args!("keytao_init: runtime init failed: {e}"));
             retire_unavailable_runtime(previous_runtime.as_ref(), &mut epoch);
@@ -948,6 +969,27 @@ pub extern "C" fn keytao_set_focused_session(session: *mut c_void) {
     });
 }
 
+/// Register a process-wide notification for prewarm and prediction state changes.
+/// The worker callback must enqueue work and return. Its context must outlive
+/// any in-flight callbacks.
+#[no_mangle]
+pub extern "C" fn keytao_set_state_callback(cb: Option<extern "C" fn(*mut c_void)>, ctx: *mut c_void) {
+    guard("keytao_set_state_callback", (), || {
+        *lock_ignore_poison(&STATE_CALLBACK) = cb.map(|callback| (callback, ctx.expose_provenance()));
+    });
+}
+
+/// Clear prediction history and invalidate any visible or pending predictions.
+#[no_mangle]
+pub extern "C" fn keytao_clear_prediction_context() {
+    guard("keytao_clear_prediction_context", (), || {
+        let runtime = lock_ignore_poison(&GLOBAL).runtime.clone();
+        if let Some(runtime) = runtime {
+            runtime.clear_prediction_context();
+        }
+    });
+}
+
 /// Rebuild sessions in focused-first order. Call on a background worker after reload.
 /// Returns true only when at least one session was rebuilt.
 #[no_mangle]
@@ -1011,10 +1053,7 @@ pub extern "C" fn keytao_create_session() -> *mut c_void {
         };
 
         match create_session_retrying_a_switch(&runtime) {
-            Ok(session) => Box::into_raw(Box::new(SessionHandle {
-                session,
-                epoch: *epoch,
-            })) as *mut c_void,
+            Ok(session) => Box::into_raw(Box::new(SessionHandle::new(session, *epoch))).cast(),
             Err(e) => {
                 log_error(format_args!(
                     "keytao_create_session: runtime.create_session failed: {e}"
@@ -1040,11 +1079,9 @@ pub extern "C" fn keytao_try_create_spare_session() -> *mut c_void {
                 return std::ptr::null_mut();
             };
             match runtime.try_create_spare_session() {
-                Ok(session) => Box::into_raw(Box::new(SessionHandle {
-                    session,
-                    epoch: *epoch,
-                }))
-                .cast(),
+                Ok(session) => {
+                    Box::into_raw(Box::new(SessionHandle::new(session, *epoch))).cast()
+                }
                 Err(_) => std::ptr::null_mut(),
             }
         },
@@ -1277,8 +1314,7 @@ pub extern "C" fn keytao_key_policy_should_bypass(
         let Some(handle) = session_handle(session) else {
             return false;
         };
-        let state = handle.session.state();
-        key_policy::should_bypass_empty_composition(keyval, modifiers, &state)
+        handle.session.should_bypass_key(keyval, modifiers)
     })
 }
 
@@ -2085,6 +2121,7 @@ fn state_json(state: ImeState, accepted: bool) -> String {
         "selStart": state.sel_start,
         "selEnd": state.sel_end,
         "candidates": state.candidates,
+        "prediction": state.prediction,
         "highlightedCandidateIndex": state.highlighted_candidate_index,
         "pageSize": state.page_size,
         "page": state.page,
@@ -2169,6 +2206,103 @@ mod smoke_fixture;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prediction_overlay_notifies_and_keeps_navigation_in_core() {
+        use keytao_core::{PredictionItem, PredictionKind, PredictionProvider, PredictionRequest};
+        use std::sync::{mpsc, OnceLock};
+        use std::time::Duration;
+
+        const CHILD: &str = "KEYTAO_FFI_PREDICTION_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "tests::prediction_overlay_notifies_and_keeps_navigation_in_core",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+
+        struct FakeProvider;
+        impl PredictionProvider for FakeProvider {
+            fn predict(&self, _: &PredictionRequest) -> Result<Vec<PredictionItem>, String> {
+                Ok(vec![PredictionItem {
+                    text: "测试".into(),
+                    kind: PredictionKind::Word,
+                }])
+            }
+        }
+
+        extern "C" fn notify(ctx: *mut c_void) {
+            let sender = unsafe { &*ctx.cast::<mpsc::Sender<()>>() };
+            let _ = sender.send(());
+        }
+
+        fn decode(raw: *mut c_char) -> serde_json::Value {
+            assert!(!raw.is_null());
+            let json = serde_json::from_slice(unsafe { CStr::from_ptr(raw) }.to_bytes());
+            unsafe { keytao_free_string(raw) };
+            json.unwrap()
+        }
+
+        let dir = smoke_fixture::scratch_dir("ffi-prediction");
+        smoke_fixture::write(&dir).unwrap();
+        std::fs::write(
+            dir.join(keytao_core::english_mode::SETTINGS_FILE),
+            r#"{"cloudPrediction":{"enabled":true,"trigger":"space"}}"#,
+        )
+        .unwrap();
+        ImeRuntime::with_dirs(&dir, dir.to_string_lossy().into_owned())
+            .init()
+            .unwrap();
+        let arg = CString::new(dir.to_string_lossy().as_ref()).unwrap();
+        assert!(keytao_init(arg.as_ptr(), arg.as_ptr()));
+        let runtime = lock_ignore_poison(&GLOBAL).runtime.clone().unwrap();
+        runtime.set_prediction_provider(Some(Arc::new(FakeProvider)));
+
+        static NOTIFICATIONS: OnceLock<mpsc::Sender<()>> = OnceLock::new();
+        let (send, receive) = mpsc::channel();
+        let sender = NOTIFICATIONS.get_or_init(|| send);
+        keytao_set_state_callback(Some(notify), std::ptr::from_ref(sender).cast_mut().cast());
+        let session = keytao_try_create_spare_session();
+        assert!(!session.is_null());
+        for ch in smoke_fixture::CODE.chars() {
+            decode(keytao_session_process_key_json(session, ch as u32, 0));
+        }
+        assert_ne!(
+            decode(keytao_session_commit_composition_json(session))["committed"],
+            ""
+        );
+        assert!(!keytao_key_policy_should_bypass(session, key_policy::XK_SPACE, 0));
+        assert_eq!(
+            decode(keytao_session_process_key_json(session, key_policy::XK_SPACE, 0))["accepted"],
+            true
+        );
+        receive.recv_timeout(Duration::from_secs(5)).unwrap();
+        let prediction = decode(keytao_session_state_json(session));
+        assert_eq!(prediction["prediction"], true);
+        assert_eq!(prediction["candidates"][0]["comment"], "☁");
+        for key in [
+            key_policy::XK_TAB,
+            key_policy::XK_ESCAPE,
+            key_policy::XK_LEFT,
+            key_policy::XK_RIGHT,
+            key_policy::XK_UP,
+            key_policy::XK_DOWN,
+        ] {
+            assert!(!keytao_key_policy_should_bypass(session, key, 0));
+        }
+        keytao_clear_prediction_context();
+        assert_eq!(decode(keytao_session_state_json(session))["prediction"], false);
+        assert!(keytao_key_policy_should_bypass(session, key_policy::XK_SPACE, 0));
+        keytao_set_state_callback(None, std::ptr::null_mut());
+        keytao_destroy_session(session);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn spare_session_creation_skips_in_flight_session_calls() {

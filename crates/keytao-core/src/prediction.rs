@@ -15,10 +15,22 @@ pub struct PredictionItem {
     pub kind: PredictionKind,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComposingSnapshot {
+    pub input: String,
+    pub candidates: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PredictionRequest {
+    pub context: String,
+    pub composing: Option<ComposingSnapshot>,
+}
+
 /// Blocking; core calls it on its own background thread with no engine/Rime lock held.
 /// The provider enforces its own network timeout.
 pub trait PredictionProvider: Send + Sync {
-    fn predict(&self, context: &str) -> Result<Vec<PredictionItem>, String>;
+    fn predict(&self, request: &PredictionRequest) -> Result<Vec<PredictionItem>, String>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +44,7 @@ pub enum PredictionTrigger {
 #[serde(rename_all = "camelCase", default)]
 pub struct PredictionSettings {
     pub enabled: bool,
+    pub composing: bool,
     pub trigger: PredictionTrigger,
     pub delay_ms: u32,
     pub digit_select: bool,
@@ -42,6 +55,7 @@ impl Default for PredictionSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            composing: true,
             trigger: PredictionTrigger::Auto,
             delay_ms: 250,
             digit_select: false,
@@ -67,7 +81,7 @@ pub(crate) use runtime::{Context, PredictionRuntime};
     target_os = "ios"
 ))]
 mod runtime {
-    use super::{PredictionProvider, PredictionSettings};
+    use super::{PredictionProvider, PredictionRequest, PredictionSettings};
     use crate::{english_mode, lock_ignore_poison, Candidate, ImeState, PendingRuntimeInput};
     use std::{
         collections::VecDeque,
@@ -291,7 +305,11 @@ mod runtime {
                 let Some(context) = request.context_text(self) else {
                     continue;
                 };
-                let Ok(Ok(items)) = catch_unwind(AssertUnwindSafe(|| provider.predict(&context)))
+                let prediction = PredictionRequest {
+                    context,
+                    composing: None,
+                };
+                let Ok(Ok(items)) = catch_unwind(AssertUnwindSafe(|| provider.predict(&prediction)))
                 else {
                     continue;
                 };

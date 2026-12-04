@@ -9,8 +9,8 @@ use keytao_core::key_policy::{
 };
 use keytao_core::{
     english_mode, ImeRuntime, ImeRuntimeSession, ImeState, InputContextPolicy, KeyProcessResult,
-    PredictionItem, PredictionKind, PredictionProvider, RIME_MOD_CONTROL, RIME_MOD_SUPER,
-    RIME_RELEASE_MASK,
+    PredictionItem, PredictionKind, PredictionProvider, PredictionRequest, RIME_MOD_CONTROL,
+    RIME_MOD_SUPER, RIME_RELEASE_MASK,
 };
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -31,11 +31,12 @@ struct Request {
 struct FakeProvider(Sender<Request>);
 
 impl PredictionProvider for FakeProvider {
-    fn predict(&self, context: &str) -> Result<Vec<PredictionItem>, String> {
+    fn predict(&self, request: &PredictionRequest) -> Result<Vec<PredictionItem>, String> {
+        assert!(request.composing.is_none());
         let (reply, result) = mpsc::channel();
         self.0
             .send(Request {
-                context: context.to_owned(),
+                context: request.context.clone(),
                 reply,
             })
             .map_err(|error| error.to_string())?;

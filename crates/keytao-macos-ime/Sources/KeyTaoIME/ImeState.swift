@@ -22,6 +22,7 @@ struct KeyTaoPanelModel: Decodable {
     var preedit: String?
     var preeditCaretRange: NSRange? = nil
     var isPackageSwitcher: Bool = false
+    var isPrediction: Bool = false
     var schemaID: String = ""
     var orientation: CandidatePanelOrientation
     var candidates: [KeyTaoPanelCandidate]
@@ -69,9 +70,11 @@ struct KeyTaoImeState: Decodable {
     var candidatePanel: KeyTaoPanelModel
     var modeHint: KeyTaoModeHintModel
     var switchHint: String? = nil
+    var prediction = false
+    var cloudStart: Int? = nil
 
     var hasComposition: Bool {
-        !preedit.isEmpty || !candidatePanel.candidates.isEmpty
+        !prediction && (!preedit.isEmpty || !candidatePanel.candidates.isEmpty)
     }
 
     var isPackageSwitcher: Bool {
@@ -109,6 +112,9 @@ struct KeyTaoImeState: Decodable {
         case candidatePanel
         case modeHint
         case switchHint
+        case prediction
+        case cloudStart = "cloud_start"
+        case selectKeys
     }
 
     // Decoded field by field so that a runtime which adds or drops a key
@@ -131,6 +137,14 @@ struct KeyTaoImeState: Decodable {
         candidatePanel = Self.decode(container, .candidatePanel, empty.candidatePanel)
         modeHint = Self.decode(container, .modeHint, empty.modeHint)
         switchHint = Self.decode(container, .switchHint, empty.switchHint)
+        prediction = Self.decode(container, .prediction, empty.prediction)
+        cloudStart = Self.decode(container, .cloudStart, empty.cloudStart)
+
+        let selectKeys = Self.decode(container, .selectKeys, "")
+        let labelCount = selectKeys.isEmpty && !prediction ? 10 : selectKeys.unicodeScalars.count
+        for index in candidatePanel.candidates.indices where candidatePanel.candidates[index].index >= labelCount {
+            candidatePanel.candidates[index].label = ""
+        }
     }
 
     init(

@@ -200,6 +200,18 @@ void keytao_deployment_reset_input(void);
 void keytao_set_focused_session(void *session);
 
 /**
+ * Register a process-wide notification for prewarm and prediction state changes.
+ * The worker callback must enqueue work and return. Its context must outlive
+ * any in-flight callbacks.
+ */
+void keytao_set_state_callback(void (*cb)(void*), void *ctx);
+
+/**
+ * Clear prediction history and invalidate any visible or pending predictions.
+ */
+void keytao_clear_prediction_context(void);
+
+/**
  * Rebuild sessions in focused-first order. Call on a background worker after reload.
  * Returns true only when at least one session was rebuilt.
  */

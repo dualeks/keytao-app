@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=KEYTAO_DEV_API_BASE");
     let path = "../../scripts/librime-versions.env";
     println!("cargo:rerun-if-changed={path}");
     let versions = std::fs::read_to_string(path).expect("read pinned librime versions");

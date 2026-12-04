@@ -142,6 +142,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeConfig dco_decode_box_autoadd_bridge_config(dynamic raw);
 
   @protected
+  CloudPredictionSettingsDto
+  dco_decode_box_autoadd_cloud_prediction_settings_dto(dynamic raw);
+
+  @protected
   CloudTransferProgressDto dco_decode_box_autoadd_cloud_transfer_progress_dto(
     dynamic raw,
   );
@@ -208,6 +212,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgePlatform dco_decode_bridge_platform(dynamic raw);
+
+  @protected
+  CloudPredictionSettingsDto dco_decode_cloud_prediction_settings_dto(
+    dynamic raw,
+  );
+
+  @protected
+  CloudPredictionTriggerDto dco_decode_cloud_prediction_trigger_dto(
+    dynamic raw,
+  );
 
   @protected
   CloudTransferProgressDto dco_decode_cloud_transfer_progress_dto(dynamic raw);
@@ -837,6 +851,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CloudPredictionSettingsDto
+  sse_decode_box_autoadd_cloud_prediction_settings_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CloudTransferProgressDto sse_decode_box_autoadd_cloud_transfer_progress_dto(
     SseDeserializer deserializer,
   );
@@ -921,6 +941,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgePlatform sse_decode_bridge_platform(SseDeserializer deserializer);
+
+  @protected
+  CloudPredictionSettingsDto sse_decode_cloud_prediction_settings_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CloudPredictionTriggerDto sse_decode_cloud_prediction_trigger_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   CloudTransferProgressDto sse_decode_cloud_transfer_progress_dto(
@@ -1730,6 +1760,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_cloud_prediction_settings_dto(
+    CloudPredictionSettingsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_cloud_transfer_progress_dto(
     CloudTransferProgressDto self,
     SseSerializer serializer,
@@ -1831,6 +1867,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_bridge_platform(
     BridgePlatform self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_cloud_prediction_settings_dto(
+    CloudPredictionSettingsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_cloud_prediction_trigger_dto(
+    CloudPredictionTriggerDto self,
     SseSerializer serializer,
   );
 

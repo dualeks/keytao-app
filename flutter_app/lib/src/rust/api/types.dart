@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 class AccountStatsDto {
   final int batchesCount;
@@ -423,6 +423,47 @@ class BridgeInfo {
 }
 
 enum BridgePlatform { windows, macOs, linux, android, ios }
+
+class CloudPredictionSettingsDto {
+  final bool enabled;
+  final bool composing;
+  final CloudPredictionTriggerDto trigger;
+  final int delayMs;
+  final bool digitSelect;
+  final int contextChars;
+
+  const CloudPredictionSettingsDto({
+    required this.enabled,
+    required this.composing,
+    required this.trigger,
+    required this.delayMs,
+    required this.digitSelect,
+    required this.contextChars,
+  });
+
+  @override
+  int get hashCode =>
+      enabled.hashCode ^
+      composing.hashCode ^
+      trigger.hashCode ^
+      delayMs.hashCode ^
+      digitSelect.hashCode ^
+      contextChars.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CloudPredictionSettingsDto &&
+          runtimeType == other.runtimeType &&
+          enabled == other.enabled &&
+          composing == other.composing &&
+          trigger == other.trigger &&
+          delayMs == other.delayMs &&
+          digitSelect == other.digitSelect &&
+          contextChars == other.contextChars;
+}
+
+enum CloudPredictionTriggerDto { auto, space }
 
 class CloudTransferProgressDto {
   final String direction;

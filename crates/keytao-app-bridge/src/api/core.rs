@@ -2235,6 +2235,23 @@ pub fn get_candidate_page_size() -> Result<Option<u8>, String> {
     ))
 }
 
+pub fn get_cloud_prediction_settings() -> Result<CloudPredictionSettingsDto, String> {
+    runtime::dto(keytao_app_core::ime_settings::get_cloud_prediction_settings(
+        runtime::state()?.host.clone(),
+    )?)
+}
+
+pub async fn set_cloud_prediction_settings(
+    settings: CloudPredictionSettingsDto,
+) -> Result<CloudPredictionSettingsDto, String> {
+    let state = runtime::state()?;
+    let _guard = state.install_lock.lock().await;
+    runtime::dto(keytao_app_core::ime_settings::set_cloud_prediction_settings(
+        state.host.clone(),
+        runtime::dto(settings)?,
+    )?)
+}
+
 pub async fn preview_candidates(size: Option<u8>) -> Result<String, String> {
     let state = runtime::state()?;
     #[cfg(not(target_os = "macos"))]

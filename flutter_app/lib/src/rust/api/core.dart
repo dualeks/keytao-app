@@ -901,6 +901,15 @@ Future<DesktopEnglishSwitchKeyDto> setDesktopEnglishSwitchKey({
 Future<int?> getCandidatePageSize() =>
     RustLib.instance.api.crateApiCoreGetCandidatePageSize();
 
+Future<CloudPredictionSettingsDto> getCloudPredictionSettings() =>
+    RustLib.instance.api.crateApiCoreGetCloudPredictionSettings();
+
+Future<CloudPredictionSettingsDto> setCloudPredictionSettings({
+  required CloudPredictionSettingsDto settings,
+}) => RustLib.instance.api.crateApiCoreSetCloudPredictionSettings(
+  settings: settings,
+);
+
 Future<String> previewCandidates({int? size}) =>
     RustLib.instance.api.crateApiCorePreviewCandidates(size: size);
 

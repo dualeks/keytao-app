@@ -75,7 +75,41 @@ pub struct UserDictionaryDeletionConfirmation {
     pub server_deletions: Vec<UserDictionaryDeletion>,
 }
 
-pub(crate) const API_BASE: &str = "https://keytao.rea.ink";
+pub(crate) const API_BASE: &'static str = match option_env!("KEYTAO_DEV_API_BASE") {
+    Some(base) => {
+        assert!(
+            is_loopback_api_base(base),
+            "KEYTAO_DEV_API_BASE must use http://127.0.0.1:<port> or http://localhost:<port>"
+        );
+        base
+    }
+    None => "https://keytao.rea.ink",
+};
+
+const fn is_loopback_api_base(base: &str) -> bool {
+    let Some((b"http://127.0.0.1:" | b"http://localhost:", mut rest)) =
+        base.as_bytes().split_at_checked("http://localhost:".len())
+    else {
+        return false;
+    };
+
+    // Check the port so a URL with userinfo cannot move the request off loopback.
+    let mut port = 0u32;
+    while let [digit, tail @ ..] = rest {
+        if *digit == b'/' {
+            break;
+        }
+        if !digit.is_ascii_digit() {
+            return false;
+        }
+        port = port * 10 + (*digit - b'0') as u32;
+        if port > u16::MAX as u32 {
+            return false;
+        }
+        rest = tail;
+    }
+    port > 0
+}
 
 async fn throttle(api_base: &str) {
     static REQUESTS: OnceLock<tokio::sync::Mutex<HashMap<String, Instant>>> = OnceLock::new();

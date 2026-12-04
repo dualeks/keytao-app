@@ -40,7 +40,8 @@ pub mod key_batch;
 pub mod package_store;
 mod prediction;
 pub use prediction::{
-    PredictionItem, PredictionKind, PredictionProvider, PredictionSettings, PredictionTrigger,
+    ComposingSnapshot, PredictionItem, PredictionKind, PredictionProvider, PredictionRequest,
+    PredictionSettings, PredictionTrigger,
 };
 mod preview;
 pub use preview::{CandidatePreview, PreviewCandidate, PreviewRequest};
