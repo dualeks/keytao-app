@@ -288,6 +288,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         keyboardView?.updateInputModeSwitchKey(visible: needsInputModeSwitchKey)
         let config = engine.loadConfig()
         applyKeyboardPresentation(config: config)
+        keyboardView?.warmUpKeySoundPlayer()
         updateThemeForCurrentAppearance(systemColorScheme: systemColorScheme)
         applyHostTraits()
         startRuntimeIfNeeded()
@@ -330,7 +331,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     public override func viewDidDisappear(_ animated: Bool) {
         let started = KeyTaoLog.now()
         super.viewDidDisappear(animated)
-        keyboardView?.releaseKeySoundPlayer()
+        keyboardView?.pauseKeySoundPlayer()
         memoryReclamation.hiddenSince = KeyTaoLog.now()
         hiddenMemoryReleaseWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in self?.releaseMemoryIfNeeded() }
@@ -1141,7 +1142,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             "numberRowEnabled": false,
             "haptics.enabled": true,
             "haptics.intensity": 42,
-            "keySoundEnabled": true,
+            "keySoundEnabled": false,
             "keySoundVolume": 100,
             "keyPreviewEnabled": true,
         ]

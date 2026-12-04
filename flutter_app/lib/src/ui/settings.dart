@@ -1529,7 +1529,7 @@ class _SettingsCardState extends State<SettingsCard> {
     final c = controller;
     final sounds = c.mobileKeySounds;
     final enabled = !c.busyOutsideDeployment && !c.mobileKeySoundBusy;
-    final soundOn = sounds?.enabled ?? c.androidSettings?.keySoundEnabled ?? true;
+    final soundOn = sounds?.enabled ?? c.androidSettings?.keySoundEnabled ?? false;
     final volume = sounds?.volume ?? c.androidSettings?.keySoundVolume ?? 100;
     final profile = sounds?.profile ?? 'system';
     final library = sounds?.library_ ?? const <KeySoundLibraryItemDto>[];

@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.SoundPool
+import android.os.SystemClock
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -17,17 +18,53 @@ import java.util.concurrent.ConcurrentHashMap
  * - `"builtin:<profile>"` or `"builtin:<profile>:<sourceSlot>"` -> synthesized WAV clip
  * - `<filename>` -> custom audio file from the user's audio library
  *
- * Uses `USAGE_MEDIA` + `CONTENT_TYPE_SONIFICATION` without requesting audio focus so
- * keypress sounds stay audible on Chinese OEM ROMs (HyperOS / ColorOS / OriginOS / OneUI)
- * even when system "Touch sounds" is disabled, while never interrupting music playback.
+ * Uses `USAGE_GAME` + `CONTENT_TYPE_SONIFICATION` (routed to `STREAM_MUSIC` and
+ * eligible for Android AudioFlinger FastMixer instead of Deep Buffer) without
+ * requesting audio focus, keeping keypress sounds low-latency and synchronized
+ * with haptic feedback while staying audible on OEM ROMs even when system
+ * "Touch sounds" is disabled and never interrupting music playback.
  */
 internal class KeytaoKeySoundPlayer(private val context: Context) {
+    private data class PendingPlay(val volume: Float, val timestampMs: Long)
+
     private var soundPool: SoundPool? = null
     private var loadedSignature: String? = null
     private val slotSoundIds = ConcurrentHashMap<String, Int>()
     private val slotUsesSystem = ConcurrentHashMap.newKeySet<String>()
     private val readySoundIds = ConcurrentHashMap.newKeySet<Int>()
-    private val pendingPlays = ConcurrentHashMap<Int, Float>()
+    private val pendingPlays = ConcurrentHashMap<Int, PendingPlay>()
+    @Volatile private var keyboardVisible: Boolean = false
+    @Volatile private var lastAudioPrimeMs: Long = 0L
+
+    @Synchronized
+    fun warmUp(config: KeytaoAndroidImeConfig) {
+        keyboardVisible = true
+        updateConfig(config)
+        if (!config.keySoundEnabled) return
+        primeAudioHardwareIfNeeded()
+    }
+
+    fun onKeyboardHidden() {
+        keyboardVisible = false
+        lastAudioPrimeMs = 0L
+        pendingPlays.clear()
+    }
+
+    private fun primeAudioHardwareIfNeeded(explicitPool: SoundPool? = null, explicitSampleId: Int? = null) {
+        if (!keyboardVisible) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastAudioPrimeMs < AUDIO_PRIME_COOLDOWN_MS) return
+        val pool = explicitPool ?: soundPool ?: return
+        val sampleId = explicitSampleId
+            ?: slotSoundIds["standard"]?.takeIf { readySoundIds.contains(it) }
+            ?: readySoundIds.firstOrNull()
+            ?: return
+        // Zero-volume prime wakes Android's AudioFlinger FastMixer out of hardware standby
+        // before the user's first keystroke so the very first audible keypress has no lag.
+        if (runCatching { pool.play(sampleId, 0f, 0f, 0, 0, 1f) != 0 }.getOrDefault(false)) {
+            lastAudioPrimeMs = now
+        }
+    }
 
     @Synchronized
     fun updateConfig(config: KeytaoAndroidImeConfig) {
@@ -69,7 +106,7 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
         }
         release()
         val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setUsage(AudioAttributes.USAGE_GAME)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         val pool = SoundPool.Builder()
@@ -79,9 +116,14 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
         pool.setOnLoadCompleteListener { sp, sampleId, status ->
             if (status == 0 && sampleId != 0) {
                 readySoundIds.add(sampleId)
-                val vol = pendingPlays.remove(sampleId)
-                if (vol != null && vol > 0f) {
-                    runCatching { sp.play(sampleId, vol, vol, 1, 0, 1f) }
+                val pending = pendingPlays.remove(sampleId)
+                val now = SystemClock.elapsedRealtime()
+                if (pending != null && pending.volume > 0f && now - pending.timestampMs <= MAX_PENDING_PLAY_AGE_MS) {
+                    if (runCatching { sp.play(sampleId, pending.volume, pending.volume, 1, 0, 1f) != 0 }.getOrDefault(false)) {
+                        lastAudioPrimeMs = now
+                    }
+                } else {
+                    primeAudioHardwareIfNeeded(explicitPool = sp, explicitSampleId = sampleId)
                 }
             } else if (sampleId != 0) {
                 pendingPlays.remove(sampleId)
@@ -130,10 +172,14 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
         val clamped = volume.coerceIn(0f, 1f)
         if (clamped <= 0f) return true
         if (!readySoundIds.contains(soundId)) {
-            pendingPlays[soundId] = clamped
+            pendingPlays[soundId] = PendingPlay(clamped, SystemClock.elapsedRealtime())
             return true
         }
-        return runCatching { pool.play(soundId, clamped, clamped, 1, 0, 1f) != 0 }.getOrDefault(false)
+        val played = runCatching { pool.play(soundId, clamped, clamped, 1, 0, 1f) != 0 }.getOrDefault(false)
+        if (played) {
+            lastAudioPrimeMs = SystemClock.elapsedRealtime()
+        }
+        return played
     }
 
     @Synchronized
@@ -143,6 +189,7 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
         readySoundIds.clear()
         pendingPlays.clear()
         loadedSignature = null
+        lastAudioPrimeMs = 0L
         runCatching { soundPool?.release() }
         soundPool = null
     }
@@ -215,7 +262,9 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
 
     companion object {
         private const val MAX_AUDIO_BYTES = 2L * 1024L * 1024L
-        private const val FALLBACK_SYNTH_VERSION = "v2"
+        private const val MAX_PENDING_PLAY_AGE_MS = 120L
+        private const val AUDIO_PRIME_COOLDOWN_MS = 2_000L
+        private const val FALLBACK_SYNTH_VERSION = "v3"
         private val SLOTS = listOf("standard", "delete", "space", "return")
         private val BUILTIN_PROFILES = setOf(
             "mechanical_blue",
@@ -226,9 +275,9 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
         )
 
         /**
-         * Pure-Kotlin fallback WAV synthesizer for the default `"system"` click so Android
-         * keypress sounds and in-app previews stay reliably audible via `USAGE_MEDIA` even on
-         * OEM ROMs where system "Touch sounds" is disabled or before Rust materializes WAVs.
+         * Pure-Kotlin fallback WAV synthesizer for the default `"system"` click at native
+         * 48 kHz so Android FastMixer (`USAGE_GAME` + `CONTENT_TYPE_SONIFICATION`) plays
+         * without resampling and stays reliably audible even when OEM "Touch sounds" is off.
          */
         internal fun ensureFallbackSystemClickWav(context: Context, slot: String): File? {
             val normSlot = if (slot in SLOTS) slot else "standard"
@@ -237,7 +286,7 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
                 if (!dir.isDirectory) dir.mkdirs()
                 val outFile = File(dir, "builtin-system-$normSlot.wav")
                 if (outFile.isFile && outFile.length() >= 4000L) return@runCatching outFile
-                val sr = 44100
+                val sr = 48000
                 val durationMs = if (normSlot == "return") 84 else 72
                 val activeSamples = (sr * durationMs) / 1000
                 val tailSamples = (sr * 30) / 1000
@@ -269,8 +318,8 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
                         val rt = t - 0.012
                         v += kotlin.math.sin(2.0 * kotlin.math.PI * 1340.0 * rt) * kotlin.math.exp(-rt * 78.0) * 0.42
                     }
-                    val fadeIn = (i / 22.0).coerceAtMost(1.0)
-                    val fadeOut = ((activeSamples - 1 - i) / 176.0).coerceAtMost(1.0)
+                    val fadeIn = (i / 24.0).coerceAtMost(1.0)
+                    val fadeOut = ((activeSamples - 1 - i) / 192.0).coerceAtMost(1.0)
                     val shaped = kotlin.math.tanh(v * fadeIn * fadeOut * 1.15)
                     raw[i] = shaped
                     val absVal = kotlin.math.abs(shaped)

@@ -490,6 +490,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }.getOrNull()
     private val customKeySoundPlayer = KeytaoKeySoundPlayer(context)
+    @Volatile private var cachedRingerMode: Int = AudioManager.RINGER_MODE_NORMAL
+    @Volatile private var cachedSystemHapticsEnabled: Boolean = true
+    @Volatile private var lastFeedbackSystemRefreshMs: Long = 0L
     private val longPressHandler = Handler(Looper.getMainLooper())
     private val activeKeyTouches = PerPointerLongPressDispatcher<KeyTouch>(
         postDelayed = { runnable, delayMs -> longPressHandler.postDelayed(runnable, delayMs) },
@@ -658,6 +661,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         }
         config = next
         customKeySoundPlayer.updateConfig(next)
+        refreshFeedbackSystemStateAsync(force = true)
         candidateWidthCache.clear()
         invalidateExpandedCandidateItemsCache()
         resetCandidateTouch()
@@ -1818,6 +1822,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         customKeySoundPlayer.updateConfig(config)
+        refreshFeedbackSystemStateAsync(force = true)
     }
 
     override fun onDetachedFromWindow() {
@@ -1851,6 +1856,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             touchBounceTracker.reset()
         } else {
             pressFx?.readDurationScale()
+            refreshFeedbackSystemStateAsync(force = true)
         }
         super.onWindowVisibilityChanged(visibility)
     }
@@ -7974,10 +7980,14 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         playSound: Boolean = true,
         hapticConstant: Int = if (strong) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.KEYBOARD_RELEASE,
     ) {
-        performConfiguredVibration(strong, hapticConstant)
+        // Dispatch audio immediately before vibration: AudioFlinger FastMixer (~10–15ms)
+        // has slightly higher pipeline latency than the linear motor (~6–10ms), so firing
+        // audio first aligns perceived sound and haptic click tightly together.
         if (playSound) {
             playConfiguredKeySound(soundEffect)
         }
+        performConfiguredVibration(strong, hapticConstant)
+        maybeRefreshFeedbackSystemStateInBackground()
     }
 
     private fun performConfiguredKeyPress(command: KeyCommand) {
@@ -7996,7 +8006,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private fun performConfiguredVibration(strong: Boolean, hapticConstant: Int) {
-        if (!config.hapticsEnabled || !systemSettingEnabled(Settings.System.HAPTIC_FEEDBACK_ENABLED)) {
+        if (!config.hapticsEnabled || !cachedSystemHapticsEnabled) {
             return
         }
         val deviceVibrator = vibrator
@@ -8020,19 +8030,55 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         }
     }
 
+    fun warmUpKeySoundPlayer() {
+        refreshFeedbackSystemStateSync()
+        customKeySoundPlayer.warmUp(config)
+    }
+
+    fun onKeyboardHidden() {
+        customKeySoundPlayer.onKeyboardHidden()
+    }
+
     fun releaseKeySoundPlayer() {
         customKeySoundPlayer.release()
     }
 
     private fun playConfiguredKeySound(soundEffect: Int) {
         if (!config.keySoundEnabled) return
-        if (audioManager?.ringerMode == AudioManager.RINGER_MODE_SILENT) return
+        if (cachedRingerMode == AudioManager.RINGER_MODE_SILENT) return
         val volume = (config.keySoundVolume / 100f).coerceIn(0f, 1f)
         if (volume <= 0f) return
         if (customKeySoundPlayer.play(soundEffect, volume, config)) {
             return
         }
         runCatching { audioManager?.playSoundEffect(soundEffect, volume) }
+    }
+
+    private fun refreshFeedbackSystemStateSync() {
+        cachedRingerMode = runCatching {
+            audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+        }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)
+        cachedSystemHapticsEnabled = systemSettingEnabled(Settings.System.HAPTIC_FEEDBACK_ENABLED)
+        lastFeedbackSystemRefreshMs = SystemClock.elapsedRealtime()
+    }
+
+    private fun refreshFeedbackSystemStateAsync(force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - lastFeedbackSystemRefreshMs < FEEDBACK_SYSTEM_CACHE_TTL_MS) return
+        lastFeedbackSystemRefreshMs = now
+        backgroundImageExecutor.execute {
+            cachedRingerMode = runCatching {
+                audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+            }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)
+            cachedSystemHapticsEnabled = systemSettingEnabled(Settings.System.HAPTIC_FEEDBACK_ENABLED)
+        }
+    }
+
+    private fun maybeRefreshFeedbackSystemStateInBackground() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastFeedbackSystemRefreshMs >= FEEDBACK_SYSTEM_CACHE_TTL_MS) {
+            refreshFeedbackSystemStateAsync(force = true)
+        }
     }
 
     private fun systemSettingEnabled(name: String): Boolean {
@@ -8089,6 +8135,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     companion object {
         private val backgroundImageExecutor = Executors.newSingleThreadExecutor()
+        private const val FEEDBACK_SYSTEM_CACHE_TTL_MS = 3_000L
         @Volatile private var cachedEmojiKeywordIndex: Map<String, List<String>>? = null
         private const val fontSizeSp = 20f
         private const val labelSizeSp = 15f

@@ -13,7 +13,7 @@ const androidDefaults = <String, Object>{
   'keyboardHeightDp': 238,
   'candidateBarHeightDp': 50,
   'swipeThresholdDp': 34.0,
-  'keySoundEnabled': true,
+  'keySoundEnabled': false,
   'keySoundVolume': 100,
   'keyHintVisible': true,
   'mnemonicHintsEnabled': false,
