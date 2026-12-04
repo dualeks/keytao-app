@@ -46,6 +46,35 @@ expect(surrogate.keytaoUtf16Offset(fromCharacterOffset: 1) == 1, "char 1 -> utf1
 expect(surrogate.keytaoUtf16Offset(fromCharacterOffset: 2) == 3, "char 2 -> utf16 3 (surrogate pair)")
 expect(surrogate.keytaoUtf16Offset(fromCharacterOffset: 3) == 4, "char 3 -> utf16 4")
 
+let predictionPanel = """
+    {"orientation":"vertical","navigation":{"canGoPrevious":false,"canGoNext":false},
+     "candidates":[{"index":1,"label":"2.","text":"next","comment":"☁","selected":true},
+                   {"index":10,"label":"11.","text":"later","comment":"☁","selected":false}]}
+    """
+let prediction = try JSONDecoder().decode(
+    KeyTaoImeState.self,
+    from: Data("""
+        {"prediction":true,"selectKeys":"1","candidatePanel":\(predictionPanel)}
+        """.utf8)
+)
+expect(prediction.prediction && !prediction.hasComposition, "post-commit prediction doesn't own a composition")
+expect(prediction.cloudStart == nil, "missing cloud_start defaults to nil")
+expect(prediction.candidatePanel.candidates.first?.label == "", "candidate beyond the select keys has an empty label")
+expect(prediction.candidatePanel.candidates.first?.comment == "☁", "cloud candidate keeps its comment")
+
+let composing = try JSONDecoder().decode(
+    KeyTaoImeState.self,
+    from: Data("""
+        {"preedit":"ke","cloud_start":1,"candidatePanel":\(predictionPanel)}
+        """.utf8)
+)
+expect(
+    composing.cloudStart == 1 && !composing.prediction && composing.hasComposition,
+    "optional cloud_start keeps the real composition"
+)
+expect(composing.candidatePanel.candidates.map(\.label) == ["2.", ""],
+       "candidates beyond the fallback keys also get an empty label")
+
 let stampPath = userDir.withCString { ptr -> String? in
     guard let raw = keytao_reload_stamp_path_at(ptr) else { return nil }
     defer { keytao_free_string(raw) }
@@ -57,6 +86,9 @@ expect(
 )
 
 keytao_set_ui_capabilities(true, true, true, true, true, false)
+let themeFile = URL(fileURLWithPath: userDir).appendingPathComponent("keytao-smoke-\(UUID()).yaml")
+try Data("panel:\n  orientation: vertical\n".utf8).write(to: themeFile, options: .withoutOverwriting)
+themeFile.path.withCString { keytao_set_theme_paths(nil, $0) }
 "light".withCString { keytao_set_system_color_scheme($0) }
 
 guard keytao_init(userDir, sharedDir) else {
@@ -99,10 +131,10 @@ expect(!state.preedit.isEmpty, "preedit is not empty")
 expect(!state.candidatePanel.candidates.isEmpty, "the candidate panel model carries candidates")
 expect(
     state.candidatePanel.orientation == .vertical,
-    "declaring supports_vertical gives macOS a vertical panel"
+    "the vertical theme gives macOS a vertical panel"
 )
 expect(state.candidatePanel.candidates.first?.selected == true, "the first candidate is highlighted")
-expect(state.candidatePanel.candidates.allSatisfy { !$0.label.isEmpty }, "every candidate has a label")
+expect(state.candidatePanel.candidates.first?.label.isEmpty == false, "the first candidate has a label")
 expect(
     !state.candidatePanel.navigation.canGoPrevious,
     "the first candidate page reports no previous page"
@@ -142,5 +174,6 @@ expect(keytao_key_policy_should_bypass(session, 0xff50, 0), "Home is bypassed wi
 expect(keytao_key_policy_should_bypass(session, 0x61, 1 << 26), "Super chords are bypassed")
 expect(!keytao_key_policy_should_bypass(session, 0x61, 0x0004), "Ctrl chords reach librime")
 
+try FileManager.default.removeItem(at: themeFile)
 print(failures == 0 ? "\nall macOS FFI smoke checks passed" : "\n\(failures) check(s) failed")
 exit(failures == 0 ? 0 : 1)

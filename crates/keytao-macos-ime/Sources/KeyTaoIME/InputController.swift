@@ -21,6 +21,7 @@ private let chordModifiers: NSEvent.ModifierFlags = [.command, .control, .option
 final class KeyTaoInputController: IMKInputController {
 
     private static let controllers = NSHashTable<KeyTaoInputController>.weakObjects()
+    private static weak var focusedController: KeyTaoInputController?
     private static var keyHandlingDepth = 0
     private static var shuttingDown = false
 
@@ -31,6 +32,7 @@ final class KeyTaoInputController: IMKInputController {
     private var modifierTap = KeyTaoModifierTap()
     private var hasComposition = false
     private var isActive = false
+    private weak var activeClient: IMKTextInput?
     private var englishMode = false
     private var asciiMode = false
     private var chordComposer = false
@@ -43,6 +45,7 @@ final class KeyTaoInputController: IMKInputController {
     private var keyPanelQueries: PanelQueries?
     private var panelQueryRevision: UInt64 = 0
     private var reloadObserver: NSObjectProtocol?
+    private var stateObserver: NSObjectProtocol?
     private var deploymentObserver: NSObjectProtocol?
     private var showingDeploymentHint = false
     private var normalCandidateModel: KeyTaoPanelModel?
@@ -100,6 +103,13 @@ final class KeyTaoInputController: IMKInputController {
         ) { [weak self] _ in
             self?.runtimeDidReload()
         }
+        stateObserver = NotificationCenter.default.addObserver(
+            forName: KeyTaoRuntime.stateDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.predictionDidArrive()
+        }
         deploymentObserver = NotificationCenter.default.addObserver(
             forName: KeyTaoRuntime.deploymentDidChangeNotification,
             object: nil,
@@ -114,6 +124,9 @@ final class KeyTaoInputController: IMKInputController {
         chordReleaseTimer?.invalidate()
         if let reloadObserver {
             NotificationCenter.default.removeObserver(reloadObserver)
+        }
+        if let stateObserver {
+            NotificationCenter.default.removeObserver(stateObserver)
         }
         if let deploymentObserver {
             NotificationCenter.default.removeObserver(deploymentObserver)
@@ -134,10 +147,13 @@ final class KeyTaoInputController: IMKInputController {
     }
 
     override func activateServer(_ sender: Any!) {
+        keytao_clear_prediction_context()
         invalidateInputContext()
         resetDeploymentInput()
         clearPendingChordReleases()
-        let client = sender as? IMKTextInput
+        let client = (sender as? IMKTextInput) ?? self.client()
+        Self.focusedController = self
+        activeClient = client
         isActive = true
         lastModifierFlags = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
         modifierTap.clear()
@@ -153,6 +169,8 @@ final class KeyTaoInputController: IMKInputController {
         let generation = invalidateInputContext()
         clearPendingChordReleases()
         isActive = false
+        if Self.focusedController === self { Self.focusedController = nil }
+        activeClient = nil
         resetDeploymentInput()
         // The composition belongs to the client that is going away, so it has to
         // be handed back before the session is dropped; otherwise the client
@@ -161,6 +179,7 @@ final class KeyTaoInputController: IMKInputController {
             endComposition(commit: true, client: sender as? IMKTextInput)
         }
         guard inputContextGeneration.isCurrent(generation) else { return }
+        keytao_clear_prediction_context()
         hideCandidates()
         hideModeIndicator()
         lastModifierFlags = []
@@ -195,6 +214,9 @@ final class KeyTaoInputController: IMKInputController {
         Self.keyHandlingDepth += 1
         defer { Self.keyHandlingDepth -= 1 }
         guard let event else { return false }
+        if isActive {
+            updatePredictionClient(sender as? IMKTextInput)
+        }
 
         let previousPanelQueries = keyPanelQueries
         let previousKeyTiming = keyTiming
@@ -259,8 +281,8 @@ final class KeyTaoInputController: IMKInputController {
             return false
         }
         // The key set lives in keytao-core::key_policy, not here. The cached
-        // flag only skips the call in the case the shared rule already answers
-        // "never bypass while something is composing".
+        // flag only skips the call during composition. The prediction panel
+        // doesn't own marked text and asks core which keys it should receive.
         if !hasComposition, keytao_key_policy_should_bypass(session, keyval, modifiers) {
             return false
         }
@@ -274,7 +296,8 @@ final class KeyTaoInputController: IMKInputController {
             : keytao_session_process_key_with_panel_json(
                 session, keyval, modifiers,
                 candidatePanel?.isVisible == true
-                    && (!theme.ui.hideCandidatePanel || normalCandidateModel?.isPackageSwitcher == true),
+                    && (!theme.ui.hideCandidatePanel || normalCandidateModel?.isPackageSwitcher == true
+                        || normalCandidateModel?.isPrediction == true),
                 theme.panel.orientation == .vertical
             )
         let decodeStarted = recordsTiming ? DispatchTime.now().uptimeNanoseconds : 0
@@ -356,10 +379,11 @@ final class KeyTaoInputController: IMKInputController {
     // MARK: Commit / cancel
 
     override func commitComposition(_ sender: Any!) {
+        let shouldEndComposition = hasComposition || normalCandidateModel?.isPrediction == true
         let generation = invalidateInputContext()
         resetDeploymentInput()
         clearPendingChordReleases()
-        guard hasComposition else {
+        guard shouldEndComposition else {
             hideCandidates()
             hideModeIndicator()
             return
@@ -593,6 +617,7 @@ final class KeyTaoInputController: IMKInputController {
     private func panelModel(for state: KeyTaoImeState, theme: ImeTheme) -> KeyTaoPanelModel {
         var model = state.candidatePanel
         model.isPackageSwitcher = state.isPackageSwitcher
+        model.isPrediction = state.prediction
         model.schemaID = state.schemaId
         if theme.ui.effectiveEmbeddedComposition || state.preedit.isEmpty {
             model.preedit = nil
@@ -612,7 +637,8 @@ final class KeyTaoInputController: IMKInputController {
 
     private func showCandidates(_ model: KeyTaoPanelModel, client: IMKTextInput?, theme: ImeTheme) {
         let generation = inputContextGeneration.current
-        guard isActive, !theme.ui.hideCandidatePanel || model.isPackageSwitcher || showingDeploymentHint else {
+        guard isActive,
+              !theme.ui.hideCandidatePanel || model.isPackageSwitcher || model.isPrediction || showingDeploymentHint else {
             hideCandidates()
             return
         }
@@ -881,6 +907,28 @@ final class KeyTaoInputController: IMKInputController {
         guard inputContextGeneration.isCurrent(generation), let session = ensureSession(),
               let state = KeyTaoImeState.consuming(keytao_session_state_json(session)) else { return }
         apply(state, to: client())
+    }
+
+    private func predictionDidArrive() {
+        guard !Self.shuttingDown, isActive, Self.focusedController === self, let session else { return }
+        let generation = inputContextGeneration.current
+        let client = client()
+        guard inputContextGeneration.isCurrent(generation), Self.focusedController === self,
+              !updatePredictionClient(client), let client,
+              let state = KeyTaoImeState.consuming(keytao_session_state_json(session)) else { return }
+        apply(state, to: client)
+    }
+
+    @discardableResult
+    private func updatePredictionClient(_ client: IMKTextInput?) -> Bool {
+        guard activeClient !== client else { return false }
+        activeClient = client
+        keytao_clear_prediction_context()
+        if normalCandidateModel?.isPrediction == true {
+            normalCandidateModel = nil
+            hideCandidates()
+        }
+        return true
     }
 
     private func refreshSessionState(from client: IMKTextInput?) {

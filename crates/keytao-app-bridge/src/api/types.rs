@@ -478,6 +478,24 @@ pub enum EnglishModeDto {
     Schema,
 }
 
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CloudPredictionTriggerDto {
+    Auto,
+    Space,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudPredictionSettingsDto {
+    pub enabled: bool,
+    pub composing: bool,
+    pub trigger: CloudPredictionTriggerDto,
+    pub delay_ms: u32,
+    pub digit_select: bool,
+    pub context_chars: u32,
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemePreviewColorsDto {

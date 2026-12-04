@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-const STATE_FILE: &str = "app-state.json";
+pub(crate) const STATE_FILE: &str = "app-state.json";
 
 #[derive(Serialize)]
 pub struct OnboardingState {

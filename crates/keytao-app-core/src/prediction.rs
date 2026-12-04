@@ -1,0 +1,248 @@
+use crate::{account::API_BASE, state::STATE_FILE};
+use keytao_core::{
+    PredictionItem, PredictionProvider, PredictionRequest, rt_log, runtime_log::Level,
+};
+use reqwest::{Client, StatusCode, header::HeaderMap, redirect::Policy};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Mutex, OnceLock, PoisonError},
+    time::{Duration, Instant, SystemTime},
+};
+use tokio::runtime::{Builder, Runtime};
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+
+thread_local! {
+    // Keep reqwest's runtime on the prediction worker, off the key path.
+    static PREDICTION_RUNTIME: Option<Runtime> = Builder::new_current_thread().enable_all().build().ok();
+}
+
+pub struct HttpPredictionProvider {
+    endpoint: String,
+    state_file: PathBuf,
+    cached_token: Mutex<Option<(SystemTime, Option<String>)>>,
+    client: OnceLock<Option<Client>>,
+}
+
+impl HttpPredictionProvider {
+    pub fn for_macos() -> Option<Self> {
+        let data_dir = dirs::data_local_dir()?.join("ink.rea.keytao-app");
+        Some(Self::new(API_BASE, data_dir.join(STATE_FILE)))
+    }
+
+    fn new(api_base: &str, state_file: PathBuf) -> Self {
+        Self {
+            endpoint: format!("{api_base}/api/ai/predict"),
+            state_file,
+            cached_token: Mutex::default(),
+            client: OnceLock::new(),
+        }
+    }
+
+    fn auth_token(&self) -> Option<String> {
+        #[derive(Deserialize)]
+        struct AuthState {
+            auth_token: Option<String>,
+        }
+
+        let mut cached = self
+            .cached_token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let modified = fs::metadata(&self.state_file)
+            .ok()
+            .filter(|metadata| metadata.is_file())
+            .and_then(|metadata| metadata.modified().ok());
+        let Some(modified) = modified else {
+            *cached = None;
+            return None;
+        };
+        if !cached.as_ref().is_some_and(|(mtime, _)| *mtime == modified) {
+            *cached = fs::read(&self.state_file)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<AuthState>(&bytes).ok())
+                .map(|state| {
+                    (
+                        modified,
+                        state.auth_token.filter(|token| !token.trim().is_empty()),
+                    )
+                });
+        }
+        cached.as_ref()?.1.clone()
+    }
+
+    async fn request(&self, body: RequestBody<'_>, token: &str) -> Vec<PredictionItem> {
+        let client = self.client.get_or_init(|| {
+            let builder = Client::builder()
+                .connect_timeout(REQUEST_TIMEOUT)
+                .timeout(REQUEST_TIMEOUT)
+                .redirect(Policy::none());
+            let builder = if self.endpoint.starts_with("http://") {
+                builder.no_proxy()
+            } else {
+                builder
+            };
+            builder.build().ok()
+        });
+        let Some(client) = client else {
+            return Vec::new();
+        };
+
+        let started = Instant::now();
+        let (status, timings, items) = match client
+            .post(&self.endpoint)
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(response) => {
+                let status = response.status();
+                let timings =
+                    ["auth", "model", "total"].map(|name| server_timing(response.headers(), name));
+                let items = if status == StatusCode::OK {
+                    response.json::<ResponseBody>().await.map_or_else(
+                        |_| Vec::new(),
+                        |body| {
+                            body.items
+                                .into_iter()
+                                .filter_map(|item| match item {
+                                    ResponseItem::Known(item) => Some(item),
+                                    ResponseItem::Unknown(_) => None,
+                                })
+                                .collect()
+                        },
+                    )
+                } else {
+                    Vec::new()
+                };
+                (Some(status.as_u16()), timings, items)
+            }
+            Err(_) => (None, [None; 3], Vec::new()),
+        };
+        rt_log!(
+            Level::Info,
+            "prediction",
+            "http",
+            dur_ms = started.elapsed().as_secs_f64() * 1000.0,
+            status = status,
+            item_count = items.len(),
+            auth_ms = timings[0],
+            model_ms = timings[1],
+            total_ms = timings[2],
+        );
+        items
+    }
+}
+
+impl PredictionProvider for HttpPredictionProvider {
+    fn predict(&self, request: &PredictionRequest) -> Result<Vec<PredictionItem>, String> {
+        let Some(body) = RequestBody::new(request) else {
+            return Ok(Vec::new());
+        };
+        let Some(token) = self.auth_token() else {
+            return Ok(Vec::new());
+        };
+        let items = PREDICTION_RUNTIME.with(|runtime| {
+            runtime.as_ref().map_or_else(Vec::new, |runtime| {
+                runtime.block_on(self.request(body, &token))
+            })
+        });
+        Ok(items)
+    }
+}
+
+#[derive(Serialize)]
+struct RequestBody<'a> {
+    context: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    composing: Option<ComposingBody<'a>>,
+}
+
+#[derive(Serialize)]
+struct ComposingBody<'a> {
+    input: &'a str,
+    candidates: Vec<&'a str>,
+}
+
+impl<'a> RequestBody<'a> {
+    fn new(request: &'a PredictionRequest) -> Option<Self> {
+        let context = request.context.trim();
+        let offset = context.char_indices().rev().nth(63).map_or(0, |(i, _)| i);
+        let context = context[offset..].trim_start();
+        if context.chars().any(char::is_control) {
+            return None;
+        }
+        let composing = if let Some(snapshot) = &request.composing {
+            let input = snapshot.input.trim();
+            if input.is_empty()
+                || input.len() > 32
+                || !input.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+            {
+                return None;
+            }
+            let candidates: Vec<_> = snapshot
+                .candidates
+                .iter()
+                .map(String::as_str)
+                .filter(|text| {
+                    !text.trim().is_empty()
+                        && text.chars().nth(16).is_none()
+                        && !text.chars().any(char::is_control)
+                })
+                .take(5)
+                .collect();
+            if candidates.is_empty() {
+                return None;
+            }
+            Some(ComposingBody { input, candidates })
+        } else {
+            if context.is_empty() {
+                return None;
+            }
+            None
+        };
+        Some(Self { context, composing })
+    }
+}
+
+#[derive(Deserialize)]
+struct ResponseBody {
+    items: Vec<ResponseItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ResponseItem {
+    Known(PredictionItem),
+    Unknown(serde::de::IgnoredAny),
+}
+
+fn server_timing(headers: &HeaderMap, name: &str) -> Option<f64> {
+    headers
+        .get_all("server-timing")
+        .iter()
+        .filter_map(|header| header.to_str().ok())
+        .flat_map(|header| header.split(','))
+        .find_map(|part| {
+            let (metric, params) = part.split_once(';')?;
+            if metric.trim() != name {
+                return None;
+            }
+            params.split(';').find_map(|param| {
+                let (key, duration) = param.split_once('=')?;
+                (key.trim() == "dur").then_some(())?;
+                duration
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|ms| ms.is_finite() && *ms >= 0.0)
+            })
+        })
+}
+
+#[cfg(test)]
+#[path = "prediction_tests.rs"]
+mod tests;

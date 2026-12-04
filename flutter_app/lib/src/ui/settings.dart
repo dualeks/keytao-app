@@ -581,8 +581,76 @@ class _SettingsCardState extends State<SettingsCard> {
               _candidateSettings(),
             if (c.isMobile) ..._mobile(context),
             ...widget.inputCells,
+            if (c.info.platform == BridgePlatform.macOs)
+              HairlineGridCell(child: _cloudPrediction(context)),
           ],
         ),
+      ],
+    );
+  }
+
+  Widget _cloudPrediction(BuildContext context) {
+    const title = '云联想（测试）';
+    final c = controller;
+    if (c.accountUser == null) return const ValueRow(title, '需要登录');
+
+    final settings = c.cloudPredictionSettings;
+    final editable = settings != null && !c.busy;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        SwitchSetting(
+          title,
+          value: settings?.enabled ?? false,
+          onChanged: editable
+              ? (value) => c.saveCloudPrediction(enabled: value)
+              : null,
+        ),
+        Text(
+          '开启后，最近上屏的文字会发送到 KeyTao 服务器生成联想。',
+          style: context.theme.typography.body.xs.copyWith(
+            color: context.theme.colors.mutedForeground,
+          ),
+        ),
+        if (settings != null && settings.enabled) ...[
+          SwitchSetting(
+            '输入中也联想',
+            value: settings.composing,
+            onChanged: editable
+                ? (value) => c.saveCloudPrediction(composing: value)
+                : null,
+          ),
+          ChoiceSetting<CloudPredictionTriggerDto>(
+            label: '触发方式',
+            value: settings.trigger,
+            options: const {
+              CloudPredictionTriggerDto.auto: '自动',
+              CloudPredictionTriggerDto.space: '空格',
+            },
+            onChanged: editable
+                ? (value) => c.saveCloudPrediction(trigger: value)
+                : null,
+          ),
+          SliderSetting(
+            label: '延迟',
+            value: settings.delayMs.toDouble(),
+            min: 0,
+            max: 1000,
+            divisions: 20,
+            unit: ' ms',
+            onChanged: editable
+                ? (value) => c.saveCloudPrediction(delayMs: value.round())
+                : null,
+          ),
+          SwitchSetting(
+            '数字键选择',
+            value: settings.digitSelect,
+            onChanged: editable
+                ? (value) => c.saveCloudPrediction(digitSelect: value)
+                : null,
+          ),
+        ],
       ],
     );
   }

@@ -725,6 +725,7 @@ class AppController extends ChangeNotifier {
   List<KeyboardSummaryDto> recommendedKeyboards = [];
   List<KeyboardSummaryDto> pendingRecommendedKeyboards = [];
   ImeUiSettingsDto? uiSettings;
+  CloudPredictionSettingsDto? cloudPredictionSettings;
   int? candidatePageSize;
   List<({String text, String comment})> candidatePreviewCandidates = [];
   String? candidatePreviewPreedit;
@@ -2704,6 +2705,14 @@ class AppController extends ChangeNotifier {
       if (!isAndroid || storageReady)
         read(() async {
           candidatePageSize = await core.getCandidatePageSize();
+        }),
+      if (info.platform == BridgePlatform.macOs)
+        read(() async {
+          final previous = cloudPredictionSettings;
+          final settings = await core.getCloudPredictionSettings();
+          if (identical(previous, cloudPredictionSettings)) {
+            cloudPredictionSettings = settings;
+          }
         }),
       if (isIos || (isAndroid && storageReady))
         read(() async {
@@ -6479,6 +6488,29 @@ class AppController extends ChangeNotifier {
       unawaited(refreshCandidatePreview());
     }
   });
+
+  Future<bool> saveCloudPrediction({
+    bool? enabled,
+    bool? composing,
+    CloudPredictionTriggerDto? trigger,
+    int? delayMs,
+    bool? digitSelect,
+  }) async {
+    final current = cloudPredictionSettings;
+    if (accountUser == null || current == null) return false;
+    return run(() async {
+      cloudPredictionSettings = await core.setCloudPredictionSettings(
+        settings: CloudPredictionSettingsDto(
+          enabled: enabled ?? current.enabled,
+          composing: composing ?? current.composing,
+          trigger: trigger ?? current.trigger,
+          delayMs: delayMs ?? current.delayMs,
+          digitSelect: digitSelect ?? current.digitSelect,
+          contextChars: current.contextChars,
+        ),
+      );
+    });
+  }
 
   (String, String, String?) get _activePreviewTarget =>
       (inputEngine, activeSchemeKey, currentSchemaId);
