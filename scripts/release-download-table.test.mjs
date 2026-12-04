@@ -89,3 +89,16 @@ test("warns about unknown files and only renders OS rows with matching assets", 
   assert.match(unmatched.stderr, /No release assets match the download table/)
   assert.equal(unmatched.stdout, "")
 })
+
+test("automatically selects keytao-exact- asset prefix for exact-v* tags", () => {
+  const exactRelease = { repo: "xkinput/keytao-app", tag: "exact-v6.0.0-alpha.1", version: "6.0.0-alpha.1" }
+  const asset = "keytao-exact-6.0.0-alpha.1-macos-arm64.dmg"
+  const { block, unknownAssets } = buildDownloadTable({ ...exactRelease, assets: [asset] })
+
+  assert.deepEqual(unknownAssets, [])
+  assert.match(block, /<td>macOS<\/td>/)
+  assert.match(
+    block,
+    /href="https:\/\/github\.com\/xkinput\/keytao-app\/releases\/download\/exact-v6\.0\.0-alpha\.1\/keytao-exact-6\.0\.0-alpha\.1-macos-arm64\.dmg"/
+  )
+})

@@ -865,6 +865,7 @@ mod tests {
                 app_version: version.into(),
                 platform: Platform::MacOs,
             },
+            runtime: crate::AppRuntime::Flutter,
             sink: Arc::new(Sink),
             state: Mutex::new(AppState::default()),
             download_cancel: tokio::sync::watch::channel(0).0,

@@ -186,6 +186,7 @@ output, status = Open3.capture2e('node', '-e', <<~'JS', metadata, release_code)
       const {payload} = await createForTag(tag, [{tag_name: 'v1.0.0', draft: false, id: 2}])
       assert.equal(payload.prerelease, prerelease)
       assert.equal(payload.tag_name, tag)
+      assert.equal(payload.name, `KeyTao (Flutter) ${tag}`)
       assert.equal(payload.draft, true)
       assert.equal(payload.generate_release_notes, true)
     }

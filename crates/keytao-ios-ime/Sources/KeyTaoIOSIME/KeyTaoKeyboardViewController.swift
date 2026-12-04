@@ -330,6 +330,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     public override func viewDidDisappear(_ animated: Bool) {
         let started = KeyTaoLog.now()
         super.viewDidDisappear(animated)
+        keyboardView?.releaseKeySoundPlayer()
         memoryReclamation.hiddenSince = KeyTaoLog.now()
         hiddenMemoryReleaseWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in self?.releaseMemoryIfNeeded() }
@@ -1053,11 +1054,11 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
 
     private func settingPatch(key: String, value: String) -> Any? {
         switch key {
-        case "keyboardHeightDp", "candidateBarHeightDp", "haptics.intensity":
+        case "keyboardHeightDp", "candidateBarHeightDp", "haptics.intensity", "keySoundVolume":
             return Double(value).map { Int($0.rounded()) }
         case "candidateFontScale":
             return Double(value)
-        case "keyHintVisible", "mnemonicHintsEnabled", "numberRowEnabled", "haptics.enabled", "keyPreviewEnabled":
+        case "keyHintVisible", "mnemonicHintsEnabled", "numberRowEnabled", "haptics.enabled", "keySoundEnabled", "keyPreviewEnabled":
             return Bool(value)
         default:
             return nil
@@ -1096,6 +1097,12 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         case "haptics.intensity":
             guard let number = Double(value) else { return nil }
             next.hapticIntensity = max(1, min(100, Int(number.rounded())))
+        case "keySoundEnabled":
+            guard let enabled = Bool(value) else { return nil }
+            next.keySoundEnabled = enabled
+        case "keySoundVolume":
+            guard let number = Double(value) else { return nil }
+            next.keySoundVolume = max(0, min(100, Int(number.rounded())))
         case "keyPreviewEnabled":
             guard let enabled = Bool(value) else { return nil }
             next.keyPreviewEnabled = enabled
@@ -1134,6 +1141,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             "numberRowEnabled": false,
             "haptics.enabled": true,
             "haptics.intensity": 42,
+            "keySoundEnabled": true,
+            "keySoundVolume": 100,
             "keyPreviewEnabled": true,
         ]
     }

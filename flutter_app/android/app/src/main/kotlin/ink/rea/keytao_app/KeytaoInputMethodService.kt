@@ -278,6 +278,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     override fun onDestroy() {
         releaseHardwareChordKeys()
         keyboardView?.clearActiveKeyTouches()
+        keyboardView?.releaseKeySoundPlayer()
         resetDeploymentInput()
         cancelVoiceInput()
         discardPendingHostBackspace(resetOutstanding = true)
@@ -527,6 +528,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         releaseClipboardMediaThumbnails()
+        keyboardView?.releaseKeySoundPlayer()
         KeytaoRuntimeLog.event("memory", "mem_trim") { put("level", level) }
         logMemorySnapshot("trim_memory")
     }
@@ -534,6 +536,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     override fun onLowMemory() {
         super.onLowMemory()
         releaseClipboardMediaThumbnails()
+        keyboardView?.releaseKeySoundPlayer()
         // Snapshots belong only to start/finish input view and onTrimMemory.
         KeytaoRuntimeLog.event("memory", "mem_low")
     }

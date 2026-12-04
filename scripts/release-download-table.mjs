@@ -36,7 +36,11 @@ function badgeText(text) {
   return encodeURIComponent(text.replaceAll("-", "--").replaceAll("_", "__"))
 }
 
-export function buildDownloadTable({ repo, tag, version, assets }) {
+export function assetPrefixForTag(tag) {
+  return tag.startsWith("exact-v") ? "keytao-exact-" : "keytao-app-"
+}
+
+export function buildDownloadTable({ repo, tag, version, assets, assetPrefix = assetPrefixForTag(tag) }) {
   const unknownAssets = new Set(assets)
   const repoPath = repo.split("/").map(encodeURIComponent).join("/")
   const downloadUrl = `https://github.com/${repoPath}/releases/download/${encodeURIComponent(tag)}`
@@ -45,7 +49,7 @@ export function buildDownloadTable({ repo, tag, version, assets }) {
   for (const [os, logo, label, variants] of rows) {
     const badges = []
     for (const [suffix, message, color] of variants) {
-      const asset = `keytao-app-${version}-${suffix}`
+      const asset = `${assetPrefix}${version}-${suffix}`
       if (!unknownAssets.delete(asset)) continue
 
       const href = `${downloadUrl}/${encodeURIComponent(asset)}`

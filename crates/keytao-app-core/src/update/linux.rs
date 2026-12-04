@@ -1,3 +1,4 @@
+use crate::AppRuntime;
 use std::{
     fs::{self, File},
     io::Seek,
@@ -9,16 +10,23 @@ use std::{
 const PKEXEC: &str = "/usr/bin/pkexec";
 const INSTALLER: &str = "/usr/lib/KeyTao/install-update";
 
-pub(super) fn package_suffix(arch: &str) -> Option<&'static str> {
+pub(super) fn package_suffix(arch: &str, runtime: AppRuntime) -> Option<&'static str> {
     let executable = std::env::current_exe().ok()?.canonicalize().ok()?;
     if executable != Path::new("/usr/lib/KeyTao/keytao-app") {
         return None;
     }
+    let expected_package = match runtime {
+        AppRuntime::Flutter => "key-tao",
+        AppRuntime::Exact => "key-tao-exact",
+    };
+    let expected_dpkg_prefix = format!("{expected_package}:");
     if Command::new("/usr/bin/dpkg-query")
         .arg("--search")
         .arg(&executable)
         .output()
-        .is_ok_and(|result| result.status.success() && result.stdout.starts_with(b"key-tao:"))
+        .is_ok_and(|result| {
+            result.status.success() && result.stdout.starts_with(expected_dpkg_prefix.as_bytes())
+        })
     {
         return Some(if arch == "x86_64" {
             "linux-x64.deb"
@@ -30,7 +38,9 @@ pub(super) fn package_suffix(arch: &str) -> Option<&'static str> {
         .args(["-qf", "--queryformat", "%{NAME}"])
         .arg(executable)
         .output()
-        .is_ok_and(|result| result.status.success() && result.stdout == b"key-tao")
+        .is_ok_and(|result| {
+            result.status.success() && result.stdout == expected_package.as_bytes()
+        })
     {
         return Some(if arch == "x86_64" {
             "linux-x64.rpm"

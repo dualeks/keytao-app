@@ -1204,6 +1204,15 @@ pub async fn set_app_update_prereleases(enabled: bool) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+pub async fn set_app_update_runtime(runtime_name: String) -> Result<String, String> {
+    let parsed = keytao_app_core::env::AppRuntime::from_str_opt(&runtime_name)
+        .ok_or_else(|| format!("Unsupported app update runtime: {runtime_name}"))?;
+    keytao_app_core::update::set_app_update_runtime(&runtime::state()?.core, parsed.as_str())
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(parsed.as_str().to_string())
+}
+
 pub fn set_website_settings(origin: String, hidden: bool) -> Result<(), String> {
     if !matches!(
         origin.as_str(),
@@ -1563,6 +1572,115 @@ pub async fn get_android_ime_input_settings() -> Result<AndroidImeInputSettingsD
         .await
         .map_err(|error| error.to_string())?,
     )
+}
+
+pub async fn get_mobile_key_sound_settings() -> Result<MobileKeySoundSettingsDto, String> {
+    runtime::dto(
+        keytao_app_core::ime_settings::get_mobile_key_sound_settings(
+            runtime::state()?.host.clone(),
+        )
+        .await
+        .map_err(|error| error.to_string())?,
+    )
+}
+
+pub async fn set_mobile_key_sound_settings(
+    enabled: bool,
+    volume: u8,
+    profile: String,
+) -> Result<MobileKeySoundSettingsDto, String> {
+    runtime::dto(
+        keytao_app_core::ime_settings::set_mobile_key_sound_settings(
+            runtime::state()?.host.clone(),
+            enabled,
+            volume,
+            profile,
+        )
+        .await
+        .map_err(|error| error.to_string())?,
+    )
+}
+
+pub async fn import_custom_key_sound(
+    slot: String,
+    source_path: String,
+) -> Result<MobileKeySoundSettingsDto, String> {
+    runtime::dto(
+        keytao_app_core::ime_settings::import_custom_key_sound(
+            runtime::state()?.host.clone(),
+            slot,
+            source_path,
+        )
+        .await
+        .map_err(|error| error.to_string())?,
+    )
+}
+
+pub async fn clear_custom_key_sound(slot: String) -> Result<MobileKeySoundSettingsDto, String> {
+    runtime::dto(
+        keytao_app_core::ime_settings::clear_custom_key_sound(
+            runtime::state()?.host.clone(),
+            slot,
+        )
+        .await
+        .map_err(|error| error.to_string())?,
+    )
+}
+
+pub async fn add_custom_key_sound_to_library(
+    source_path: String,
+    display_name: Option<String>,
+) -> Result<MobileKeySoundSettingsDto, String> {
+    runtime::dto(
+        keytao_app_core::ime_settings::add_custom_key_sound_to_library(
+            runtime::state()?.host.clone(),
+            source_path,
+            display_name,
+        )
+        .await
+        .map_err(|error| error.to_string())?,
+    )
+}
+
+pub async fn delete_custom_key_sound_from_library(
+    filename: String,
+) -> Result<MobileKeySoundSettingsDto, String> {
+    runtime::dto(
+        keytao_app_core::ime_settings::delete_custom_key_sound_from_library(
+            runtime::state()?.host.clone(),
+            filename,
+        )
+        .await
+        .map_err(|error| error.to_string())?,
+    )
+}
+
+pub async fn set_mobile_key_sound_slot(
+    slot: String,
+    selection: String,
+) -> Result<MobileKeySoundSettingsDto, String> {
+    runtime::dto(
+        keytao_app_core::ime_settings::set_mobile_key_sound_slot(
+            runtime::state()?.host.clone(),
+            slot,
+            selection,
+        )
+        .await
+        .map_err(|error| error.to_string())?,
+    )
+}
+
+pub async fn resolve_mobile_key_sound_preview_path(
+    source: String,
+    slot: String,
+) -> Result<Option<String>, String> {
+    keytao_app_core::ime_settings::resolve_mobile_key_sound_preview_path(
+        runtime::state()?.host.clone(),
+        source,
+        slot,
+    )
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// Saves all writable fields; returned path/message fields are read-only.

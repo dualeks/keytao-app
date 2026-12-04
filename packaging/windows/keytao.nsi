@@ -131,8 +131,13 @@ Function .onInit
       ${EndIf}
       ${IfNot} ${FileExists} "$PreviousInstallDir\keytao-app.exe"
       ${OrIfNot} ${FileExists} "$PreviousInstallDir\uninstall.exe"
+!ifdef EXACT_RUNTIME
+      ${OrIfNot} ${FileExists} "$PreviousInstallDir\rime.dll"
+      ${OrIf} ${FileExists} "$PreviousInstallDir\flutter_windows.dll"
+!else
       ${OrIfNot} ${FileExists} "$PreviousInstallDir\flutter_windows.dll"
       ${OrIfNot} ${FileExists} "$PreviousInstallDir\keytao_app_bridge.dll"
+!endif
         SetErrorLevel 1
         Abort
       ${EndIf}
@@ -172,6 +177,11 @@ Section "KeyTao" SEC_APP
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTKEY}" "Publisher" "rea"
   WriteRegStr HKLM "${UNINSTKEY}" "MainBinaryName" "keytao-app.exe"
+!ifdef EXACT_RUNTIME
+  WriteRegStr HKLM "${UNINSTKEY}" "ClientRuntime" "exact"
+!else
+  WriteRegStr HKLM "${UNINSTKEY}" "ClientRuntime" "flutter"
+!endif
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayIcon" '$\"$INSTDIR\keytao-app.exe$\"'
   WriteRegStr HKLM "${UNINSTKEY}" "InstallLocation" '$\"$INSTDIR$\"'
   WriteRegStr HKLM "${UNINSTKEY}" "UninstallString" '$\"$INSTDIR\uninstall.exe$\"'

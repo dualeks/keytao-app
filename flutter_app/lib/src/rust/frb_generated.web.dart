@@ -290,6 +290,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   IsolatedPackageDto dco_decode_isolated_package_dto(dynamic raw);
 
   @protected
+  KeySoundLibraryItemDto dco_decode_key_sound_library_item_dto(dynamic raw);
+
+  @protected
   KeyboardDocumentDto dco_decode_keyboard_document_dto(dynamic raw);
 
   @protected
@@ -329,6 +332,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<IsolatedPackageDto> dco_decode_list_isolated_package_dto(dynamic raw);
+
+  @protected
+  List<KeySoundLibraryItemDto> dco_decode_list_key_sound_library_item_dto(
+    dynamic raw,
+  );
 
   @protected
   List<KeyboardSummaryDto> dco_decode_list_keyboard_summary_dto(dynamic raw);
@@ -436,6 +444,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MacosImeStatusDto dco_decode_macos_ime_status_dto(dynamic raw);
+
+  @protected
+  MobileKeySoundSettingsDto dco_decode_mobile_key_sound_settings_dto(
+    dynamic raw,
+  );
 
   @protected
   OnboardingDto dco_decode_onboarding_dto(dynamic raw);
@@ -1014,6 +1027,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  KeySoundLibraryItemDto sse_decode_key_sound_library_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   KeyboardDocumentDto sse_decode_keyboard_document_dto(
     SseDeserializer deserializer,
   );
@@ -1071,6 +1089,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<IsolatedPackageDto> sse_decode_list_isolated_package_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<KeySoundLibraryItemDto> sse_decode_list_key_sound_library_item_dto(
     SseDeserializer deserializer,
   );
 
@@ -1210,6 +1233,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MacosImeStatusDto sse_decode_macos_ime_status_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MobileKeySoundSettingsDto sse_decode_mobile_key_sound_settings_dto(
     SseDeserializer deserializer,
   );
 
@@ -1945,6 +1973,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_key_sound_library_item_dto(
+    KeySoundLibraryItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_keyboard_document_dto(
     KeyboardDocumentDto self,
     SseSerializer serializer,
@@ -2016,6 +2050,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_isolated_package_dto(
     List<IsolatedPackageDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_key_sound_library_item_dto(
+    List<KeySoundLibraryItemDto> self,
     SseSerializer serializer,
   );
 
@@ -2188,6 +2228,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_macos_ime_status_dto(
     MacosImeStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_mobile_key_sound_settings_dto(
+    MobileKeySoundSettingsDto self,
     SseSerializer serializer,
   );
 

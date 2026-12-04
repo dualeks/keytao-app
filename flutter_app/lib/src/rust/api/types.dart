@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 class AccountStatsDto {
   final int batchesCount;
@@ -234,6 +234,11 @@ class AppUpdateDto {
   final String currentVersion;
   final String releaseUrl;
   final String? installMode;
+  final String tagName;
+  final String runtime;
+  final String channel;
+  final String currentRuntime;
+  final bool requiresUninstall;
 
   const AppUpdateDto({
     required this.hasUpdate,
@@ -241,6 +246,11 @@ class AppUpdateDto {
     required this.currentVersion,
     required this.releaseUrl,
     this.installMode,
+    this.tagName = r"",
+    this.runtime = r"flutter",
+    this.channel = r"stable",
+    this.currentRuntime = r"flutter",
+    this.requiresUninstall = false,
   });
 
   @override
@@ -249,7 +259,12 @@ class AppUpdateDto {
       latestVersion.hashCode ^
       currentVersion.hashCode ^
       releaseUrl.hashCode ^
-      installMode.hashCode;
+      installMode.hashCode ^
+      tagName.hashCode ^
+      runtime.hashCode ^
+      channel.hashCode ^
+      currentRuntime.hashCode ^
+      requiresUninstall.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -260,7 +275,12 @@ class AppUpdateDto {
           latestVersion == other.latestVersion &&
           currentVersion == other.currentVersion &&
           releaseUrl == other.releaseUrl &&
-          installMode == other.installMode;
+          installMode == other.installMode &&
+          tagName == other.tagName &&
+          runtime == other.runtime &&
+          channel == other.channel &&
+          currentRuntime == other.currentRuntime &&
+          requiresUninstall == other.requiresUninstall;
 }
 
 class BridgeConfig {
@@ -357,6 +377,7 @@ class BridgeInfo {
   final String userRoot;
   final String? bundledSchemeDirectory;
   final bool appUpdatePrereleases;
+  final String appUpdateRuntime;
   final String? websiteOrigin;
   final bool websiteHidden;
   final bool reduceMotion;
@@ -367,6 +388,7 @@ class BridgeInfo {
     required this.userRoot,
     this.bundledSchemeDirectory,
     this.appUpdatePrereleases = false,
+    this.appUpdateRuntime = r"flutter",
     this.websiteOrigin,
     this.websiteHidden = false,
     this.reduceMotion = false,
@@ -379,6 +401,7 @@ class BridgeInfo {
       userRoot.hashCode ^
       bundledSchemeDirectory.hashCode ^
       appUpdatePrereleases.hashCode ^
+      appUpdateRuntime.hashCode ^
       websiteOrigin.hashCode ^
       websiteHidden.hashCode ^
       reduceMotion.hashCode;
@@ -393,6 +416,7 @@ class BridgeInfo {
           userRoot == other.userRoot &&
           bundledSchemeDirectory == other.bundledSchemeDirectory &&
           appUpdatePrereleases == other.appUpdatePrereleases &&
+          appUpdateRuntime == other.appUpdateRuntime &&
           websiteOrigin == other.websiteOrigin &&
           websiteHidden == other.websiteHidden &&
           reduceMotion == other.reduceMotion;
@@ -885,6 +909,30 @@ class IsolatedPackageDto {
           schemas == other.schemas;
 }
 
+class KeySoundLibraryItemDto {
+  final String filename;
+  final String name;
+  final BigInt sizeBytes;
+
+  const KeySoundLibraryItemDto({
+    required this.filename,
+    required this.name,
+    required this.sizeBytes,
+  });
+
+  @override
+  int get hashCode => filename.hashCode ^ name.hashCode ^ sizeBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KeySoundLibraryItemDto &&
+          runtimeType == other.runtimeType &&
+          filename == other.filename &&
+          name == other.name &&
+          sizeBytes == other.sizeBytes;
+}
+
 class KeyboardDocumentDto {
   final String id;
   final String name;
@@ -1272,6 +1320,61 @@ class MacosImeStatusDto {
           runtimeType == other.runtimeType &&
           installed == other.installed &&
           appPath == other.appPath &&
+          message == other.message;
+}
+
+class MobileKeySoundSettingsDto {
+  final bool enabled;
+  final int volume;
+  final String profile;
+  final String? customStandard;
+  final String? customDelete;
+  final String? customSpace;
+  final String? customReturn;
+  final List<KeySoundLibraryItemDto> library_;
+  final String soundsDir;
+  final String message;
+
+  const MobileKeySoundSettingsDto({
+    required this.enabled,
+    required this.volume,
+    required this.profile,
+    this.customStandard,
+    this.customDelete,
+    this.customSpace,
+    this.customReturn,
+    required this.library_,
+    required this.soundsDir,
+    required this.message,
+  });
+
+  @override
+  int get hashCode =>
+      enabled.hashCode ^
+      volume.hashCode ^
+      profile.hashCode ^
+      customStandard.hashCode ^
+      customDelete.hashCode ^
+      customSpace.hashCode ^
+      customReturn.hashCode ^
+      library_.hashCode ^
+      soundsDir.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MobileKeySoundSettingsDto &&
+          runtimeType == other.runtimeType &&
+          enabled == other.enabled &&
+          volume == other.volume &&
+          profile == other.profile &&
+          customStandard == other.customStandard &&
+          customDelete == other.customDelete &&
+          customSpace == other.customSpace &&
+          customReturn == other.customReturn &&
+          library_ == other.library_ &&
+          soundsDir == other.soundsDir &&
           message == other.message;
 }
 

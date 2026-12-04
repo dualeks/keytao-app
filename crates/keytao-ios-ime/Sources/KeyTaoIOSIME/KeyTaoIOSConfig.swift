@@ -320,6 +320,11 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
     public var toolbarPinnedCount: Int
     public var keySoundEnabled: Bool
     public var keySoundVolume: Int
+    public var keySoundProfile: String
+    public var keySoundCustomStandard: String?
+    public var keySoundCustomDelete: String?
+    public var keySoundCustomSpace: String?
+    public var keySoundCustomReturn: String?
     public var keyHintVisible: Bool
     public var mnemonicHintsEnabled: Bool
     public var flickKeysEnabled: Bool
@@ -394,6 +399,11 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         case toolbarPinnedCount
         case keySoundEnabled
         case keySoundVolume
+        case keySoundProfile
+        case keySoundCustomStandard
+        case keySoundCustomDelete
+        case keySoundCustomSpace
+        case keySoundCustomReturn
         case keyHintVisible
         case mnemonicHintsEnabled
         case flickKeysEnabled
@@ -455,6 +465,11 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         toolbarPinnedCount: Int = 5,
         keySoundEnabled: Bool = true,
         keySoundVolume: Int = 100,
+        keySoundProfile: String = "system",
+        keySoundCustomStandard: String? = nil,
+        keySoundCustomDelete: String? = nil,
+        keySoundCustomSpace: String? = nil,
+        keySoundCustomReturn: String? = nil,
         keyHintVisible: Bool = true,
         mnemonicHintsEnabled: Bool = false,
         flickKeysEnabled: Bool = true,
@@ -511,6 +526,11 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         self.toolbarPinnedCount = Self.clampInt(toolbarPinnedCount, min: 1, max: 12)
         self.keySoundEnabled = keySoundEnabled
         self.keySoundVolume = Self.clampInt(keySoundVolume, min: 0, max: 100)
+        self.keySoundProfile = Self.normalizeKeySoundProfile(keySoundProfile)
+        self.keySoundCustomStandard = KeyTaoIOSKeySoundPlayer.sanitizeFilename(keySoundCustomStandard)
+        self.keySoundCustomDelete = KeyTaoIOSKeySoundPlayer.sanitizeFilename(keySoundCustomDelete)
+        self.keySoundCustomSpace = KeyTaoIOSKeySoundPlayer.sanitizeFilename(keySoundCustomSpace)
+        self.keySoundCustomReturn = KeyTaoIOSKeySoundPlayer.sanitizeFilename(keySoundCustomReturn)
         self.keyHintVisible = keyHintVisible
         self.mnemonicHintsEnabled = mnemonicHintsEnabled
         self.flickKeysEnabled = flickKeysEnabled
@@ -638,6 +658,21 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
             (try? container.decode(Int.self, forKey: .keySoundVolume)) ?? Self.fallback.keySoundVolume,
             min: 0,
             max: 100
+        )
+        self.keySoundProfile = Self.normalizeKeySoundProfile(
+            try? container.decode(String.self, forKey: .keySoundProfile)
+        )
+        self.keySoundCustomStandard = KeyTaoIOSKeySoundPlayer.sanitizeFilename(
+            try? container.decode(String.self, forKey: .keySoundCustomStandard)
+        )
+        self.keySoundCustomDelete = KeyTaoIOSKeySoundPlayer.sanitizeFilename(
+            try? container.decode(String.self, forKey: .keySoundCustomDelete)
+        )
+        self.keySoundCustomSpace = KeyTaoIOSKeySoundPlayer.sanitizeFilename(
+            try? container.decode(String.self, forKey: .keySoundCustomSpace)
+        )
+        self.keySoundCustomReturn = KeyTaoIOSKeySoundPlayer.sanitizeFilename(
+            try? container.decode(String.self, forKey: .keySoundCustomReturn)
         )
         self.keyHintVisible = (try? container.decode(Bool.self, forKey: .keyHintVisible))
             ?? Self.fallback.keyHintVisible
@@ -792,6 +827,11 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         try container.encode(toolbarPinnedCount, forKey: .toolbarPinnedCount)
         try container.encode(keySoundEnabled, forKey: .keySoundEnabled)
         try container.encode(keySoundVolume, forKey: .keySoundVolume)
+        try container.encode(keySoundProfile, forKey: .keySoundProfile)
+        try container.encodeIfPresent(keySoundCustomStandard, forKey: .keySoundCustomStandard)
+        try container.encodeIfPresent(keySoundCustomDelete, forKey: .keySoundCustomDelete)
+        try container.encodeIfPresent(keySoundCustomSpace, forKey: .keySoundCustomSpace)
+        try container.encodeIfPresent(keySoundCustomReturn, forKey: .keySoundCustomReturn)
         try container.encode(keyHintVisible, forKey: .keyHintVisible)
         try container.encode(mnemonicHintsEnabled, forKey: .mnemonicHintsEnabled)
         try container.encode(flickKeysEnabled, forKey: .flickKeysEnabled)
@@ -1039,6 +1079,21 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         if let keySoundVolume = runtime.keySoundVolume {
             next.keySoundVolume = Self.clampInt(keySoundVolume, min: 0, max: 100)
         }
+        if let keySoundProfile = runtime.keySoundProfile {
+            next.keySoundProfile = Self.normalizeKeySoundProfile(keySoundProfile)
+        }
+        if let customStandard = runtime.keySoundCustomStandard {
+            next.keySoundCustomStandard = KeyTaoIOSKeySoundPlayer.sanitizeFilename(customStandard)
+        }
+        if let customDelete = runtime.keySoundCustomDelete {
+            next.keySoundCustomDelete = KeyTaoIOSKeySoundPlayer.sanitizeFilename(customDelete)
+        }
+        if let customSpace = runtime.keySoundCustomSpace {
+            next.keySoundCustomSpace = KeyTaoIOSKeySoundPlayer.sanitizeFilename(customSpace)
+        }
+        if let customReturn = runtime.keySoundCustomReturn {
+            next.keySoundCustomReturn = KeyTaoIOSKeySoundPlayer.sanitizeFilename(customReturn)
+        }
         if let keyHintVisible = runtime.keyHintVisible {
             next.keyHintVisible = keyHintVisible
         }
@@ -1178,6 +1233,25 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
     private static func normalizeEnglishMode(_ value: String?) -> String {
         value?.trimmingCharacters(in: .whitespacesAndNewlines)
             .caseInsensitiveCompare("schema") == .orderedSame ? "schema" : "ascii"
+    }
+
+    private static func normalizeKeySoundProfile(_ value: String?) -> String {
+        switch value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "custom":
+            return "custom"
+        case "mechanical_blue":
+            return "mechanical_blue"
+        case "mechanical_brown":
+            return "mechanical_brown"
+        case "mahjong_thock":
+            return "mahjong_thock"
+        case "typewriter":
+            return "typewriter"
+        case "waterdrop":
+            return "waterdrop"
+        default:
+            return "system"
+        }
     }
 
     private static func normalizeToolbarActionOrder(_ value: [String]) -> [String] {
@@ -1387,6 +1461,11 @@ private struct KeyTaoIOSRuntimeSettings: Decodable {
     var swipeThresholdDp: CGFloat?
     var keySoundEnabled: Bool?
     var keySoundVolume: Int?
+    var keySoundProfile: String?
+    var keySoundCustomStandard: String?
+    var keySoundCustomDelete: String?
+    var keySoundCustomSpace: String?
+    var keySoundCustomReturn: String?
     var keyHintVisible: Bool?
     var mnemonicHintsEnabled: Bool?
     var flickKeysEnabled: Bool?

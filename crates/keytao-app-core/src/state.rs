@@ -145,6 +145,12 @@ pub struct AppState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_update_prereleases: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_update_runtime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exact_update_prereleases: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exact_update_runtime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub website_origin: Option<String>,
     pub website_hidden: bool,
     pub reduce_motion: bool,
@@ -170,6 +176,9 @@ struct StoredAppState {
     installed_packages: Option<BTreeMap<String, InstalledPackage>>,
     active_scheme: Option<String>,
     app_update_prereleases: Option<bool>,
+    app_update_runtime: Option<String>,
+    exact_update_prereleases: Option<bool>,
+    exact_update_runtime: Option<String>,
     website_origin: Option<String>,
     #[serde(default)]
     website_hidden: bool,
@@ -218,6 +227,9 @@ impl From<StoredAppState> for AppState {
             installed_packages,
             active_scheme,
             app_update_prereleases: state.app_update_prereleases,
+            app_update_runtime: state.app_update_runtime,
+            exact_update_prereleases: state.exact_update_prereleases,
+            exact_update_runtime: state.exact_update_runtime,
             website_origin: state.website_origin,
             website_hidden: state.website_hidden,
             reduce_motion: state.reduce_motion,

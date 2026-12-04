@@ -2,7 +2,35 @@
 !define KEYTAO_UPGRADE_EXISTING_INCLUDED
 
 Function PrepareExistingInstallation
+!ifdef EXACT_RUNTIME
   ${If} ${FileExists} "$INSTDIR\flutter_windows.dll"
+    Abort "Detected an existing KeyTao (Flutter) installation. Please uninstall the existing version before installing KeyTao Exact."
+  ${ElseIf} ${FileExists} "$INSTDIR\keytao-app.exe"
+  ${AndIf} ${FileExists} "$INSTDIR\rime.dll"
+    DetailPrint "Updating KeyTao Exact in place; keeping existing input method runtimes available to open applications..."
+  ${ElseIf} ${FileExists} "$INSTDIR\uninstall.exe"
+    DetailPrint "Removing the previous KeyTao payload; preserving user data..."
+    ClearErrors
+    ExecWait '"$INSTDIR\uninstall.exe" /S /UPDATE _?=$INSTDIR' $0
+    ${If} ${Errors}
+      Abort "Unable to start the previous KeyTao uninstaller."
+    ${EndIf}
+    ${If} $0 != 0
+      Abort "The previous KeyTao uninstaller failed."
+    ${EndIf}
+  ${ElseIf} ${FileExists} "$INSTDIR\keytao-app.exe"
+    Abort "The existing KeyTao installation has no uninstaller. Repair it before upgrading."
+  ${EndIf}
+!else
+  ReadRegStr $R0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyTao" "ClientRuntime"
+  ${If} $R0 == "exact"
+    Abort "Detected an existing KeyTao (Exact) installation. Please uninstall the existing version before installing KeyTao (Flutter)."
+  ${ElseIf} ${FileExists} "$INSTDIR\keytao-app.exe"
+  ${AndIf} ${FileExists} "$INSTDIR\rime.dll"
+  ${AndIfNot} ${FileExists} "$INSTDIR\flutter_windows.dll"
+  ${AndIfNot} ${FileExists} "$INSTDIR\keytao_app_bridge.dll"
+    Abort "Detected an existing KeyTao (Exact) installation. Please uninstall the existing version before installing KeyTao (Flutter)."
+  ${ElseIf} ${FileExists} "$INSTDIR\flutter_windows.dll"
   ${AndIf} ${FileExists} "$INSTDIR\keytao_app_bridge.dll"
     ; Flutter upgrades replace the owned payload in place. This also repairs
     ; partial upgrades and avoids invoking alpha.90 uninstallers that wrongly
@@ -26,5 +54,6 @@ Function PrepareExistingInstallation
   ${ElseIf} ${FileExists} "$INSTDIR\keytao-app.exe"
     Abort "The existing KeyTao installation has no uninstaller. Repair it before upgrading."
   ${EndIf}
+!endif
 FunctionEnd
 !endif

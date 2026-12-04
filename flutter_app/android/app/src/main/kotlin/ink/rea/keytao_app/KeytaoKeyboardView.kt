@@ -489,6 +489,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private val audioManager: AudioManager? = runCatching {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }.getOrNull()
+    private val customKeySoundPlayer = KeytaoKeySoundPlayer(context)
     private val longPressHandler = Handler(Looper.getMainLooper())
     private val activeKeyTouches = PerPointerLongPressDispatcher<KeyTouch>(
         postDelayed = { runnable, delayMs -> longPressHandler.postDelayed(runnable, delayMs) },
@@ -601,7 +602,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private var emojiSearchOrigin: KeyboardNavigationState? = null
     private val shiftDoubleTapTimeoutMs = ViewConfiguration.getDoubleTapTimeout().toLong()
     private val logoBitmap: Bitmap? = runCatching {
-        BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher_foreground)
+        BitmapFactory.decodeResource(resources, R.drawable.ic_keytao_brand_logo)
+            ?: BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher_foreground)
     }.getOrNull()
     private var schemaLogoBitmap: Bitmap? = null
 
@@ -655,6 +657,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             toolbarTouchActive = false
         }
         config = next
+        customKeySoundPlayer.updateConfig(next)
         candidateWidthCache.clear()
         invalidateExpandedCandidateItemsCache()
         resetCandidateTouch()
@@ -1812,6 +1815,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         }
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        customKeySoundPlayer.updateConfig(config)
+    }
+
     override fun onDetachedFromWindow() {
         listener?.onUserInteraction()
         clearActiveKeyTouches()
@@ -1825,6 +1833,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         scrollIndicatorFadeAnimator?.cancel()
         pressFx?.clear(keyRects.size)
         clearLegacyPressFeedback()
+        customKeySoundPlayer.release()
         super.onDetachedFromWindow()
     }
 
@@ -8011,9 +8020,19 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         }
     }
 
+    fun releaseKeySoundPlayer() {
+        customKeySoundPlayer.release()
+    }
+
     private fun playConfiguredKeySound(soundEffect: Int) {
-        if (!config.keySoundEnabled || !systemSettingEnabled(Settings.System.SOUND_EFFECTS_ENABLED)) return
-        runCatching { audioManager?.playSoundEffect(soundEffect, config.keySoundVolume / 100f) }
+        if (!config.keySoundEnabled) return
+        if (audioManager?.ringerMode == AudioManager.RINGER_MODE_SILENT) return
+        val volume = (config.keySoundVolume / 100f).coerceIn(0f, 1f)
+        if (volume <= 0f) return
+        if (customKeySoundPlayer.play(soundEffect, volume, config)) {
+            return
+        }
+        runCatching { audioManager?.playSoundEffect(soundEffect, volume) }
     }
 
     private fun systemSettingEnabled(name: String): Boolean {

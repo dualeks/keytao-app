@@ -15,7 +15,8 @@
         android:fullBackupContent="@xml/keytao_backup_rules"
         android:dataExtractionRules="@xml/keytao_data_extraction_rules"
         android:requestLegacyExternalStorage="true"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"
             android:exported="true"

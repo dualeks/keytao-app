@@ -1,3 +1,4 @@
+use crate::AppRuntime;
 use std::{
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
@@ -41,7 +42,7 @@ fn registry_string(key: PCWSTR, name: PCWSTR) -> Option<String> {
     String::from_utf16(&value[..end]).ok()
 }
 
-fn running_registered_install() -> Option<()> {
+fn running_registered_install(runtime: AppRuntime) -> Option<()> {
     if registry_string(UNINSTALL_KEY, w!("MainBinaryName"))? != "keytao-app.exe" {
         return None;
     }
@@ -54,20 +55,36 @@ fn running_registered_install() -> Option<()> {
         || root.join("keytao-app.exe").canonicalize().ok()?
             != std::env::current_exe().ok()?.canonicalize().ok()?
         || !root.join("uninstall.exe").is_file()
-        || !root.join("flutter_windows.dll").is_file()
-        || !root.join("keytao_app_bridge.dll").is_file()
     {
         return None;
+    }
+    match runtime {
+        AppRuntime::Flutter => {
+            if !root.join("flutter_windows.dll").is_file()
+                || !root.join("keytao_app_bridge.dll").is_file()
+            {
+                return None;
+            }
+        }
+        AppRuntime::Exact => {
+            if !root.join("rime.dll").is_file() || root.join("flutter_windows.dll").exists() {
+                return None;
+            }
+        }
     }
     Some(())
 }
 
-pub(super) fn can_restart() -> bool {
-    running_registered_install().is_some()
+pub(super) fn can_restart(runtime: AppRuntime) -> bool {
+    running_registered_install(runtime).is_some()
 }
 
-pub(super) fn open_installer(path: &Path, restart: bool) -> Result<(), String> {
-    if restart && !can_restart() {
+pub(super) fn open_installer(
+    runtime: AppRuntime,
+    path: &Path,
+    restart: bool,
+) -> Result<(), String> {
+    if restart && !can_restart(runtime) {
         return Err("当前运行的 KeyTao 安装已变化，请重新检查更新".into());
     }
     let file: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();

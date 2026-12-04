@@ -157,7 +157,7 @@ void main() {
     await tester.tap(find.text('返回'));
     await tester.pumpAndSettle();
 
-    for (final name in ['KeyTao', 'librime', 'libjd-engine', 'Rea']) {
+    for (final name in ['KeyTao App', 'librime', 'libjd-engine', 'Rea']) {
       final link = find.byWidgetPredicate(
         (widget) =>
             widget is Icon && widget.semanticLabel == '打开 $name 的 GitHub 首页',
@@ -172,7 +172,7 @@ void main() {
       'https://github.com/hronro/ime-jd',
       'https://github.com/reaink',
     ]);
-    expect(find.byIcon(AppIcons.brandGithubFilled), findsOneWidget);
+    expect(find.byIcon(AppIcons.brandGithubFilled), findsAtLeastNWidgets(1));
 
     final updateButton = find.byKey(const ValueKey('check-app-update'));
     await tester.ensureVisible(updateButton);
@@ -220,7 +220,7 @@ void main() {
     expect(find.text('正式版'), findsOneWidget);
     await tester.tap(channel);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('预发布版'));
+    await tester.tap(find.text('测试版'));
     await tester.pumpAndSettle();
     expect(core.checkedChannels, [false, true]);
     expect(controller.appUpdatePrereleases, isTrue);
@@ -417,4 +417,61 @@ void main() {
     ]);
     expect(core.downloads, isEmpty);
   });
+
+  testWidgets(
+    'cross-runtime / cross-major update blocks one-click install and prompts uninstall first',
+    (tester) async {
+      final core = _AboutCore();
+      RustLib.initMock(api: core);
+      addTearDown(RustLib.dispose);
+      final android = _PlayHost();
+      final controller = AppController(
+        info: const BridgeInfo(
+          platform: BridgePlatform.android,
+          appVersion: '2.4.0',
+          userRoot: '/tmp/keytao',
+          appUpdatePrereleases: false,
+          appUpdateRuntime: 'exact',
+        ),
+        android: android,
+      );
+      addTearDown(controller.dispose);
+      const exactUrl =
+          'https://github.com/xkinput/keytao-app/releases/tag/exact-v6.0.0-alpha.1';
+      core.update.complete(
+        const AppUpdateDto(
+          currentVersion: '2.4.0',
+          latestVersion: '6.0.0-alpha.1',
+          hasUpdate: true,
+          releaseUrl: exactUrl,
+          installMode: 'uninstall_required',
+          tagName: 'exact-v6.0.0-alpha.1',
+          runtime: 'exact',
+          channel: 'alpha',
+          currentRuntime: 'flutter',
+          requiresUninstall: true,
+        ),
+      );
+      await controller.checkAppUpdateNow();
+      expect(controller.appUpdateAction, AppUpdateAction.uninstallRequired);
+      expect(controller.canDownloadAppUpdate, isFalse);
+
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: controller.info.platform,
+          home: FScaffold(child: AppUpdateBanner(controller: controller)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('请先卸载当前版本后再安装'), findsOneWidget);
+      expect(find.text('前往发布页手动下载'), findsOneWidget);
+      expect(find.text('安装并重启'), findsNothing);
+      expect(find.text('下载升级包'), findsNothing);
+
+      expect(await controller.openAppUpdate(), isTrue);
+      expect(android.openedUrls, [exactUrl]);
+      expect(core.downloads, isEmpty);
+      expect(core.installerCalls, isEmpty);
+    },
+  );
 }

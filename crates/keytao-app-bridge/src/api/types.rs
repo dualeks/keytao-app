@@ -25,6 +25,8 @@ pub struct BridgeInfo {
     pub bundled_scheme_directory: Option<String>,
     #[frb(default = false)]
     pub app_update_prereleases: bool,
+    #[frb(default = "flutter")]
+    pub app_update_runtime: String,
     pub website_origin: Option<String>,
     #[frb(default = false)]
     pub website_hidden: bool,
@@ -193,6 +195,7 @@ pub struct UserWordsReportDto {
     pub conflicts: Vec<UserWordComparisonDto>,
 }
 
+#[flutter_rust_bridge::frb]
 #[derive(serde::Deserialize)]
 pub struct AppUpdateDto {
     pub has_update: bool,
@@ -200,6 +203,21 @@ pub struct AppUpdateDto {
     pub current_version: String,
     pub release_url: String,
     pub install_mode: Option<String>,
+    #[serde(default)]
+    #[frb(default = "")]
+    pub tag_name: String,
+    #[serde(default)]
+    #[frb(default = "flutter")]
+    pub runtime: String,
+    #[serde(default)]
+    #[frb(default = "stable")]
+    pub channel: String,
+    #[serde(default)]
+    #[frb(default = "flutter")]
+    pub current_runtime: String,
+    #[serde(default)]
+    #[frb(default = false)]
+    pub requires_uninstall: bool,
 }
 
 pub struct OnboardingDto {
@@ -405,6 +423,29 @@ pub struct AndroidImeInputSettingsDto {
     pub keyboard_layout_json: Option<String>,
     pub config_path: Option<String>,
     pub reload_stamp_path: Option<String>,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeySoundLibraryItemDto {
+    pub filename: String,
+    pub name: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileKeySoundSettingsDto {
+    pub enabled: bool,
+    pub volume: u8,
+    pub profile: String,
+    pub custom_standard: Option<String>,
+    pub custom_delete: Option<String>,
+    pub custom_space: Option<String>,
+    pub custom_return: Option<String>,
+    pub library: Vec<KeySoundLibraryItemDto>,
+    pub sounds_dir: String,
     pub message: String,
 }
 

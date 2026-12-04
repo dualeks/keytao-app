@@ -50,4 +50,9 @@ class MainActivity : FlutterActivity() {
         KeytaoAndroidPaths.retryResolution()
         KeytaoRuntimeLog.adoptAppLoggerIfEnabled()
     }
+
+    override fun onDestroy() {
+        androidChannel?.dispose()
+        super.onDestroy()
+    }
 }

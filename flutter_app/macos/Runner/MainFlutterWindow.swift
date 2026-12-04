@@ -147,19 +147,30 @@ class MainFlutterWindow: NSWindow {
   private func shareThemeFile(_ arguments: Any?, result: FlutterResult) {
     guard let arguments = arguments as? [String: Any],
       let fileName = arguments["fileName"] as? String,
-      let json = arguments["json"] as? String,
-      fileName.hasSuffix(".keytao-theme.json")
+      let json = arguments["json"] as? String
     else {
-      result(FlutterError(code: "INVALID_THEME_FILE", message: "主题文件无效", details: nil))
+      result(FlutterError(code: "INVALID_THEME_FILE", message: "分享文件无效", details: nil))
       return
     }
-    let id = String(fileName.dropLast(".keytao-theme.json".count))
+    let suffix: String
+    let maxBytes: Int
+    if fileName.hasSuffix(".keytao-theme.json") {
+      suffix = ".keytao-theme.json"
+      maxBytes = 64 * 1024
+    } else if fileName.hasSuffix(".keytao-keyboard.json") {
+      suffix = ".keytao-keyboard.json"
+      maxBytes = 384 * 1024
+    } else {
+      result(FlutterError(code: "INVALID_THEME_FILE", message: "分享文件无效", details: nil))
+      return
+    }
+    let id = String(fileName.dropLast(suffix.count))
     let data = Data(json.utf8)
     guard (3...64).contains(id.count),
       id.range(of: "\\A[a-z0-9][a-z0-9_-]*(\\.[a-z0-9_-]+)*\\z", options: .regularExpression) != nil,
-      data.count <= 64 * 1024, let view = contentView
+      data.count <= maxBytes, let view = contentView
     else {
-      result(FlutterError(code: "INVALID_THEME_FILE", message: "主题文件无效或超过 64 KiB", details: nil))
+      result(FlutterError(code: "INVALID_THEME_FILE", message: "分享文件无效或超出大小限制", details: nil))
       return
     }
     let manager = FileManager.default

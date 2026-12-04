@@ -69,6 +69,11 @@ pub struct AppUpdateInfo {
     pub has_update: bool,
     pub release_url: String,
     pub install_mode: Option<String>,
+    pub tag_name: String,
+    pub runtime: String,
+    pub channel: String,
+    pub current_runtime: String,
+    pub requires_uninstall: bool,
 }
 
 #[derive(Serialize, Clone)]

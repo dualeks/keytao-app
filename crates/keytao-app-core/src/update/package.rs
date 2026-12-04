@@ -1,6 +1,6 @@
-use super::{AppUpdateInfo, RELEASES, includes_prereleases, parse_version};
+use super::{AppUpdateInfo, RELEASES, includes_prereleases, parse_version, update_runtime};
 use crate::{
-    Core,
+    AppRuntime, Core,
     download::{download_with_progress, emit_progress},
     http_client::{ClientProfile, cached_client},
 };
@@ -19,19 +19,25 @@ const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_ASSET_PAGE_BYTES: usize = 512 * 1024;
 
 pub(crate) struct VerifiedPackage {
+    runtime: AppRuntime,
     version: Version,
     path: PathBuf,
     digest: [u8; 32],
 }
 
-pub(super) fn install_mode(_info: &AppUpdateInfo) -> &'static str {
-    match package_suffix() {
+pub(super) fn install_mode(info: &AppUpdateInfo) -> &'static str {
+    if info.requires_uninstall {
+        return "uninstall_required";
+    }
+    let current_runtime =
+        AppRuntime::from_str_opt(&info.current_runtime).unwrap_or(AppRuntime::Flutter);
+    match package_suffix(current_runtime) {
         None => "link",
         #[cfg(windows)]
-        Some(_) if super::windows::can_restart() => "restart",
+        Some(_) if super::windows::can_restart(current_runtime) => "restart",
         #[cfg(target_os = "linux")]
         Some(suffix)
-            if linux_can_upgrade(&_info.current_version, &_info.latest_version)
+            if linux_can_upgrade(&info.current_version, &info.latest_version)
                 && super::linux::can_install(suffix) =>
         {
             "restart"
@@ -52,7 +58,8 @@ fn linux_can_upgrade(current: &str, latest: &str) -> bool {
             != (latest.major, latest.minor, latest.patch)
 }
 
-fn package_suffix() -> Option<&'static str> {
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+fn package_suffix(runtime: AppRuntime) -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Some("macos-arm64.dmg"),
         ("macos", "x86_64") => Some("macos-x86_64.dmg"),
@@ -61,22 +68,42 @@ fn package_suffix() -> Option<&'static str> {
         ("android", "arm") => Some("android-arm-release.apk"),
         ("android", "x86_64") => Some("android-x86_64-release.apk"),
         #[cfg(target_os = "linux")]
-        ("linux", arch @ ("x86_64" | "aarch64")) => super::linux::package_suffix(arch),
+        ("linux", arch @ ("x86_64" | "aarch64")) => super::linux::package_suffix(arch, runtime),
         _ => None,
     }
 }
 
-fn validate_version(
+fn validate_version_for_runtime(
     current: &str,
+    current_runtime: AppRuntime,
+    target_runtime: AppRuntime,
     requested: &str,
     include_prereleases: bool,
 ) -> Result<Version, String> {
     let current = parse_version(current).ok_or("无法识别当前 KeyTao 版本")?;
     let requested = Version::parse(requested).map_err(|_| "升级版本号无效")?;
-    if requested <= current || (!include_prereleases && !requested.pre.is_empty()) {
+    if !include_prereleases && !requested.pre.is_empty() {
+        return Err("升级版本不适用于当前 KeyTao 通道".into());
+    }
+    if target_runtime == current_runtime && requested <= current {
         return Err("升级版本不适用于当前 KeyTao".into());
     }
     Ok(requested)
+}
+
+#[cfg(test)]
+fn validate_version(
+    current: &str,
+    requested: &str,
+    include_prereleases: bool,
+) -> Result<Version, String> {
+    validate_version_for_runtime(
+        current,
+        AppRuntime::Flutter,
+        AppRuntime::Flutter,
+        requested,
+        include_prereleases,
+    )
 }
 
 fn asset_href(tag: &str, filename: &str) -> String {
@@ -116,20 +143,32 @@ fn asset_digest(page: &str, tag: &str, filename: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
+fn package_asset_for_runtime(
+    page: &str,
+    tag: &str,
+    runtime: AppRuntime,
+    version: &Version,
+    suffix: &str,
+) -> Option<(String, [u8; 32])> {
+    let prefix = runtime.asset_prefix();
+    let mut filename = format!("{prefix}{version}-{suffix}");
+    if matches!(suffix, "macos-arm64.dmg" | "macos-x86_64.dmg")
+        && !page.contains(&asset_href(tag, &filename))
+    {
+        filename = format!("{prefix}{version}-macos.dmg");
+    }
+    let digest = asset_digest(page, tag, &filename)?;
+    Some((filename, digest))
+}
+
+#[cfg(test)]
 fn package_asset(
     page: &str,
     tag: &str,
     version: &Version,
     suffix: &str,
 ) -> Option<(String, [u8; 32])> {
-    let mut filename = format!("keytao-app-{version}-{suffix}");
-    if matches!(suffix, "macos-arm64.dmg" | "macos-x86_64.dmg")
-        && !page.contains(&asset_href(tag, &filename))
-    {
-        filename = format!("keytao-app-{version}-macos.dmg");
-    }
-    let digest = asset_digest(page, tag, &filename)?;
-    Some((filename, digest))
+    package_asset_for_runtime(page, tag, AppRuntime::Flutter, version, suffix)
 }
 
 fn client() -> Result<Client, String> {
@@ -164,6 +203,7 @@ fn client() -> Result<Client, String> {
 async fn fetch_package_asset(
     client: &Client,
     tag: &str,
+    runtime: AppRuntime,
     version: &Version,
     suffix: &str,
 ) -> Result<Option<(String, [u8; 32])>, String> {
@@ -190,9 +230,10 @@ async fn fetch_package_asset(
         }
         page.extend_from_slice(&chunk);
     }
-    Ok(package_asset(
+    Ok(package_asset_for_runtime(
         &String::from_utf8_lossy(&page),
         tag,
+        runtime,
         version,
         suffix,
     ))
@@ -251,8 +292,8 @@ fn macos_update_cache(cache_root: &Path) -> Result<Option<PathBuf>, String> {
     Ok(Some(cache))
 }
 
-fn cached_dmg_version(name: &str) -> Option<Version> {
-    let name = name.strip_prefix("keytao-app-")?;
+fn cached_dmg_version_for_runtime(name: &str, runtime: AppRuntime) -> Option<Version> {
+    let name = name.strip_prefix(runtime.asset_prefix())?;
     let release = name
         .strip_suffix("-macos.dmg")
         .or_else(|| name.strip_suffix("-macos-arm64.dmg"))
@@ -261,7 +302,12 @@ fn cached_dmg_version(name: &str) -> Option<Version> {
     (version.to_string() == release).then_some(version)
 }
 
-fn prune_macos_updates(cache: &Path, installed: &Version, pending: Option<&str>) {
+fn prune_macos_updates_for_runtime(
+    cache: &Path,
+    runtime: AppRuntime,
+    installed: &Version,
+    pending: Option<&str>,
+) {
     if ![cache.parent().unwrap_or(cache), cache].into_iter().all(|dir| {
         fs::symlink_metadata(dir)
             .is_ok_and(|meta| meta.is_dir() && !crate::package_fs::is_link(&meta))
@@ -275,7 +321,7 @@ fn prune_macos_updates(cache: &Path, installed: &Version, pending: Option<&str>)
         .filter_map(|entry| {
             let entry = entry.ok()?;
             let name = entry.file_name().into_string().ok()?;
-            let version = cached_dmg_version(&name)?;
+            let version = cached_dmg_version_for_runtime(&name, runtime)?;
             let meta = fs::symlink_metadata(entry.path()).ok()?;
             if !meta.is_file() || crate::package_fs::is_link(&meta) {
                 return None;
@@ -308,6 +354,11 @@ fn prune_macos_updates(cache: &Path, installed: &Version, pending: Option<&str>)
     }
 }
 
+#[cfg(test)]
+fn prune_macos_updates(cache: &Path, installed: &Version, pending: Option<&str>) {
+    prune_macos_updates_for_runtime(cache, AppRuntime::Flutter, installed, pending);
+}
+
 pub(crate) fn prune_app_update_cache(core: &Core) {
     if !cfg!(target_os = "macos") {
         return;
@@ -319,23 +370,43 @@ pub(crate) fn prune_app_update_cache(core: &Core) {
         return;
     };
     if let Ok(_lease) = crate::package_fs::file_lease(&cache.join(".lease"), false) {
-        prune_macos_updates(&cache, &installed, None);
+        prune_macos_updates_for_runtime(&cache, core.runtime(), &installed, None);
     }
 }
 
 pub async fn download_app_update(core: &Core, requested: &str) -> Result<bool, String> {
     let _operation = AppOperation::start("download_app_update");
     let mut package = core.app_update_package.lock().await;
-    let version = validate_version(&core.env().app_version, requested, includes_prereleases(core))?;
-    let Some(suffix) = tokio::task::spawn_blocking(package_suffix)
+    let current_runtime = core.runtime();
+    let target_runtime = update_runtime(core);
+    let version = validate_version_for_runtime(
+        &core.env().app_version,
+        current_runtime,
+        target_runtime,
+        requested,
+        includes_prereleases(core),
+    )?;
+    if super::update_requires_uninstall(
+        &core.env().app_version,
+        current_runtime,
+        target_runtime,
+        &version.to_string(),
+    ) {
+        return Err(
+            "跨版本或跨客户端版本线切换不支持一键安装，请先卸载当前版本后再前往发布页手动下载安装"
+                .into(),
+        );
+    }
+    let Some(suffix) = tokio::task::spawn_blocking(move || package_suffix(current_runtime))
         .await
         .map_err(|error| error.to_string())?
     else {
         return Ok(false);
     };
     let client = client()?;
-    let tag = format!("v{version}");
-    let Some((filename, digest)) = fetch_package_asset(&client, &tag, &version, suffix).await?
+    let tag = target_runtime.format_tag(&version);
+    let Some((filename, digest)) =
+        fetch_package_asset(&client, &tag, target_runtime, &version, suffix).await?
     else {
         return Ok(false);
     };
@@ -402,13 +473,14 @@ pub async fn download_app_update(core: &Core, requested: &str) -> Result<bool, S
             persist_verified_package(temp, &target, digest)?;
         }
         if let (Some(_lease), Some(installed)) = (lease, installed) {
-            prune_macos_updates(&cache, &installed, Some(&filename));
+            prune_macos_updates_for_runtime(&cache, target_runtime, &installed, Some(&filename));
         }
         Ok::<_, String>(())
     })
     .await
     .map_err(|error| error.to_string())??;
     *package = Some(VerifiedPackage {
+        runtime: target_runtime,
         version,
         path,
         digest,
@@ -423,29 +495,51 @@ pub async fn open_app_update_package(
 ) -> Result<String, String> {
     let _operation = AppOperation::start("open_app_update_package");
     let package = core.app_update_package.lock().await;
-    let version = validate_version(&core.env().app_version, requested, includes_prereleases(core))?;
+    let target_runtime = update_runtime(core);
+    let version = validate_version_for_runtime(
+        &core.env().app_version,
+        core.runtime(),
+        target_runtime,
+        requested,
+        includes_prereleases(core),
+    )?;
+    if super::update_requires_uninstall(
+        &core.env().app_version,
+        core.runtime(),
+        target_runtime,
+        &version.to_string(),
+    ) {
+        return Err(
+            "跨版本或跨客户端版本线切换不支持一键安装，请先卸载当前版本后再手动安装新版本".into(),
+        );
+    }
     #[cfg(target_os = "linux")]
     if restart && !linux_can_upgrade(&core.env().app_version, requested) {
         return Err("系统包版本排序需要手动安装此升级包".into());
     }
     let package = package
         .as_ref()
-        .filter(|package| package.version == version)
+        .filter(|package| package.runtime == target_runtime && package.version == version)
         .ok_or("请先下载并校验此版本的升级包")?;
+    let current_runtime = core.runtime();
     let path = package.path.clone();
     let digest = package.digest;
     tokio::task::spawn_blocking(move || {
         let _file = verified_file(&path, digest)?;
         #[cfg(windows)]
-        super::windows::open_installer(&path, restart)?;
+        super::windows::open_installer(current_runtime, &path, restart)?;
         #[cfg(target_os = "linux")]
         if restart {
-            let suffix = package_suffix().ok_or("当前 Linux 安装来源已变化，请重新检查更新")?;
+            let suffix = package_suffix(current_runtime)
+                .ok_or("当前 Linux 安装来源已变化，请重新检查更新")?;
             super::linux::install_update(&path, suffix, digest, _file)?;
         }
         #[cfg(not(any(windows, target_os = "linux")))]
-        if restart {
-            return Err("当前平台需要在系统安装程序中升级".into());
+        {
+            let _ = current_runtime;
+            if restart {
+                return Err("当前平台需要在系统安装程序中升级".into());
+            }
         }
         Ok(path.to_string_lossy().into_owned())
     })
@@ -619,5 +713,22 @@ mod tests {
         assert!(linux_can_upgrade("1.2.16-alpha.5", "1.2.17"));
         assert!(linux_can_upgrade("1.2.16-alpha.5", "1.2.16-alpha.6"));
         assert!(linux_can_upgrade("1.2.16", "1.2.17"));
+    }
+
+    #[test]
+    fn uninstall_required_forces_manual_uninstall_install_mode() {
+        let info = AppUpdateInfo {
+            current_version: "2.4.0".into(),
+            latest_version: "6.0.0-alpha.1".into(),
+            has_update: true,
+            release_url: "https://github.com/xkinput/keytao-app/releases/tag/exact-v6.0.0-alpha.1".into(),
+            install_mode: None,
+            tag_name: "exact-v6.0.0-alpha.1".into(),
+            runtime: "exact".into(),
+            channel: "alpha".into(),
+            current_runtime: "flutter".into(),
+            requires_uninstall: true,
+        };
+        assert_eq!(install_mode(&info), "uninstall_required");
     }
 }

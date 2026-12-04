@@ -162,10 +162,17 @@ Future<String?> showThemeFontPicker(
       constraints: const BoxConstraints(maxWidth: 560, maxHeight: 660),
       scrollable: false,
       actions: [close],
-      child: SizedBox(
-        width: 480,
-        height: (MediaQuery.sizeOf(context).height * .65).clamp(220, 500),
-        child: content,
+      child: Builder(
+        builder: (dialogContext) {
+          final mq = MediaQuery.of(dialogContext);
+          final bodyH = (mq.size.height - mq.padding.vertical - mq.viewInsets.bottom - 200)
+              .clamp(160.0, 500.0);
+          return SizedBox(
+            width: 480,
+            height: bodyH,
+            child: content,
+          );
+        },
       ),
     );
   },

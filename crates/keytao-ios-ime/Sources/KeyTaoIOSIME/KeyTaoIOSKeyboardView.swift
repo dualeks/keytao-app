@@ -332,6 +332,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var hostTraits = KeyTaoHostTraits.default
     private var hapticsAvailable = true
     private var hapticsAccessMessageShown = false
+    private let customKeySoundPlayer = KeyTaoIOSKeySoundPlayer()
     private var lastShiftTap = Date.distantPast
     private var functionPanelActive: Bool {
         if case .function = navigation.panel { return true }
@@ -535,6 +536,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         setup()
         refreshBackgroundImage()
+        customKeySoundPlayer.update(userRoot: themeRoot, config: config, fullAccess: hapticsAvailable)
     }
 
     required init?(coder: NSCoder) {
@@ -558,6 +560,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             clearCandidateOrPanelTouchState()
         }
         self.config = config
+        customKeySoundPlayer.update(userRoot: themeRoot, config: config, fullAccess: hapticsAvailable)
         scheduleClipboardSuggestionExpiry()
         if !config.hapticsEnabled {
             hapticsAccessMessageShown = false
@@ -890,6 +893,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         cachedLogoImage = nil
         schemaLogoImage = nil
         cachedEmojiSearchIndex = nil
+        customKeySoundPlayer.release()
         layer.contents = nil
         invalidateLayoutAndDisplay()
     }
@@ -954,10 +958,15 @@ final class KeyTaoIOSKeyboardView: UIView {
         return clipboardSuggestion
     }
 
+    func releaseKeySoundPlayer() {
+        customKeySoundPlayer.release()
+    }
+
     /// Haptics need Full Access; without it `UIFeedbackGenerator` silently does
     /// nothing, so the keyboard stops asking for it.
     func update(hapticsAvailable: Bool) {
         self.hapticsAvailable = hapticsAvailable
+        customKeySoundPlayer.update(userRoot: themeRoot, config: config, fullAccess: hapticsAvailable)
         if hapticsAvailable {
             hapticsAccessMessageShown = false
         } else {
@@ -2218,17 +2227,18 @@ final class KeyTaoIOSKeyboardView: UIView {
             ),
             for: identifier
         )
+        let pressSoundSlot = soundSlot(for: key.spec)
         #if canImport(UIKit)
         if hasPressFx {
-            performPressFeedback()
+            performPressFeedback(slot: pressSoundSlot)
             pressKey(keyIndex, at: point, identifier: identifier)
         } else {
             animateKeyPress(keyIndex: keyIndex, pressed: true)
-            performPressFeedback()
+            performPressFeedback(slot: pressSoundSlot)
         }
         #else
         animateKeyPress(keyIndex: keyIndex, pressed: true)
-        performPressFeedback()
+        performPressFeedback(slot: pressSoundSlot)
         #endif
         if !stack.isEmpty { return }
         if chordEnabled, let command = resolveCommand(key.spec, deltaY: 0) {
@@ -3079,7 +3089,7 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func activateAccessibilityKey(_ key: KeyRect) {
         guard let command = resolveCommand(key.spec, deltaY: 0) else { return }
-        performPressFeedback()
+        performPressFeedback(slot: soundSlot(for: command))
         dispatchKeyCommand(command)
         clearOneShotShift(after: command)
     }
@@ -7605,7 +7615,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             return true
         }
         delegate?.keyboardView(self, didTrigger: backspaceGestureCommand(command.action, count: command.count))
-        performConfiguredHaptic()
+        performConfiguredHaptic(soundSlot: .delete)
         return true
     }
 
@@ -7624,7 +7634,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             self,
             didTrigger: backspaceGestureCommand(deltaY < 0 ? "deleteAll" : "restoreAll")
         )
-        performConfiguredHaptic(strong: true)
+        performConfiguredHaptic(strong: true, soundSlot: .delete)
         return true
     }
 
@@ -8749,12 +8759,41 @@ final class KeyTaoIOSKeyboardView: UIView {
         theme.mobile.keyboard.key.borderColor.uiColor
     }
 
-    /// Sound remains owned by iOS' Keyboard Clicks setting. Haptics additionally
-    /// respect the KeyTao switch and Full Access, which UIKit requires for a
-    /// third-party keyboard's feedback generators.
-    private func performConfiguredHaptic(strong: Bool = false, playSound: Bool = true) {
+    /// Respects KeyTao's `keySoundEnabled` / `keySoundVolume` / `keySoundProfile`
+    /// settings: plays custom audio via AVAudioEngine when configured and Full
+    /// Access is granted, falling back cleanly to iOS' system input click.
+    private func playConfiguredKeySound(slot: KeyTaoKeySoundSlot = .standard) {
+        guard config.keySoundEnabled else { return }
+        if customKeySoundPlayer.play(slot: slot, volume: Float(config.keySoundVolume) / 100.0) {
+            return
+        }
+        UIDevice.current.playInputClick()
+    }
+
+    private func soundSlot(for key: KeyTaoKeySpec) -> KeyTaoKeySoundSlot {
+        soundSlot(for: actionForMode(key))
+    }
+
+    private func soundSlot(for command: KeyTaoKeyCommand) -> KeyTaoKeySoundSlot {
+        switch command.type {
+        case KeyTaoCommandType.backspace, KeyTaoCommandType.backspaceGesture:
+            return .delete
+        case KeyTaoCommandType.space:
+            return .space
+        case KeyTaoCommandType.enter:
+            return .return
+        default:
+            return .standard
+        }
+    }
+
+    private func performConfiguredHaptic(
+        strong: Bool = false,
+        playSound: Bool = true,
+        soundSlot: KeyTaoKeySoundSlot = .standard
+    ) {
         if playSound {
-            UIDevice.current.playInputClick()
+            playConfiguredKeySound(slot: soundSlot)
         }
         guard configuredHapticsAreAvailable() else {
             return
@@ -8765,17 +8804,17 @@ final class KeyTaoIOSKeyboardView: UIView {
         generator.prepare()
     }
 
-    private func performPressFeedback() {
-        performConfiguredHaptic()
+    private func performPressFeedback(slot: KeyTaoKeySoundSlot = .standard) {
+        performConfiguredHaptic(soundSlot: slot)
     }
 
-    private func performMediumFeedback(playSound: Bool = true) {
-        performConfiguredHaptic(strong: true, playSound: playSound)
+    private func performMediumFeedback(playSound: Bool = true, soundSlot: KeyTaoKeySoundSlot = .standard) {
+        performConfiguredHaptic(strong: true, playSound: playSound, soundSlot: soundSlot)
     }
 
     private func performSelectionFeedback(playSound: Bool = true) {
         if playSound {
-            UIDevice.current.playInputClick()
+            playConfiguredKeySound(slot: .standard)
         }
         guard configuredHapticsAreAvailable() else {
             return

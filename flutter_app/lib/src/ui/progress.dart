@@ -120,14 +120,21 @@ class OperationLogButton extends StatelessWidget {
               onPress: () => Navigator.pop(context),
             ),
           ],
-          child: SizedBox(
-            width: 600,
-            child: LogLines(
-              lines: controller.operationLogs,
-              storageKey: 'operationLogs',
-              height: (MediaQuery.sizeOf(context).height * .5).clamp(160, 400),
-              colorCoded: true,
-            ),
+          child: Builder(
+            builder: (dialogContext) {
+              final mq = MediaQuery.of(dialogContext);
+              final logH = (mq.size.height - mq.padding.vertical - mq.viewInsets.bottom - 200)
+                  .clamp(140.0, 400.0);
+              return SizedBox(
+                width: 600,
+                child: LogLines(
+                  lines: controller.operationLogs,
+                  storageKey: 'operationLogs',
+                  height: logH,
+                  colorCoded: true,
+                ),
+              );
+            },
           ),
         ),
       ),

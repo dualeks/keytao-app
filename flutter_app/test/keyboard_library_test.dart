@@ -121,7 +121,7 @@ String _sampleLayoutJson({
 });
 
 class _KeyboardTestController extends ViewController {
-  _KeyboardTestController() : super(BridgePlatform.android);
+  _KeyboardTestController([super.platform = BridgePlatform.android]);
 
   final List<String> appliedIds = [];
   final List<(String id, String layoutJson)> savedDocuments = [];
@@ -633,6 +633,74 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.appliedIds, ['keytao.keytao26']);
       expect(c.pendingRecommendedKeyboards, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'desktop skin page exposes mobile keyboard library, editor, and preview switcher',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final c = _KeyboardTestController(BridgePlatform.macOs);
+      c.keyboards = _sixKeyboards(currentId: 'keytao.qwerty26');
+      c.recommendedKeyboards = [c.keyboards[1]];
+
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: BridgePlatform.macOs,
+          home: FScaffold(
+            child: ListenableBuilder(
+              listenable: c,
+              builder: (_, _) => SkinPage(controller: c),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Desktop skin page shows preview mode switcher & mobile keyboard library.
+      expect(
+        find.byKey(const ValueKey('desktop-skin-preview-mode')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('mobile-keyboard-library')),
+        findsOneWidget,
+      );
+      expect(find.byType(MobileKeyboardPreview), findsNothing);
+
+      // Switch to mobile keyboard preview mode on PC.
+      await tester.tap(find.text('移动端键盘'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MobileKeyboardPreview), findsWidgets);
+
+      // Switch to dual preview mode (desktop + mobile together).
+      await tester.tap(find.text('双端预览'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MobileKeyboardPreview), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('candidate-preview-stage')),
+        findsOneWidget,
+      );
+
+      // Open visual keyboard editor from PC.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('keyboard-library-more-button')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('keyboard-library-more-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('keyboard-detail-page')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('keyboard-key-inspector')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );

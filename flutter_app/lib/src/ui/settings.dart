@@ -261,6 +261,7 @@ class _SettingsCardState extends State<SettingsCard> {
   double? _previewFontSize;
   double? _previewMaxWidth;
   bool _resetMaxWidth = false;
+  String _desktopSkinPreview = 'desktop';
 
   @override
   void dispose() {
@@ -577,6 +578,7 @@ class _SettingsCardState extends State<SettingsCard> {
           children: [
             if (!c.isMobile && c.info.platform != BridgePlatform.macOs)
               _candidateSettings(),
+            if (!c.isMobile) _mobileKeySoundSection(context),
             if (c.isMobile) ..._mobile(context),
             ...widget.inputCells,
           ],
@@ -585,6 +587,56 @@ class _SettingsCardState extends State<SettingsCard> {
     );
   }
 
+  Widget _framedMobilePreview(
+    BuildContext context, {
+    UiColorSchemeDto? appearance,
+  }) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (appearance != null) ...[
+        Center(child: EyebrowLabel(colorSchemes[appearance]!)),
+        const SizedBox(height: 8),
+      ],
+      Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: AppPalette.of(context).hairline),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: _preview(context, keyboard: true, appearance: appearance),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _desktopPreviewSwitchBar(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: BigTextRadioGroup<String>(
+          key: const ValueKey('desktop-skin-preview-mode'),
+          label: '预览视图',
+          value: _desktopSkinPreview,
+          options: const {
+            'desktop': '桌面候选框',
+            'mobile': '移动端键盘',
+            'both': '双端预览',
+          },
+          onChanged: (value) => setState(() => _desktopSkinPreview = value),
+        ),
+      ),
+    ),
+  );
+
   Widget _skin(BuildContext context) {
     final c = controller;
     final settings = c.uiSettings;
@@ -592,10 +644,23 @@ class _SettingsCardState extends State<SettingsCard> {
     final showPanel =
         !c.usesIbusSystemPanel &&
         (c.isMobile || settings?.hideCandidatePanel == false);
+    final showDesktopSwitcher = !c.isMobile && !c.usesIbusSystemPanel;
+    final showMobilePreview =
+        !c.isMobile &&
+        !c.usesIbusSystemPanel &&
+        (_desktopSkinPreview == 'mobile' || _desktopSkinPreview == 'both');
+    final showDesktopPreview =
+        showPanel &&
+        (c.isMobile ||
+            _desktopSkinPreview == 'desktop' ||
+            _desktopSkinPreview == 'both');
+    final inlineMacControls =
+        isMacOs && _desktopSkinPreview == 'desktop';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (isMacOs)
+        if (showDesktopSwitcher) _desktopPreviewSwitchBar(context),
+        if (inlineMacControls)
           LayoutBuilder(
             builder: (context, constraints) {
               final controls = _candidateSettings();
@@ -615,7 +680,59 @@ class _SettingsCardState extends State<SettingsCard> {
                     );
             },
           )
-        else if (showPanel)
+        else if (showMobilePreview && showDesktopPreview)
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final desktopPreview = _preview(context);
+              final mobilePreview = Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                child: _framedMobilePreview(context),
+              );
+              return constraints.maxWidth >= 900
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(child: desktopPreview),
+                        Expanded(child: mobilePreview),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [desktopPreview, mobilePreview],
+                    );
+            },
+          )
+        else if (showMobilePreview)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth >= 860) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 16,
+                    children: [
+                      for (final scheme in const [
+                        UiColorSchemeDto.light,
+                        UiColorSchemeDto.dark,
+                      ])
+                        Expanded(
+                          child: _framedMobilePreview(
+                            context,
+                            appearance: scheme,
+                          ),
+                        ),
+                    ],
+                  );
+                }
+                return _framedMobilePreview(context);
+              },
+            ),
+          )
+        else if (showDesktopPreview)
           LayoutBuilder(
             builder: (context, constraints) {
               if (!c.isMobile && constraints.maxWidth >= 800) {
@@ -636,7 +753,8 @@ class _SettingsCardState extends State<SettingsCard> {
         HairlineGridSection(
           minCellWidth: 420,
           children: [
-            if (c.isMobile) _keyboardLibrary(context),
+            if (isMacOs && !inlineMacControls) _candidateSettings(),
+            _keyboardLibrary(context),
             if (c.isMobile) _mobileKeyboardControls(),
             if (c.usesIbusSystemPanel)
               const HairlineGridCell(
@@ -866,6 +984,17 @@ class _SettingsCardState extends State<SettingsCard> {
       showKeyboardCandidates: keyboard && (widget.appearance || widget.hero != null),
       editorPreview: keyboard && (widget.appearance || widget.hero != null),
       keyboardSettings: keyboard ? c.androidSettings : null,
+      keyboardLayoutJsonOverride: keyboard && !c.isMobile
+          ? (c.keyboards.where((k) => k.current).firstOrNull ??
+                    c.keyboards.firstOrNull)
+                ?.previewLayoutJson
+          : null,
+      keyboardMnemonicHintsOverride: keyboard && !c.isMobile
+          ? ((c.keyboards.where((k) => k.current).firstOrNull ??
+                        c.keyboards.firstOrNull)
+                    ?.hasMnemonics ==
+                true)
+          : null,
       spaceVoiceAvailable: c.previewSpaceVoiceAvailable,
       keyboardSchemeName:
           c.currentSchemaName ??
@@ -1026,6 +1155,7 @@ class _SettingsCardState extends State<SettingsCard> {
     );
     return [
       _mobileKeyboardControls(),
+      _mobileKeySoundSection(context),
       HairlineGridCell(
         child: Semantics(
           label: AppStrings.mobileKeyboard,
@@ -1257,8 +1387,6 @@ class _SettingsCardState extends State<SettingsCard> {
             settings?.numberRowEnabled ?? false,
           ),
           toggle('震动', 'hapticsEnabled', settings?.hapticsEnabled ?? true),
-          if (c.isAndroid)
-            toggle('按键音', 'keySoundEnabled', settings?.keySoundEnabled ?? true),
           toggle(
             '按键预览气泡',
             'keyPreviewEnabled',
@@ -1273,6 +1401,301 @@ class _SettingsCardState extends State<SettingsCard> {
               ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _mobileKeySoundSection(BuildContext context) {
+    final c = controller;
+    final sounds = c.mobileKeySounds;
+    final enabled = !c.busyOutsideDeployment && !c.mobileKeySoundBusy;
+    final soundOn = sounds?.enabled ?? c.androidSettings?.keySoundEnabled ?? true;
+    final volume = sounds?.volume ?? c.androidSettings?.keySoundVolume ?? 100;
+    final profile = sounds?.profile ?? 'system';
+    final library = sounds?.library_ ?? const <KeySoundLibraryItemDto>[];
+    final hasAnySlotOverride = (sounds?.customStandard?.isNotEmpty ?? false) ||
+        (sounds?.customDelete?.isNotEmpty ?? false) ||
+        (sounds?.customSpace?.isNotEmpty ?? false) ||
+        (sounds?.customReturn?.isNotEmpty ?? false);
+
+    const builtinLabels = <String, String>{
+      'mechanical_blue': '机械青轴',
+      'mechanical_brown': '机械茶轴',
+      'mahjong_thock': '麻将石子音',
+      'typewriter': '复古打字机',
+      'waterdrop': '清脆水滴',
+    };
+    const slotLabels = <String, String>{
+      'standard': '常规按键',
+      'delete': '退格键',
+      'space': '空格键',
+      'return': '回车键',
+    };
+
+    String selectionDisplayName(String? raw, String slot) {
+      final value = raw?.trim() ?? '';
+      if (value.isEmpty) {
+        final mainName =
+            builtinLabels[profile] ?? (profile == 'custom' ? '自定义' : '系统默认');
+        return '跟随主方案（$mainName）';
+      }
+      if (value == 'system') return '系统默认';
+      if (value.startsWith('builtin:')) {
+        final parts = value.substring('builtin:'.length).split(':');
+        final profName = builtinLabels[parts.first] ?? parts.first;
+        if (parts.length >= 2 && parts[1] != slot) {
+          final srcLabel = slotLabels[parts[1]] ?? parts[1];
+          return '$profName · $srcLabel';
+        }
+        return '内置：$profName';
+      }
+      for (final item in library) {
+        if (item.filename == value) return '自定义：${item.name}';
+      }
+      return '自定义：$value';
+    }
+
+    String formatAudioSize(BigInt bytes) {
+      final n = bytes.toInt();
+      if (n >= 1024 * 1024) {
+        return '${(n / (1024 * 1024)).toStringAsFixed(1)} MB';
+      }
+      return '${(n / 1024).clamp(1, 9999).round()} KB';
+    }
+
+    Future<void> openSlotPicker(
+      String title,
+      String slot,
+      String? currentValue,
+    ) async {
+      final current = currentValue?.trim() ?? '';
+      final picked = await showFDialog<String>(
+        context: context,
+        builder: (dialogContext, _, animation) {
+          FTile option(String label, String value, {String? subtitle}) {
+            final checked = current == value;
+            return FTile(
+              title: Text(label),
+              subtitle: subtitle != null ? Text(subtitle) : null,
+              selected: checked,
+              suffix: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  FButton.icon(
+                    variant: FButtonVariant.ghost,
+                    onPress: () => c.previewMobileKeySound(
+                      value.isEmpty ? 'slot:$slot' : value,
+                      slot: slot,
+                    ),
+                    child: const Icon(AppIcons.playerPlay, size: 16),
+                  ),
+                  if (checked) const Icon(AppIcons.check, size: 16),
+                ],
+              ),
+              onPress: () => Navigator.pop(dialogContext, value),
+            );
+          }
+
+          return AppDialog(
+            title: '选择$title',
+            animation: animation,
+            actions: [
+              ActionButton(
+                '取消',
+                onPress: () => Navigator.pop(dialogContext),
+              ),
+            ],
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                FTileGroup(
+                  label: const Text('基础选项'),
+                  children: [
+                    option('跟随主方案', '', subtitle: '自动随上方主音效方案切换'),
+                    option('系统默认', 'system', subtitle: '使用系统原生按键声'),
+                  ],
+                ),
+                FTileGroup(
+                  label: const Text('内置音色'),
+                  children: [
+                    for (final entry in builtinLabels.entries)
+                      option(
+                        '${entry.value}（${slotLabels[slot]}）',
+                        'builtin:${entry.key}:$slot',
+                      ),
+                    if (slot != 'return')
+                      option('复古打字机 · 回车铃', 'builtin:typewriter:return'),
+                  ],
+                ),
+                if (library.isNotEmpty)
+                  FTileGroup(
+                    label: Text('我的自定义音频（${library.length}）'),
+                    children: [
+                      for (final item in library)
+                        option(
+                          item.name,
+                          item.filename,
+                          subtitle: formatAudioSize(item.sizeBytes),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          );
+        },
+      );
+      if (picked != null && context.mounted) {
+        await c.setMobileKeySoundSlot(slot, picked);
+      }
+    }
+
+    Widget slotRow(String title, String slot, String? currentValue) {
+      return SettingRow(
+        title,
+        description: selectionDisplayName(currentValue, slot),
+        child: ActionRow(
+          children: [
+            ActionButton(
+              '试听',
+              key: ValueKey('mobile-sound-preview-$slot'),
+              icon: AppIcons.playerPlay,
+              onPress: enabled
+                  ? () => c.previewMobileKeySound('slot:$slot', slot: slot)
+                  : null,
+            ),
+            ActionButton(
+              '选择声音',
+              key: ValueKey('mobile-sound-pick-$slot'),
+              onPress: enabled
+                  ? () => openSlotPicker(title, slot, currentValue)
+                  : null,
+            ),
+          ],
+        ),
+      );
+    }
+
+    return HairlineGridCell(
+      child: Section(
+        title: '按键音效与自定义音频',
+        children: [
+          SwitchSetting(
+            '启用按键音',
+            key: const ValueKey('mobile-sound-enabled'),
+            value: soundOn,
+            hint: c.isIos
+                ? '自定义音频需开启键盘“完全访问”，关闭时使用系统按键音'
+                : !c.isMobile
+                ? '配置并试听移动端按键音效（5 套内置音色与自定义音频库）'
+                : '支持 5 套内置音色与自定义音频库，各按键可从列表自由选择',
+            onChanged: enabled
+                ? (v) => c.saveMobileKeySounds(
+                    enabled: v,
+                    volume: volume,
+                    profile: profile,
+                    preview: v,
+                  )
+                : null,
+          ),
+          SliderSetting(
+            key: const ValueKey('mobile-sound-volume'),
+            label: '按键音量',
+            value: volume.toDouble(),
+            min: 0,
+            max: 100,
+            divisions: 100,
+            unit: '%',
+            onChanged: enabled && soundOn
+                ? (v) => c.saveMobileKeySounds(
+                    enabled: soundOn,
+                    volume: v.round(),
+                    profile: profile,
+                  )
+                : null,
+          ),
+          ChoiceSetting<String>(
+            key: const ValueKey('mobile-sound-profile'),
+            label: '主音效方案',
+            value: profile,
+            options: const {
+              'system': '系统默认',
+              'mechanical_blue': '机械青轴',
+              'mechanical_brown': '机械茶轴',
+              'mahjong_thock': '麻将石子音',
+              'typewriter': '复古打字机',
+              'waterdrop': '清脆水滴',
+              'custom': '自定义音频',
+            },
+            onChanged: enabled
+                ? (v) => c.saveMobileKeySounds(
+                    enabled: v == 'system' ? soundOn : true,
+                    volume: volume,
+                    profile: v,
+                    preview: true,
+                  )
+                : null,
+          ),
+          SettingRow(
+            '自定义音频库（${library.length}）',
+            description: '统一上传 .wav / .mp3 / .m4a / .caf / .ogg（≤ 2 MB），上传后下方各按键可直接从列表选用',
+            child: ActionButton(
+              '上传音频',
+              key: const ValueKey('mobile-sound-upload-library'),
+              primary: true,
+              icon: AppIcons.upload,
+              onPress: enabled ? c.uploadCustomKeySoundToLibrary : null,
+            ),
+          ),
+          if (library.isNotEmpty)
+            FTileGroup(
+              children: [
+                for (final item in library)
+                  FTile(
+                    title: Text(item.name),
+                    subtitle: Text(formatAudioSize(item.sizeBytes)),
+                    suffix: ActionRow(
+                      children: [
+                        ActionButton(
+                          '试听',
+                          icon: AppIcons.playerPlay,
+                          onPress: enabled
+                              ? () => c.previewMobileKeySound(item.filename)
+                              : null,
+                        ),
+                        ActionButton(
+                          '删除',
+                          icon: AppIcons.trash,
+                          onPress: enabled
+                              ? () => c.deleteCustomKeySoundFromLibrary(
+                                  item.filename,
+                                )
+                              : null,
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          slotRow('常规按键音效', 'standard', sounds?.customStandard),
+          slotRow('退格键音效', 'delete', sounds?.customDelete),
+          slotRow('空格键音效', 'space', sounds?.customSpace),
+          slotRow('回车键音效', 'return', sounds?.customReturn),
+          if (hasAnySlotOverride)
+            ActionRow(
+              children: [
+                ActionButton(
+                  '全部按键恢复跟随主方案',
+                  key: const ValueKey('mobile-sound-reset-slots'),
+                  icon: AppIcons.refresh,
+                  onPress: enabled
+                      ? () => c.setMobileKeySoundSlot('all', '')
+                      : null,
+                ),
+              ],
+            ),
         ],
       ),
     );

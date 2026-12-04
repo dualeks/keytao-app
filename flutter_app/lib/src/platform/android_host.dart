@@ -100,4 +100,10 @@ class AndroidHost {
         'fileName': fileName,
         'json': json,
       });
+  Future<bool> previewKeySound(String path, double volume) async =>
+      await _channel.invokeMethod<bool>('previewKeySound', {
+        'path': path,
+        'volume': volume.clamp(0.0, 1.0),
+      }) ??
+      false;
 }

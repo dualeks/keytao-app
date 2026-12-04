@@ -1508,7 +1508,15 @@ class AppUpdateBanner extends StatelessWidget {
         AppStrings.downloadAppUpdate(locale),
         AppIcons.externalLink,
       ),
+      AppUpdateAction.uninstallRequired => (
+        AppStrings.openReleaseForManualInstall(locale),
+        AppIcons.externalLink,
+      ),
     };
+    final targetTrackLabel = update.runtime == 'exact' ? 'Exact' : 'Flutter';
+    final versionTag = update.tagName.isNotEmpty
+        ? update.tagName
+        : 'v${update.latestVersion}';
     final progress = controller.appUpdateProgress;
     final percent = progress?.percent.clamp(0, 100);
     final canRunAction = action == AppUpdateAction.download
@@ -1532,18 +1540,87 @@ class AppUpdateBanner extends StatelessWidget {
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              FBadge(child: Text('v${update.latestVersion}')),
+              FBadge(child: Text(targetTrackLabel)),
+              FBadge(child: Text(versionTag)),
               Text(AppStrings.currentVersion(update.currentVersion)),
-              if (action != AppUpdateAction.restart) Text(label),
+              if (action != AppUpdateAction.restart &&
+                  action != AppUpdateAction.uninstallRequired)
+                Text(label),
             ],
           ),
-          suffix: action == AppUpdateAction.restart ? null : Icon(icon, size: 16),
-          onPress: canRunAction && action != AppUpdateAction.restart
+          suffix:
+              action == AppUpdateAction.restart ||
+                  action == AppUpdateAction.uninstallRequired
+              ? null
+              : Icon(icon, size: 16),
+          onPress:
+              canRunAction &&
+                  action != AppUpdateAction.restart &&
+                  action != AppUpdateAction.uninstallRequired
               ? action == AppUpdateAction.download
                     ? _download
                     : controller.openAppUpdate
               : null,
         ),
+        if (action == AppUpdateAction.uninstallRequired)
+          FTile.raw(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 10,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 8,
+                  children: [
+                    Icon(
+                      AppIcons.alertTriangle,
+                      size: 16,
+                      color: context.theme.colors.destructive,
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 4,
+                        children: [
+                          Text(
+                            AppStrings.appUpdateUninstallRequiredTitle(locale),
+                            style: context.theme.typography.body.sm.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: context.theme.colors.destructive,
+                            ),
+                          ),
+                          Text(
+                            AppStrings.appUpdateUninstallRequiredBody(
+                              locale,
+                              currentRuntime: update.currentRuntime,
+                              targetRuntime: update.runtime,
+                              currentVersion: update.currentVersion,
+                              latestVersion: update.latestVersion,
+                            ),
+                            style: context.theme.typography.body.xs.copyWith(
+                              color: context.theme.colors.mutedForeground,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  children: [
+                    ActionButton(
+                      label,
+                      icon: icon,
+                      primary: true,
+                      onPress: canRunAction ? controller.openAppUpdate : null,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         if (action == AppUpdateAction.restart)
           FTile.raw(
             child: Wrap(
@@ -1888,35 +1965,67 @@ class AppDialog extends StatelessWidget {
   final bool scrollable;
   final BoxConstraints constraints;
   @override
-  Widget build(BuildContext context) => FDialog(
-    animation: animation,
-    constraints: constraints,
-    builder: (context, _) => Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: MediaQuery.sizeOf(context).width >= 720 ? 24 : 16,
-        vertical: 18,
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    const minMargin = 16.0;
+    final topPad = math.max(mq.padding.top, minMargin);
+    final bottomPad = math.max(mq.padding.bottom, minMargin) + mq.viewInsets.bottom;
+    final leftPad = math.max(mq.padding.left, minMargin);
+    final rightPad = math.max(mq.padding.right, minMargin);
+    final availW = math.max(120.0, mq.size.width - leftPad - rightPad);
+    final availH = math.max(160.0, mq.size.height - topPad - bottomPad);
+    final maxW = constraints.maxWidth.isFinite
+        ? math.min(constraints.maxWidth, availW)
+        : availW;
+    final maxH = constraints.maxHeight.isFinite
+        ? math.min(constraints.maxHeight, availH)
+        : availH;
+    final effectiveConstraints = BoxConstraints(
+      minWidth: math.min(constraints.minWidth, maxW),
+      maxWidth: maxW,
+      minHeight: math.min(constraints.minHeight, maxH),
+      maxHeight: maxH,
+    );
+
+    return SafeArea(
+      minimum: const EdgeInsets.all(minMargin),
+      child: FDialog(
+        animation: animation,
+        style: .delta(insetPadding: .value(EdgeInsets.zero)),
+        constraints: effectiveConstraints,
+        builder: (context, _) => Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: mq.size.width >= 720 ? 24 : 16,
+            vertical: 18,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                title,
+                style: context.theme.typography.display.lg.copyWith(
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Flexible(
+                child: scrollable
+                    ? SingleChildScrollView(
+                        primary: false,
+                        child: child,
+                      )
+                    : child,
+              ),
+              const SizedBox(height: 16),
+              Align(
+                alignment: Alignment.centerRight,
+                child: ActionRow(children: actions),
+              ),
+            ],
+          ),
+        ),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            title,
-            style: context.theme.typography.display.lg.copyWith(
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Flexible(
-            child: scrollable ? SingleChildScrollView(child: child) : child,
-          ),
-          const SizedBox(height: 16),
-          Align(
-            alignment: Alignment.centerRight,
-            child: ActionRow(children: actions),
-          ),
-        ],
-      ),
-    ),
-  );
+    );
+  }
 }

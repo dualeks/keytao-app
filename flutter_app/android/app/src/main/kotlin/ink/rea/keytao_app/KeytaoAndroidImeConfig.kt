@@ -199,6 +199,11 @@ data class KeytaoAndroidImeConfig(
     val toolbarPinnedCount: Int,
     val keySoundEnabled: Boolean,
     val keySoundVolume: Int,
+    val keySoundProfile: String = "system",
+    val keySoundCustomStandard: String? = null,
+    val keySoundCustomDelete: String? = null,
+    val keySoundCustomSpace: String? = null,
+    val keySoundCustomReturn: String? = null,
     val keyHintVisible: Boolean,
     val mnemonicHintsEnabled: Boolean,
     val flickKeysEnabled: Boolean,
@@ -600,6 +605,19 @@ data class KeytaoAndroidImeConfig(
                 toolbarPinnedCount = mergedInt(root, fallbackRoot, "toolbarPinnedCount", 5).coerceIn(1, 12),
                 keySoundEnabled = mergedBoolean(root, fallbackRoot, "keySoundEnabled", true),
                 keySoundVolume = mergedInt(root, fallbackRoot, "keySoundVolume", 100).coerceIn(0, 100),
+                keySoundProfile = normalizeKeySoundProfile(mergedString(root, fallbackRoot, "keySoundProfile", "system")),
+                keySoundCustomStandard = KeytaoKeySoundPlayer.sanitizeFilename(
+                    mergedString(root, fallbackRoot, "keySoundCustomStandard", ""),
+                ),
+                keySoundCustomDelete = KeytaoKeySoundPlayer.sanitizeFilename(
+                    mergedString(root, fallbackRoot, "keySoundCustomDelete", ""),
+                ),
+                keySoundCustomSpace = KeytaoKeySoundPlayer.sanitizeFilename(
+                    mergedString(root, fallbackRoot, "keySoundCustomSpace", ""),
+                ),
+                keySoundCustomReturn = KeytaoKeySoundPlayer.sanitizeFilename(
+                    mergedString(root, fallbackRoot, "keySoundCustomReturn", ""),
+                ),
                 keyHintVisible = mergedBoolean(root, fallbackRoot, "keyHintVisible", true),
                 mnemonicHintsEnabled = mergedBoolean(root, fallbackRoot, "mnemonicHintsEnabled", false),
                 flickKeysEnabled = mergedBoolean(root, fallbackRoot, "flickKeysEnabled", true),
@@ -831,6 +849,31 @@ data class KeytaoAndroidImeConfig(
                     runtimeRoot.optInt("keySoundVolume", config.keySoundVolume).coerceIn(0, 100)
                 } else {
                     config.keySoundVolume
+                },
+                keySoundProfile = if (runtimeRoot.has("keySoundProfile")) {
+                    normalizeKeySoundProfile(runtimeRoot.optString("keySoundProfile"))
+                } else {
+                    config.keySoundProfile
+                },
+                keySoundCustomStandard = if (runtimeRoot.has("keySoundCustomStandard")) {
+                    KeytaoKeySoundPlayer.sanitizeFilename(runtimeRoot.optString("keySoundCustomStandard"))
+                } else {
+                    config.keySoundCustomStandard
+                },
+                keySoundCustomDelete = if (runtimeRoot.has("keySoundCustomDelete")) {
+                    KeytaoKeySoundPlayer.sanitizeFilename(runtimeRoot.optString("keySoundCustomDelete"))
+                } else {
+                    config.keySoundCustomDelete
+                },
+                keySoundCustomSpace = if (runtimeRoot.has("keySoundCustomSpace")) {
+                    KeytaoKeySoundPlayer.sanitizeFilename(runtimeRoot.optString("keySoundCustomSpace"))
+                } else {
+                    config.keySoundCustomSpace
+                },
+                keySoundCustomReturn = if (runtimeRoot.has("keySoundCustomReturn")) {
+                    KeytaoKeySoundPlayer.sanitizeFilename(runtimeRoot.optString("keySoundCustomReturn"))
+                } else {
+                    config.keySoundCustomReturn
                 },
                 keyHintVisible = if (runtimeRoot.has("keyHintVisible")) {
                     runtimeRoot.optBoolean("keyHintVisible", config.keyHintVisible)
@@ -1205,6 +1248,18 @@ data class KeytaoAndroidImeConfig(
 
         private fun normalizeEnglishMode(value: String): String {
             return if (value.trim().equals("schema", ignoreCase = true)) "schema" else "ascii"
+        }
+
+        private fun normalizeKeySoundProfile(value: String): String {
+            return when (value.trim().lowercase()) {
+                "custom" -> "custom"
+                "mechanical_blue" -> "mechanical_blue"
+                "mechanical_brown" -> "mechanical_brown"
+                "mahjong_thock" -> "mahjong_thock"
+                "typewriter" -> "typewriter"
+                "waterdrop" -> "waterdrop"
+                else -> "system"
+            }
         }
 
         private fun normalizeBackspaceGestureMode(value: String): String {

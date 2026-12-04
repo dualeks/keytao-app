@@ -366,6 +366,27 @@ class FakeCore implements RustLibApi {
     return mobileInputSettings!;
   }
 
+  @override
+  Future<MobileKeySoundSettingsDto>
+  crateApiCoreGetMobileKeySoundSettings() async =>
+      const MobileKeySoundSettingsDto(
+        enabled: true,
+        volume: 100,
+        profile: 'system',
+        library_: [],
+        soundsDir: '/tmp/key-sounds',
+        message: '',
+      );
+
+  @override
+  Future<List<KeyboardSummaryDto>> crateApiCoreGetKeyboardLibrary() async =>
+      const [];
+
+  @override
+  Future<KeyboardSummaryDto?> crateApiCoreGetRecommendedKeyboardForSchema({
+    required String schemaId,
+  }) async => null;
+
   String desktopSwitchKey = 'schema';
   List<String> desktopSchemaSwitchKeys = const ['Shift_L'];
 

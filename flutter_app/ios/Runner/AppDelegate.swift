@@ -1,3 +1,5 @@
+import AVFoundation
+import AudioToolbox
 import Flutter
 import CryptoKit
 import UIKit
@@ -136,6 +138,7 @@ enum KeyTaoIOSBundledData {
   private var pendingDirectoryImport: FlutterResult?
   private var pendingSchemeExport: FlutterResult?
   private var pendingImportKind: PendingLocalImportKind?
+  private var previewSoundPlayer: AVAudioPlayer?
 
   override func application(
     _ application: UIApplication,
@@ -200,6 +203,8 @@ enum KeyTaoIOSBundledData {
         saveSchemeZip(call.arguments, result: result)
       case "shareThemeFile":
         shareThemeFile(call.arguments, result: result)
+      case "previewKeySound":
+        previewKeySound(call.arguments, result: result)
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -228,22 +233,62 @@ enum KeyTaoIOSBundledData {
     return ["enabled": enabled, "fullAccess": fullAccess]
   }
 
+  private func previewKeySound(_ arguments: Any?, result: @escaping FlutterResult) {
+    let args = arguments as? [String: Any]
+    let path = (args?["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let volume = Float(min(max((args?["volume"] as? Double) ?? 1.0, 0.0), 1.0))
+    if path.isEmpty {
+      AudioServicesPlaySystemSound(1104)
+      result(nil)
+      return
+    }
+    let url = URL(fileURLWithPath: path)
+    guard FileManager.default.fileExists(atPath: url.path) else {
+      AudioServicesPlaySystemSound(1104)
+      result(nil)
+      return
+    }
+    do {
+      try AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+      try AVAudioSession.sharedInstance().setActive(true)
+      let player = try AVAudioPlayer(contentsOf: url)
+      player.volume = volume
+      player.prepareToPlay()
+      player.play()
+      previewSoundPlayer = player
+    } catch {
+      AudioServicesPlaySystemSound(1104)
+    }
+    result(nil)
+  }
+
   private func shareThemeFile(_ arguments: Any?, result: @escaping FlutterResult) {
     guard let arguments = arguments as? [String: Any],
       let fileName = arguments["fileName"] as? String,
-      let json = arguments["json"] as? String,
-      fileName.hasSuffix(".keytao-theme.json")
+      let json = arguments["json"] as? String
     else {
-      result(FlutterError(code: "INVALID_THEME_FILE", message: "主题文件无效", details: nil))
+      result(FlutterError(code: "INVALID_THEME_FILE", message: "分享文件无效", details: nil))
       return
     }
-    let id = String(fileName.dropLast(".keytao-theme.json".count))
+    let suffix: String
+    let maxBytes: Int
+    if fileName.hasSuffix(".keytao-theme.json") {
+      suffix = ".keytao-theme.json"
+      maxBytes = 64 * 1024
+    } else if fileName.hasSuffix(".keytao-keyboard.json") {
+      suffix = ".keytao-keyboard.json"
+      maxBytes = 384 * 1024
+    } else {
+      result(FlutterError(code: "INVALID_THEME_FILE", message: "分享文件无效", details: nil))
+      return
+    }
+    let id = String(fileName.dropLast(suffix.count))
     let data = Data(json.utf8)
     guard (3...64).contains(id.count),
       id.range(of: "\\A[a-z0-9][a-z0-9_-]*(\\.[a-z0-9_-]+)*\\z", options: .regularExpression) != nil,
-      data.count <= 64 * 1024
+      data.count <= maxBytes
     else {
-      result(FlutterError(code: "INVALID_THEME_FILE", message: "主题文件无效或超过 64 KiB", details: nil))
+      result(FlutterError(code: "INVALID_THEME_FILE", message: "分享文件无效或超出大小限制", details: nil))
       return
     }
     guard var presenter = UIApplication.shared.connectedScenes

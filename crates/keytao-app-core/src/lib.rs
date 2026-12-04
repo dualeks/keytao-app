@@ -67,7 +67,7 @@ pub mod error;
 pub mod events;
 pub mod state;
 
-pub use env::{AppEnv, Platform};
+pub use env::{AppEnv, AppRuntime, Platform};
 pub use error::CoreError;
 pub use events::{CoreEvent, EventSink};
 pub use state::AppState;
@@ -105,6 +105,7 @@ use std::{
 pub struct Core {
     self_ref: Weak<Self>,
     env: AppEnv,
+    runtime: AppRuntime,
     sink: Arc<dyn EventSink>,
     state: Mutex<AppState>,
     download_cancel: tokio::sync::watch::Sender<u64>,
@@ -117,12 +118,21 @@ pub struct Core {
 
 impl Core {
     pub fn new(env: AppEnv, sink: Arc<dyn EventSink>) -> Result<Arc<Core>, CoreError> {
-        Self::new_with_download_cancel(env, sink, tokio::sync::watch::channel(0).0)
+        Self::new_with_runtime(env, sink, AppRuntime::Flutter)
+    }
+
+    pub fn new_with_runtime(
+        env: AppEnv,
+        sink: Arc<dyn EventSink>,
+        runtime: AppRuntime,
+    ) -> Result<Arc<Core>, CoreError> {
+        Self::new_with_download_cancel(env, sink, runtime, tokio::sync::watch::channel(0).0)
     }
 
     fn new_with_download_cancel(
         env: AppEnv,
         sink: Arc<dyn EventSink>,
+        runtime: AppRuntime,
         download_cancel: tokio::sync::watch::Sender<u64>,
     ) -> Result<Arc<Core>, CoreError> {
         let loaded = {
@@ -155,6 +165,7 @@ impl Core {
         let core = Arc::new_cyclic(|self_ref| Self {
             self_ref: self_ref.clone(),
             env,
+            runtime,
             sink,
             state: Mutex::new(state),
             download_cancel,
@@ -196,6 +207,10 @@ impl Core {
 
     pub fn env(&self) -> &AppEnv {
         &self.env
+    }
+
+    pub fn runtime(&self) -> AppRuntime {
+        self.runtime
     }
 
     pub fn emit(&self, event: CoreEvent) {

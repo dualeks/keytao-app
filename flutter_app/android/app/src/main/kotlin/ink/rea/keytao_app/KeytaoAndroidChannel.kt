@@ -92,6 +92,7 @@ class KeytaoAndroidChannel(
                 "openAppUpdatePackage" -> openAppUpdatePackage(call, reply)
                 "shareRuntimeLog" -> shareRuntimeLog(reply)
                 "shareThemeFile" -> shareThemeFile(call, reply)
+                "previewKeySound" -> previewKeySound(call, reply)
                 "syncSystemPalette" -> Thread {
                     reply.success(runCatching { KeytaoSystemPalette.sync(activity) }.getOrDefault(false))
                 }.start()
@@ -100,6 +101,48 @@ class KeytaoAndroidChannel(
         } catch (ex: Exception) {
             reply.error(ex.message ?: "Failed to execute ${call.method}")
         }
+    }
+
+    private var previewSoundPool: android.media.SoundPool? = null
+
+    fun dispose() {
+        runCatching { previewSoundPool?.release() }
+        previewSoundPool = null
+    }
+
+    private fun previewKeySound(call: MethodCall, reply: Reply) {
+        val rawPath = call.argument<String>("path")?.trim().orEmpty()
+        val volume = (call.argument<Number>("volume")?.toFloat() ?: 1.0f).coerceIn(0f, 1f)
+        if (rawPath.isEmpty()) {
+            val am = activity.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+            runCatching { am?.playSoundEffect(android.media.AudioManager.FX_KEYPRESS_STANDARD, volume) }
+            reply.success(true)
+            return
+        }
+        val file = File(rawPath)
+        if (!file.isFile) {
+            reply.success(false)
+            return
+        }
+        runCatching {
+            previewSoundPool?.release()
+            val attrs = android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val pool = android.media.SoundPool.Builder()
+                .setMaxStreams(2)
+                .setAudioAttributes(attrs)
+                .build()
+            previewSoundPool = pool
+            pool.setOnLoadCompleteListener { sp, sampleId, status ->
+                if (status == 0 && sampleId != 0) {
+                    runCatching { sp.play(sampleId, volume, volume, 1, 0, 1f) }
+                }
+            }
+            pool.load(file.absolutePath, 1)
+        }
+        reply.success(true)
     }
 
     private class Reply(
@@ -405,15 +448,20 @@ class KeytaoAndroidChannel(
     }
 
     private fun shareThemeFile(call: MethodCall, reply: Reply) {
-        val fileName = call.argument<String>("fileName") ?: return reply.error("缺少主题文件名")
-        val json = call.argument<String>("json") ?: return reply.error("缺少主题内容")
-        val id = fileName.removeSuffix(".keytao-theme.json")
-        require(fileName.endsWith(".keytao-theme.json") && id.length in 3..64 &&
-            id.matches(Regex("[a-z0-9][a-z0-9_-]*(\\.[a-z0-9_-]+)*"))) { "主题文件名无效" }
+        val fileName = call.argument<String>("fileName") ?: return reply.error("缺少分享文件名")
+        val json = call.argument<String>("json") ?: return reply.error("缺少分享内容")
+        val (suffix, maxBytes, chooserTitle) = when {
+            fileName.endsWith(".keytao-theme.json") -> Triple(".keytao-theme.json", 64 * 1024, "分享主题")
+            fileName.endsWith(".keytao-keyboard.json") -> Triple(".keytao-keyboard.json", 384 * 1024, "分享键盘配置")
+            else -> throw IllegalArgumentException("分享文件名无效")
+        }
+        val id = fileName.removeSuffix(suffix)
+        require(id.length in 3..64 &&
+            id.matches(Regex("[a-z0-9][a-z0-9_-]*(\\.[a-z0-9_-]+)*"))) { "分享文件名无效" }
         val bytes = json.toByteArray(Charsets.UTF_8)
-        require(bytes.size <= 64 * 1024) { "主题内容超过 64 KiB" }
+        require(bytes.size <= maxBytes) { "分享内容超出大小限制" }
         val directory = File(activity.cacheDir, "theme-share/${UUID.randomUUID()}")
-        check(directory.mkdirs()) { "无法创建主题分享文件" }
+        check(directory.mkdirs()) { "无法创建分享文件" }
         val file = File(directory, fileName)
         try {
             file.writeBytes(bytes)
@@ -424,7 +472,7 @@ class KeytaoAndroidChannel(
                 clipData = ClipData.newUri(activity.contentResolver, fileName, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            activity.startActivity(Intent.createChooser(intent, "分享主题").apply {
+            activity.startActivity(Intent.createChooser(intent, chooserTitle).apply {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             })
             reply.success()

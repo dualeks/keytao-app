@@ -87,6 +87,17 @@ class AboutPage extends StatelessWidget {
         title: AppStrings.checkAppUpdate(locale),
         animation: animation,
         actions: [
+          if (controller.info.platform == BridgePlatform.macOs &&
+              (update.requiresUninstall ||
+                  update.installMode == 'uninstall_required'))
+            ActionButton(
+              '先卸载当前版本',
+              icon: AppIcons.trash,
+              onPress: () {
+                Navigator.pop(context);
+                _uninstall(context);
+              },
+            ),
           ActionButton(AppStrings.close, onPress: () => Navigator.pop(context)),
         ],
         child: ListenableBuilder(
@@ -379,6 +390,39 @@ class AboutPage extends StatelessWidget {
                     ),
                   ),
                   SettingRow(
+                    chinese ? '客户端版本线' : 'Client track',
+                    description: chinese
+                        ? '隔离 Flutter 与 Exact 两个客户端的更新流，避免互相覆盖'
+                        : 'Separates Flutter and Exact client update streams',
+                    keepInline: true,
+                    child: SizedBox(
+                      width: 160,
+                      child: Semantics(
+                        label: chinese ? '客户端版本线' : 'Client track',
+                        enabled: c.canChangeAppUpdateChannel,
+                        child: FSelect<String>(
+                          key: const ValueKey('app-update-runtime'),
+                          size: FTextFieldSizeVariant.sm,
+                          enabled: c.canChangeAppUpdateChannel,
+                          control: FSelectControl.lifted(
+                            value: c.appUpdateRuntime,
+                            onChange: (runtime) async {
+                              if (runtime != null &&
+                                  await c.setAppUpdateRuntime(runtime) &&
+                                  context.mounted) {
+                                await _checkForUpdates(context, locale);
+                              }
+                            },
+                          ),
+                          items: const {
+                            'Flutter': 'flutter',
+                            'Exact': 'exact',
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                  SettingRow(
                     updateChannelLabel,
                     keepInline: true,
                     child: SizedBox(
@@ -401,7 +445,7 @@ class AboutPage extends StatelessWidget {
                           ),
                           items: {
                             (chinese ? '正式版' : 'Stable'): false,
-                            (chinese ? '预发布版' : 'Pre-release'): true,
+                            (chinese ? '测试版' : 'Alpha / Pre-release'): true,
                           },
                         ),
                       ),

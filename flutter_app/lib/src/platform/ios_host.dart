@@ -31,4 +31,10 @@ class IosHost {
         'fileName': fileName,
         'json': json,
       });
+
+  Future<void> previewKeySound(String path, double volume) =>
+      channel.invokeMethod<void>('previewKeySound', {
+        'path': path,
+        'volume': volume,
+      });
 }

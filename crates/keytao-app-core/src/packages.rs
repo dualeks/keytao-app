@@ -1276,7 +1276,12 @@ pub(crate) async fn repair_package_for_redeploy_with(
     env.data_dir = stage.path().join("data");
     env.cache_dir = stage.path().join("cache");
     let staged_core =
-        Core::new_with_download_cancel(env, core.sink.clone(), core.download_cancel.clone())?;
+        Core::new_with_download_cancel(
+            env,
+            core.sink.clone(),
+            core.runtime(),
+            core.download_cancel.clone(),
+        )?;
     let staged_root = stage.path().join("user");
     fs::create_dir(&staged_root)?;
     REPAIR_SOURCE_KEY
@@ -1480,7 +1485,12 @@ async fn repair_git_source(
     env.data_dir = stage.0.join("data");
     env.cache_dir = stage.0.join("cache");
     let staged_core =
-        Core::new_with_download_cancel(env, core.sink.clone(), core.download_cancel.clone())?;
+        Core::new_with_download_cancel(
+            env,
+            core.sink.clone(),
+            core.runtime(),
+            core.download_cancel.clone(),
+        )?;
     // Keep Git's final source write in the task that holds the repair policy.
     let staged_core = std::sync::Arc::try_unwrap(staged_core)
         .map_err(|_| CoreError::Other("无法隔离 Git 方案修复".into()))?;

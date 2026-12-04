@@ -55,17 +55,28 @@ Future<void> showShortcutWordEditor(
   final saved = await showFDialog<bool>(
     context: context,
     barrierDismissible: false,
-    builder: (_, _, animation) => FDialog(
-      animation: animation,
-      semanticsLabel: quickAction == null ? '同码词条' : '${quickAction.label}候选词',
-      clipBehavior: Clip.antiAlias,
-      builder: (_, _) => SizedBox(
-        width: 540, height: 480,
-        child: DictionaryEditor(controller: controller, initialPackage: package,
-          initialSchema: schema, initialCode: code, initialWord: word,
-          insertAtCandidate: insertAtCandidate, shortcut: true, quickAction: quickAction),
-      ),
-    ),
+    builder: (dialogContext, _, animation) {
+      final mq = MediaQuery.of(dialogContext);
+      final availW = (mq.size.width - mq.padding.horizontal - 32).clamp(240.0, 540.0);
+      final availH = (mq.size.height - mq.padding.vertical - mq.viewInsets.bottom - 32).clamp(220.0, 480.0);
+      return SafeArea(
+        minimum: const EdgeInsets.all(16),
+        child: FDialog(
+          animation: animation,
+          style: .delta(insetPadding: .value(EdgeInsets.zero)),
+          semanticsLabel: quickAction == null ? '同码词条' : '${quickAction.label}候选词',
+          clipBehavior: Clip.antiAlias,
+          constraints: BoxConstraints(maxWidth: availW, maxHeight: availH),
+          builder: (_, _) => SizedBox(
+            width: availW,
+            height: availH,
+            child: DictionaryEditor(controller: controller, initialPackage: package,
+              initialSchema: schema, initialCode: code, initialWord: word,
+              insertAtCandidate: insertAtCandidate, shortcut: true, quickAction: quickAction),
+          ),
+        ),
+      );
+    },
   );
   if (saved == true) controller.didSaveInQuickAddWindow(package);
 }

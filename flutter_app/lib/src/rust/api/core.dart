@@ -515,6 +515,11 @@ Future<AppUpdateDto> checkAppUpdate() =>
 Future<void> setAppUpdatePrereleases({required bool enabled}) =>
     RustLib.instance.api.crateApiCoreSetAppUpdatePrereleases(enabled: enabled);
 
+Future<String> setAppUpdateRuntime({required String runtimeName}) => RustLib
+    .instance
+    .api
+    .crateApiCoreSetAppUpdateRuntime(runtimeName: runtimeName);
+
 Future<void> setWebsiteSettings({
   required String origin,
   required bool hidden,
@@ -598,6 +603,60 @@ Future<DeployResultDto> deployActivePackage({
 
 Future<AndroidImeInputSettingsDto> getAndroidImeInputSettings() =>
     RustLib.instance.api.crateApiCoreGetAndroidImeInputSettings();
+
+Future<MobileKeySoundSettingsDto> getMobileKeySoundSettings() =>
+    RustLib.instance.api.crateApiCoreGetMobileKeySoundSettings();
+
+Future<MobileKeySoundSettingsDto> setMobileKeySoundSettings({
+  required bool enabled,
+  required int volume,
+  required String profile,
+}) => RustLib.instance.api.crateApiCoreSetMobileKeySoundSettings(
+  enabled: enabled,
+  volume: volume,
+  profile: profile,
+);
+
+Future<MobileKeySoundSettingsDto> importCustomKeySound({
+  required String slot,
+  required String sourcePath,
+}) => RustLib.instance.api.crateApiCoreImportCustomKeySound(
+  slot: slot,
+  sourcePath: sourcePath,
+);
+
+Future<MobileKeySoundSettingsDto> clearCustomKeySound({required String slot}) =>
+    RustLib.instance.api.crateApiCoreClearCustomKeySound(slot: slot);
+
+Future<MobileKeySoundSettingsDto> addCustomKeySoundToLibrary({
+  required String sourcePath,
+  String? displayName,
+}) => RustLib.instance.api.crateApiCoreAddCustomKeySoundToLibrary(
+  sourcePath: sourcePath,
+  displayName: displayName,
+);
+
+Future<MobileKeySoundSettingsDto> deleteCustomKeySoundFromLibrary({
+  required String filename,
+}) => RustLib.instance.api.crateApiCoreDeleteCustomKeySoundFromLibrary(
+  filename: filename,
+);
+
+Future<MobileKeySoundSettingsDto> setMobileKeySoundSlot({
+  required String slot,
+  required String selection,
+}) => RustLib.instance.api.crateApiCoreSetMobileKeySoundSlot(
+  slot: slot,
+  selection: selection,
+);
+
+Future<String?> resolveMobileKeySoundPreviewPath({
+  required String source,
+  required String slot,
+}) => RustLib.instance.api.crateApiCoreResolveMobileKeySoundPreviewPath(
+  source: source,
+  slot: slot,
+);
 
 /// Saves all writable fields; returned path/message fields are read-only.
 Future<AndroidImeInputSettingsDto> setAndroidImeInputSettings({

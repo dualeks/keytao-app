@@ -106,6 +106,18 @@ class PlatformCore extends FakeCore {
   }
 
   @override
+  Future<MobileKeySoundSettingsDto>
+  crateApiCoreGetMobileKeySoundSettings() async =>
+      const MobileKeySoundSettingsDto(
+        enabled: true,
+        volume: 100,
+        profile: 'system',
+        library_: [],
+        soundsDir: '/tmp/key-sounds',
+        message: '',
+      );
+
+  @override
   Future<AndroidImeInputSettingsDto> crateApiCoreSetAndroidImeInputSettings({
     required AndroidImeInputSettingsDto settings,
   }) async {

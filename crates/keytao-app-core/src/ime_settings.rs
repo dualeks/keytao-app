@@ -1278,6 +1278,1073 @@ pub fn set_ime_ui_settings(
     result.map_err(CoreError::Other)
 }
 
+// =========================================================================
+// Mobile Keyboard Keypress Sound Effects & Custom Audio Import (Android/iOS/Desktop)
+// =========================================================================
+
+const MAX_KEY_SOUND_BYTES: usize = 2 * 1024 * 1024;
+const KEY_SOUND_SLOTS: [&str; 4] = ["standard", "delete", "space", "return"];
+pub const BUILTIN_KEY_SOUND_PROFILES: [&str; 5] = [
+    "mechanical_blue",
+    "mechanical_brown",
+    "mahjong_thock",
+    "typewriter",
+    "waterdrop",
+];
+
+pub fn is_builtin_key_sound_profile(profile: &str) -> bool {
+    BUILTIN_KEY_SOUND_PROFILES.contains(&profile.trim())
+}
+
+pub fn builtin_key_sound_filename(profile: &str, slot: &str) -> String {
+    format!("builtin-{}-{}.wav", profile.trim(), slot.trim())
+}
+
+pub fn key_sound_profile_display_name(profile: &str) -> &'static str {
+    match profile.trim() {
+        "mechanical_blue" => "机械青轴",
+        "mechanical_brown" => "机械茶轴",
+        "mahjong_thock" => "麻将石子音",
+        "typewriter" => "复古打字机",
+        "waterdrop" => "清脆水滴",
+        "custom" => "自定义音频",
+        _ => "系统默认",
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct KeySoundLibraryItem {
+    pub filename: String,
+    pub name: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileKeySoundSettings {
+    pub enabled: bool,
+    pub volume: u8,
+    pub profile: String,
+    pub custom_standard: Option<String>,
+    pub custom_delete: Option<String>,
+    pub custom_space: Option<String>,
+    pub custom_return: Option<String>,
+    pub library: Vec<KeySoundLibraryItem>,
+    pub sounds_dir: String,
+    pub message: String,
+}
+
+pub fn mobile_key_sounds_dir(root: &Path) -> PathBuf {
+    root.join("key-sounds")
+}
+
+fn mobile_key_sound_config_path(root: &Path) -> PathBuf {
+    #[cfg(target_os = "ios")]
+    {
+        root.join("ios_ime.json")
+    }
+    #[cfg(target_os = "android")]
+    {
+        root.join("android_ime.json")
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let ios = root.join("ios_ime.json");
+        if ios.is_file() {
+            ios
+        } else {
+            root.join("android_ime.json")
+        }
+    }
+}
+
+fn read_json_object(path: &Path) -> serde_json::Map<String, serde_json::Value> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn normalize_key_sound_profile(raw: Option<&str>) -> String {
+    match raw.map(str::trim).unwrap_or("system") {
+        "custom" => "custom".into(),
+        "mechanical_blue" => "mechanical_blue".into(),
+        "mechanical_brown" => "mechanical_brown".into(),
+        "mahjong_thock" => "mahjong_thock".into(),
+        "typewriter" => "typewriter".into(),
+        "waterdrop" => "waterdrop".into(),
+        _ => "system".into(),
+    }
+}
+
+/// Deterministic xorshift32 noise generator so synthesized clicks are crisp and reproducible.
+fn synth_noise(state: &mut u32) -> f32 {
+    let mut x = *state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    ((x as f32) / (u32::MAX as f32)) * 2.0 - 1.0
+}
+
+fn encode_pcm16_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    let data_bytes = (samples.len() * 2) as u32;
+    let riff_size = 36u32.saturating_add(data_bytes);
+    let mut out = Vec::with_capacity(44 + samples.len() * 2);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&riff_size.to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes()); // PCM chunk size
+    out.extend_from_slice(&1u16.to_le_bytes()); // AudioFormat = PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // Channels = 1 (mono)
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&(sample_rate * 2).to_le_bytes()); // ByteRate
+    out.extend_from_slice(&2u16.to_le_bytes()); // BlockAlign
+    out.extend_from_slice(&16u16.to_le_bytes()); // BitsPerSample
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_bytes.to_le_bytes());
+    for &s in samples {
+        let clamped = s.tanh().clamp(-1.0, 1.0);
+        let pcm = (clamped * 31000.0).round() as i16;
+        out.extend_from_slice(&pcm.to_le_bytes());
+    }
+    out
+}
+
+/// Pure-Rust synthesizer producing crisp 44.1 kHz mono WAV clips for the 5 built-in
+/// keypress profiles across all 4 slots (`standard`, `delete`, `space`, `return`).
+pub fn synthesize_builtin_key_sound_wav(profile: &str, slot: &str) -> Option<Vec<u8>> {
+    use std::f32::consts::TAU;
+    if !is_builtin_key_sound_profile(profile) || !KEY_SOUND_SLOTS.contains(&slot) {
+        return None;
+    }
+    const SR: u32 = 44_100;
+    let duration_ms: f32 = match (profile, slot) {
+        ("typewriter", "return") => 150.0,
+        ("waterdrop", "return") => 95.0,
+        ("waterdrop", _) => 68.0,
+        ("mahjong_thock", "space") => 65.0,
+        ("mahjong_thock", _) => 52.0,
+        ("mechanical_blue", "return") => 58.0,
+        ("mechanical_blue", _) => 46.0,
+        ("mechanical_brown", _) => 42.0,
+        ("typewriter", _) => 62.0,
+        _ => 48.0,
+    };
+    let total = ((SR as f32) * (duration_ms / 1000.0)).round() as usize;
+    let mut samples = vec![0.0f32; total];
+    let mut rng: u32 = match (profile, slot) {
+        ("mechanical_blue", _) => 0x51A7_9B31,
+        ("mechanical_brown", _) => 0x2F41_C813,
+        ("mahjong_thock", _) => 0x9E37_79B9,
+        ("typewriter", _) => 0x7C2A_55E1,
+        _ => 0x4D88_13F7,
+    } ^ (slot.len() as u32 * 0x0101_0101);
+
+    let slot_pitch: f32 = match slot {
+        "space" => 0.72,
+        "return" => 0.88,
+        "delete" => 1.18,
+        _ => 1.0,
+    };
+
+    let mut lp_state = 0.0f32;
+    let mut hp_prev_in = 0.0f32;
+    let mut hp_prev_out = 0.0f32;
+    let mut phase_a = 0.0f32;
+    let mut phase_b = 0.0f32;
+
+    for (i, sample) in samples.iter_mut().enumerate() {
+        let t = (i as f32) / (SR as f32);
+        let raw_noise = synth_noise(&mut rng);
+        // Simple 1-pole low-pass and high-pass helpers for realistic transient shaping.
+        lp_state += 0.22 * (raw_noise - lp_state);
+        let hp = 0.78 * (hp_prev_out + raw_noise - hp_prev_in);
+        hp_prev_in = raw_noise;
+        hp_prev_out = hp;
+
+        let mut v = match profile {
+            "mechanical_blue" => {
+                // Sharp metallic click-jacket snap + crisp PBT bottom-out + second click on return
+                let click = (t * 2850.0 * slot_pitch * TAU).sin() * (-t * 240.0).exp() * 0.55
+                    + hp * (-t * 360.0).exp() * 0.65;
+                let housing = (t * 680.0 * slot_pitch * TAU).sin() * (-t * 110.0).exp() * 0.45
+                    + (t * 1420.0 * slot_pitch * TAU).sin() * (-t * 160.0).exp() * 0.28;
+                let second_t = (t - 0.011).max(0.0);
+                let second_snap = if t >= 0.011 {
+                    let gain = if slot == "return" { 0.65 } else { 0.32 };
+                    ((second_t * 3400.0 * slot_pitch * TAU).sin() * (-second_t * 280.0).exp()
+                        + hp * (-second_t * 320.0).exp() * 0.5)
+                        * gain
+                } else {
+                    0.0
+                };
+                click + housing + second_snap
+            }
+            "mechanical_brown" => {
+                // Balanced warm tactile bump without piercing click-jacket highs
+                let bump = (t * 580.0 * slot_pitch * TAU).sin() * (-t * 125.0).exp() * 0.55
+                    + (t * 1120.0 * slot_pitch * TAU).sin() * (-t * 175.0).exp() * 0.30;
+                let tap = lp_state * (-t * 210.0).exp() * 0.55
+                    + hp * (-t * 420.0).exp() * 0.18;
+                let bottom_t = (t - 0.008).max(0.0);
+                let bottom = if t >= 0.008 {
+                    (bottom_t * 420.0 * slot_pitch * TAU).sin() * (-bottom_t * 140.0).exp() * 0.38
+                } else {
+                    0.0
+                };
+                bump + tap + bottom
+            }
+            "mahjong_thock" => {
+                // Deep lubed POM/FR4 creamy thock with smooth pitch drop
+                let f_body = (430.0 * (-t * 75.0).exp() + 185.0) * slot_pitch;
+                phase_a += TAU * f_body / (SR as f32);
+                let f_wood = (880.0 * (-t * 110.0).exp() + 340.0) * slot_pitch;
+                phase_b += TAU * f_wood / (SR as f32);
+                let thock = phase_a.sin() * (-t * 88.0).exp() * 0.82
+                    + phase_b.sin() * (-t * 150.0).exp() * 0.35
+                    + lp_state * (-t * 195.0).exp() * 0.42;
+                thock
+            }
+            "typewriter" => {
+                // Vintage steel hammer strike + carriage bell ring on Return
+                let strike = hp * (-t * 260.0).exp() * 0.72
+                    + (t * 1520.0 * slot_pitch * TAU).sin() * (-t * 145.0).exp() * 0.42
+                    + (t * 2980.0 * slot_pitch * TAU).sin() * (-t * 190.0).exp() * 0.32
+                    + (t * 435.0 * slot_pitch * TAU).sin() * (-t * 95.0).exp() * 0.35;
+                let bell = if slot == "return" && t >= 0.014 {
+                    let bt = t - 0.014;
+                    ((bt * 2240.0 * TAU).sin() * 0.36 + (bt * 4490.0 * TAU).sin() * 0.16)
+                        * (-bt * 24.0).exp()
+                } else {
+                    0.0
+                };
+                strike + bell
+            }
+            "waterdrop" => {
+                // Melodic resonant droplet pitch sweep
+                let f_drop = match slot {
+                    "delete" => 820.0 - 380.0 * (1.0 - (-t * 48.0).exp()),
+                    "space" => 310.0 + 360.0 * (1.0 - (-t * 55.0).exp()),
+                    "return" => 580.0 + 620.0 * (1.0 - (-t * 52.0).exp()),
+                    _ => 520.0 + 540.0 * (1.0 - (-t * 58.0).exp()),
+                };
+                phase_a += TAU * f_drop / (SR as f32);
+                let attack = (t / 0.0025).min(1.0);
+                let drop = phase_a.sin() * attack * (-t * 58.0).exp() * 0.78;
+                let chord = if slot == "return" && t >= 0.022 {
+                    let ct = t - 0.022;
+                    phase_b += TAU * (f_drop * 1.498) / (SR as f32);
+                    phase_b.sin() * (ct / 0.003).min(1.0) * (-ct * 44.0).exp() * 0.42
+                } else {
+                    0.0
+                };
+                drop + chord
+            }
+            _ => 0.0,
+        };
+
+        // Soft 0.5 ms fade-in & 3 ms fade-out to avoid DC clicks.
+        let fade_in = (i as f32 / 22.0).min(1.0);
+        let remain = total.saturating_sub(1 + i) as f32;
+        let fade_out = (remain / 132.0).min(1.0);
+        v *= fade_in * fade_out;
+        *sample = v;
+    }
+
+    Some(encode_pcm16_wav(&samples, SR))
+}
+
+/// Ensures the 4 synthesized WAV clips for a built-in sound profile exist under `<userRoot>/key-sounds/`.
+pub fn ensure_builtin_key_sounds_materialized(root: &Path, profile: &str) -> Result<(), String> {
+    if !is_builtin_key_sound_profile(profile) {
+        return Ok(());
+    }
+    let sounds_dir = mobile_key_sounds_dir(root);
+    std::fs::create_dir_all(&sounds_dir)
+        .map_err(|e| format!("创建内置按键音效目录失败: {e}"))?;
+    for slot in KEY_SOUND_SLOTS {
+        let target = sounds_dir.join(builtin_key_sound_filename(profile, slot));
+        if target.is_file() && std::fs::metadata(&target).is_ok_and(|m| m.len() >= 44) {
+            continue;
+        }
+        if let Some(wav) = synthesize_builtin_key_sound_wav(profile, slot) {
+            write_file_atomic(&target, &wav)
+                .map_err(|e| format!("写入内置按键音效 {profile}/{slot} 失败: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn key_sound_library_index_path(root: &Path) -> PathBuf {
+    mobile_key_sounds_dir(root).join("library.json")
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+struct KeySoundLibraryIndex {
+    #[serde(default)]
+    items: Vec<KeySoundLibraryIndexEntry>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct KeySoundLibraryIndexEntry {
+    filename: String,
+    name: String,
+}
+
+fn read_key_sound_library_index(root: &Path) -> KeySoundLibraryIndex {
+    let path = key_sound_library_index_path(root);
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn write_key_sound_library_index(root: &Path, index: &KeySoundLibraryIndex) -> Result<(), String> {
+    let sounds_dir = mobile_key_sounds_dir(root);
+    std::fs::create_dir_all(&sounds_dir)
+        .map_err(|e| format!("创建按键音效目录失败: {e}"))?;
+    let content = serde_json::to_string_pretty(index)
+        .map_err(|e| format!("序列化音频库索引失败: {e}"))?;
+    write_file_atomic(&key_sound_library_index_path(root), format!("{content}\n").as_bytes())
+        .map_err(|e| format!("写入音频库索引失败: {e}"))
+}
+
+fn is_supported_sound_ext(ext: &str) -> bool {
+    matches!(ext, "wav" | "mp3" | "m4a" | "caf" | "ogg")
+}
+
+fn list_key_sound_library(root: &Path) -> Vec<KeySoundLibraryItem> {
+    let sounds_dir = mobile_key_sounds_dir(root);
+    let index = read_key_sound_library_index(root);
+    let mut name_by_file: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for entry in index.items {
+        if let Some(clean) = sanitize_sound_filename(Some(&entry.filename)) {
+            if !clean.starts_with("builtin-") && sounds_dir.join(&clean).is_file() {
+                if !name_by_file.contains_key(&clean) {
+                    order.push(clean.clone());
+                }
+                let display = entry.name.trim();
+                name_by_file.insert(
+                    clean.clone(),
+                    if display.is_empty() { clean } else { display.to_owned() },
+                );
+            }
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(&sounds_dir) {
+        let mut discovered: Vec<String> = rd
+            .flatten()
+            .filter_map(|e| {
+                let path = e.path();
+                if !path.is_file() {
+                    return None;
+                }
+                let name = path.file_name()?.to_str()?.to_owned();
+                if name.starts_with("builtin-") || name == "library.json" {
+                    return None;
+                }
+                let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+                if !is_supported_sound_ext(&ext) {
+                    return None;
+                }
+                sanitize_sound_filename(Some(&name))
+            })
+            .collect();
+        discovered.sort();
+        for fname in discovered {
+            if !name_by_file.contains_key(&fname) {
+                order.push(fname.clone());
+                name_by_file.insert(fname.clone(), fname);
+            }
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|filename| {
+            let meta = std::fs::metadata(sounds_dir.join(&filename)).ok()?;
+            let name = name_by_file.remove(&filename).unwrap_or_else(|| filename.clone());
+            Some(KeySoundLibraryItem {
+                filename,
+                name,
+                size_bytes: meta.len(),
+            })
+        })
+        .collect()
+}
+
+/// Validates a per-key slot selection value:
+/// - `"system"`
+/// - `"builtin:<profile>"` or `"builtin:<profile>:<slot>"`
+/// - `<filename>` (a custom file under `key-sounds/`)
+pub fn sanitize_sound_selection(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed == "system" {
+        return Some("system".into());
+    }
+    if let Some(rest) = trimmed.strip_prefix("builtin:") {
+        let mut parts = rest.split(':');
+        let profile = parts.next()?.trim();
+        if !is_builtin_key_sound_profile(profile) {
+            return None;
+        }
+        return match (parts.next(), parts.next()) {
+            (None, None) => Some(format!("builtin:{profile}")),
+            (Some(slot), None) if KEY_SOUND_SLOTS.contains(&slot.trim()) => {
+                Some(format!("builtin:{profile}:{}", slot.trim()))
+            }
+            _ => None,
+        };
+    }
+    sanitize_sound_filename(Some(trimmed))
+}
+
+fn resolve_selection_to_file(
+    root: &Path,
+    selection: &str,
+    fallback_slot: &str,
+) -> Result<Option<PathBuf>, String> {
+    if selection == "system" {
+        return Ok(None);
+    }
+    if let Some(rest) = selection.strip_prefix("builtin:") {
+        let mut parts = rest.split(':');
+        if let Some(prof) = parts.next() {
+            if is_builtin_key_sound_profile(prof) {
+                let target_slot = parts
+                    .next()
+                    .filter(|s| KEY_SOUND_SLOTS.contains(s))
+                    .unwrap_or(fallback_slot);
+                ensure_builtin_key_sounds_materialized(root, prof)?;
+                return Ok(Some(
+                    mobile_key_sounds_dir(root).join(builtin_key_sound_filename(prof, target_slot)),
+                ));
+            }
+        }
+        return Ok(None);
+    }
+    if let Some(fname) = sanitize_sound_filename(Some(selection)) {
+        let path = mobile_key_sounds_dir(root).join(&fname);
+        if path.is_file() {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
+/// Resolves the on-disk audio file path for preview playback (built-in, library item, or slot).
+pub fn resolve_key_sound_preview_file(
+    root: &Path,
+    source: &str,
+    slot: &str,
+) -> Result<Option<PathBuf>, String> {
+    let norm_slot = if KEY_SOUND_SLOTS.contains(&slot.trim()) {
+        slot.trim()
+    } else {
+        "standard"
+    };
+    let trimmed = source.trim();
+    if trimmed.is_empty() || trimmed == "system" {
+        return Ok(None);
+    }
+    if trimmed.starts_with("builtin:") {
+        return resolve_selection_to_file(root, trimmed, norm_slot);
+    }
+    if let Some(target_slot) = trimmed.strip_prefix("slot:") {
+        let s = if KEY_SOUND_SLOTS.contains(&target_slot) {
+            target_slot
+        } else {
+            norm_slot
+        };
+        let settings = read_mobile_key_sound_settings_from_root(root, String::new());
+        let slot_val = match s {
+            "delete" => settings.custom_delete.as_deref(),
+            "space" => settings.custom_space.as_deref(),
+            "return" => settings.custom_return.as_deref(),
+            _ => settings.custom_standard.as_deref(),
+        };
+        if let Some(sel) = slot_val {
+            return resolve_selection_to_file(root, sel, s);
+        }
+        if settings.profile == "custom" {
+            if let Some(std_sel) = settings.custom_standard.as_deref() {
+                return resolve_selection_to_file(root, std_sel, s);
+            }
+            return Ok(None);
+        }
+        if is_builtin_key_sound_profile(&settings.profile) {
+            ensure_builtin_key_sounds_materialized(root, &settings.profile)?;
+            return Ok(Some(
+                mobile_key_sounds_dir(root).join(builtin_key_sound_filename(&settings.profile, s)),
+            ));
+        }
+        return Ok(None);
+    }
+    if is_builtin_key_sound_profile(trimmed) {
+        ensure_builtin_key_sounds_materialized(root, trimmed)?;
+        return Ok(Some(
+            mobile_key_sounds_dir(root).join(builtin_key_sound_filename(trimmed, norm_slot)),
+        ));
+    }
+    if trimmed == "custom" {
+        let settings = read_mobile_key_sound_settings_from_root(root, String::new());
+        let picked = match norm_slot {
+            "delete" => settings.custom_delete.or(settings.custom_standard),
+            "space" => settings.custom_space.or(settings.custom_standard),
+            "return" => settings.custom_return.or(settings.custom_standard),
+            _ => settings.custom_standard,
+        };
+        if let Some(sel) = picked {
+            return resolve_selection_to_file(root, &sel, norm_slot);
+        }
+        return Ok(None);
+    }
+    // Direct library filename preview
+    resolve_selection_to_file(root, trimmed, norm_slot)
+}
+
+fn key_sound_slot_json_key(slot: &str) -> Option<&'static str> {
+    match slot.trim() {
+        "standard" => Some("keySoundCustomStandard"),
+        "delete" => Some("keySoundCustomDelete"),
+        "space" => Some("keySoundCustomSpace"),
+        "return" => Some("keySoundCustomReturn"),
+        _ => None,
+    }
+}
+
+fn sanitize_sound_filename(raw: Option<&str>) -> Option<String> {
+    let name = raw?.trim();
+    if name.is_empty()
+        || name.len() > 128
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+        || name.starts_with('.')
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+fn validate_key_sound_audio(ext: &str, bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() < 12 {
+        return Err("音频文件过小或已损坏".into());
+    }
+    if bytes.len() > MAX_KEY_SOUND_BYTES {
+        return Err("音频文件不能超过 2 MB，请选择简短清脆的按键音效".into());
+    }
+    let valid = match ext {
+        "wav" => &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE",
+        "caf" => &bytes[0..4] == b"caff",
+        "ogg" => &bytes[0..4] == b"OggS",
+        "m4a" => &bytes[4..8] == b"ftyp",
+        "mp3" => &bytes[0..3] == b"ID3" || (bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0),
+        _ => false,
+    };
+    if !valid {
+        return Err(format!("音频文件内容与 .{ext} 格式不匹配或不受支持"));
+    }
+    Ok(())
+}
+
+fn write_mobile_reload_stamp(root: &Path) {
+    #[cfg(target_os = "android")]
+    {
+        let _ = write_android_reload_stamp(root);
+    }
+    #[cfg(target_os = "ios")]
+    {
+        let _ = write_ios_reload_stamp(root);
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let stamp = root.join("keytao-ime.reload");
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let _ = write_file_atomic(&stamp, format!("{ts}\n").as_bytes());
+    }
+}
+
+pub fn read_mobile_key_sound_settings_from_root(
+    root: &Path,
+    message: String,
+) -> MobileKeySoundSettings {
+    let path = mobile_key_sound_config_path(root);
+    let config = read_json_object(&path);
+    let sounds_dir = mobile_key_sounds_dir(root);
+    let library = list_key_sound_library(root);
+    let slot_selection = |key: &str| {
+        sanitize_sound_selection(config.get(key).and_then(|v| v.as_str())).filter(|sel| {
+            sel == "system"
+                || sel.starts_with("builtin:")
+                || sounds_dir.join(sel).is_file()
+        })
+    };
+    let custom_standard = slot_selection("keySoundCustomStandard");
+    let custom_delete = slot_selection("keySoundCustomDelete");
+    let custom_space = slot_selection("keySoundCustomSpace");
+    let custom_return = slot_selection("keySoundCustomReturn");
+    let has_any_custom = custom_standard.is_some()
+        || custom_delete.is_some()
+        || custom_space.is_some()
+        || custom_return.is_some()
+        || !library.is_empty();
+    let mut profile = normalize_key_sound_profile(
+        config.get("keySoundProfile").and_then(|v| v.as_str()),
+    );
+    if profile == "custom" && !has_any_custom {
+        profile = "system".into();
+    }
+    MobileKeySoundSettings {
+        enabled: config
+            .get("keySoundEnabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        volume: config
+            .get("keySoundVolume")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(100)
+            .clamp(0, 100) as u8,
+        profile,
+        custom_standard,
+        custom_delete,
+        custom_space,
+        custom_return,
+        library,
+        sounds_dir: sounds_dir.to_string_lossy().into_owned(),
+        message,
+    }
+}
+
+pub fn save_mobile_key_sound_settings_at(
+    root: &Path,
+    enabled: bool,
+    volume: u8,
+    profile: &str,
+) -> Result<MobileKeySoundSettings, String> {
+    let path = mobile_key_sound_config_path(root);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("创建按键音效配置目录失败: {e}"))?;
+    }
+    let mut config = read_json_object(&path);
+    let normalized_profile = normalize_key_sound_profile(Some(profile));
+    if is_builtin_key_sound_profile(&normalized_profile) {
+        ensure_builtin_key_sounds_materialized(root, &normalized_profile)?;
+    }
+    config.insert("keySoundEnabled".into(), serde_json::Value::Bool(enabled));
+    config.insert(
+        "keySoundVolume".into(),
+        serde_json::Value::from(volume.clamp(0, 100)),
+    );
+    config.insert(
+        "keySoundProfile".into(),
+        serde_json::Value::String(normalized_profile.clone()),
+    );
+    let content = serde_json::to_string_pretty(&serde_json::Value::Object(config))
+        .map_err(|e| format!("序列化按键音效配置失败: {e}"))?;
+    write_file_atomic(&path, format!("{content}\n").as_bytes())
+        .map_err(|e| format!("写入按键音效配置失败: {e}"))?;
+    write_mobile_reload_stamp(root);
+    Ok(read_mobile_key_sound_settings_from_root(
+        root,
+        format!("已切换按键音效：{}", key_sound_profile_display_name(&normalized_profile)),
+    ))
+}
+
+fn remove_unreferenced_sound(
+    sounds_dir: &Path,
+    config: &serde_json::Map<String, serde_json::Value>,
+    old_name: &str,
+) {
+    let still_used = KEY_SOUND_SLOTS.iter().any(|slot| {
+        key_sound_slot_json_key(slot)
+            .and_then(|k| config.get(k))
+            .and_then(|v| v.as_str())
+            == Some(old_name)
+    });
+    if !still_used {
+        let _ = std::fs::remove_file(sounds_dir.join(old_name));
+    }
+}
+
+pub fn import_custom_key_sound_at(
+    root: &Path,
+    slot: &str,
+    source_path: &Path,
+) -> Result<MobileKeySoundSettings, String> {
+    let json_key = key_sound_slot_json_key(slot)
+        .ok_or_else(|| format!("不支持的按键音效槽位：{slot}"))?;
+    if !source_path.is_file() {
+        return Err(format!("找不到音频文件：{}", source_path.display()));
+    }
+    let ext = source_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.trim().to_ascii_lowercase())
+        .filter(|e| matches!(e.as_str(), "wav" | "mp3" | "m4a" | "caf" | "ogg"))
+        .ok_or("仅支持导入 .wav / .mp3 / .m4a / .caf / .ogg 按键音效文件")?;
+    let meta = std::fs::metadata(source_path)
+        .map_err(|e| format!("读取音频文件信息失败: {e}"))?;
+    if meta.len() as usize > MAX_KEY_SOUND_BYTES {
+        return Err("音频文件不能超过 2 MB，请选择简短清脆的按键音效".into());
+    }
+    let bytes = std::fs::read(source_path)
+        .map_err(|e| format!("读取音频文件失败: {e}"))?;
+    validate_key_sound_audio(&ext, &bytes)?;
+
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(&bytes);
+    let hash_hex = format!(
+        "{:02x}{:02x}{:02x}{:02x}",
+        hash[0], hash[1], hash[2], hash[3]
+    );
+    let filename = format!("{}-{hash_hex}.{ext}", slot.trim());
+
+    let sounds_dir = mobile_key_sounds_dir(root);
+    std::fs::create_dir_all(&sounds_dir)
+        .map_err(|e| format!("创建按键音效目录失败: {e}"))?;
+    write_file_atomic(&sounds_dir.join(&filename), &bytes)
+        .map_err(|e| format!("保存自定义按键音效失败: {e}"))?;
+
+    let path = mobile_key_sound_config_path(root);
+    let mut config = read_json_object(&path);
+    let previous = sanitize_sound_filename(config.get(json_key).and_then(|v| v.as_str()));
+    config.insert(json_key.into(), serde_json::Value::String(filename.clone()));
+    config.insert(
+        "keySoundProfile".into(),
+        serde_json::Value::String("custom".into()),
+    );
+    config.insert("keySoundEnabled".into(), serde_json::Value::Bool(true));
+    if let Some(old_name) = previous.filter(|old| old != &filename) {
+        remove_unreferenced_sound(&sounds_dir, &config, &old_name);
+    }
+
+    let content = serde_json::to_string_pretty(&serde_json::Value::Object(config))
+        .map_err(|e| format!("序列化按键音效配置失败: {e}"))?;
+    write_file_atomic(&path, format!("{content}\n").as_bytes())
+        .map_err(|e| format!("写入按键音效配置失败: {e}"))?;
+    write_mobile_reload_stamp(root);
+
+    Ok(read_mobile_key_sound_settings_from_root(
+        root,
+        format!("已导入自定义按键音效：{filename}"),
+    ))
+}
+
+pub fn clear_custom_key_sound_at(
+    root: &Path,
+    slot: &str,
+) -> Result<MobileKeySoundSettings, String> {
+    let sounds_dir = mobile_key_sounds_dir(root);
+    let path = mobile_key_sound_config_path(root);
+    let mut config = read_json_object(&path);
+    let mut removed_files = Vec::new();
+    if slot.trim() == "all" {
+        for s in KEY_SOUND_SLOTS {
+            if let Some(key) = key_sound_slot_json_key(s) {
+                if let Some(old) = sanitize_sound_filename(config.remove(key).as_ref().and_then(|v| v.as_str())) {
+                    removed_files.push(old);
+                }
+            }
+        }
+        config.insert(
+            "keySoundProfile".into(),
+            serde_json::Value::String("system".into()),
+        );
+    } else {
+        let json_key = key_sound_slot_json_key(slot)
+            .ok_or_else(|| format!("不支持的按键音效槽位：{slot}"))?;
+        if let Some(old) = sanitize_sound_filename(config.remove(json_key).as_ref().and_then(|v| v.as_str())) {
+            removed_files.push(old);
+        }
+        let still_has_any = KEY_SOUND_SLOTS.iter().any(|s| {
+            key_sound_slot_json_key(s)
+                .and_then(|k| config.get(k))
+                .and_then(|v| v.as_str())
+                .and_then(|n| sanitize_sound_filename(Some(n)))
+                .is_some()
+        });
+        if !still_has_any {
+            config.insert(
+                "keySoundProfile".into(),
+                serde_json::Value::String("system".into()),
+            );
+        }
+    }
+    for old_name in removed_files {
+        remove_unreferenced_sound(&sounds_dir, &config, &old_name);
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("创建按键音效配置目录失败: {e}"))?;
+    }
+    let content = serde_json::to_string_pretty(&serde_json::Value::Object(config))
+        .map_err(|e| format!("序列化按键音效配置失败: {e}"))?;
+    write_file_atomic(&path, format!("{content}\n").as_bytes())
+        .map_err(|e| format!("写入按键音效配置失败: {e}"))?;
+    write_mobile_reload_stamp(root);
+
+    Ok(read_mobile_key_sound_settings_from_root(
+        root,
+        "已清除自定义按键音效".into(),
+    ))
+}
+
+fn register_sound_in_library(root: &Path, filename: &str, display_name: &str) -> Result<(), String> {
+    let mut index = read_key_sound_library_index(root);
+    let clean_name = display_name.trim();
+    let final_name = if clean_name.is_empty() {
+        filename.to_owned()
+    } else {
+        clean_name.chars().take(64).collect()
+    };
+    if let Some(existing) = index.items.iter_mut().find(|item| item.filename == filename) {
+        existing.name = final_name;
+    } else {
+        index.items.push(KeySoundLibraryIndexEntry {
+            filename: filename.to_owned(),
+            name: final_name,
+        });
+    }
+    write_key_sound_library_index(root, &index)
+}
+
+pub fn add_custom_key_sound_to_library_at(
+    root: &Path,
+    source_path: &Path,
+    display_name: Option<&str>,
+) -> Result<MobileKeySoundSettings, String> {
+    if !source_path.is_file() {
+        return Err(format!("找不到音频文件：{}", source_path.display()));
+    }
+    let ext = source_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.trim().to_ascii_lowercase())
+        .filter(|e| is_supported_sound_ext(e))
+        .ok_or("仅支持导入 .wav / .mp3 / .m4a / .caf / .ogg 按键音效文件")?;
+    let meta = std::fs::metadata(source_path)
+        .map_err(|e| format!("读取音频文件信息失败: {e}"))?;
+    if meta.len() as usize > MAX_KEY_SOUND_BYTES {
+        return Err("音频文件不能超过 2 MB，请选择简短清脆的按键音效".into());
+    }
+    let bytes = std::fs::read(source_path)
+        .map_err(|e| format!("读取音频文件失败: {e}"))?;
+    validate_key_sound_audio(&ext, &bytes)?;
+
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(&bytes);
+    let hash_hex = format!(
+        "{:02x}{:02x}{:02x}{:02x}",
+        hash[0], hash[1], hash[2], hash[3]
+    );
+    let filename = format!("custom-{hash_hex}.{ext}");
+    let sounds_dir = mobile_key_sounds_dir(root);
+    std::fs::create_dir_all(&sounds_dir)
+        .map_err(|e| format!("创建按键音效目录失败: {e}"))?;
+    write_file_atomic(&sounds_dir.join(&filename), &bytes)
+        .map_err(|e| format!("保存自定义按键音效失败: {e}"))?;
+
+    let fallback_name = source_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&filename);
+    let label = display_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_name);
+    register_sound_in_library(root, &filename, label)?;
+
+    Ok(read_mobile_key_sound_settings_from_root(
+        root,
+        format!("已上传音频「{label}」到音频库，可在下方为各按键单独选择"),
+    ))
+}
+
+pub fn delete_custom_key_sound_from_library_at(
+    root: &Path,
+    filename: &str,
+) -> Result<MobileKeySoundSettings, String> {
+    let clean = sanitize_sound_filename(Some(filename))
+        .filter(|name| !name.starts_with("builtin-"))
+        .ok_or_else(|| format!("无效的自定义音频文件名：{filename}"))?;
+    let sounds_dir = mobile_key_sounds_dir(root);
+    let _ = std::fs::remove_file(sounds_dir.join(&clean));
+
+    let mut index = read_key_sound_library_index(root);
+    index.items.retain(|entry| entry.filename != clean);
+    let _ = write_key_sound_library_index(root, &index);
+
+    let path = mobile_key_sound_config_path(root);
+    let mut config = read_json_object(&path);
+    let mut changed = false;
+    for slot in KEY_SOUND_SLOTS {
+        if let Some(key) = key_sound_slot_json_key(slot) {
+            if config.get(key).and_then(|v| v.as_str()) == Some(clean.as_str()) {
+                config.remove(key);
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("创建按键音效配置目录失败: {e}"))?;
+        }
+        let content = serde_json::to_string_pretty(&serde_json::Value::Object(config))
+            .map_err(|e| format!("序列化按键音效配置失败: {e}"))?;
+        write_file_atomic(&path, format!("{content}\n").as_bytes())
+            .map_err(|e| format!("写入按键音效配置失败: {e}"))?;
+        write_mobile_reload_stamp(root);
+    }
+
+    Ok(read_mobile_key_sound_settings_from_root(
+        root,
+        format!("已从音频库删除：{clean}"),
+    ))
+}
+
+pub fn set_mobile_key_sound_slot_at(
+    root: &Path,
+    slot: &str,
+    selection: &str,
+) -> Result<MobileKeySoundSettings, String> {
+    let sounds_dir = mobile_key_sounds_dir(root);
+    let path = mobile_key_sound_config_path(root);
+    let mut config = read_json_object(&path);
+    let trimmed_slot = slot.trim();
+    let trimmed_sel = selection.trim();
+
+    if trimmed_slot == "all" && (trimmed_sel.is_empty() || trimmed_sel == "follow") {
+        for s in KEY_SOUND_SLOTS {
+            if let Some(key) = key_sound_slot_json_key(s) {
+                config.remove(key);
+            }
+        }
+    } else {
+        let json_key = key_sound_slot_json_key(trimmed_slot)
+            .ok_or_else(|| format!("不支持的按键音效槽位：{slot}"))?;
+        if trimmed_sel.is_empty() || trimmed_sel == "follow" {
+            config.remove(json_key);
+        } else {
+            let clean = sanitize_sound_selection(Some(trimmed_sel))
+                .ok_or_else(|| format!("无效的按键音效选择：{selection}"))?;
+            if let Some(rest) = clean.strip_prefix("builtin:") {
+                if let Some(prof) = rest.split(':').next() {
+                    ensure_builtin_key_sounds_materialized(root, prof)?;
+                }
+            } else if clean != "system" && !sounds_dir.join(&clean).is_file() {
+                return Err(format!("音频库中不存在文件：{clean}"));
+            }
+            config.insert(json_key.into(), serde_json::Value::String(clean));
+            config.insert("keySoundEnabled".into(), serde_json::Value::Bool(true));
+        }
+    }
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("创建按键音效配置目录失败: {e}"))?;
+    }
+    let content = serde_json::to_string_pretty(&serde_json::Value::Object(config))
+        .map_err(|e| format!("序列化按键音效配置失败: {e}"))?;
+    write_file_atomic(&path, format!("{content}\n").as_bytes())
+        .map_err(|e| format!("写入按键音效配置失败: {e}"))?;
+    write_mobile_reload_stamp(root);
+
+    Ok(read_mobile_key_sound_settings_from_root(
+        root,
+        "已更新单键音效配置并通知输入法重载".into(),
+    ))
+}
+
+pub async fn add_custom_key_sound_to_library(
+    host: impl ImeHost,
+    source_path: String,
+    display_name: Option<String>,
+) -> Result<MobileKeySoundSettings, CoreError> {
+    let root = host.user_root().map_err(CoreError::Other)?;
+    add_custom_key_sound_to_library_at(&root, Path::new(&source_path), display_name.as_deref())
+        .map_err(CoreError::Other)
+}
+
+pub async fn delete_custom_key_sound_from_library(
+    host: impl ImeHost,
+    filename: String,
+) -> Result<MobileKeySoundSettings, CoreError> {
+    let root = host.user_root().map_err(CoreError::Other)?;
+    delete_custom_key_sound_from_library_at(&root, &filename).map_err(CoreError::Other)
+}
+
+pub async fn set_mobile_key_sound_slot(
+    host: impl ImeHost,
+    slot: String,
+    selection: String,
+) -> Result<MobileKeySoundSettings, CoreError> {
+    let root = host.user_root().map_err(CoreError::Other)?;
+    set_mobile_key_sound_slot_at(&root, &slot, &selection).map_err(CoreError::Other)
+}
+
+pub async fn resolve_mobile_key_sound_preview_path(
+    host: impl ImeHost,
+    source: String,
+    slot: String,
+) -> Result<Option<String>, CoreError> {
+    let root = host.user_root().map_err(CoreError::Other)?;
+    resolve_key_sound_preview_file(&root, &source, &slot)
+        .map(|opt| opt.map(|p| p.to_string_lossy().into_owned()))
+        .map_err(CoreError::Other)
+}
+
+pub async fn get_mobile_key_sound_settings(
+    host: impl ImeHost,
+) -> Result<MobileKeySoundSettings, CoreError> {
+    let root = host.user_root().map_err(CoreError::Other)?;
+    Ok(read_mobile_key_sound_settings_from_root(
+        &root,
+        "已读取按键音效配置".into(),
+    ))
+}
+
+pub async fn set_mobile_key_sound_settings(
+    host: impl ImeHost,
+    enabled: bool,
+    volume: u8,
+    profile: String,
+) -> Result<MobileKeySoundSettings, CoreError> {
+    let root = host.user_root().map_err(CoreError::Other)?;
+    save_mobile_key_sound_settings_at(&root, enabled, volume, &profile).map_err(CoreError::Other)
+}
+
+pub async fn import_custom_key_sound(
+    host: impl ImeHost,
+    slot: String,
+    source_path: String,
+) -> Result<MobileKeySoundSettings, CoreError> {
+    let root = host.user_root().map_err(CoreError::Other)?;
+    import_custom_key_sound_at(&root, &slot, Path::new(&source_path)).map_err(CoreError::Other)
+}
+
+pub async fn clear_custom_key_sound(
+    host: impl ImeHost,
+    slot: String,
+) -> Result<MobileKeySoundSettings, CoreError> {
+    let root = host.user_root().map_err(CoreError::Other)?;
+    clear_custom_key_sound_at(&root, &slot).map_err(CoreError::Other)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2043,5 +3110,102 @@ mod tests {
         assert_eq!(settings.candidate_panel_max_width, None);
 
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn mobile_key_sound_import_save_and_clear_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        // Default settings when no config file exists yet.
+        let initial = read_mobile_key_sound_settings_from_root(root, String::new());
+        assert!(initial.enabled);
+        assert_eq!(initial.volume, 100);
+        assert_eq!(initial.profile, "system");
+        assert!(initial.custom_standard.is_none());
+
+        // Create a valid minimal WAV file (RIFF....WAVE).
+        let wav_path = root.join("click.wav");
+        let mut wav_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00".to_vec();
+        wav_bytes.extend_from_slice(&[0u8; 32]);
+        std::fs::write(&wav_path, &wav_bytes).unwrap();
+
+        let imported = import_custom_key_sound_at(root, "standard", &wav_path).unwrap();
+        assert!(imported.enabled);
+        assert_eq!(imported.profile, "custom");
+        let standard_name = imported.custom_standard.clone().expect("standard slot populated");
+        assert!(standard_name.starts_with("standard-"));
+        assert!(standard_name.ends_with(".wav"));
+        assert!(mobile_key_sounds_dir(root).join(&standard_name).is_file());
+        assert!(root.join("keytao-ime.reload").is_file());
+
+        // Update volume and toggle profile back to system while preserving custom files.
+        let saved = save_mobile_key_sound_settings_at(root, true, 65, "system").unwrap();
+        assert!(saved.enabled);
+        assert_eq!(saved.volume, 65);
+        assert_eq!(saved.profile, "system");
+        assert_eq!(saved.custom_standard.as_deref(), Some(standard_name.as_str()));
+
+        // Reject invalid magic header and oversized files.
+        let bad_wav = root.join("fake.wav");
+        std::fs::write(&bad_wav, b"NOT_A_WAV_FILE_123456").unwrap();
+        assert!(import_custom_key_sound_at(root, "delete", &bad_wav).is_err());
+
+        let big_wav = root.join("huge.wav");
+        let mut big_bytes = b"RIFF\x24\x00\x00\x00WAVE".to_vec();
+        big_bytes.resize(MAX_KEY_SOUND_BYTES + 1, 0);
+        std::fs::write(&big_wav, &big_bytes).unwrap();
+        assert!(import_custom_key_sound_at(root, "space", &big_wav).is_err());
+
+        // Clear the slot removes the unreferenced file and resets profile to system.
+        let cleared = clear_custom_key_sound_at(root, "standard").unwrap();
+        assert!(cleared.custom_standard.is_none());
+        assert_eq!(cleared.profile, "system");
+        assert!(!mobile_key_sounds_dir(root).join(&standard_name).exists());
+
+        // Built-in presets materialize valid non-silent WAVs for all 5 profiles × 4 slots.
+        for profile in BUILTIN_KEY_SOUND_PROFILES {
+            let preset_saved = save_mobile_key_sound_settings_at(root, true, 85, profile).unwrap();
+            assert_eq!(preset_saved.profile, profile);
+            for slot in KEY_SOUND_SLOTS {
+                let wav_file = mobile_key_sounds_dir(root).join(builtin_key_sound_filename(profile, slot));
+                assert!(wav_file.is_file(), "missing {profile}/{slot}");
+                let bytes = std::fs::read(&wav_file).unwrap();
+                assert!(validate_key_sound_audio("wav", &bytes).is_ok(), "invalid wav {profile}/{slot}");
+                assert!(bytes.len() > 1000, "too short wav {profile}/{slot}");
+            }
+        }
+
+        // Unified audio library upload + independent per-key selection (mix built-in + custom + system).
+        let lib_added = add_custom_key_sound_to_library_at(root, &wav_path, Some("自定义脆响.wav")).unwrap();
+        assert_eq!(lib_added.library.len(), 1);
+        assert_eq!(lib_added.library[0].name, "自定义脆响.wav");
+        let lib_file = lib_added.library[0].filename.clone();
+        // Uploading to library does not force-overwrite existing slots.
+        assert!(lib_added.custom_standard.is_none());
+
+        let assigned_return = set_mobile_key_sound_slot_at(root, "return", &lib_file).unwrap();
+        assert_eq!(assigned_return.custom_return.as_deref(), Some(lib_file.as_str()));
+        let assigned_space = set_mobile_key_sound_slot_at(root, "space", "builtin:typewriter:return").unwrap();
+        assert_eq!(assigned_space.custom_space.as_deref(), Some("builtin:typewriter:return"));
+        let assigned_delete = set_mobile_key_sound_slot_at(root, "delete", "system").unwrap();
+        assert_eq!(assigned_delete.custom_delete.as_deref(), Some("system"));
+
+        // Preview resolves slot override, library item, and built-in syntax accurately.
+        let p_return = resolve_key_sound_preview_file(root, "slot:return", "return").unwrap();
+        assert_eq!(p_return.as_deref(), Some(mobile_key_sounds_dir(root).join(&lib_file).as_path()));
+        let p_space = resolve_key_sound_preview_file(root, "slot:space", "space").unwrap();
+        assert_eq!(
+            p_space.as_deref(),
+            Some(mobile_key_sounds_dir(root).join("builtin-typewriter-return.wav").as_path())
+        );
+        let p_delete = resolve_key_sound_preview_file(root, "slot:delete", "delete").unwrap();
+        assert!(p_delete.is_none());
+
+        // Deleting from library removes file and clears slots referencing it.
+        let deleted = delete_custom_key_sound_from_library_at(root, &lib_file).unwrap();
+        assert!(deleted.library.is_empty());
+        assert!(deleted.custom_return.is_none());
+        assert_eq!(deleted.custom_space.as_deref(), Some("builtin:typewriter:return"));
     }
 }

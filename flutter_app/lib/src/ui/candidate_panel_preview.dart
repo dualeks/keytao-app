@@ -337,6 +337,8 @@ class CandidatePanelPreview extends StatelessWidget {
     this.keyboardSchemeName = 'KeyTao',
     this.keyboardLogo,
     this.keyboardSettings,
+    this.keyboardLayoutJsonOverride,
+    this.keyboardMnemonicHintsOverride,
     this.spaceVoiceAvailable = false,
     this.editorPreview = false,
     this.fontCatalog,
@@ -355,6 +357,8 @@ class CandidatePanelPreview extends StatelessWidget {
   final String keyboardSchemeName;
   final Widget? keyboardLogo;
   final AndroidImeInputSettingsDto? keyboardSettings;
+  final String? keyboardLayoutJsonOverride;
+  final bool? keyboardMnemonicHintsOverride;
   final bool spaceVoiceAvailable;
   final bool editorPreview;
   final SystemFontCatalog? fontCatalog;
@@ -423,6 +427,8 @@ class CandidatePanelPreview extends StatelessWidget {
         schemeName: keyboardSchemeName,
         logo: keyboardLogo,
         keyboardSettings: keyboardSettings,
+        layoutJsonOverride: keyboardLayoutJsonOverride,
+        mnemonicHintsOverride: keyboardMnemonicHintsOverride,
         spaceVoiceAvailable: spaceVoiceAvailable,
         candidates: this.candidates,
         showCandidates: showKeyboardCandidates,

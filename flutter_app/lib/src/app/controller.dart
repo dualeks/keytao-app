@@ -98,7 +98,13 @@ enum LogLineKind { normal, error, warning, deploy, merged }
 
 enum DeployStepState { neutral, ok, failed }
 
-enum AppUpdateAction { download, openPackage, restart, openLink }
+enum AppUpdateAction {
+  download,
+  openPackage,
+  restart,
+  openLink,
+  uninstallRequired,
+}
 
 enum ImeBadgeState {
   checking,
@@ -543,7 +549,11 @@ class AppController extends ChangeNotifier {
 
   late bool _appUpdatePrereleases = info.appUpdatePrereleases;
   bool get appUpdatePrereleases => _appUpdatePrereleases;
+  late String _appUpdateRuntime = info.appUpdateRuntime;
+  String get appUpdateRuntime => _appUpdateRuntime;
   AppUpdateDto? appUpdate;
+  MobileKeySoundSettingsDto? mobileKeySounds;
+  bool mobileKeySoundBusy = false;
   bool checkingAppUpdate = false;
   String? appUpdateError;
   bool appUpdateBusy = false;
@@ -558,10 +568,21 @@ class AppController extends ChangeNotifier {
   Timer? _appUpdateRetryTimer;
   DateTime Function() appUpdateClock = DateTime.now;
 
+  bool get appUpdateRequiresUninstall {
+    final update = appUpdate;
+    if (update == null) return false;
+    return update.requiresUninstall ||
+        update.installMode == 'uninstall_required';
+  }
+
   AppUpdateAction get appUpdateAction {
     final update = appUpdate;
-    if (update == null ||
-        (update.installMode != 'package' && update.installMode != 'restart') ||
+    if (update == null) return AppUpdateAction.openLink;
+    if (update.requiresUninstall ||
+        update.installMode == 'uninstall_required') {
+      return AppUpdateAction.uninstallRequired;
+    }
+    if ((update.installMode != 'package' && update.installMode != 'restart') ||
         (isAndroid && _androidAppUpdateSource != 'package') ||
         _appUpdateMissingPackageVersion == update.latestVersion) {
       return AppUpdateAction.openLink;
@@ -575,12 +596,14 @@ class AppController extends ChangeNotifier {
   }
 
   bool get canChangeAppUpdateChannel => !appUpdateBusy && !checkingAppUpdate;
-  bool get canDownloadAppUpdate => canChangeAppUpdateChannel;
+  bool get canDownloadAppUpdate =>
+      canChangeAppUpdateChannel && !appUpdateRequiresUninstall;
   bool get canRunAppUpdate =>
       canChangeAppUpdateChannel &&
       ((!busy && !savingTheme) ||
           appUpdateAction == AppUpdateAction.download ||
-          appUpdateAction == AppUpdateAction.openLink);
+          appUpdateAction == AppUpdateAction.openLink ||
+          appUpdateAction == AppUpdateAction.uninstallRequired);
 
   List<InstalledPackageDto> installedPackages = [];
   List<IsolatedPackageDto> isolatedPackages = [];
@@ -2684,6 +2707,10 @@ class AppController extends ChangeNotifier {
         }),
       if (!isAndroid || storageReady)
         read(() async {
+          mobileKeySounds = await core.getMobileKeySoundSettings();
+        }),
+      if (!isAndroid || storageReady)
+        read(() async {
           if (isAndroid && await android.syncSystemPalette()) {
             themeLibraryRevision++;
             skinRevision++;
@@ -2701,7 +2728,7 @@ class AppController extends ChangeNotifier {
         }),
       ],
     ]);
-    if (isIos || (isAndroid && storageReady)) {
+    if (!isAndroid || storageReady) {
       await _refreshKeyboardLibrary();
     }
     if (isAndroid && !storageReady) {
@@ -2740,6 +2767,7 @@ class AppController extends ChangeNotifier {
         _initializeBridge = null;
         _reduceMotion.value = configured.reduceMotion;
         _appUpdatePrereleases = configured.appUpdatePrereleases;
+        _appUpdateRuntime = configured.appUpdateRuntime;
       }
       await _refreshState(initializeWorkspace: true);
     } catch (failure) {
@@ -2972,6 +3000,44 @@ class AppController extends ChangeNotifier {
       await core.setAppUpdatePrereleases(enabled: enabled);
       if (_disposed) return false;
       _appUpdatePrereleases = enabled;
+      appUpdate = null;
+      appUpdateError = null;
+      appUpdateActionError = null;
+      _appUpdateDownloadedVersion = null;
+      _appUpdateMissingPackageVersion = null;
+      _lastAppUpdateSuccess = null;
+      _lastAppUpdateAttempt = null;
+      return true;
+    } catch (failure) {
+      if (!_disposed) {
+        showToast(
+          AppStrings.appUpdateChannelSaveFailure(
+            PlatformDispatcher.instance.locale,
+            errorText(failure),
+          ),
+        );
+      }
+      return false;
+    } finally {
+      appUpdateBusy = false;
+      _changed();
+    }
+  }
+
+  Future<bool> setAppUpdateRuntime(String runtime) async {
+    final normalized = runtime.trim().toLowerCase();
+    if (_disposed ||
+        !canChangeAppUpdateChannel ||
+        _appUpdateRuntime == normalized ||
+        (normalized != 'flutter' && normalized != 'exact')) {
+      return false;
+    }
+    appUpdateBusy = true;
+    _changed();
+    try {
+      final saved = await core.setAppUpdateRuntime(runtimeName: normalized);
+      if (_disposed) return false;
+      _appUpdateRuntime = saved;
       appUpdate = null;
       appUpdateError = null;
       appUpdateActionError = null;
@@ -5719,6 +5785,225 @@ class AppController extends ChangeNotifier {
 
   Future<bool> saveAndroid(Map<String, Object> patch) => _saveAndroid(patch);
 
+  Future<bool> saveMobileKeySounds({
+    required bool enabled,
+    required int volume,
+    required String profile,
+    bool preview = false,
+  }) async {
+    if (_disposed || mobileKeySoundBusy) return false;
+    mobileKeySoundBusy = true;
+    _changed();
+    try {
+      if (isAndroid) await _requireStorage();
+      mobileKeySounds = await core.setMobileKeySoundSettings(
+        enabled: enabled,
+        volume: volume.clamp(0, 100),
+        profile: profile,
+      );
+      if (isIos || (isAndroid && storageReady)) {
+        androidSettings = await core.getAndroidImeInputSettings();
+      }
+      if (preview && enabled) {
+        unawaited(previewMobileKeySound(profile));
+      }
+      return true;
+    } catch (failure) {
+      if (!_disposed) showToast(errorText(failure));
+      return false;
+    } finally {
+      mobileKeySoundBusy = false;
+      _changed();
+    }
+  }
+
+  Future<bool> uploadCustomKeySoundToLibrary() async {
+    if (_disposed || mobileKeySoundBusy) return false;
+    final picked = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: '按键音效音频',
+          extensions: ['wav', 'mp3', 'm4a', 'caf', 'ogg'],
+        ),
+      ],
+    );
+    if (picked == null || picked.path.isEmpty || _disposed) return false;
+    mobileKeySoundBusy = true;
+    _changed();
+    try {
+      if (isAndroid) await _requireStorage();
+      final saved = await core.addCustomKeySoundToLibrary(
+        sourcePath: picked.path,
+        displayName: picked.name.isNotEmpty ? picked.name : null,
+      );
+      if (_disposed) return false;
+      mobileKeySounds = saved;
+      showToast(saved.message.isNotEmpty ? saved.message : '已上传音频到音频库');
+      return true;
+    } catch (failure) {
+      if (!_disposed) showToast(errorText(failure));
+      return false;
+    } finally {
+      mobileKeySoundBusy = false;
+      _changed();
+    }
+  }
+
+  Future<bool> deleteCustomKeySoundFromLibrary(String filename) async {
+    if (_disposed || mobileKeySoundBusy) return false;
+    mobileKeySoundBusy = true;
+    _changed();
+    try {
+      if (isAndroid) await _requireStorage();
+      final saved = await core.deleteCustomKeySoundFromLibrary(
+        filename: filename,
+      );
+      if (_disposed) return false;
+      mobileKeySounds = saved;
+      if (isIos || (isAndroid && storageReady)) {
+        androidSettings = await core.getAndroidImeInputSettings();
+      }
+      showToast(saved.message.isNotEmpty ? saved.message : '已删除自定义音频');
+      return true;
+    } catch (failure) {
+      if (!_disposed) showToast(errorText(failure));
+      return false;
+    } finally {
+      mobileKeySoundBusy = false;
+      _changed();
+    }
+  }
+
+  Future<bool> setMobileKeySoundSlot(String slot, String selection) async {
+    if (_disposed || mobileKeySoundBusy) return false;
+    mobileKeySoundBusy = true;
+    _changed();
+    try {
+      if (isAndroid) await _requireStorage();
+      final saved = await core.setMobileKeySoundSlot(
+        slot: slot,
+        selection: selection,
+      );
+      if (_disposed) return false;
+      mobileKeySounds = saved;
+      if (isIos || (isAndroid && storageReady)) {
+        androidSettings = await core.getAndroidImeInputSettings();
+      }
+      if (selection.isNotEmpty && selection != 'follow') {
+        unawaited(previewMobileKeySound(selection, slot: slot));
+      } else {
+        unawaited(previewMobileKeySound('slot:$slot', slot: slot));
+      }
+      return true;
+    } catch (failure) {
+      if (!_disposed) showToast(errorText(failure));
+      return false;
+    } finally {
+      mobileKeySoundBusy = false;
+      _changed();
+    }
+  }
+
+  Future<void> previewMobileKeySound(
+    String source, {
+    String slot = 'standard',
+  }) async {
+    if (_disposed) return;
+    try {
+      final path = await core.resolveMobileKeySoundPreviewPath(
+        source: source,
+        slot: slot,
+      );
+      final vol = (mobileKeySounds?.volume ?? 100).clamp(0, 100) / 100.0;
+      if (isAndroid) {
+        await android.previewKeySound(path ?? '', vol);
+      } else if (isIos) {
+        await const IosHost().previewKeySound(path ?? '', vol);
+      } else if (path != null && path.isNotEmpty) {
+        if (info.platform == BridgePlatform.macOs) {
+          final gain = vol.clamp(0.05, 1.0).toStringAsFixed(2);
+          await Process.run('afplay', ['-v', gain, path]);
+        } else if (isLinux) {
+          final paplay = await Process.run('paplay', [path]);
+          if (paplay.exitCode != 0) {
+            await Process.run('aplay', ['-q', path]);
+          }
+        } else if (isWindows) {
+          await Process.run(
+            'powershell',
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              r'(New-Object Media.SoundPlayer $env:KEYTAO_SOUND_FILE).PlaySync()',
+            ],
+            environment: {'KEYTAO_SOUND_FILE': path},
+          );
+        }
+      }
+    } catch (_) {
+      // Best-effort preview only.
+    }
+  }
+
+  Future<bool> importCustomKeySound(String slot) async {
+    if (_disposed || mobileKeySoundBusy) return false;
+    final picked = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: '按键音效音频',
+          extensions: ['wav', 'mp3', 'm4a', 'caf', 'ogg'],
+        ),
+      ],
+    );
+    if (picked == null || picked.path.isEmpty || _disposed) return false;
+    mobileKeySoundBusy = true;
+    _changed();
+    try {
+      if (isAndroid) await _requireStorage();
+      final saved = await core.importCustomKeySound(
+        slot: slot,
+        sourcePath: picked.path,
+      );
+      if (_disposed) return false;
+      mobileKeySounds = saved;
+      if (isIos || (isAndroid && storageReady)) {
+        androidSettings = await core.getAndroidImeInputSettings();
+      }
+      showToast(saved.message.isNotEmpty ? saved.message : '已导入自定义按键音效');
+      return true;
+    } catch (failure) {
+      if (!_disposed) showToast(errorText(failure));
+      return false;
+    } finally {
+      mobileKeySoundBusy = false;
+      _changed();
+    }
+  }
+
+  Future<bool> clearCustomKeySound(String slot) async {
+    if (_disposed || mobileKeySoundBusy) return false;
+    mobileKeySoundBusy = true;
+    _changed();
+    try {
+      if (isAndroid) await _requireStorage();
+      final saved = await core.clearCustomKeySound(slot: slot);
+      if (_disposed) return false;
+      mobileKeySounds = saved;
+      if (isIos || (isAndroid && storageReady)) {
+        androidSettings = await core.getAndroidImeInputSettings();
+      }
+      showToast(saved.message.isNotEmpty ? saved.message : '已清除自定义按键音效');
+      return true;
+    } catch (failure) {
+      if (!_disposed) showToast(errorText(failure));
+      return false;
+    } finally {
+      mobileKeySoundBusy = false;
+      _changed();
+    }
+  }
+
   Future<bool> setKeyboardFlushBottom(bool enabled) => run(() async {
     await android.setKeyboardFlushBottom(enabled);
     ime = {...?ime, 'keyboardFlushBottom': enabled};
@@ -5779,6 +6064,11 @@ class AppController extends ChangeNotifier {
     androidSettings = await core.setAndroidImeInputSettings(
       settings: patchAndroidSettings(current, patch),
     );
+    if (isIos || (isAndroid && storageReady)) {
+      try {
+        mobileKeySounds = await core.getMobileKeySoundSettings();
+      } catch (_) {}
+    }
     if (resetKeyboardLayout) {
       pendingRecommendedKeyboards = [];
       await _refreshKeyboardLibrary();
@@ -6461,6 +6751,9 @@ class AppController extends ChangeNotifier {
             return false;
           }
           if (!isWindows) await _open(path);
+          return true;
+        case AppUpdateAction.uninstallRequired:
+          await _open(update.releaseUrl);
           return true;
         case AppUpdateAction.openLink:
           await _open(
