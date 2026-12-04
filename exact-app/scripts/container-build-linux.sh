@@ -17,7 +17,7 @@ tar -C /app \
   --exclude='third_party/exact/target' \
   --exclude='.git' \
   -cf - Cargo.toml Cargo.lock .cargo crates \
-  docs/themes/recipes packaging/icons packaging/linux scripts \
+  docs/themes/recipes flutter_app/assets packaging/icons packaging/linux scripts \
   exact-app third_party/exact \
   | tar -C "$WORK_DIR" -xf -
 

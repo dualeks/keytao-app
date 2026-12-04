@@ -190,7 +190,7 @@ public static class KeyTaoExactResourceProbe {
             $loadDefaultSize
         )
         if ($icon -eq [IntPtr]::Zero) {
-            throw "Windows binary does not contain icon resource $ResourceId: $Binary"
+            throw "Windows binary does not contain icon resource ${ResourceId}: $Binary"
         }
         [KeyTaoExactResourceProbe]::DestroyIcon($icon) | Out-Null
     } finally {
