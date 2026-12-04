@@ -131,6 +131,7 @@ component SkinTab
 
   // Visual Mobile Keyboard Layout Editor local state
   state kbEditLayer = "rows"
+  state kbEditPane = "key"
   state kbSelRow = 0
   state kbSelCol = 0
   state kbShowRawJson = false
@@ -359,6 +360,9 @@ component SkinTab
     kbSelCol = 0
     keyDraftLoaded = false
 
+  action setKbEditPane(pane: string)
+    kbEditPane = pane
+
   action loadMetaDraftsIfNeeded
     if kbMetaLoadedId != keyboardDoc.id
       kbMetaLoadedId = keyboardDoc.id
@@ -415,6 +419,7 @@ component SkinTab
     onMutateKeyboardDoc(keyboardDoc.id, kbEditLayer, 0, 0, "update_layout", payload)
 
   action selectKbEditorKey(r: number, c: number, lbl: string, val: string, aLbl: string, aVal: string, aCmdType: string, aCmdVal: string, aLp: string, aAlts: string, hint: string, bHint: string, wt: number, rSpan: number, st: string, cType: string, cVal: string, sUp: string, sDown: string, sLeft: string, sRight: string, lp: string, alts: string, isSb: bool)
+    kbEditPane = "key"
     kbSelRow = r
     kbSelCol = c
     keyDraftLoaded = true
@@ -1755,203 +1760,214 @@ component SkinTab
                         button press=commitKbRawJson disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="kb-raw-json-save"
                           text "保存并应用 JSON"
                   else
-                    // 1) Layout Global Settings Bar (numberRow, hintAlign, bottomHintAlign, height, gaps, inset)
-                    column padding=12 border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=10
-                      row gap=8 align-items="center" flex-wrap="wrap"
-                        input value=(kbMetaLoadedId == keyboardDoc.id ? kbNameDraft : keyboardDoc.name) input=editKbName placeholder="布局名称" aria-label="键盘名称" flex=1 min-width=140
-                        input value=(kbMetaLoadedId == keyboardDoc.id ? kbDescDraft : keyboardDoc.description) input=editKbDesc placeholder="布局说明（可选）" aria-label="键盘说明" flex=2 min-width=180
-                        button press=saveKbLayoutMeta disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="kb-save-meta"
-                          text "保存布局参数"
+                    // Two-pane desktop workbench: phone-proportioned key grid (left, max 400px) + inspector / layout settings (right)
+                    view display="grid" grid-template-columns=(isWide ? "minmax(340px, 400px) minmax(0, 1fr)" : "minmax(0, 1fr)") gap=16 align-items="start"
+                      // Left Pane: Layer Switcher + Phone-Proportioned Clickable Key Grid + Row/Key Structure Actions
+                      column gap=10 align-items="stretch"
+                        row role="radiogroup" aria-label="编辑键盘层" accent-color=p.accent -exact-control-size="mini" width="100%"
+                          button role="radio" aria-checked=(kbEditLayer == "rows") press=setKbEditLayer("rows") testId="kb-layer-rows"
+                            text `中文 (${keyboardDoc.rows.length})`
+                          button role="radio" aria-checked=(kbEditLayer == "ascii") press=setKbEditLayer("ascii") testId="kb-layer-ascii"
+                            text `英文 (${keyboardDoc.asciiRows.length})`
+                          button role="radio" aria-checked=(kbEditLayer == "numbers") press=setKbEditLayer("numbers") testId="kb-layer-numbers"
+                            text `数字 (${keyboardDoc.numberRows.length})`
+                          button role="radio" aria-checked=(kbEditLayer == "symbols") press=setKbEditLayer("symbols") testId="kb-layer-symbols"
+                            text `符号 (${keyboardDoc.symbolRows.length})`
 
-                      view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=10
-                        column gap=4
-                          text "数字行模式 (numberRow)" font-size=11 font-weight=600 color=p.muted
-                          select value=(kbMetaLoadedId == keyboardDoc.id ? kbNumberRowDraft : keyboardDoc.numberRow) change=setKbNumberRow aria-label="数字行模式" width="100%"
-                            option "自动独立数字行 (auto)" value="auto"
-                            option "内嵌到首行 (embedded)" value="embedded"
-                            option "隐藏数字行 (hidden)" value="hidden"
-                        column gap=4
-                          text "顶部提示对齐 (hintAlign)" font-size=11 font-weight=600 color=p.muted
-                          row role="radiogroup" aria-label="顶部提示对齐" accent-color=p.accent -exact-control-size="mini" width="100%"
-                            for al in ["left", "center", "right"] key=`ha-${al}`
-                              button role="radio" aria-checked=((kbMetaLoadedId == keyboardDoc.id ? kbHintAlignDraft : keyboardDoc.hintAlign) == al) press=setKbHintAlign(al)
-                                text (al == "left" ? "靠左" : (al == "center" ? "居中" : "靠右"))
-                        column gap=4
-                          text "底部提示对齐 (bottomHintAlign)" font-size=11 font-weight=600 color=p.muted
-                          row role="radiogroup" aria-label="底部提示对齐" accent-color=p.accent -exact-control-size="mini" width="100%"
-                            for al in ["left", "center", "right"] key=`bha-${al}`
-                              button role="radio" aria-checked=((kbMetaLoadedId == keyboardDoc.id ? kbBottomHintAlignDraft : keyboardDoc.bottomHintAlign) == al) press=setKbBottomHintAlign(al)
-                                text (al == "left" ? "靠左" : (al == "center" ? "居中" : "靠右"))
+                        column width="100%" max-width=396 box-sizing="border-box" margin-left="auto" margin-right="auto" padding=10 border-radius=14 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline gap=6 testId="kb-editor-grid"
+                          for eRow in editorKbRows key=`edr-${kbEditLayer}-${eRow.index}`
+                            row gap=4 width="100%"
+                              for ek, eki in eRow.keys key=`edk-${kbEditLayer}-${eRow.index}-${eki}`
+                                button press=selectKbEditorKey(ek.rowIdx, ek.colIdx, ek.label, ek.action, ek.asciiLabel, ek.asciiValue, ek.asciiCmdType, ek.asciiCmdValue, ek.asciiLongPressLabel, ek.asciiAlternatesCsv, ek.subLabel, ek.bottomHint, ek.width, ek.rowSpan, ek.styleName, ek.cmdType, ek.cmdValue, ek.swipeUpLabel, ek.swipeDownLabel, ek.swipeLeftLabel, ek.swipeRightLabel, ek.longPressLabel, ek.alternatesCsv, ek.isSpaceOrBackspace)
+                                  flex=ek.width min-width=0 height=40 border-radius=8
+                                  background-color=(kbSelRow == ek.rowIdx and kbSelCol == ek.colIdx ? p.accentSoft : p.surface)
+                                  border-width=(kbSelRow == ek.rowIdx and kbSelCol == ek.colIdx ? 2 : 1) border-style="solid"
+                                  border-color=(kbSelRow == ek.rowIdx and kbSelCol == ek.colIdx ? p.accent : p.hairlineStrong)
+                                  display="flex" flex-direction="column" align-items="center" justify-content="center" gap=0 padding="2px 3px"
+                                  if ek.subLabel != ""
+                                    text ek.subLabel font-size=7.5 color=p.muted align-self=(ek.hintAlign == "left" ? "flex-start" : (ek.hintAlign == "right" ? "flex-end" : "center"))
+                                  text ek.label font-size=(ek.label.length > 3 ? 9.5 : 11.5) font-weight=700 color=(kbSelRow == ek.rowIdx and kbSelCol == ek.colIdx ? p.accent : p.ink)
+                                  if ek.bottomHint != ""
+                                    text ek.bottomHint font-size=7.5 color=p.accent align-self=(ek.bottomHintAlign == "left" ? "flex-start" : (ek.bottomHintAlign == "right" ? "flex-end" : "center"))
 
-                      view display="grid" grid-template-columns=(isWide ? "repeat(4, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
-                        column gap=2
-                          text `键盘高度 ${round(kbMetaLoadedId == keyboardDoc.id ? kbHeightDraft : keyboardDoc.height)} pt` font-size=10 color=p.muted
-                          input type="range" value=(kbMetaLoadedId == keyboardDoc.id ? kbHeightDraft : keyboardDoc.height) min=180 max=360 step=4 change=setKbHeight accent-color=p.accent aria-label="键盘高度" width="100%"
-                        column gap=2
-                          text `水平间距 ${kbMetaLoadedId == keyboardDoc.id ? kbHGapDraft : keyboardDoc.horizontalGap}` font-size=10 color=p.muted
-                          input type="range" value=(kbMetaLoadedId == keyboardDoc.id ? kbHGapDraft : keyboardDoc.horizontalGap) min=0 max=12 step=0.5 change=setKbHGap accent-color=p.accent aria-label="水平间距" width="100%"
-                        column gap=2
-                          text `垂直间距 ${kbMetaLoadedId == keyboardDoc.id ? kbVGapDraft : keyboardDoc.verticalGap}` font-size=10 color=p.muted
-                          input type="range" value=(kbMetaLoadedId == keyboardDoc.id ? kbVGapDraft : keyboardDoc.verticalGap) min=0 max=14 step=0.5 change=setKbVGap accent-color=p.accent aria-label="垂直间距" width="100%"
-                        column gap=2
-                          text `外边距 ${kbMetaLoadedId == keyboardDoc.id ? kbInsetDraft : keyboardDoc.outerInset}` font-size=10 color=p.muted
-                          input type="range" value=(kbMetaLoadedId == keyboardDoc.id ? kbInsetDraft : keyboardDoc.outerInset) min=0 max=16 step=0.5 change=setKbInset accent-color=p.accent aria-label="外边距" width="100%"
+                        row gap=5 align-items="center" flex-wrap="wrap" justify-content="center"
+                          button press=runKbStructOp("insert_left") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                            text "+左键"
+                          button press=runKbStructOp("insert_right") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                            text "+右键"
+                          button press=runKbStructOp("move_left") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                            text "←移"
+                          button press=runKbStructOp("move_right") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                            text "移→"
+                          button press=runKbStructOp("delete_key") disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="mini"
+                            text "删键"
+                          button press=runKbStructOp("insert_row_above") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                            text "+上行"
+                          button press=runKbStructOp("insert_row_below") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                            text "+下行"
+                          button press=runKbStructOp("delete_row") disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="mini"
+                            text "删行"
 
-                    // 2) Active Layer Selector (CN rows / EN asciiRows / Numbers / Symbols)
-                    row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
-                      row role="radiogroup" aria-label="编辑键盘层" accent-color=p.accent -exact-control-size="small"
-                        button role="radio" aria-checked=(kbEditLayer == "rows") press=setKbEditLayer("rows") testId="kb-layer-rows"
-                          text `中文主键盘 (${keyboardDoc.rows.length}行)`
-                        button role="radio" aria-checked=(kbEditLayer == "ascii") press=setKbEditLayer("ascii") testId="kb-layer-ascii"
-                          text `英文主键盘 (${keyboardDoc.asciiRows.length}行)`
-                        button role="radio" aria-checked=(kbEditLayer == "numbers") press=setKbEditLayer("numbers") testId="kb-layer-numbers"
-                          text `数字层 (${keyboardDoc.numberRows.length}行)`
-                        button role="radio" aria-checked=(kbEditLayer == "symbols") press=setKbEditLayer("symbols") testId="kb-layer-symbols"
-                          text `符号层 (${keyboardDoc.symbolRows.length}行)`
-                      row gap=5 align-items="center" flex-wrap="wrap"
-                        button press=runKbStructOp("insert_left") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                          text "+左键"
-                        button press=runKbStructOp("insert_right") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                          text "+右键"
-                        button press=runKbStructOp("move_left") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                          text "←移"
-                        button press=runKbStructOp("move_right") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                          text "移→"
-                        button press=runKbStructOp("delete_key") disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="mini"
-                          text "删键"
-                        button press=runKbStructOp("insert_row_above") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                          text "+上行"
-                        button press=runKbStructOp("insert_row_below") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                          text "+下行"
-                        button press=runKbStructOp("delete_row") disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="mini"
-                          text "删行"
-
-                    // 3) Clickable Interactive Key Grid
-                    column padding=10 border-radius=12 background-color=p.codeBg gap=6 testId="kb-editor-grid"
-                      for eRow in editorKbRows key=`edr-${kbEditLayer}-${eRow.index}`
-                        row gap=4 width="100%"
-                          for ek, eki in eRow.keys key=`edk-${kbEditLayer}-${eRow.index}-${eki}`
-                            button press=selectKbEditorKey(ek.rowIdx, ek.colIdx, ek.label, ek.action, ek.asciiLabel, ek.asciiValue, ek.asciiCmdType, ek.asciiCmdValue, ek.asciiLongPressLabel, ek.asciiAlternatesCsv, ek.subLabel, ek.bottomHint, ek.width, ek.rowSpan, ek.styleName, ek.cmdType, ek.cmdValue, ek.swipeUpLabel, ek.swipeDownLabel, ek.swipeLeftLabel, ek.swipeRightLabel, ek.longPressLabel, ek.alternatesCsv, ek.isSpaceOrBackspace)
-                              flex=ek.width min-width=0 height=44 border-radius=8
-                              background-color=(kbSelRow == ek.rowIdx and kbSelCol == ek.colIdx ? p.accentSoft : p.surface)
-                              border-width=(kbSelRow == ek.rowIdx and kbSelCol == ek.colIdx ? 2 : 1) border-style="solid"
-                              border-color=(kbSelRow == ek.rowIdx and kbSelCol == ek.colIdx ? p.accent : p.hairlineStrong)
-                              display="flex" flex-direction="column" align-items="center" justify-content="center" gap=0 padding="2px 3px"
-                              if ek.subLabel != ""
-                                text ek.subLabel font-size=8 color=p.muted align-self=(ek.hintAlign == "left" ? "flex-start" : (ek.hintAlign == "right" ? "flex-end" : "center"))
-                              text ek.label font-size=(ek.label.length > 3 ? 10 : 12) font-weight=700 color=(kbSelRow == ek.rowIdx and kbSelCol == ek.colIdx ? p.accent : p.ink)
-                              if ek.bottomHint != ""
-                                text ek.bottomHint font-size=8 color=p.accent align-self=(ek.bottomHintAlign == "left" ? "flex-start" : (ek.bottomHintAlign == "right" ? "flex-end" : "center"))
-
-                    // 4) Selected Key Inspector (Label, Hints, Action, Weight/RowSpan, EN Ascii Override, 4-Way Swipes, Long Press & Alternates)
-                    if keyDraftLoaded
-                      column padding=14 border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.accentBorder gap=10 testId="kb-key-inspector"
+                      // Right Pane: Key Property Inspector | Layout Global Settings Switcher
+                      column gap=10 min-width=0
                         row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
-                          text `按键属性检查器 · 第 ${kbSelRow + 1} 行 第 ${kbSelCol + 1} 列` font-size=13 font-weight=700 color=p.ink
-                          button press=commitKeyChanges disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="kb-save-key-btn"
-                            text "保存按键修改"
+                          row role="radiogroup" aria-label="右侧编辑面板" accent-color=p.accent -exact-control-size="small"
+                            button role="radio" aria-checked=(kbEditPane == "key") press=setKbEditPane("key") testId="kb-pane-key"
+                              text "按键属性"
+                            button role="radio" aria-checked=(kbEditPane == "layout") press=setKbEditPane("layout") testId="kb-pane-layout"
+                              text "整体布局参数"
+                          if kbEditPane == "key" and keyDraftLoaded
+                            button press=commitKeyChanges disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="kb-save-key-btn"
+                              text "保存按键修改"
+                          else if kbEditPane == "layout"
+                            button press=saveKbLayoutMeta disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="kb-save-meta"
+                              text "保存布局参数"
 
-                        view display="grid" grid-template-columns=(isWide ? "repeat(4, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
-                          column gap=3
-                            text "显示文字 (label)" font-size=10 font-weight=600 color=p.muted
-                            input value=kLabelDraft input=editKLabel aria-label="按键显示文字" width="100%"
-                          column gap=3
-                            text "主键值 (value)" font-size=10 font-weight=600 color=p.muted
-                            input value=kValueDraft input=editKValue aria-label="按键主键值" width="100%"
-                          column gap=3
-                            text "顶部提示 (hint)" font-size=10 font-weight=600 color=p.muted
-                            input value=kHintDraft input=editKHint placeholder="上角标" aria-label="顶部提示" width="100%"
-                          column gap=3
-                            text "底部提示 (bottomHint)" font-size=10 font-weight=600 color=p.muted
-                            input value=kBottomHintDraft input=editKBottomHint placeholder="下角标" aria-label="底部提示" width="100%"
+                        if kbEditPane == "layout"
+                          column padding=14 border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=10
+                            row gap=8 align-items="center" flex-wrap="wrap"
+                              input value=(kbMetaLoadedId == keyboardDoc.id ? kbNameDraft : keyboardDoc.name) input=editKbName placeholder="布局名称" aria-label="键盘名称" flex=1 min-width=140
+                              input value=(kbMetaLoadedId == keyboardDoc.id ? kbDescDraft : keyboardDoc.description) input=editKbDesc placeholder="布局说明（可选）" aria-label="键盘说明" flex=2 min-width=160
 
-                        view display="grid" grid-template-columns=(isWide ? "repeat(4, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
-                          column gap=3
-                            text "动作类型 (action.type)" font-size=10 font-weight=600 color=p.muted
-                            select value=kCmdTypeDraft change=setKCmdType aria-label="动作类型" width="100%"
-                              option "输入字符 (input)" value="input"
-                              option "退格 (backspace)" value="backspace"
-                              option "空格 (space)" value="space"
-                              option "回车 (enter)" value="enter"
-                              option "大小写 (shift)" value="shift"
-                              option "中英切换 (keyboardMode)" value="keyboardMode"
-                              option "切换键盘层 (mode)" value="mode"
-                              option "编辑操作 (edit)" value="edit"
-                              option "打开面板 (panel)" value="panel"
-                          column gap=3
-                            text "动作参数 (action.value)" font-size=10 font-weight=600 color=p.muted
-                            input value=kCmdValueDraft input=editKCmdValue placeholder="如 numbers / copy" aria-label="动作参数" width="100%"
-                          column gap=3
-                            text "键帽样式 (style)" font-size=10 font-weight=600 color=p.muted
-                            select value=kStyleDraft change=setKStyle aria-label="键帽样式" width="100%"
-                              option "普通键 (default)" value="default"
-                              option "功能键 (action)" value="action"
-                              option "主确认键 (primary)" value="primary"
-                          column gap=3
-                            text `键宽 ${kWeightDraft} · 跨行 ${round(kRowSpanDraft)}` font-size=10 font-weight=600 color=p.muted
-                            row gap=6 align-items="center"
-                              input type="range" value=kWeightDraft min=0.5 max=5 step=0.25 change=setKWeight accent-color=p.accent aria-label="键宽权重" flex=2 min-width=0
-                              input type="range" value=kRowSpanDraft min=1 max=4 step=1 change=setKRowSpan accent-color=p.accent aria-label="跨行数" flex=1 min-width=0
+                            view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=10
+                              column gap=4
+                                text "数字行模式 (numberRow)" font-size=11 font-weight=600 color=p.muted
+                                select value=(kbMetaLoadedId == keyboardDoc.id ? kbNumberRowDraft : keyboardDoc.numberRow) change=setKbNumberRow aria-label="数字行模式" width="100%"
+                                  option "自动独立数字行 (auto)" value="auto"
+                                  option "内嵌到首行 (embedded)" value="embedded"
+                                  option "隐藏数字行 (hidden)" value="hidden"
+                              column gap=4
+                                text "顶部提示对齐 (hintAlign)" font-size=11 font-weight=600 color=p.muted
+                                row role="radiogroup" aria-label="顶部提示对齐" accent-color=p.accent -exact-control-size="mini" width="100%"
+                                  for al in ["left", "center", "right"] key=`ha-${al}`
+                                    button role="radio" aria-checked=((kbMetaLoadedId == keyboardDoc.id ? kbHintAlignDraft : keyboardDoc.hintAlign) == al) press=setKbHintAlign(al)
+                                      text (al == "left" ? "靠左" : (al == "center" ? "居中" : "靠右"))
+                              column gap=4
+                                text "底部提示对齐 (bottomHintAlign)" font-size=11 font-weight=600 color=p.muted
+                                row role="radiogroup" aria-label="底部提示对齐" accent-color=p.accent -exact-control-size="mini" width="100%"
+                                  for al in ["left", "center", "right"] key=`bha-${al}`
+                                    button role="radio" aria-checked=((kbMetaLoadedId == keyboardDoc.id ? kbBottomHintAlignDraft : keyboardDoc.bottomHintAlign) == al) press=setKbBottomHintAlign(al)
+                                      text (al == "left" ? "靠左" : (al == "center" ? "居中" : "靠右"))
 
-                        view display="grid" grid-template-columns=(isWide ? "repeat(4, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
-                          column gap=3
-                            text "上滑 (swipeUp)" font-size=10 font-weight=600 color=p.muted
-                            input value=kSwipeUpDraft input=editKSwipeUp placeholder="字符或 层:numbers" aria-label="上滑动作" width="100%"
-                          column gap=3
-                            text "下滑 (swipeDown)" font-size=10 font-weight=600 color=p.muted
-                            input value=kSwipeDownDraft input=editKSwipeDown placeholder="字符或 编辑:selectAll" aria-label="下滑动作" width="100%"
-                          if not kIsSpaceOrBs
-                            column gap=3
-                              text "左滑 (swipeLeft)" font-size=10 font-weight=600 color=p.muted
-                              input value=kSwipeLeftDraft input=editKSwipeLeft placeholder="字符或命令" aria-label="左滑动作" width="100%"
-                            column gap=3
-                              text "右滑 (swipeRight)" font-size=10 font-weight=600 color=p.muted
-                              input value=kSwipeRightDraft input=editKSwipeRight placeholder="字符或命令" aria-label="右滑动作" width="100%"
-                          else
-                            column gap=3
-                              text "左右滑动" font-size=10 font-weight=600 color=p.muted
-                              text "空格/退格保留原生光标滑动与滑删手势" font-size=10 color=p.warning
+                            view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=8
+                              column gap=2
+                                text `键盘高度 ${round(kbMetaLoadedId == keyboardDoc.id ? kbHeightDraft : keyboardDoc.height)} pt` font-size=10 color=p.muted
+                                input type="range" value=(kbMetaLoadedId == keyboardDoc.id ? kbHeightDraft : keyboardDoc.height) min=180 max=360 step=4 change=setKbHeight accent-color=p.accent aria-label="键盘高度" width="100%"
+                              column gap=2
+                                text `水平间距 ${kbMetaLoadedId == keyboardDoc.id ? kbHGapDraft : keyboardDoc.horizontalGap}` font-size=10 color=p.muted
+                                input type="range" value=(kbMetaLoadedId == keyboardDoc.id ? kbHGapDraft : keyboardDoc.horizontalGap) min=0 max=12 step=0.5 change=setKbHGap accent-color=p.accent aria-label="水平间距" width="100%"
+                              column gap=2
+                                text `垂直间距 ${kbMetaLoadedId == keyboardDoc.id ? kbVGapDraft : keyboardDoc.verticalGap}` font-size=10 color=p.muted
+                                input type="range" value=(kbMetaLoadedId == keyboardDoc.id ? kbVGapDraft : keyboardDoc.verticalGap) min=0 max=14 step=0.5 change=setKbVGap accent-color=p.accent aria-label="垂直间距" width="100%"
+                              column gap=2
+                                text `外边距 ${kbMetaLoadedId == keyboardDoc.id ? kbInsetDraft : keyboardDoc.outerInset}` font-size=10 color=p.muted
+                                input type="range" value=(kbMetaLoadedId == keyboardDoc.id ? kbInsetDraft : keyboardDoc.outerInset) min=0 max=16 step=0.5 change=setKbInset accent-color=p.accent aria-label="外边距" width="100%"
+                        else if keyDraftLoaded
+                          column padding=14 border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.accentBorder gap=10 testId="kb-key-inspector"
+                            text `按键属性检查器 · 第 ${kbSelRow + 1} 行 第 ${kbSelCol + 1} 列` font-size=13 font-weight=700 color=p.ink
 
-                        view display="grid" grid-template-columns=(isWide ? "repeat(4, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
-                          column gap=3
-                            text "长按动作 (longPress)" font-size=10 font-weight=600 color=p.muted
-                            input value=kLongPressDraft input=editKLongPress placeholder="字符或命令" aria-label="长按动作" width="100%"
-                          column gap=3
-                            text "长按候选弹窗 (逗号分隔)" font-size=10 font-weight=600 color=p.muted
-                            input value=kAltsDraft input=editKAlts placeholder="如 ！,？,……" aria-label="长按候选弹窗" width="100%"
-                          column gap=3
-                            text "英文态标签 (asciiLabel)" font-size=10 font-weight=600 color=p.muted
-                            input value=kAsciiLabelDraft input=editKAsciiLabel placeholder="可选" aria-label="英文态标签" width="100%"
-                          column gap=3
-                            text "英文态值 (asciiValue)" font-size=10 font-weight=600 color=p.muted
-                            input value=kAsciiValueDraft input=editKAsciiValue placeholder="可选" aria-label="英文态值" width="100%"
+                            view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=8
+                              column gap=3
+                                text "显示文字 (label)" font-size=10 font-weight=600 color=p.muted
+                                input value=kLabelDraft input=editKLabel aria-label="按键显示文字" width="100%"
+                              column gap=3
+                                text "主键值 (value)" font-size=10 font-weight=600 color=p.muted
+                                input value=kValueDraft input=editKValue aria-label="按键主键值" width="100%"
+                              column gap=3
+                                text "顶部提示 (hint)" font-size=10 font-weight=600 color=p.muted
+                                input value=kHintDraft input=editKHint placeholder="上角标" aria-label="顶部提示" width="100%"
+                              column gap=3
+                                text "底部提示 (bottomHint)" font-size=10 font-weight=600 color=p.muted
+                                input value=kBottomHintDraft input=editKBottomHint placeholder="下角标" aria-label="底部提示" width="100%"
 
-                        view display="grid" grid-template-columns=(isWide ? "repeat(4, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
-                          column gap=3
-                            text "英文态动作类型 (asciiAction)" font-size=10 font-weight=600 color=p.muted
-                            select value=kAsciiCmdTypeDraft change=setKAsciiCmdType aria-label="英文态动作类型" width="100%"
-                              option "跟随中文主动作" value=""
-                              option "输入字符 (input)" value="input"
-                              option "直出字符 (directInput)" value="directInput"
-                              option "退格 (backspace)" value="backspace"
-                              option "空格 (space)" value="space"
-                              option "回车 (enter)" value="enter"
-                              option "大小写 (shift)" value="shift"
-                              option "中英切换 (keyboardMode)" value="keyboardMode"
-                              option "切换键盘层 (mode)" value="mode"
-                              option "编辑操作 (edit)" value="edit"
-                              option "打开面板 (panel)" value="panel"
-                          column gap=3
-                            text "英文态动作参数" font-size=10 font-weight=600 color=p.muted
-                            input value=kAsciiCmdValueDraft input=editKAsciiCmdValue placeholder="可选参数" aria-label="英文态动作参数" width="100%"
-                          column gap=3
-                            text "英文态长按 (asciiLongPress)" font-size=10 font-weight=600 color=p.muted
-                            input value=kAsciiLongPressDraft input=editKAsciiLongPress placeholder="字符或命令" aria-label="英文态长按" width="100%"
-                          column gap=3
-                            text "英文态长按候选 (逗号分隔)" font-size=10 font-weight=600 color=p.muted
-                            input value=kAsciiAltsDraft input=editKAsciiAlts placeholder="如 !,?,..." aria-label="英文态长按候选" width="100%"
-                    else
-                      text "提示：点击上方键盘网格中的任意一个按键，即可打开详细属性与四向滑动编辑器。" font-size=12 color=p.muted
+                            view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=8
+                              column gap=3
+                                text "动作类型 (action.type)" font-size=10 font-weight=600 color=p.muted
+                                select value=kCmdTypeDraft change=setKCmdType aria-label="动作类型" width="100%"
+                                  option "输入字符 (input)" value="input"
+                                  option "退格 (backspace)" value="backspace"
+                                  option "空格 (space)" value="space"
+                                  option "回车 (enter)" value="enter"
+                                  option "大小写 (shift)" value="shift"
+                                  option "中英切换 (keyboardMode)" value="keyboardMode"
+                                  option "切换键盘层 (mode)" value="mode"
+                                  option "编辑操作 (edit)" value="edit"
+                                  option "打开面板 (panel)" value="panel"
+                              column gap=3
+                                text "动作参数 (action.value)" font-size=10 font-weight=600 color=p.muted
+                                input value=kCmdValueDraft input=editKCmdValue placeholder="如 numbers / copy" aria-label="动作参数" width="100%"
+                              column gap=3
+                                text "键帽样式 (style)" font-size=10 font-weight=600 color=p.muted
+                                select value=kStyleDraft change=setKStyle aria-label="键帽样式" width="100%"
+                                  option "普通键 (default)" value="default"
+                                  option "功能键 (action)" value="action"
+                                  option "主确认键 (primary)" value="primary"
+                              column gap=3
+                                text `键宽 ${kWeightDraft} · 跨行 ${round(kRowSpanDraft)}` font-size=10 font-weight=600 color=p.muted
+                                row gap=6 align-items="center"
+                                  input type="range" value=kWeightDraft min=0.5 max=5 step=0.25 change=setKWeight accent-color=p.accent aria-label="键宽权重" flex=2 min-width=0
+                                  input type="range" value=kRowSpanDraft min=1 max=4 step=1 change=setKRowSpan accent-color=p.accent aria-label="跨行数" flex=1 min-width=0
+
+                            view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=8
+                              column gap=3
+                                text "上滑 (swipeUp)" font-size=10 font-weight=600 color=p.muted
+                                input value=kSwipeUpDraft input=editKSwipeUp placeholder="字符或 层:numbers" aria-label="上滑动作" width="100%"
+                              column gap=3
+                                text "下滑 (swipeDown)" font-size=10 font-weight=600 color=p.muted
+                                input value=kSwipeDownDraft input=editKSwipeDown placeholder="字符或 编辑:selectAll" aria-label="下滑动作" width="100%"
+                              if not kIsSpaceOrBs
+                                column gap=3
+                                  text "左滑 (swipeLeft)" font-size=10 font-weight=600 color=p.muted
+                                  input value=kSwipeLeftDraft input=editKSwipeLeft placeholder="字符或命令" aria-label="左滑动作" width="100%"
+                                column gap=3
+                                  text "右滑 (swipeRight)" font-size=10 font-weight=600 color=p.muted
+                                  input value=kSwipeRightDraft input=editKSwipeRight placeholder="字符或命令" aria-label="右滑动作" width="100%"
+                              else
+                                column gap=3
+                                  text "左右滑动" font-size=10 font-weight=600 color=p.muted
+                                  text "空格/退格保留原生光标滑动与滑删手势" font-size=10 color=p.warning
+
+                            view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=8
+                              column gap=3
+                                text "长按动作 (longPress)" font-size=10 font-weight=600 color=p.muted
+                                input value=kLongPressDraft input=editKLongPress placeholder="字符或命令" aria-label="长按动作" width="100%"
+                              column gap=3
+                                text "长按候选弹窗 (逗号分隔)" font-size=10 font-weight=600 color=p.muted
+                                input value=kAltsDraft input=editKAlts placeholder="如 ！,？,……" aria-label="长按候选弹窗" width="100%"
+                              column gap=3
+                                text "英文态标签 (asciiLabel)" font-size=10 font-weight=600 color=p.muted
+                                input value=kAsciiLabelDraft input=editKAsciiLabel placeholder="可选" aria-label="英文态标签" width="100%"
+                              column gap=3
+                                text "英文态值 (asciiValue)" font-size=10 font-weight=600 color=p.muted
+                                input value=kAsciiValueDraft input=editKAsciiValue placeholder="可选" aria-label="英文态值" width="100%"
+
+                            view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=8
+                              column gap=3
+                                text "英文态动作类型 (asciiAction)" font-size=10 font-weight=600 color=p.muted
+                                select value=kAsciiCmdTypeDraft change=setKAsciiCmdType aria-label="英文态动作类型" width="100%"
+                                  option "跟随中文主动作" value=""
+                                  option "输入字符 (input)" value="input"
+                                  option "直出字符 (directInput)" value="directInput"
+                                  option "退格 (backspace)" value="backspace"
+                                  option "空格 (space)" value="space"
+                                  option "回车 (enter)" value="enter"
+                                  option "大小写 (shift)" value="shift"
+                                  option "中英切换 (keyboardMode)" value="keyboardMode"
+                                  option "切换键盘层 (mode)" value="mode"
+                                  option "编辑操作 (edit)" value="edit"
+                                  option "打开面板 (panel)" value="panel"
+                              column gap=3
+                                text "英文态动作参数" font-size=10 font-weight=600 color=p.muted
+                                input value=kAsciiCmdValueDraft input=editKAsciiCmdValue placeholder="可选参数" aria-label="英文态动作参数" width="100%"
+                              column gap=3
+                                text "英文态长按 (asciiLongPress)" font-size=10 font-weight=600 color=p.muted
+                                input value=kAsciiLongPressDraft input=editKAsciiLongPress placeholder="字符或命令" aria-label="英文态长按" width="100%"
+                              column gap=3
+                                text "英文态长按候选 (逗号分隔)" font-size=10 font-weight=600 color=p.muted
+                                input value=kAsciiAltsDraft input=editKAsciiAlts placeholder="如 !,?,..." aria-label="英文态长按候选" width="100%"
+                        else
+                          column padding=18 border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                            text "提示：点击左侧键盘网格中的任意一个按键，即可在此实时编辑键面、英文映射与四向滑动。" font-size=12 color=p.muted
 
               if renameKbId != ""
                 row gap=8 align-items="center" padding="10px 14px" border-radius=12 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder
