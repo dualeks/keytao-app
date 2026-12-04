@@ -13,6 +13,10 @@ mobile:
       shadowOffsetY: 0
       borderWidth: 1
       borderColor: "#FFFFFF2E"
+      pressEffect: glow
+      pressDuration: 160
+    keyTypes:
+      enter: {backgroundGradientAngle: 135}
   candidateBar:
     background: transparent
     itemBackground: transparent
@@ -41,9 +45,10 @@ light:
         pressedForeground: "#1B2440"
         shadowBlur: 5
         shadowColor: "#7C5CFF33"
+        pressEffectColor: "#7C3AED"
       keyTypes:
         function: {background: "#FFFFFF66"}
-        enter: {background: "#7C3AED", foreground: "#FFFFFF", hintForeground: "#FFFFFF", pressedBackground: "#6725D4", pressedForeground: "#FFFFFF"}
+        enter: {background: "#7C3AED", backgroundGradient: ["#8445F0", "#5F22CF"], foreground: "#FFFFFF", hintForeground: "#FFFFFF", pressedBackground: "#6725D4", pressedForeground: "#FFFFFF"}
       keyClasses:
         accent: {background: "#E1D8FA"}
         accentPunctuation: {background: "#E1D8FA"}
@@ -77,6 +82,8 @@ dark:
   mobile:
     keyboard:
       backgroundGradient: ["#0B1E3B", "#1B5E6B", "#5B2A86"]
+      backgroundTexture: dots
+      backgroundTextureScale: 2
       key:
         background: "#FFFFFF1A"
         foreground: "#EAF6FF"
@@ -86,9 +93,10 @@ dark:
         shadowBlur: 6
         shadowColor: "#3FE0C55C"
         pressedShadowColor: "#B98CFF"
+        pressEffectColor: "#B98CFF"
       keyTypes:
         function: {background: "#FFFFFF12"}
-        enter: {background: "#8654F6", foreground: "#FFFFFF", hintForeground: "#FFFFFF", pressedBackground: "#783EEB", pressedForeground: "#FFFFFF"}
+        enter: {background: "#8654F6", backgroundGradient: ["#7F4BF2", "#5B2FC9"], foreground: "#FFFFFF", hintForeground: "#FFFFFF", pressedBackground: "#783EEB", pressedForeground: "#FFFFFF"}
       keyClasses:
         accent: {background: "#FFFFFF12"}
         accentPunctuation: {background: "#FFFFFF12"}

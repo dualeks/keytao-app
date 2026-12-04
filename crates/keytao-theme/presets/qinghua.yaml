@@ -5,7 +5,9 @@ meta:
   appearance: both
 mobile:
   keyboard:
-    key: {cornerRadius: 8, borderWidth: 1}
+    key: {cornerRadius: 8, borderWidth: 1, highlightColor: "#FFFFFF66", highlightOffsetY: -1, pressEffect: ripple, pressDuration: 160}
+    keyTypes:
+      enter: {pressOverlay: ink}
 light:
   common: {accentColor: "#1F4E9C", backgroundColor: "#F6F8FC"}
   pc:

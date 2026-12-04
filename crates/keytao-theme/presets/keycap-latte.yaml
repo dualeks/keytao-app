@@ -12,6 +12,11 @@ mobile:
       shadowBlur: 0
       shadowColor: "#00000066"
       fontWeight: semibold
+      highlightColor: "#FFFFFF40"
+      highlightOffsetY: -1
+    keyRows:
+      "0": {highlightColor: "#FFFFFF59"}
+      "2": {highlightColor: "#FFFFFF29"}
   candidateBar:
     background: transparent
     itemBackground: transparent
@@ -37,6 +42,7 @@ light:
       background: "#2B211B"
       key:
         background: "#F4EBDD"
+        backgroundGradient: ["#ECE1CF", "#FAF4EA"]
         foreground: "#3A2A20"
         hintForeground: "#594638"
         pressedBackground: "#D4BFA9"
@@ -91,6 +97,7 @@ dark:
       background: "#121214"
       key:
         background: "#3A3A3F"
+        backgroundGradient: ["#333338", "#424247"]
         foreground: "#ECECEC"
         hintForeground: "#BDBDC6"
         pressedBackground: "#494950"

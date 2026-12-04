@@ -9,7 +9,7 @@ common:
     family: "Menlo, SF Mono, Cascadia Mono, Consolas, Droid Sans Mono, DejaVu Sans Mono, Noto Sans Mono, Courier New"
 mobile:
   keyboard:
-    key: {cornerRadius: 1, borderWidth: 1, shadowOffsetY: 0}
+    key: {cornerRadius: 1, borderWidth: 1, shadowOffsetY: 0, pressEffect: glow, pressDuration: 160}
 light:
   common: {accentColor: "#FFB000", backgroundColor: "#0B0A08"}
   pc:
@@ -75,6 +75,7 @@ dark:
   mobile:
     keyboard:
       background: "#000000"
+      backgroundTexture: scanlines
       key:
         background: "#07120A"
         foreground: "#33FF66"
