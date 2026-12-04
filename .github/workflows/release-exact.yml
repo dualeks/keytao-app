@@ -100,7 +100,7 @@ jobs:
             artifacts: |
               dist/keytao-exact-${{ needs.prepare.outputs.version }}-linux-arm64.deb
               dist/keytao-exact-${{ needs.prepare.outputs.version }}-linux-arm64.rpm
-          - platform: macos-26
+          - platform: xcode-27
             os_name: macos
             package_arch: universal
             artifacts: |
@@ -288,6 +288,16 @@ jobs:
         if: matrix.os_name == 'windows'
         shell: pwsh
         run: ./exact-app/scripts/build-windows-exact.ps1 -Arch x64
+
+      - name: Select Xcode 27.2 on macOS
+        if: matrix.os_name == 'macos'
+        shell: bash
+        run: |
+          if [ -d /Applications/Xcode_27.2.app/Contents/Developer ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          fi
+          xcodebuild -version
+          swift --version
 
       - name: Test macOS input context guards
         if: matrix.os_name == 'macos'
