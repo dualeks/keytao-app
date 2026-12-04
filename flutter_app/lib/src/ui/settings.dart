@@ -608,7 +608,7 @@ class _SettingsCardState extends State<SettingsCard> {
               : null,
         ),
         Text(
-          '开启后，最近上屏的文字会发送到 KeyTao 服务器生成联想。',
+          '开启后，最近上屏的文字以及输入中的编码和本地候选会发送到 KeyTao 服务器生成联想。',
           style: context.theme.typography.body.xs.copyWith(
             color: context.theme.colors.mutedForeground,
           ),

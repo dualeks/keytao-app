@@ -2122,6 +2122,7 @@ fn state_json(state: ImeState, accepted: bool) -> String {
         "selEnd": state.sel_end,
         "candidates": state.candidates,
         "prediction": state.prediction,
+        "cloud_start": state.cloud_start,
         "highlightedCandidateIndex": state.highlighted_candidate_index,
         "pageSize": state.page_size,
         "page": state.page,
@@ -2285,6 +2286,7 @@ mod tests {
         receive.recv_timeout(Duration::from_secs(5)).unwrap();
         let prediction = decode(keytao_session_state_json(session));
         assert_eq!(prediction["prediction"], true);
+        assert!(prediction["cloud_start"].is_null());
         assert_eq!(prediction["candidates"][0]["comment"], "☁");
         for key in [
             key_policy::XK_TAB,
@@ -2299,6 +2301,19 @@ mod tests {
         keytao_clear_prediction_context();
         assert_eq!(decode(keytao_session_state_json(session))["prediction"], false);
         assert!(keytao_key_policy_should_bypass(session, key_policy::XK_SPACE, 0));
+
+        // Verify in-composition cloud prediction arrives with cloud_start serialized.
+        for ch in smoke_fixture::CODE.chars() {
+            decode(keytao_session_process_key_json(session, ch as u32, 0));
+        }
+        receive.recv_timeout(Duration::from_secs(5)).unwrap();
+        let composing = decode(keytao_session_state_json(session));
+        assert_eq!(composing["prediction"], false);
+        let cloud_start = composing["cloud_start"].as_u64().expect("cloud_start serialized") as usize;
+        assert!(cloud_start >= 1);
+        assert_eq!(composing["candidates"][cloud_start]["text"], "测试");
+        assert_eq!(composing["candidates"][cloud_start]["comment"], "☁");
+
         keytao_set_state_callback(None, std::ptr::null_mut());
         keytao_destroy_session(session);
         std::fs::remove_dir_all(dir).unwrap();
