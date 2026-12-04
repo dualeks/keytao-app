@@ -1068,6 +1068,50 @@ expect(KeyTaoColorMath.hsv(fromHex: "#GGGGGG") == nil, true, "non-hex digits are
 expect(KeyTaoColorMath.hsv(fromHex: "custom") == nil, true, "the custom swatch sentinel is not a colour")
 expect(KeyTaoColorMath.hsv(fromHex: "+12345") == nil, true, "a signed literal is not a colour")
 
+// Swipe direction and command chain: 4 directions × zh/en × set/unset × below threshold (same table as Android).
+do {
+    func resolve(_ dx: CGFloat, _ dy: CGFloat, _ key: KeyTaoSwipeKey<String>, english: Bool, flick: Bool = true) -> String? {
+        let horizontal = key.swipeLeft != nil || key.swipeRight != nil
+        return keyTaoSwipeCommand(
+            keyTaoSwipeDirection(dx: dx, dy: dy, threshold: 34, horizontalEnabled: horizontal),
+            key: key, english: english, flickKeysEnabled: flick, tap: "tap", input: { "input:\($0)" }
+        )
+    }
+    let set = KeyTaoSwipeKey<String>(swipeUp: "up", swipeDown: "down", swipeLeft: "left", swipeRight: "right",
+                                     asciiLongPress: "asciiLongPress", longPress: "longPress", hint: "1")
+    let unset = KeyTaoSwipeKey<String>(asciiLongPress: "asciiLongPress", longPress: "longPress", hint: "1")
+    let moves: [(String, CGFloat, CGFloat)] = [("up", 0, -40), ("down", 0, 40), ("left", -40, 0), ("right", 40, 0), ("below threshold", 20, -20)]
+    for english in [false, true] {
+        let longPress = english ? "asciiLongPress" : "longPress"
+        let table: [(String, KeyTaoSwipeKey<String>, [String?])] = [
+            ("set", set, ["up", "down", "left", "right", "tap"]),
+            ("unset", unset, [longPress, longPress, "tap", "tap", "tap"]),
+        ]
+        for (name, key, expected) in table {
+            for (move, outcome) in zip(moves, expected) {
+                expect(resolve(move.1, move.2, key, english: english), outcome, "\(name) \(move.0), english=\(english)")
+            }
+        }
+    }
+    expect(resolve(0, -40, KeyTaoSwipeKey<String>(hint: "1"), english: true), "input:1", "a 1-char hint comes before the tail")
+    expect(resolve(0, -40, KeyTaoSwipeKey<String>(hint: "ab"), english: true), "tap", "a longer hint is skipped; the tail is the tap")
+    expect(resolve(0, 40, KeyTaoSwipeKey<String>(), english: true), "tap", "an empty down chain ends at the tap")
+    expect(resolve(0, -40, KeyTaoSwipeKey<String>(asciiLongPress: "asciiLongPress"), english: false), "tap",
+           "asciiLongPress only applies in English")
+    expect(resolve(0, 40, unset, english: true, flick: false), "tap", "flick keys off: an unset swipe down is the tap")
+    expect(resolve(0, 40, set, english: true, flick: false), "down", "flick keys off still honours swipeDown")
+    expect(resolve(0, -40, unset, english: false, flick: false), "longPress", "flick keys off leaves swipe up's chain")
+    let leftOnly = KeyTaoSwipeKey<String>(swipeLeft: "left", longPress: "longPress")
+    expect(resolve(-40, 0, leftOnly, english: false), "left", "a left-only key swipes left")
+    expect(resolve(40, 0, leftOnly, english: false), nil as String?, "its unset right swipe does nothing")
+    expect(keyTaoSwipeDirection(dx: 0, dy: -34, threshold: 34, horizontalEnabled: false), .up, "exactly the threshold is a swipe")
+    expect(keyTaoSwipeDirection(dx: 0, dy: 33.5, threshold: 34, horizontalEnabled: false), .tap, "just below the threshold is a tap")
+    expect(keyTaoSwipeDirection(dx: -34, dy: 0, threshold: 34, horizontalEnabled: true), .left, "exactly the threshold sideways")
+    expect(keyTaoSwipeDirection(dx: 40, dy: 40, threshold: 34, horizontalEnabled: true), .down, "a diagonal tie stays vertical")
+    expect(keyTaoSwipeDirection(dx: 50, dy: 40, threshold: 34, horizontalEnabled: false), .down, "no left/right: dy alone decides")
+    expect(keyTaoSwipeDirection(dx: 50, dy: 10, threshold: 34, horizontalEnabled: false), .tap, "no left/right: sideways is a tap")
+}
+
 if failures.isEmpty {
     print("interaction policy tests passed (\(checks) checks)")
 } else {
