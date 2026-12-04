@@ -15,7 +15,6 @@ tar -C /app \
   --exclude='third_party/exact/.git' \
   --exclude='third_party/exact/node_modules' \
   --exclude='third_party/exact/target' \
-  --exclude='third_party/exact/apps' \
   --exclude='third_party/exact/docs' \
   --exclude='.git' \
   -cf - Cargo.toml Cargo.lock .cargo crates \
@@ -100,8 +99,8 @@ prepare_linux_runtime
 python3 scripts/bundle-libjd-engine.py "linux-$LIBJD_ARCH" "$LINUX_RUNTIME_LIB_DIR" "$LINUX_RUNTIME_DIR"
 
 echo "==> [3/4] Building Exact Linux host binary ($VERSION, ${EXACT_RUST_TOOLCHAIN:-$KEYTAO_RUST_TOOLCHAIN})..."
-bun third_party/exact/scripts/exact.mjs contract build exact-app/app.contract --json
 EXACT_TC="${EXACT_RUST_TOOLCHAIN:-$KEYTAO_RUST_TOOLCHAIN}"
+RUSTUP_TOOLCHAIN="$EXACT_TC" bun third_party/exact/scripts/exact.mjs contract build exact-app/app.contract --json
 RUSTUP_TOOLCHAIN="$EXACT_TC" cargo fetch --manifest-path exact-app/Cargo.toml
 RUSTUP_TOOLCHAIN="$EXACT_TC" \
   EXACT_UPDATE_TRUST=production \
