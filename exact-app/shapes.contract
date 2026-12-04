@@ -1,0 +1,707 @@
+// Shared typed data shapes for KeyTao Exact App.
+// Compiled into Rust structs via `contract::build_rust` (zero manual DTO drift).
+
+shape Viewport
+  width: number
+  height: number
+  prefersColorScheme: string
+
+shape ActionResult
+  ok: bool
+  message: string
+
+shape DeployStepItem
+  packageKey: string
+  packageName: string
+  step: string
+  status: string
+  message: string
+
+shape EventSnapshot
+  seq: number
+  busy: bool
+  stage: string
+  targetKey: string
+  percent: number
+  message: string
+  error: string
+  steps: DeployStepItem[]
+  history: string[]
+
+// Contrast-safe App chrome palette derived directly from the active `keytao-theme` skin.
+shape AppPaletteModel
+  isDark: bool
+  skinName: string
+  ground: string
+  surface: string
+  surfaceAlt: string
+  controlBg: string
+  hairline: string
+  hairlineStrong: string
+  ink: string
+  muted: string
+  subtle: string
+  accent: string
+  accentSoft: string
+  accentBorder: string
+  accentFg: string
+  heroStart: string
+  heroEnd: string
+  success: string
+  successBg: string
+  warning: string
+  warningBg: string
+  danger: string
+  dangerBg: string
+  codeBg: string
+
+shape SchemaQuickItem
+  packageKey: string
+  packageName: string
+  schemaId: string
+  schemaName: string
+  active: bool
+  isCurrentPackage: bool
+
+shape AppSummary
+  platform: string
+  appVersion: string
+  userRoot: string
+  installed: bool
+  deployed: bool
+  activeScheme: string
+  activeSchemeName: string
+  activeSchemeVersion: string
+  activeLogoUri: string
+  appLogoUri: string
+  activeThemeName: string
+  currentSchemaId: string
+  currentSchemaName: string
+  deployWarning: string
+  inputEngine: string
+  engineEnabled: bool
+  libjdAvailable: bool
+  libjdVersion: string
+  migrationPending: bool
+  macosImeInstalled: bool
+  macosImePath: string
+  macosImeMessage: string
+  imeStatusInstalled: bool
+  imeStatusTitle: string
+  imeStatusMessage: string
+  imeStatusDetail: string
+  englishMode: string
+  easyEnReady: bool
+  englishSwitchKey: string
+  englishSwitchSchemaSummary: string
+  candidatePageSize: number
+  accountName: string
+  accountRole: string
+  accountId: number
+  contributionEnabled: bool
+  followAccountSync: bool
+  reduceMotion: bool
+  allInstalledSchemas: SchemaQuickItem[]
+
+shape SchemaItem
+  id: string
+  name: string
+  selected: bool
+
+shape SchemaSwitch
+  schemaId: string
+  name: string
+  label: string
+  value: number
+  enabled: bool
+  onLabel: string
+  offLabel: string
+  isChoice: bool
+  options: string[]
+
+shape ImeUiConfig
+  colorScheme: string
+  orientation: string
+  fontSize: number
+  cornerRadius: number
+  accentColor: string
+  backgroundColor: string
+  panelMaterial: string
+  fontFamily: string
+  panelBgImageId: string
+  embeddedComposition: bool
+  hideCandidatePanel: bool
+  showTrayModeIndicator: bool
+  maxWidth: number
+
+shape KeySoundLibraryItem
+  filename: string
+  name: string
+  sizeLabel: string
+
+shape MobileKeySoundModel
+  enabled: bool
+  volume: number
+  profile: string
+  customStandard: string
+  customDelete: string
+  customSpace: string
+  customReturn: string
+  library: KeySoundLibraryItem[]
+  soundsDir: string
+  message: string
+
+shape RimeSyncConfig
+  installationId: string
+  syncDir: string
+  effectiveSyncDir: string
+  defaultSyncDir: string
+  packageSyncDir: string
+  lastSyncAtLabel: string
+  lastSyncError: string
+
+shape OrphanFileItem
+  path: string
+  sha256: string
+  size: number
+  sizeLabel: string
+
+shape OrphanReportModel
+  count: number
+  totalSizeLabel: string
+  files: OrphanFileItem[]
+  keptBackups: OrphanFileItem[]
+  migrationDirs: OrphanFileItem[]
+
+shape LivePreviewResult
+  ok: bool
+  preedit: string
+  pageSize: number
+  candidates: string[]
+  error: string
+
+shape PackageItem
+  key: string
+  name: string
+  version: string
+  logoUri: string
+  active: bool
+  engine: string
+  source: string
+  supportsUserWords: bool
+  cacheSizeLabel: string
+  hasUpdate: bool
+  latestVersion: string
+  isBuiltin: bool
+  isLocal: bool
+  repoUrl: string
+
+shape PackageSchemaItem
+  id: string
+  name: string
+  selected: bool
+  translators: string
+
+shape UnifiedSchemeItem
+  key: string
+  actionKey: string
+  name: string
+  description: string
+  tag: string
+  tagLabel: string
+  kind: string
+  installed: bool
+  active: bool
+  deployed: bool
+  inCloud: bool
+  cloudId: string
+  cloudSizeLabel: string
+  version: string
+  latestVersion: string
+  hasUpdate: bool
+  engine: string
+  logoUri: string
+  cacheSizeLabel: string
+  repoUrl: string
+  bundledId: string
+  variant: string
+  hasVariants: bool
+  canConfigureSchemas: bool
+  canUploadCloud: bool
+  canDelete: bool
+  supportsUserWords: bool
+  recommended: bool
+  syncEnabled: bool
+
+shape LocalImportGroupItem
+  index: number
+  displayName: string
+  schemaIdsCsv: string
+  schemaNamesSummary: string
+  schemaCount: number
+
+shape LocalImportInspectionModel
+  ready: bool
+  sourcePath: string
+  groups: LocalImportGroupItem[]
+
+shape CatalogSchemeItem
+  key: string
+  name: string
+  tag: string
+  tagLabel: string
+  kind: string
+  description: string
+  repoUrl: string
+  bundledId: string
+  installed: bool
+  active: bool
+
+shape CloudPackageItem
+  id: string
+  schemeKey: string
+  displayName: string
+  version: string
+  sizeLabel: string
+  updatedAt: string
+
+shape AddonItem
+  id: string
+  name: string
+  description: string
+  installed: bool
+  deployed: bool
+  version: string
+  latestVersion: string
+  hasUpdate: bool
+  variant: string
+  repoUrl: string
+
+shape GrammarParamItem
+  key: string
+  label: string
+  description: string
+  unit: string
+  min: number
+  max: number
+  defaultValue: number
+  currentValue: number
+  isBool: bool
+  supported: bool
+
+shape GrammarModelItem
+  id: string
+  name: string
+  shortName: string
+  description: string
+  repoUrl: string
+  isReranker: bool
+  installed: bool
+  version: string
+  sizeLabel: string
+  parameters: GrammarParamItem[]
+
+shape GrammarFamilyItem
+  familyId: string
+  name: string
+  description: string
+  repoUrl: string
+  isReranker: bool
+  variantAId: string
+  variantALabel: string
+  variantAInstalled: bool
+  variantASize: string
+  variantAVersion: string
+  variantBId: string
+  variantBLabel: string
+  variantBInstalled: bool
+  variantBSize: string
+  variantBVersion: string
+  selectedVariantId: string
+  selectedInstalled: bool
+  selectedBound: bool
+  selectedSize: string
+  selectedVersion: string
+  compatible: bool
+  incompatReason: string
+
+shape GrammarOverviewModel
+  available: bool
+  targetPackage: string
+  targetPackageName: string
+  targetSchema: string
+  targetSchemaName: string
+  targetSchemaTranslators: string
+  supportsGrammar: bool
+  supportsReranker: bool
+  targetSchemas: PackageSchemaItem[]
+  activeGrammarId: string
+  activeRerankerId: string
+  models: GrammarModelItem[]
+  families: GrammarFamilyItem[]
+  activeParams: GrammarParamItem[]
+  activeParamModelId: string
+  activeParamModelName: string
+
+shape ThemeItem
+  id: string
+  name: string
+  category: string
+  active: bool
+  builtIn: bool
+  hidden: bool
+  pressEffect: string
+  textureLabel: string
+  lightBg: string
+  lightGradient: string
+  lightFg: string
+  lightAccent: string
+  darkBg: string
+  darkGradient: string
+  darkFg: string
+  darkAccent: string
+  bgImageUri: string
+
+shape SystemFontItem
+  family: string
+  displayName: string
+
+shape KeyboardLibraryItem
+  id: string
+  name: string
+  description: string
+  builtIn: bool
+  active: bool
+  hasMnemonics: bool
+  recommended: bool
+  rowCount: number
+
+shape KeyboardKeyCell
+  rowIdx: number
+  colIdx: number
+  label: string
+  subLabel: string
+  bottomHint: string
+  hintAlign: string
+  bottomHintAlign: string
+  swipeUpLabel: string
+  swipeDownLabel: string
+  swipeLeftLabel: string
+  swipeRightLabel: string
+  longPressLabel: string
+  alternatesCsv: string
+  asciiLabel: string
+  asciiValue: string
+  asciiCmdType: string
+  asciiCmdValue: string
+  asciiLongPressLabel: string
+  asciiAlternatesCsv: string
+  cmdType: string
+  cmdValue: string
+  styleName: string
+  rowSpan: number
+  isSpaceOrBackspace: bool
+  action: string
+  width: number
+  isAction: bool
+  isPrimary: bool
+  bg: string
+  bgGradient: string
+  fg: string
+  hintFg: string
+  pressedBg: string
+  pressedFg: string
+  borderColor: string
+  borderWidth: number
+  cornerRadius: number
+  boxShadow: string
+  pressedBoxShadow: string
+  keepFillOnPress: bool
+  pressEffect: string
+  pressOverlay: string
+  pressNeighbors: string
+  pressEffectColor: string
+
+shape KeyboardRowCells
+  index: number
+  keys: KeyboardKeyCell[]
+
+shape CandidatePreviewRow
+  index: string
+  text: string
+  comment: string
+  selected: bool
+
+// Unified mobile keyboard preview tokens extracted directly from `ResolvedImeTheme.mobile` + `KeyboardDocument`.
+shape KeyboardPreviewModel
+  kbBg: string
+  kbBgGradient: string
+  kbBgGradientEnd: string
+  kbBorder: string
+  kbBgImageUri: string
+  kbTexture: string
+  kbTextureColor: string
+  kbTextureScale: number
+  kbTextureLabel: string
+  toolbarBg: string
+  toolbarFg: string
+  toolbarAccent: string
+  candBarBg: string
+  candSelBg: string
+  candSelFg: string
+  candFg: string
+  keyBg: string
+  keyFg: string
+  keyHintFg: string
+  keyBorder: string
+  keyShadow: string
+  keyShadowBlur: number
+  keyShadowOffsetX: number
+  keyShadowOffsetY: number
+  keyRadius: number
+  pressEffectLabel: string
+  pressOverlayLabel: string
+  pressNeighborsLabel: string
+  hasHighlightLayer: bool
+  hasKeyGradients: bool
+  hasRowOrIdSelectors: bool
+  actionBg: string
+  actionFg: string
+  primaryBg: string
+  primaryFg: string
+  spaceLabel: string
+  skinName: string
+  layoutName: string
+  logoUri: string
+  hintAlign: string
+  bottomHintAlign: string
+  rows: KeyboardRowCells[]
+  asciiRows: KeyboardRowCells[]
+  numberRows: KeyboardRowCells[]
+  symbolRows: KeyboardRowCells[]
+
+shape KeyboardDocModel
+  id: string
+  name: string
+  description: string
+  builtIn: bool
+  current: bool
+  hasMnemonics: bool
+  numberRow: string
+  hintAlign: string
+  bottomHintAlign: string
+  height: number
+  horizontalGap: number
+  verticalGap: number
+  outerInset: number
+  layoutJson: string
+  rows: KeyboardRowCells[]
+  asciiRows: KeyboardRowCells[]
+  numberRows: KeyboardRowCells[]
+  symbolRows: KeyboardRowCells[]
+
+// Live Canvas Engine v2 & press-effects theme editor state for the active appearance target (`light` / `dark`).
+shape ThemeEditorModel
+  target: string
+  themeId: string
+  builtIn: bool
+  kbBackground: string
+  kbOpacity: number
+  kbHasGradient: bool
+  kbGradStop1: string
+  kbGradStop2: string
+  kbGradStop3: string
+  kbGradAngle: number
+  kbTexture: string
+  kbTextureColor: string
+  kbTextureScale: number
+  keyBackground: string
+  keyForeground: string
+  keyHintForeground: string
+  keyPressedBackground: string
+  keyBorderColor: string
+  keyBorderWidth: number
+  keyCornerRadius: number
+  keyHasGradient: bool
+  keyGradStop1: string
+  keyGradStop2: string
+  keyGradStop3: string
+  keyGradAngle: number
+  keyShadowColor: string
+  keyPressedShadowColor: string
+  keyShadowOffsetX: number
+  keyShadowOffsetY: number
+  keyShadowBlur: number
+  keyHighlightColor: string
+  keyHighlightOffsetX: number
+  keyHighlightOffsetY: number
+  keyHighlightBlur: number
+  pressEffect: string
+  pressOverlay: string
+  pressNeighbors: string
+  pressDuration: number
+  pressEffectColor: string
+  mobileBgImage: string
+  fontWeight: string
+  pcBorderColor: string
+  pcBorderWidth: number
+  pcPaddingX: number
+  pcPaddingY: number
+  pcGap: number
+  pcShadow: bool
+  pcCommentPosition: string
+  pcSeparatorVisible: bool
+  pcSeparatorColor: string
+  pcCandBg: string
+  pcCandFg: string
+  pcSelBg: string
+  pcSelFg: string
+  pcModeBg: string
+  pcModeFg: string
+  keyFontScale: number
+  keyHintFontScale: number
+  mobileToolbarBg: string
+  mobileToolbarFg: string
+  mobileToolbarAccent: string
+  mobileCandBarBg: string
+  mobileCandBarFg: string
+  mobileCandSelBg: string
+  mobileCandSelFg: string
+
+shape CandidatePreviewModel
+  panelBg: string
+  panelBgImageUri: string
+  panelMaterial: string
+  fontFamily: string
+  panelBorder: string
+  panelBorderWidth: number
+  panelRadius: number
+  panelPaddingX: number
+  panelPaddingY: number
+  panelGap: number
+  vertical: bool
+  fontSize: number
+  preedit: string
+  preeditColor: string
+  candBg: string
+  candFg: string
+  candLabelColor: string
+  candCommentColor: string
+  selBg: string
+  selFg: string
+  selLabelColor: string
+  selCommentColor: string
+  selIndicatorColor: string
+  candRadius: number
+  separatorVisible: bool
+  separatorColor: string
+  modeBg: string
+  modeFg: string
+  modeBorder: string
+  modeText: string
+  items: CandidatePreviewRow[]
+  keyboard: KeyboardPreviewModel
+  editor: ThemeEditorModel
+
+shape ContributionDraftItem
+  index: number
+  packageKey: string
+  schemaId: string
+  itemCount: number
+  summary: string
+
+shape AccountStatsModel
+  loggedIn: bool
+  batchesCount: number
+  pullRequestsCount: number
+  submittedBatches: number
+  publishedBatches: number
+  syncSummary: string
+  contributionDrafts: ContributionDraftItem[]
+
+shape UserWordItem
+  id: number
+  word: string
+  code: string
+  weight: string
+  compareStatus: string
+  compareNote: string
+  removed: bool
+
+shape DictChainEntry
+  word: string
+  weight: string
+  table: string
+  overridden: bool
+  rank: number
+
+shape DictChainModel
+  code: string
+  entries: DictChainEntry[]
+  candidateCodes: string[]
+
+shape PendingSyncDeletionModel
+  pending: bool
+  localCount: number
+  serverCount: number
+  summary: string
+
+shape SubmissionPreviewModel
+  ready: bool
+  readyCount: number
+  conflictCount: number
+  warningCount: number
+  summary: string
+  details: string[]
+
+shape DictRow
+  word: string
+  code: string
+  weight: string
+  table: string
+  overridden: bool
+
+shape DictPage
+  total: number
+  startRow: number
+  endRow: number
+  totalPages: number
+  tables: string[]
+  rows: DictRow[]
+
+shape AppUpdateModel
+  checked: bool
+  hasUpdate: bool
+  currentVersion: string
+  latestVersion: string
+  tagName: string
+  runtime: string
+  currentRuntime: string
+  channel: string
+  installMode: string
+  requiresUninstall: bool
+  downloaded: bool
+  releaseUrl: string
+  includesPrereleases: bool
+  message: string
+
+shape VersionsInfo
+  appVersion: string
+  appLogoUri: string
+  librimeVersion: string
+  librimeLuaVersion: string
+  openccVersion: string
+  libjdVersion: string
+  dataDir: string
+
+shape LogSnapshot
+  enabled: bool
+  level: string
+  source: string
+  lineCount: number
+  truncated: bool
+  fileCount: number
+  totalSizeLabel: string
+  logDir: string
+  fileEntries: string[]
+  lines: string[]

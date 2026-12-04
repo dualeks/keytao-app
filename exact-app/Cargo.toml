@@ -1,0 +1,31 @@
+[workspace]
+members = ["apple", "linux", "windows", "data"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+version = "6.0.0-alpha.1"
+license = "MIT"
+
+[workspace.dependencies]
+exact-runner = { path = "../third_party/exact/runner" }
+contract = { path = "../third_party/exact/contract/cli" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+dirs = "5"
+base64 = "0.22"
+sha2 = "0.10"
+image = { version = "=0.25.5", default-features = false, features = ["ico", "png", "bmp", "jpeg", "webp"] }
+keytao-app-core = { path = "../crates/keytao-app-core" }
+keytao-core = { path = "../crates/keytao-core" }
+keytao-theme = { path = "../crates/keytao-theme" }
+keytao-schema-logo = { path = "../crates/keytao-schema-logo" }
+
+[patch.crates-io]
+accesskit_windows = { path = "../third_party/exact/vendor/accesskit-windows" }
+taffy = { path = "../third_party/exact/vendor/taffy" }
+parley = { path = "../third_party/exact/vendor/parley" }
+fontique = { path = "../third_party/exact/vendor/fontique" }
+wgpu-hal = { path = "../third_party/exact/vendor/wgpu-hal" }
+librime-sys = { path = "../crates/librime-sys" }

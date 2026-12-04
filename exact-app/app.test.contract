@@ -1,0 +1,31 @@
+test "all five tabs render their studio card layouts cleanly"
+  expect tree has "app"
+  expect tree has "tab-input"
+  expect tree has "tab-scheme"
+  expect tree has "tab-skin"
+  expect tree has "tab-library"
+  expect tree has "tab-about"
+
+  tap "tab-scheme"
+  expect tree has "scheme-search"
+
+  tap "tab-skin"
+  expect tree has "candidate-panel-preview"
+  expect tree has "mode-hint-preview"
+  expect tree has "mobile-keyboard-preview"
+
+  tap "tab-library"
+  expect tree has "add-word-text"
+  expect tree has "dict-search"
+
+  tap "tab-about"
+  expect tree has "version-app"
+
+test "skin workbench toggles dark stage, keyboard mode, and preview query"
+  tap "tab-skin"
+  tap "stage-mode-keyboard"
+  expect tree has "mobile-keyboard-preview"
+  tap "stage-mode-both"
+  tap "preview-dark-toggle"
+  type "preview-query-input" "键道 预览"
+  expect state previewQuery == "键道 预览"

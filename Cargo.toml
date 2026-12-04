@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 # Native builds check out independent Cargo packages under these directories.
-exclude = [".cache", "target"]
+exclude = [".cache", "target", "third_party", "exact-app"]
 members = [
   "crates/keytao-app-core",
   "crates/keytao-app-bridge",

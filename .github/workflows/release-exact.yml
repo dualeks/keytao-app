@@ -1,0 +1,391 @@
+name: Release Exact
+
+'on':
+  push:
+    tags:
+      - 'exact-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Exact version to build (empty = exact-app/Cargo.toml version)'
+        required: false
+        default: ''
+        type: string
+      librime_version:
+        description: 'librime release for this pre-run (empty = scripts/librime-versions.env)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+      rust-toolchain: ${{ steps.metadata.outputs.rust-toolchain }}
+      exact-rust-toolchain: ${{ steps.metadata.outputs.exact-rust-toolchain }}
+      librime-version: ${{ steps.librime.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Resolve Exact version and Rust toolchains
+        id: metadata
+        uses: actions/github-script@v7
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        with:
+          script: |
+            const fs = require('node:fs')
+            const exactCargo = fs.readFileSync('exact-app/Cargo.toml', 'utf8')
+            const exactVersion = exactCargo.match(/^\[workspace\.package\]\s*\n(?:(?!^\[)[\s\S])*?^version\s*=\s*"([^"]+)"/m)?.[1]
+            const version = context.eventName === 'workflow_dispatch'
+              ? process.env.REQUESTED_VERSION.trim() || exactVersion
+              : context.ref.replace(/^refs\/tags\/exact-v/, '')
+            if (!version || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
+              throw new Error('Expected an Exact version such as 6.0.0-alpha.1 (without exact-v)')
+            }
+            const rust = fs.readFileSync('rust-toolchain.toml', 'utf8').match(/^channel\s*=\s*"([^"]+)"/m)?.[1]
+            if (!rust) throw new Error('Missing Rust toolchain pin')
+            const exactRust = fs.readFileSync('third_party/exact/rust-toolchain.toml', 'utf8').match(/^channel\s*=\s*"([^"]+)"/m)?.[1] || rust
+            core.setOutput('version', version)
+            core.setOutput('rust-toolchain', rust)
+            core.setOutput('exact-rust-toolchain', exactRust)
+
+      - name: Resolve librime version
+        id: librime
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REQUESTED_LIBRIME_VERSION: ${{ inputs.librime_version }}
+        run: |
+          set -euo pipefail
+          source scripts/librime-versions.env
+          version="$LIBRIME_VERSION"
+          if [ "$EVENT_NAME" = workflow_dispatch ] && [ -n "$REQUESTED_LIBRIME_VERSION" ]; then
+            version="$REQUESTED_LIBRIME_VERSION"
+          fi
+          if ! [[ "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::Invalid librime release tag"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build-desktop:
+    needs: prepare
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      RUSTUP_TOOLCHAIN: ${{ needs.prepare.outputs.rust-toolchain }}
+      EXACT_RUST_TOOLCHAIN: ${{ needs.prepare.outputs.exact-rust-toolchain }}
+      LIBRIME_VERSION: ${{ needs.prepare.outputs.librime-version }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      EXACT_FEEDBACK: '0'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            os_name: linux
+            package_arch: x64
+            artifacts: |
+              dist/keytao-exact-${{ needs.prepare.outputs.version }}-linux-x64.deb
+              dist/keytao-exact-${{ needs.prepare.outputs.version }}-linux-x64.rpm
+          - platform: ubuntu-24.04-arm
+            os_name: linux
+            package_arch: arm64
+            artifacts: |
+              dist/keytao-exact-${{ needs.prepare.outputs.version }}-linux-arm64.deb
+              dist/keytao-exact-${{ needs.prepare.outputs.version }}-linux-arm64.rpm
+          - platform: macos-26
+            os_name: macos
+            package_arch: universal
+            artifacts: |
+              target/keytao-exact-macos-pkg/keytao-exact-${{ needs.prepare.outputs.version }}-macos.dmg
+              target/keytao-exact-macos-pkg/keytao-exact-${{ needs.prepare.outputs.version }}-macos-arm64.dmg
+              target/keytao-exact-macos-pkg/keytao-exact-${{ needs.prepare.outputs.version }}-macos-x86_64.dmg
+          - platform: windows-latest
+            os_name: windows
+            package_arch: x64
+            artifacts: target/release/bundle/nsis/keytao-exact-${{ needs.prepare.outputs.version }}-windows-x64-setup.exe
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Linux installs Bun inside exact-app/scripts/Dockerfile.linux-builder.
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.os_name != 'linux'
+        with:
+          bun-version: '1.4.2'
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ needs.prepare.outputs.rust-toolchain }}
+          targets: ${{ matrix.os_name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.os_name == 'windows' && 'x86_64-pc-windows-msvc,i686-pc-windows-msvc,aarch64-pc-windows-msvc' || '' }}
+
+      - uses: dtolnay/rust-toolchain@master
+        if: matrix.os_name != 'linux' && needs.prepare.outputs.exact-rust-toolchain != needs.prepare.outputs.rust-toolchain
+        with:
+          toolchain: ${{ needs.prepare.outputs.exact-rust-toolchain }}
+          targets: ${{ matrix.os_name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.os_name == 'windows' && 'x86_64-pc-windows-msvc' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        if: matrix.os_name != 'linux'
+        with:
+          key: exact-${{ matrix.os_name }}-${{ matrix.package_arch }}
+          workspaces: |
+            . -> target
+            exact-app -> exact-app/target
+
+      - name: Install Windows system deps
+        if: matrix.os_name == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $nsisBin = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          $installed = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            choco install 7zip llvm nsis -y --no-progress
+            if ($LASTEXITCODE -in @(0, 3010) -and (Test-Path $nsisBin)) {
+              $installed = $true
+              break
+            }
+            Write-Warning "Chocolatey attempt $attempt failed or NSIS missing (exit $LASTEXITCODE); retrying..."
+            Start-Sleep -Seconds (5 * $attempt)
+          }
+          if (-not $installed) { throw "Windows dependency installation failed (missing $nsisBin)" }
+          $llvmBin = "C:\Program Files\LLVM\bin"
+          $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "LIBCLANG_PATH=$llvmBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsInstall = & $vswhere -latest -products * -property installationPath | Select-Object -First 1
+          $hasArm64 = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+          $hasArm64Ec = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64EC -property installationPath
+          if (-not $hasArm64 -or -not $hasArm64Ec) {
+            $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe"
+            $arguments = @(
+              "modify",
+              "--installPath", $vsInstall,
+              "--add", "Microsoft.VisualStudio.Component.VC.Tools.ARM64",
+              "--add", "Microsoft.VisualStudio.Component.VC.Tools.ARM64EC",
+              "--quiet", "--norestart", "--wait"
+            )
+            $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+            if ($process.ExitCode -notin @(0, 3010)) {
+              throw "Visual Studio ARM64/ARM64EC component installation failed with exit code $($process.ExitCode)"
+            }
+          }
+
+      - name: Read Windows runner image version
+        id: windows-image
+        if: matrix.os_name == 'windows'
+        shell: bash
+        run: printf 'os=%s\nversion=%s\n' "${ImageOS:?}" "${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Windows librime runtimes
+        id: windows-librime
+        if: matrix.os_name == 'windows' && env.LIBRIME_VERSION != 'latest'
+        uses: actions/cache@v4
+        with:
+          path: |
+            vendor/librime/windows-arm64
+            vendor/librime/windows-x64
+            vendor/librime/windows-x86
+          key: windows-librime-${{ runner.os }}-${{ runner.arch }}-${{ steps.windows-image.outputs.os }}-${{ steps.windows-image.outputs.version }}-${{ env.LIBRIME_VERSION }}-${{ hashFiles('scripts/build-librime-windows.ps1', 'scripts/build-windows-ime-lm.sh', 'scripts/prepare-ime-lm.sh', 'scripts/fetch-librime-windows.ps1', 'scripts/build-windows-ime.ps1', 'scripts/librime-versions.env', 'rust-toolchain.toml') }}
+
+      - name: Refresh cached Windows data
+        if: matrix.os_name == 'windows' && steps.windows-librime.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          runtime="vendor/librime/windows-arm64"
+          download() {
+            curl -fsSL --retry 3 --retry-all-errors -H @- "$@" <<< "${GITHUB_TOKEN:+Authorization: Bearer $GITHUB_TOKEN}"
+          }
+          for file in default.yaml key_bindings.yaml punctuation.yaml symbols.yaml; do
+            download "https://raw.githubusercontent.com/rime/rime-prelude/master/$file" -o "$runtime/rime-data/$file"
+          done
+          download https://raw.githubusercontent.com/rime/rime-essay/master/essay.txt -o "$runtime/rime-data/essay.txt"
+          for file in \
+            luna_pinyin.dict.yaml \
+            luna_pinyin.schema.yaml \
+            luna_pinyin_fluency.schema.yaml \
+            luna_pinyin_simp.schema.yaml \
+            luna_pinyin_tw.schema.yaml \
+            luna_quanpin.schema.yaml \
+            pinyin.yaml; do
+            download "https://raw.githubusercontent.com/rime/rime-luna-pinyin/master/$file" -o "$runtime/rime-data/$file"
+          done
+          for file in stroke.dict.yaml stroke.schema.yaml; do
+            download "https://raw.githubusercontent.com/rime/rime-stroke/master/$file" -o "$runtime/rime-data/$file"
+          done
+          for arch in x64 x86; do
+            cp "$runtime"/rime-data/{default.yaml,key_bindings.yaml,punctuation.yaml,symbols.yaml,essay.txt,luna*.yaml,pinyin.yaml,stroke*.yaml} "vendor/librime/windows-$arch/rime-data/"
+          done
+
+      - name: Set Exact build version
+        shell: bash
+        run: |
+          set -euo pipefail
+          node exact-app/scripts/sync-version.mjs --set "$VERSION"
+          node scripts/sync-version.mjs --set "$VERSION"
+          cargo update --workspace
+          cargo update --manifest-path exact-app/Cargo.toml --workspace
+
+      - name: Verify Exact Contract pages
+        if: matrix.os_name != 'linux'
+        shell: bash
+        run: bun third_party/exact/scripts/exact.mjs contract build exact-app/app.contract --json
+
+      - name: Point Docker at the runner DNS
+        if: matrix.os_name == 'linux'
+        shell: bash
+        run: |
+          dns=$(resolvectl dns | grep -oE '[0-9]+(\.[0-9]+){3}' | sort -u | jq -R . | jq -sc .)
+          [[ "$dns" != "[]" ]] || { resolvectl dns; exit 1; }
+          conf=/etc/docker/daemon.json
+          { sudo cat "$conf" 2>/dev/null || echo '{}'; } | jq --argjson dns "$dns" '.dns = $dns' | sudo tee "$conf.new"
+          sudo mv "$conf.new" "$conf"
+          sudo systemctl restart docker
+
+      - name: Build Exact Linux packages
+        if: matrix.os_name == 'linux'
+        shell: bash
+        run: exact-app/scripts/build-linux.sh
+
+      - name: Build native Windows setup helper
+        if: matrix.os_name == 'windows'
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = "$env:RUSTFLAGS -C target-feature=+crt-static".Trim()
+          cargo build --locked -p keytao-setup-helper --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Setup helper build failed" }
+
+      - name: Test Windows installer process checks
+        if: matrix.os_name == 'windows'
+        shell: powershell
+        run: |
+          ./packaging/windows/tests/check_running_processes_test.ps1 -SetupHelper "target/x86_64-pc-windows-msvc/release/keytao-setup-helper.exe"
+          ./packaging/windows/tests/running_processes_gate_test.ps1 -MakeNsis "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          ./packaging/windows/tests/replace_payload_test.ps1 -MakeNsis "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+
+      - name: Build and verify Exact Windows installer
+        if: matrix.os_name == 'windows'
+        shell: pwsh
+        run: ./exact-app/scripts/build-windows-exact.ps1 -Arch x64
+
+      - name: Test macOS input context guards
+        if: matrix.os_name == 'macos'
+        shell: bash
+        run: bash crates/keytao-macos-ime/test-input-context.sh
+
+      - name: Build Exact macOS installers
+        if: matrix.os_name == 'macos'
+        shell: bash
+        run: exact-app/scripts/package-macos-release.sh --all-archs
+
+      - name: Verify Exact macOS installers
+        if: matrix.os_name == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for suffix in '' -arm64 -x86_64; do
+            arch="${suffix#-}"
+            package="target/keytao-exact-macos-pkg/keytao-exact-${VERSION}-macos${suffix}"
+            exact-app/scripts/verify-macos-pkg.sh "$package.pkg" "${arch:-universal}"
+            scripts/verify-macos-dmg.sh "$package.dmg" "$package.pkg"
+          done
+
+      - name: Upload Exact desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-${{ matrix.os_name }}-${{ matrix.package_arch }}
+          path: ${{ matrix.artifacts }}
+          if-no-files-found: error
+
+  create-release:
+    needs: [prepare, build-desktop]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/exact-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-exact-release-${{ github.ref }}
+      cancel-in-progress: false
+    outputs:
+      release-id: ${{ steps.create.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release-download-table.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist/release-upload
+          merge-multiple: true
+
+      - id: create
+        uses: actions/github-script@v7
+        env:
+          EXACT_VERSION: ${{ needs.prepare.outputs.version }}
+        with:
+          script: |
+            const tag = context.ref.replace('refs/tags/', '')
+            const version = process.env.EXACT_VERSION
+            const releases = await github.paginate(github.rest.repos.listReleases, {
+              ...context.repo,
+              per_page: 100,
+            })
+            const matches = releases.filter(release => release.tag_name === tag)
+            if (matches.length > 1 || matches.some(release => !release.draft)) {
+              throw new Error(`Cannot publish ${tag}: a published release or multiple drafts already exist`)
+            }
+            if (matches.length === 1) return matches[0].id
+
+            const { data } = await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tag,
+              name: `KeyTao (Exact) ${tag}`,
+              generate_release_notes: true,
+              draft: true,
+              prerelease: version.includes('-'),
+              make_latest: 'false',
+            })
+            return data.id
+
+      - name: Upload all Exact assets to release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/release-upload/* --clobber
+
+      - name: Add download table to Exact release notes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          notes_dir=$(mktemp -d)
+          gh release view "$GITHUB_REF_NAME" --json body -q .body | head -c -1 > "$notes_dir/current.md"
+          node scripts/release-download-table.mjs "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$VERSION" dist/release-upload "$notes_dir/current.md" > "$notes_dir/updated.md"
+          gh release edit "$GITHUB_REF_NAME" --notes-file "$notes_dir/updated.md"
+
+      - name: Publish Exact release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest=false

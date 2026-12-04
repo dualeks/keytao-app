@@ -1,0 +1,26 @@
+[package]
+name = "exact-app-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+build = "build.rs"
+
+[[bin]]
+name = "exact-app-linux"
+path = "src/main.rs"
+
+[dependencies]
+ibex2-sqlite = { path = "../../third_party/exact/vendor/ibex/crates/ibex2-sqlite" }
+exact-logic = { path = "../../third_party/exact/logic" }
+exact-linux = { path = "../../third_party/exact/host/linux" }
+exact-painted = { path = "../../third_party/exact/host/painted" }
+exact-data-host = { path = "../../third_party/exact/data/host" }
+exact-app-data = { path = "../data", features = ["runtime"] }
+
+[target.'cfg(unix)'.dependencies]
+exact-linux-update = { path = "../../third_party/exact/host/linux-update" }
+
+[build-dependencies]
+exact-bake = { path = "../../third_party/exact/bake" }
+exact-app-data = { path = "../data" }

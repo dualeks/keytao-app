@@ -1,0 +1,22 @@
+[package]
+name = "exact-app-apple"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+build = "build.rs"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+ibex2-sqlite = { path = "../../third_party/exact/vendor/ibex/crates/ibex2-sqlite" }
+exact-logic = { path = "../../third_party/exact/logic" }
+exact-apple = { path = "../../third_party/exact/host/apple" }
+exact-apple-update = { path = "../../third_party/exact/host/apple-update" }
+exact-data-host = { path = "../../third_party/exact/data/host" }
+exact-app-data = { path = "../data", features = ["runtime"] }
+
+[build-dependencies]
+exact-bake = { path = "../../third_party/exact/bake" }
+exact-app-data = { path = "../data" }

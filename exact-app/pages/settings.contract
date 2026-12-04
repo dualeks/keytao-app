@@ -1,0 +1,419 @@
+use AppPaletteModel, AppSummary, EventSnapshot, ImeUiConfig, MobileKeySoundModel, OrphanReportModel, RimeSyncConfig from "../shapes.contract"
+
+component SettingsTab
+  props
+    p: AppPaletteModel
+    isWide: bool
+    isCompact: bool
+    summary: AppSummary
+    imeUi: ImeUiConfig
+    mobileKeySounds: MobileKeySoundModel
+    rimeSync: RimeSyncConfig
+    orphans: OrphanReportModel
+    feed: EventSnapshot
+    busy: bool
+    notice: string
+    onToggleEngine: action
+    onSetInputEngine: action
+    onImportLibjd: action
+    onSetEnglishMode: action
+    onSetEnglishSwitchKey: action
+    onSetShowTray: action
+    onSetReduceMotion: action
+    onSetMobileKeySounds: action
+    onUploadKeySoundToLibrary: action
+    onDeleteKeySoundFromLibrary: action
+    onSetKeySoundSlot: action
+    onPreviewKeySound: action
+    onSaveRimeSync: action
+    onPickRimeSyncDir: action
+    onNewRimeId: action
+    onSyncRime: action
+    onTrashOrphans: action
+    onTrashSelectedOrphans: action
+    onOpenDirectory: action
+
+  state syncIdDraft = ""
+  state syncDirDraft = ""
+  state syncDraftEdited = false
+  state customSwitchKeyDraft = ""
+  state selectedOrphanPaths = ""
+  state includeKeptBackups = false
+
+  derive activeSyncId = syncDraftEdited ? syncIdDraft : rimeSync.installationId
+  derive activeSyncDir = syncDraftEdited ? syncDirDraft : (rimeSync.syncDir != "" ? rimeSync.syncDir : rimeSync.defaultSyncDir)
+  derive isMac = summary.platform == "macos"
+  derive altName = isMac ? "Option" : "Alt"
+  derive hasAnyCustomSound = mobileKeySounds.customStandard != "" or mobileKeySounds.customDelete != "" or mobileKeySounds.customSpace != "" or mobileKeySounds.customReturn != ""
+  derive selectedOrphanList = selectedOrphanPaths == "" ? [] : selectedOrphanPaths.split("\n")
+
+  action editCustomSwitchKey(v: string)
+    customSwitchKeyDraft = v
+
+  action applyCustomSwitchKey
+    if customSwitchKeyDraft.trim() != ""
+      onSetEnglishSwitchKey(customSwitchKeyDraft.trim())
+      customSwitchKeyDraft = ""
+
+  action toggleOrphanPath(path: string, checked: bool)
+    let next = checked ? (selectedOrphanList.includes(path) ? selectedOrphanList : selectedOrphanList.concat([path])) : selectedOrphanList.filter(x => x != path)
+    selectedOrphanPaths = next.join("\n")
+
+  action toggleIncludeKeptBackups(on: bool)
+    includeKeptBackups = on
+
+  action selectAllOrphans
+    selectedOrphanPaths = orphans.files.map(f => f.path).concat(orphans.migrationDirs.map(d => d.path)).join("\n")
+
+  action clearSelectedOrphans
+    selectedOrphanPaths = ""
+    includeKeptBackups = false
+
+  action submitTrashSelected
+    onTrashSelectedOrphans(selectedOrphanPaths, includeKeptBackups)
+    selectedOrphanPaths = ""
+    includeKeptBackups = false
+
+  action submitSyncNow
+    let id = activeSyncId
+    let dir = activeSyncDir == rimeSync.defaultSyncDir ? "" : activeSyncDir
+    syncDraftEdited = false
+    onSyncRime(id, dir)
+
+  action editSyncId(v: string)
+    if not syncDraftEdited
+      syncDirDraft = rimeSync.syncDir != "" ? rimeSync.syncDir : rimeSync.defaultSyncDir
+      syncDraftEdited = true
+    syncIdDraft = v
+
+  action editSyncDir(v: string)
+    if not syncDraftEdited
+      syncIdDraft = rimeSync.installationId
+      syncDraftEdited = true
+    syncDirDraft = v
+
+  action resetSyncDirDefault
+    let id = activeSyncId
+    syncIdDraft = id
+    syncDirDraft = ""
+    syncDraftEdited = false
+    onSaveRimeSync(id, "")
+
+  action submitSaveSync
+    let id = activeSyncId
+    let dir = activeSyncDir == rimeSync.defaultSyncDir ? "" : activeSyncDir
+    syncDraftEdited = false
+    onSaveRimeSync(id, dir)
+
+  action toggleKeySoundEnabled(on: bool)
+    onSetMobileKeySounds(on, mobileKeySounds.volume, mobileKeySounds.profile)
+
+  action changeKeySoundVolume(v: number)
+    onSetMobileKeySounds(mobileKeySounds.enabled, v, mobileKeySounds.profile)
+
+  action pickKeySoundProfile(prof: string)
+    let nextEnabled = prof == "system" ? mobileKeySounds.enabled : true
+    onSetMobileKeySounds(nextEnabled, mobileKeySounds.volume, prof)
+    if prof != "system"
+      onPreviewKeySound(prof, "standard")
+
+  action selectSlotSound(slot: string, selection: string)
+    onSetKeySoundSlot(slot, selection)
+    if selection == ""
+      onPreviewKeySound(`slot:${slot}`, slot)
+    else if selection != "system"
+      onPreviewKeySound(selection, slot)
+
+  view
+    column flex=1 min-height=0 display="flex" flex-direction="column" background-color=p.ground
+      scroll id="content-settings" flex=1 min-height=0 overflow-y="auto"
+        column width="100%" max-width="64rem" margin-left="auto" margin-right="auto" padding-top="calc(var(--exact-safe-area-inset-top) + 16px)" padding-left=24 padding-right=24 padding-bottom=36 gap=18 box-sizing="border-box"
+          // Consistent Live Liquid Glass Progress / Notice Banner
+          if feed.busy or feed.error != "" or notice != ""
+            row gap=12 align-items="center" padding="12px 16px" border-radius=14
+              backgroundMaterial="glass" -exact-glass-tint=(feed.error != "" ? p.dangerBg : p.accentSoft)
+              if feed.busy
+                progress value=feed.percent max=100 aria-label="任务进度" width=120
+              column flex=1 min-width=0 gap=2
+                if feed.error != ""
+                  text feed.error color=p.danger font-size=13 font-weight=500 testId="settings-error"
+                else if feed.busy and feed.message != ""
+                  text feed.message color=p.ink font-size=13 font-weight=500 testId="settings-progress-msg"
+                else if notice != ""
+                  text notice color=p.ink font-size=13 font-weight=500 testId="settings-notice"
+
+          // Row 1: System IME & Algorithm Engine + English & Switch Key Settings
+          view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=16
+            // Card 1: System IME & Algorithm Engine
+            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+              box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=14
+              row align-items="center" justify-content="space-between"
+                text (summary.imeStatusTitle != "" ? summary.imeStatusTitle : "系统输入法与引擎") font-size=15 font-weight=700 color=p.ink
+                row gap=6 align-items="center" padding="3px 10px" border-radius=999 background-color=(summary.imeStatusInstalled ? p.successBg : p.warningBg)
+                  view width=6 height=6 border-radius=3 background-color=(summary.imeStatusInstalled ? p.success : p.warning)
+                  text (summary.imeStatusInstalled ? "系统输入法就绪" : "未就绪") font-size=11 font-weight=600 color=(summary.imeStatusInstalled ? p.success : p.warning)
+
+              column padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=4
+                text "系统输入法组件状态" font-size=12 font-weight=600 color=p.ink
+                text (summary.imeStatusMessage != "" ? summary.imeStatusMessage : summary.macosImeMessage) font-size=12 color=p.muted
+                if summary.imeStatusDetail != ""
+                  text summary.imeStatusDetail font-size=10 font-family="monospace" color=p.subtle overflow-wrap="anywhere"
+
+              row align-items="center" justify-content="space-between" padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                column flex=1 min-width=0 gap=2
+                  text "启用算法引擎" font-size=13 font-weight=600 color=p.ink
+                  text `当前运行引擎：${summary.inputEngine}` font-size=11 color=p.muted
+                input type="checkbox" switch checked=summary.engineEnabled change=onToggleEngine aria-label="启用算法引擎" testId="toggle-engine"
+
+              column gap=8 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                row align-items="center" justify-content="space-between"
+                  text "输入引擎底座" font-size=12 font-weight=600 color=p.ink
+                  text (summary.libjdAvailable ? `ime-jd ${summary.libjdVersion != "" ? summary.libjdVersion : "就绪"}` : "仅 Rime") font-size=11 color=p.muted
+                row role="radiogroup" aria-label="输入引擎底座" accent-color=p.accent width="100%"
+                  button role="radio" aria-checked=(summary.inputEngine != "libjd_engine") press=onSetInputEngine("rime") disabled=busy testId="engine-rime"
+                    text "Rime 引擎"
+                  button role="radio" aria-checked=(summary.inputEngine == "libjd_engine") press=onSetInputEngine("libjd_engine") disabled=(busy or not summary.libjdAvailable) testId="engine-libjd"
+                    text "ime-jd 引擎"
+                if summary.libjdAvailable and summary.activeScheme != ""
+                  button press=onImportLibjd(summary.activeScheme) disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="convert-libjd"
+                    text `转换当前方案 (${summary.activeSchemeName}) 为 ime-jd 词库`
+
+              row align-items="center" gap=8 padding="8px 12px" border-radius=10 background-color=p.codeBg overflow="hidden"
+                text "数据目录" font-size=11 font-weight=600 color=p.muted
+                text summary.userRoot font-size=11 font-family="monospace" color=p.ink flex=1 min-width=0 overflow-wrap="anywhere"
+                button press=onOpenDirectory("user_root", "") buttonStyle="bordered" -exact-control-size="mini" testId="settings-open-user-root"
+                  text "打开"
+
+            // Card 2: English Mode, Switch Key & Interface Preferences
+            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+              box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=14
+              row align-items="center" justify-content="space-between"
+                text "中英文策略与界面偏好" font-size=15 font-weight=700 color=p.ink
+                if summary.englishSwitchKey != ""
+                  row padding="3px 9px" border-radius=999 background-color=p.controlBg
+                    text `中英键：${summary.englishSwitchKey}` font-size=11 font-weight=600 color=p.muted
+
+              column gap=6
+                row align-items="center" justify-content="space-between"
+                  text "英文模式" font-size=12 font-weight=600 color=p.muted
+                  if not summary.easyEnReady
+                    text "需在方案库安装 Easy English" font-size=11 color=p.warning
+                row role="radiogroup" aria-label="英文模式" accent-color=p.accent width="100%"
+                  button role="radio" aria-checked=(not summary.easyEnReady or summary.englishMode != "schema") press=onSetEnglishMode("ascii") disabled=busy testId="eng-ascii"
+                    text "ASCII 直出"
+                  button role="radio" aria-checked=(summary.easyEnReady and summary.englishMode == "schema") press=onSetEnglishMode("schema") disabled=(busy or not summary.easyEnReady) testId="eng-schema"
+                    text "Easy English"
+
+              column gap=6
+                text "切换中英键" font-size=12 font-weight=600 color=p.muted
+                select value=(summary.englishSwitchKey != "" ? summary.englishSwitchKey : "schema") change=onSetEnglishSwitchKey aria-label="切换中英键" testId="english-switch-key-select" width="100%"
+                  option (summary.englishSwitchSchemaSummary != "" ? `跟随方案 (${summary.englishSwitchSchemaSummary})` : "跟随方案") value="schema"
+                  option "左右 Shift" value="Shift"
+                  option "左 Shift" value="Shift_L"
+                  option "右 Shift" value="Shift_R"
+                  option "左右 Control" value="Control"
+                  option "左 Control" value="Control_L"
+                  option "右 Control" value="Control_R"
+                  option `左右 ${altName}` value="Alt"
+                  option `左 ${altName}` value="Alt_L"
+                  option `右 ${altName}` value="Alt_R"
+                  if not isMac
+                    option "Caps Lock" value="Caps_Lock"
+                row gap=6 align-items="center"
+                  input value=customSwitchKeyDraft input=editCustomSwitchKey submit=applyCustomSwitchKey placeholder="自定义按键组合，如 Control+space 或 Caps_Lock" aria-label="自定义切换中英键" testId="custom-switch-key-input" flex=1 min-width=0
+                  button press=applyCustomSwitchKey disabled=(busy or customSwitchKeyDraft.trim() == "") buttonStyle="bordered" -exact-control-size="small" testId="custom-switch-key-apply"
+                    text "应用"
+
+              row align-items="center" justify-content="space-between" padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                column flex=1 min-width=0 gap=2
+                  text "减少动态效果" font-size=13 font-weight=600 color=p.ink
+                  text "降低切换动画强度，减少视觉干扰" font-size=11 color=p.muted
+                input type="checkbox" switch checked=summary.reduceMotion change=onSetReduceMotion aria-label="减少动态效果" testId="toggle-reduce-motion"
+
+              // Tray Mode Indicator is Windows-only (hidden on macOS to match Flutter)
+              if not isMac
+                row align-items="center" justify-content="space-between" padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                  column flex=1 min-width=0 gap=2
+                    text "状态栏中英指示器" font-size=13 font-weight=600 color=p.ink
+                    text "切换中英文时在屏幕光标附近浮动提示" font-size=11 color=p.muted
+                  input type="checkbox" switch checked=imeUi.showTrayModeIndicator change=onSetShowTray aria-label="状态栏中英指示器" testId="toggle-tray-indicator"
+
+          // Mobile Keyboard Keypress Sound Effects, 5 Built-in Presets & Custom Audio Import
+          column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+            box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=14 testId="mobile-key-sound-card"
+            row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
+              column flex=1 min-width=200 gap=2
+                row gap=8 align-items="center" flex-wrap="wrap"
+                  text "移动端键盘按键音效" font-size=15 font-weight=700 color=p.ink
+                  row padding="2px 9px" border-radius=999 background-color=p.accentSoft
+                    text "内置 5 套音色 + 自定义导入" font-size=11 font-weight=600 color=p.accent
+                text "配置写入移动端键盘共享配置与 key-sounds 目录，Android 与 iOS 键盘实时生效；iOS 自定义音色需开启完全访问" font-size=11 color=p.muted
+              row gap=8 align-items="center"
+                text "启用按键音" font-size=12 font-weight=600 color=p.ink
+                input type="checkbox" switch checked=mobileKeySounds.enabled change=toggleKeySoundEnabled aria-label="启用按键音" testId="toggle-key-sound"
+
+            // Built-in Sound Packs + System + Custom Picker
+            column gap=8
+              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                text "音效方案（选择即试听）" font-size=12 font-weight=600 color=p.muted
+                if mobileKeySounds.profile != "system"
+                  row gap=6 align-items="center" flex-wrap="wrap"
+                    button press=onPreviewKeySound(mobileKeySounds.profile, "standard") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-standard"
+                      text "试听常规"
+                    button press=onPreviewKeySound(mobileKeySounds.profile, "delete") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-delete"
+                      text "试听退格"
+                    button press=onPreviewKeySound(mobileKeySounds.profile, "space") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-space"
+                      text "试听空格"
+                    button press=onPreviewKeySound(mobileKeySounds.profile, "return") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-return"
+                      text "试听回车"
+
+              view display="grid" grid-template-columns=(isWide ? "repeat(4, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
+                for prof in ["system", "mechanical_blue", "mechanical_brown", "mahjong_thock", "typewriter", "waterdrop", "custom"] key=prof
+                  button press=pickKeySoundProfile(prof) disabled=busy testId=`sound-profile-${prof}`
+                    padding="10px 12px" border-radius=12
+                    background-color=(mobileKeySounds.profile == prof ? p.accentSoft : p.surfaceAlt)
+                    border-width=(mobileKeySounds.profile == prof ? 2 : 1) border-style="solid" border-color=(mobileKeySounds.profile == prof ? p.accent : p.hairline)
+                    display="flex" flex-direction="column" align-items="flex-start" gap=2
+                    text (prof == "system" ? "系统默认" : (prof == "mechanical_blue" ? "机械青轴" : (prof == "mechanical_brown" ? "机械茶轴" : (prof == "mahjong_thock" ? "麻将石子音" : (prof == "typewriter" ? "复古打字机" : (prof == "waterdrop" ? "清脆水滴" : "自定义音频")))))) font-size=13 font-weight=700 color=(mobileKeySounds.profile == prof ? p.accent : p.ink)
+                    text (prof == "system" ? "跟随系统按键音" : (prof == "mechanical_blue" ? "清脆段落金属感" : (prof == "mechanical_brown" ? "温润轻段落手感" : (prof == "mahjong_thock" ? "厚实闷响 HiFi 音" : (prof == "typewriter" ? "复古击锤+回车铃" : (prof == "waterdrop" ? "空灵水滴音阶" : "4 槽位自由导入")))))) font-size=10 color=p.muted
+
+            // Volume Slider
+            column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+              row align-items="center" justify-content="space-between"
+                text "按键音量" font-size=12 font-weight=600 color=p.muted
+                row padding="2px 8px" border-radius=6 background-color=p.accentSoft
+                  text `${round(mobileKeySounds.volume)}%` font-size=11 font-weight=700 color=p.accent
+              input type="range" value=mobileKeySounds.volume min=0 max=100 step=5 change=changeKeySoundVolume accent-color=p.accent aria-label="按键音量" testId="key-sound-volume-slider" width="100%"
+
+            // Unified Custom Audio Library (Upload once, assign freely to any key!)
+            column gap=8
+              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                column flex=1 min-width=180 gap=2
+                  text `我的自定义音频库 (${mobileKeySounds.library.length})` font-size=12 font-weight=600 color=p.ink
+                  text "统一上传 .wav / .mp3 / .m4a / .caf / .ogg（≤ 2 MB），上传后下方任意按键可直接从列表选用" font-size=11 color=p.muted
+                button press=onUploadKeySoundToLibrary("") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="upload-key-sound-library"
+                  text "上传音频"
+
+              if mobileKeySounds.library.length > 0
+                view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=8
+                  for item in mobileKeySounds.library key=item.filename
+                    row align-items="center" gap=8 padding="8px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      column flex=1 min-width=0 gap=1
+                        text item.name font-size=12 font-weight=600 color=p.ink overflow-wrap="anywhere"
+                        text item.sizeLabel font-size=10 color=p.muted
+                      button press=onPreviewKeySound(item.filename, "standard") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                        text "试听"
+                      button press=onDeleteKeySoundFromLibrary(item.filename) disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="mini"
+                        text "删除"
+
+            // Per-Key Independent Sound Picker (Follow Main / System / Built-in / Uploaded Library)
+            column gap=8
+              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                column gap=2
+                  text "分按键音色分配（从列表独立选择）" font-size=12 font-weight=600 color=p.ink
+                  text "支持任意混搭：内置 5 套音色、复古打字机回车铃或音频库中已上传的自定义音频" font-size=11 color=p.muted
+                if hasAnyCustomSound
+                  button press=onSetKeySoundSlot("all", "") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="reset-all-key-sound-slots"
+                    text "全部恢复跟随主方案"
+
+              view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=10
+                for slot in ["standard", "delete", "space", "return"] key=slot
+                  column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                    row align-items="center" justify-content="space-between" gap=8
+                      text (slot == "standard" ? "常规按键" : (slot == "delete" ? "退格删除键" : (slot == "space" ? "空格键" : "回车键"))) font-size=13 font-weight=600 color=p.ink
+                      button press=onPreviewKeySound(`slot:${slot}`, slot) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId=`preview-slot-${slot}`
+                        text "试听"
+                    select value=(slot == "standard" ? mobileKeySounds.customStandard : (slot == "delete" ? mobileKeySounds.customDelete : (slot == "space" ? mobileKeySounds.customSpace : mobileKeySounds.customReturn))) change=selectSlotSound(slot) aria-label=`${slot} 按键音色` testId=`select-sound-${slot}` width="100%"
+                      option "跟随主方案" value=""
+                      option "系统默认" value="system"
+                      option "内置：机械青轴" value=`builtin:mechanical_blue:${slot}`
+                      option "内置：机械茶轴" value=`builtin:mechanical_brown:${slot}`
+                      option "内置：麻将石子音" value=`builtin:mahjong_thock:${slot}`
+                      option "内置：复古打字机" value=`builtin:typewriter:${slot}`
+                      option "内置：清脆水滴" value=`builtin:waterdrop:${slot}`
+                      if slot != "return"
+                        option "内置：复古打字机 · 回车铃" value="builtin:typewriter:return"
+                      for item in mobileKeySounds.library key=item.filename
+                        option `自定义：${item.name}` value=item.filename
+
+          // Row 3: Rime User Data Sync + Isolated Package Health & Orphan Cleanup
+          view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=16
+            // Left: Rime User Data Sync Card
+            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+              box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=12
+              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                text "Rime 用户数据同步" font-size=14 font-weight=700 color=p.ink
+                row gap=6 align-items="center"
+                  button press=onOpenDirectory("rime_sync", activeSyncDir) buttonStyle="bordered" -exact-control-size="small" testId="rime-open-sync-dir"
+                    text "打开目录"
+                  button press=submitSyncNow disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="rime-sync-now"
+                    text "立即同步"
+
+              column gap=5
+                text "同步文件夹名称 (installation_id)" font-size=11 font-weight=600 color=p.muted
+                row gap=8 align-items="center"
+                  input value=activeSyncId input=editSyncId placeholder="设备标识 ID" aria-label="Rime 安装 ID" testId="rime-sync-id" flex=1 min-width=0
+                  button press=onNewRimeId disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="rime-new-id"
+                    text "随机重置"
+
+              column gap=5
+                text "同步目录路径 (sync_dir)" font-size=11 font-weight=600 color=p.muted
+                row gap=6 align-items="center"
+                  input value=activeSyncDir input=editSyncDir placeholder="留空使用默认 sync 目录" aria-label="Rime 同步目录" testId="rime-sync-dir" flex=1 min-width=0
+                  button press=onPickRimeSyncDir disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="rime-pick-sync-dir"
+                    text "选择"
+                  button press=resetSyncDirDefault disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="rime-sync-dir-reset"
+                    text "默认"
+
+              row gap=8 align-items="center" justify-content="space-between" flex-wrap="wrap"
+                text (rimeSync.lastSyncError != "" ? `上次错误：${rimeSync.lastSyncError}` : rimeSync.lastSyncAtLabel) font-size=11 color=(rimeSync.lastSyncError != "" ? p.danger : p.muted) flex=1 min-width=0
+                button press=submitSaveSync disabled=(busy or not syncDraftEdited) buttonStyle="bordered" -exact-control-size="small" testId="rime-sync-save"
+                  text "保存同步设置"
+
+            // Right: Package Isolation & Selective Orphan / Backup Management Card
+            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+              box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=12
+              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                text "方案隔离与残留清理" font-size=14 font-weight=700 color=p.ink
+                row gap=6 align-items="center"
+                  button press=onOpenDirectory("migrations", "") buttonStyle="bordered" -exact-control-size="mini" testId="open-migrations-dir"
+                    text "备份目录"
+                  row gap=6 align-items="center" padding="3px 9px" border-radius=999 background-color=(summary.migrationPending ? p.warningBg : p.successBg)
+                    text (summary.migrationPending ? "待隔离迁移" : "隔离目录正常") font-size=11 font-weight=600 color=(summary.migrationPending ? p.warning : p.success)
+
+              row gap=10 align-items="center" padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline flex-wrap="wrap"
+                column flex=1 min-width=160 gap=2
+                  text `已扫描残留与备份：${orphans.count} 项` font-size=13 font-weight=600 color=p.ink testId="orphan-count"
+                  text (orphans.count > 0 ? `孤立文件 ${orphans.files.length} · 保留备份 ${orphans.keptBackups.length} · 迁移目录 ${orphans.migrationDirs.length}（${orphans.totalSizeLabel}）` : "当前用户目录干净，无多余残留文件") font-size=11 color=p.muted
+                if orphans.count > 0
+                  row gap=6 align-items="center" flex-wrap="wrap"
+                    if selectedOrphanList.length > 0 or includeKeptBackups
+                      button press=submitTrashSelected disabled=busy buttonStyle="bordered-prominent" accent-color=p.danger -exact-control-size="small" testId="trash-selected-orphans"
+                        text `清理所选 (${selectedOrphanList.length + (includeKeptBackups ? orphans.keptBackups.length : 0)})`
+                    button press=onTrashOrphans disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="small" testId="trash-orphans"
+                      image "symbol:delete"
+                      text "全部清理"
+
+              if orphans.files.length > 0 or orphans.migrationDirs.length > 0 or orphans.keptBackups.length > 0
+                column gap=6 padding="8px 10px" border-radius=10 background-color=p.codeBg overflow="hidden"
+                  row align-items="center" justify-content="space-between" gap=8
+                    text "勾选需要移入废纸篓的项目：" font-size=11 font-weight=600 color=p.muted
+                    row gap=6
+                      button press=selectAllOrphans buttonStyle="bordered" -exact-control-size="mini"
+                        text "全选"
+                      if selectedOrphanList.length > 0 or includeKeptBackups
+                        button press=clearSelectedOrphans buttonStyle="bordered" -exact-control-size="mini"
+                          text "清空选择"
+                  for f in orphans.files.slice(0, 12) key=f.path
+                    row gap=8 align-items="center"
+                      input type="checkbox" checked=selectedOrphanList.includes(f.path) change=toggleOrphanPath(f.path) aria-label=f.path
+                      text f.path font-size=11 font-family="monospace" color=p.ink flex=1 min-width=0 overflow-wrap="anywhere"
+                      text f.sizeLabel font-size=10 color=p.muted
+                  for d in orphans.migrationDirs key=d.path
+                    row gap=8 align-items="center"
+                      input type="checkbox" checked=selectedOrphanList.includes(d.path) change=toggleOrphanPath(d.path) aria-label=d.path
+                      text `[迁移备份] ${d.path}` font-size=11 font-family="monospace" color=p.accent flex=1 min-width=0 overflow-wrap="anywhere"
+                  if orphans.keptBackups.length > 0
+                    row gap=8 align-items="center" padding-top=4
+                      input type="checkbox" checked=includeKeptBackups change=toggleIncludeKeptBackups aria-label="包含保留备份文件"
+                      text `包含 ${orphans.keptBackups.length} 个历史保留备份（如 .keytao-rime-user-*.lua）` font-size=11 color=p.warning flex=1 min-width=0

@@ -1,0 +1,74 @@
+{
+  "$schema": ".exact/checkout/scripts/app.schema.json",
+  "name": "KeyTao",
+  "short_name": "KeyTao",
+  "id": "ink.rea.keytao-app",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "assets/icon-any.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-maskable.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "app": {
+    "id": "ink.rea.keytao-app",
+    "name": "KeyTao"
+  },
+  "data": [
+    "accent",
+    "tab"
+  ],
+  "host": {
+    "android": {
+      "iconBackgroundColor": "#FFFFFF"
+    },
+    "macos": {
+      "minimumOS": "14.0",
+      "window": {
+        "width": 1060,
+        "height": 740,
+        "minWidth": 820,
+        "minHeight": 560
+      }
+    },
+    "linux": {
+      "window": {
+        "width": 1060,
+        "height": 740,
+        "minWidth": 820,
+        "minHeight": 560
+      }
+    },
+    "windows": {
+      "window": {
+        "width": 1060,
+        "height": 740,
+        "minWidth": 820,
+        "minHeight": 560
+      }
+    }
+  },
+  "deploy": {
+    "store": {
+      "macos": "0",
+      "linux": "0",
+      "windows": "0"
+    }
+  },
+  "rust": {
+    "mode": "off",
+    "data": {
+      "crate": "exact-app-data",
+      "type": "exact_app_data::KeyTao"
+    }
+  }
+}

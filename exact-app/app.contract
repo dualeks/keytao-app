@@ -1,0 +1,1068 @@
+// KeyTao Alpha v6.0.0-alpha.1 — Unified 5-Tab Cross-Platform Exact App (Zero JS / Pure Rust).
+// Aligned 1:1 with Flutter's 5 top-level tabs: 输入 / 外观 / 词库 / 设置 / 关于.
+// macOS sidebar icons dynamically follow the active theme's accent color via `KeyTaoMacModule` (`data-accent`).
+
+use AccountStatsModel, ActionResult, AppPaletteModel, AppSummary, AppUpdateModel, CandidatePreviewModel, DictChainModel, DictPage, EventSnapshot, GrammarOverviewModel, ImeUiConfig, KeyboardDocModel, KeyboardLibraryItem, LivePreviewResult, LocalImportInspectionModel, LogSnapshot, MobileKeySoundModel, OrphanReportModel, PackageItem, PackageSchemaItem, PendingSyncDeletionModel, RimeSyncConfig, SchemaItem, SchemaSwitch, SubmissionPreviewModel, SystemFontItem, ThemeItem, UnifiedSchemeItem, UserWordItem, VersionsInfo, Viewport from "./shapes.contract"
+use InputTab from "./pages/input.contract"
+use SkinTab from "./pages/skin.contract"
+use LibraryTab from "./pages/library.contract"
+use SettingsTab from "./pages/settings.contract"
+use AboutTab from "./pages/about.contract"
+
+routes nav
+  tab input "/"
+  tab skin "/skin"
+  tab library "/library"
+  tab settings "/settings"
+  tab about "/about"
+
+component KeyTaoApp
+  state notice = ""
+  state schemeMode = "system"
+  state previewDarkOverride = "follow"
+  state previewQuery = ""
+
+  // Input-tab scheme sub-schema & grammar model target selection
+  state inspectedPkgKey = ""
+  state grammarTargetPkg = ""
+  state grammarTargetSchema = ""
+  state grammarParamModelId = ""
+
+  // Skin visual keyboard layout editor target
+  state editingKbId = ""
+
+  // Library target package/schema + dictionary filter, chain & stock search state
+  state libTargetPkg = ""
+  state libTargetSchema = ""
+  state stockQuery = ""
+  state dictQuery = ""
+  state dictExactCode = false
+  state dictTable = ""
+  state dictModifiedOnly = false
+  state dictHomographsOnly = false
+  state dictOffset = 0
+  state dictChainCode = ""
+  state dictChainWord = ""
+
+  // About log console filter + Global operation log drawer state
+  state logSource = "runtime"
+  state logMaxLines = 80
+  state showHistoryDrawer = false
+
+  resource viewport = exactViewport() as shape Viewport
+
+  derive isDark = (schemeMode == "system" ? viewport.prefersColorScheme : schemeMode) == "dark"
+  derive previewDark = previewDarkOverride == "follow" ? isDark : previewDarkOverride == "dark"
+  derive isWide = viewport.width >= 760
+  derive isCompact = viewport.width < 600
+
+  // Core synchronized resources (5 async continuations)
+  resource palette = loadAppPalette(isDark) as shape AppPaletteModel else empty()
+  resource summary = loadSummary() as shape AppSummary else empty()
+  resource schemas = loadSchemas() as shape SchemaItem[] else empty()
+  resource switches = loadSwitches() as shape SchemaSwitch[] else empty()
+  resource imeUi = loadImeUi() as shape ImeUiConfig else empty()
+
+  derive effectiveLibPkg = libTargetPkg != "" ? libTargetPkg : summary.activeScheme
+
+  // Input-tab resources (max 10 concurrent on input tab)
+  resource livePreview = loadLivePreview(summary.candidatePageSize) when nav.tab == "input" as shape LivePreviewResult else empty()
+  resource packages = loadPackages() when nav.tab == "input" or nav.tab == "library" as shape PackageItem[] else empty()
+  resource unifiedSchemes = loadUnifiedSchemes() when nav.tab == "input" as shape UnifiedSchemeItem[] else empty()
+  resource localImport = loadLocalImport() when nav.tab == "input" as shape LocalImportInspectionModel else empty()
+  resource packageSchemas = loadPackageSchemas(inspectedPkgKey) when nav.tab == "input" and inspectedPkgKey != "" as shape PackageSchemaItem[] else empty()
+  resource grammar = loadGrammarOverview(grammarTargetPkg, grammarTargetSchema, grammarParamModelId) when nav.tab == "input" as shape GrammarOverviewModel else empty()
+
+  // Skin-tab resources
+  resource themes = loadThemes() when nav.tab == "skin" as shape ThemeItem[] else empty()
+  resource keyboards = loadKeyboards(summary.currentSchemaId) when nav.tab == "skin" as shape KeyboardLibraryItem[] else empty()
+  resource keyboardDoc = loadKeyboardDoc(editingKbId, previewDark) when nav.tab == "skin" and editingKbId != "" as shape KeyboardDocModel else empty()
+  resource systemFonts = loadSystemFonts() when nav.tab == "skin" as shape SystemFontItem[] else empty()
+  resource preview = loadCandidatePreview(previewDark, imeUi.orientation, imeUi.fontSize, imeUi.cornerRadius, previewQuery, summary.activeSchemeName) when nav.tab == "skin" as shape CandidatePreviewModel else empty()
+
+  // Library-tab resources
+  resource libPackageSchemas = loadPackageSchemas(effectiveLibPkg) when nav.tab == "library" and effectiveLibPkg != "" as shape PackageSchemaItem[] else empty()
+  derive effectiveLibSchema = libTargetSchema != "" ? libTargetSchema : match libPackageSchemas.at(0) { case some(s) => s.id, case none => summary.currentSchemaId }
+  resource accountStats = loadAccountStats() when nav.tab == "library" as shape AccountStatsModel else empty()
+  resource userWords = loadUserWords(effectiveLibPkg) when nav.tab == "library" and effectiveLibPkg != "" as shape UserWordItem[] else empty()
+  resource stockWords = searchStockWords(effectiveLibPkg, stockQuery) when nav.tab == "library" and effectiveLibPkg != "" and stockQuery != "" as shape UserWordItem[] else empty()
+  resource dictPage = searchDict(effectiveLibPkg, effectiveLibSchema, dictQuery, dictExactCode, dictTable, dictModifiedOnly, dictHomographsOnly, dictOffset) when nav.tab == "library" and effectiveLibPkg != "" and effectiveLibSchema != "" as shape DictPage else empty()
+  resource dictChain = loadDictChain(effectiveLibPkg, effectiveLibSchema, dictChainCode, dictChainWord) when nav.tab == "library" and effectiveLibPkg != "" and effectiveLibSchema != "" and dictChainCode != "" as shape DictChainModel else empty()
+  resource pendingSync = loadPendingSyncDeletions() when nav.tab == "library" as shape PendingSyncDeletionModel else empty()
+  resource submissionPreview = loadSubmissionPreview() when nav.tab == "library" as shape SubmissionPreviewModel else empty()
+
+  // Settings-tab resources (max 8 concurrent on settings tab)
+  resource rimeSync = loadRimeSync() when nav.tab == "settings" as shape RimeSyncConfig else empty()
+  resource orphans = loadOrphanReport() when nav.tab == "settings" as shape OrphanReportModel else empty()
+  resource mobileKeySounds = loadMobileKeySounds() when nav.tab == "settings" as shape MobileKeySoundModel else empty()
+
+  // About-tab resources (max 8 concurrent on about tab)
+  resource versions = loadVersions() when nav.tab == "about" as shape VersionsInfo else empty()
+  resource appUpdate = loadAppUpdate() when nav.tab == "about" as shape AppUpdateModel else empty()
+  resource logs = loadLogs(logSource, logMaxLines) when nav.tab == "about" as shape LogSnapshot else empty()
+
+  // Synchronous live progress snapshot updated in real time from Rust EventSink
+  resource feed = loadProgress() as shape EventSnapshot else empty()
+
+  // Frame-0 safe fallback palette before async `loadAppPalette` resolves (~20ms)
+  derive uiPalette = palette.ground != "" ? palette : (isDark ? AppPaletteModel(
+    isDark=true,
+    skinName="默认",
+    ground="#0f1116",
+    surface="#181b23",
+    surfaceAlt="#1f232e",
+    controlBg="#242937",
+    hairline="#2c3344",
+    hairlineStrong="#3a4358",
+    ink="#f1f5f9",
+    muted="#94a3b8",
+    subtle="#64748b",
+    accent="#38bdf8",
+    accentSoft="#38bdf82e",
+    accentBorder="#38bdf866",
+    accentFg="#0f172a",
+    heroStart="#182738",
+    heroEnd="#141821",
+    success="#5eead4",
+    successBg="#134e4a88",
+    warning="#fbbf24",
+    warningBg="#78350f77",
+    danger="#fca5a5",
+    dangerBg="#7f1d1d77",
+    codeBg="#11151d"
+  ) : AppPaletteModel(
+    isDark=false,
+    skinName="默认",
+    ground="#f3f5f8",
+    surface="#ffffff",
+    surfaceAlt="#f8fafc",
+    controlBg="#e8edf4",
+    hairline="#dde3ec",
+    hairlineStrong="#cbd4e1",
+    ink="#111827",
+    muted="#525c6e",
+    subtle="#6b7280",
+    accent="#2563eb",
+    accentSoft="#2563eb1a",
+    accentBorder="#2563eb55",
+    accentFg="#ffffff",
+    heroStart="#eef4ff",
+    heroEnd="#ffffff",
+    success="#15803d",
+    successBg="#dcfce7",
+    warning="#b45309",
+    warningBg="#fef3c7",
+    danger="#b91c1c",
+    dangerBg="#fee2e2",
+    codeBg="#eef2f6"
+  ))
+
+  mutation op as shape ActionResult queue refreshes palette, summary, schemas, switches, imeUi, livePreview, packages, unifiedSchemes, localImport, packageSchemas, grammar, themes, keyboards, keyboardDoc, preview, libPackageSchemas, accountStats, userWords, dictPage, dictChain, pendingSync, submissionPreview, rimeSync, orphans, mobileKeySounds, appUpdate, logs, feed then afterOp
+  mutation audioOp as shape ActionResult parallel
+
+  derive isBusy = pending(op) or feed.busy
+
+  action pollFeed
+    refresh feed
+
+  task pollProgress when pending(op)
+    every(150, pollFeed)
+
+  action pickTab(name: string)
+    nav = select(nav, name)
+
+  action follow(url: string)
+    nav = go(nav, url)
+
+  action toggleAppDark
+    if isDark
+      schemeMode = "light"
+      setScheme("light")
+    else
+      schemeMode = "dark"
+      setScheme("dark")
+
+  action afterOp
+    notice = match op { case some(r) => r.message, case none => "" }
+
+  action refreshAll
+    refresh palette
+    refresh summary
+    refresh schemas
+    refresh switches
+    refresh imeUi
+    refresh livePreview
+    refresh packages
+    refresh unifiedSchemes
+    refresh localImport
+    refresh packageSchemas
+    refresh grammar
+    refresh themes
+    refresh keyboards
+    refresh keyboardDoc
+    refresh preview
+    refresh libPackageSchemas
+    refresh accountStats
+    refresh userWords
+    refresh dictPage
+    refresh dictChain
+    refresh pendingSync
+    refresh submissionPreview
+    refresh rimeSync
+    refresh orphans
+    refresh mobileKeySounds
+    refresh appUpdate
+    refresh logs
+
+  action toggleHistoryDrawer
+    showHistoryDrawer = not showHistoryDrawer
+
+  action clearHistory
+    send op = clearOperationHistory()
+
+  action openDirectory(kind: string, arg: string)
+    send op = openDirectory(kind, arg)
+
+  action refreshLivePreview
+    refresh livePreview
+
+  // Input & Unified Scheme Library actions
+  action deployActive
+    notice = "正在重新部署 Rime 方案…"
+    send op = deployActive()
+
+  action selectSchema(id: string)
+    send op = selectSchema(id)
+
+  action switchPackageAndSchema(pkgKey: string, schemaId: string)
+    notice = `正在切换到 ${pkgKey}…`
+    send op = switchPackageAndSchema(pkgKey, schemaId)
+
+  action toggleSwitch(schemaId: string, name: string, enabled: bool)
+    send op = toggleSwitch(schemaId, name, enabled)
+
+  action setSwitchOption(schemaId: string, name: string, value: number)
+    send op = setSwitchOption(schemaId, name, value)
+
+  action checkUpdates
+    notice = "正在检查所有已安装方案更新…"
+    send op = checkSchemeUpdates()
+
+  action cancelDownload
+    send op = cancelDownload()
+
+  action switchPackage(key: string)
+    notice = `正在切换到 ${key}…`
+    send op = switchPackage(key)
+
+  action inspectPackageSchemas(key: string)
+    inspectedPkgKey = key
+
+  action savePackageSchemas(key: string, idsCsv: string)
+    send op = setPackageSchemas(key, idsCsv)
+
+  action downloadScheme(key: string, source: string)
+    notice = `正在从 ${source} 下载方案 ${key}…`
+    send op = downloadSchemePackage(key, source)
+
+  action addBundled(bundledId: string, displayName: string)
+    notice = `正在导入内置方案 ${displayName}…`
+    send op = addBundledScheme(bundledId, displayName)
+
+  action importLocalScheme(path: string, pickFolder: bool, displayName: string)
+    notice = pickFolder ? "正在选择本地 Rime 方案文件夹…" : "正在选择本地 Rime 压缩包 (.zip / .7z)…"
+    send op = importLocalScheme(path, pickFolder, displayName)
+
+  action inspectLocalScheme(path: string, pickFolder: bool)
+    notice = pickFolder ? "正在扫描本地 Rime 方案文件夹…" : "正在扫描本地 Rime 压缩包 (.zip / .7z)…"
+    send op = inspectLocalScheme(path, pickFolder)
+
+  action importLocalSchemeGroups(selectedGroupsCsv: string, displayName: string)
+    notice = "正在导入选中的本地方案分组…"
+    send op = importLocalSchemeGroups(selectedGroupsCsv, displayName)
+
+  action clearLocalImport
+    send op = clearLocalImport()
+
+  action migrateToIsolated
+    notice = "正在迁移至隔离方案目录结构…"
+    send op = migrateToIsolated()
+
+  action dismissSchemeUpdate(schemeKey: string, version: string)
+    send op = dismissSchemeUpdate(schemeKey, version)
+
+  action setSchemeSyncEnabled(schemeKey: string, enabled: bool)
+    send op = setSchemeSyncEnabled(schemeKey, enabled)
+
+  action exportSchemeZip(key: string)
+    notice = `正在导出方案包 ${key}…`
+    send op = exportSchemeZip(key)
+
+  action openSchemeDir(key: string)
+    send op = openSchemeDir(key)
+
+  action importGitScheme(repoUrl: string, mode: string, branch: string, assetName: string, displayName: string)
+    notice = `正在从 Git 导入方案 ${repoUrl}…`
+    send op = importGitScheme(repoUrl, mode, branch, assetName, displayName)
+
+  action repairPackage(key: string)
+    notice = `正在修复并重新部署 ${key}…`
+    send op = repairSchemePackage(key)
+
+  action releaseCache(key: string, imeJd: bool)
+    send op = releasePackageCache(key, imeJd)
+
+  action removePackage(key: string)
+    notice = `正在卸载方案 ${key}…`
+    send op = removeSchemePackage(key)
+
+  action importLibjd(key: string)
+    notice = `正在转换 ${key} 为 ime-jd 词库…`
+    send op = importLibjdPackage(key)
+
+  action uploadCloudPackage(key: string)
+    notice = `正在上传云端方案 ${key}…`
+    send op = uploadCloudPackage(key)
+
+  action downloadCloudPackage(id: string)
+    notice = "正在下载云端方案…"
+    send op = downloadCloudPackage(id)
+
+  action deleteCloudPackage(id: string)
+    send op = deleteCloudPackage(id)
+
+  action manageAddon(id: string, install: bool, variant: string)
+    notice = install ? `正在安装/更新方案 ${id}…` : `正在卸载方案 ${id}…`
+    send op = manageAddon(id, install, variant)
+
+  action checkAddonUpdate(id: string)
+    send op = checkAddonUpdate(id)
+
+  action manageGrammarModel(modelId: string, install: bool)
+    notice = install ? `正在下载语法模型 ${modelId}…` : `正在卸载模型 ${modelId}…`
+    send op = manageGrammarModel(modelId, install)
+
+  action selectGrammarTarget(pkg: string, schema: string)
+    grammarTargetPkg = pkg
+    grammarTargetSchema = schema
+
+  action selectGrammarParamModel(modelId: string)
+    grammarParamModelId = modelId
+
+  action setPackageGrammarModel(pkg: string, schema: string, modelId: string)
+    notice = "正在绑定语法模型并重新部署…"
+    send op = setPackageGrammarModel(pkg, schema, modelId)
+
+  action setPackageReranker(pkg: string, schema: string, modelId: string, enabled: bool)
+    notice = "正在更新候选重排模型并重新部署…"
+    send op = setPackageReranker(pkg, schema, modelId, enabled)
+
+  action saveGrammarParamsBatch(pkg: string, schema: string, modelId: string, paramsJson: string)
+    notice = "正在保存模型参数并重新部署…"
+    send op = saveGrammarParamsBatch(pkg, schema, modelId, paramsJson)
+
+  action resetGrammarParams(pkg: string, schema: string, modelId: string)
+    send op = setSchemaModelParameter(pkg, schema, modelId, "", 0, true)
+
+  // Skin, Candidate Panel & Keyboard Library actions
+  action togglePreviewDark
+    previewDarkOverride = previewDark ? "light" : "dark"
+
+  action editPreviewQuery(v: string)
+    previewQuery = v
+
+  action setOrientation(orientation: string)
+    send op = setOrientation(orientation)
+
+  action setColorScheme(scheme: string)
+    send op = setColorScheme(scheme)
+
+  action setFontSize(size: number)
+    send op = setFontSize(size)
+
+  action setCornerRadius(radius: number)
+    send op = setCornerRadius(radius)
+
+  action setAccentColor(hex: string)
+    send op = setAccentColor(hex)
+
+  action setBackgroundColor(hex: string)
+    send op = setBackgroundColor(hex)
+
+  action setPageSize(sizeText: string)
+    notice = "正在更新每页候选数…"
+    send op = setCandidatePageSize(sizeText)
+
+  action setMaxWidth(width: number)
+    send op = setCandidateMaxWidth(width)
+
+  action setEmbedded(on: bool)
+    send op = setEmbeddedComposition(on)
+
+  action setHidePanel(on: bool)
+    send op = setHideCandidatePanel(on)
+
+  action updateThemeField(target: string, path: string, valueJson: string, label: string)
+    send op = updateThemeField(target, path, valueJson, label)
+
+  action importThemeBackground(target: string, field: string, path: string)
+    notice = "正在选择背景图片…"
+    send op = importThemeBackground(target, field, path)
+
+  action applyTheme(id: string)
+    notice = "正在应用皮肤并同步全局配色…"
+    send op = applyTheme(id)
+
+  action duplicateTheme(id: string)
+    send op = duplicateTheme(id)
+
+  action renameTheme(id: string, newName: string)
+    send op = renameTheme(id, newName)
+
+  action deleteTheme(id: string)
+    send op = deleteTheme(id)
+
+  action toggleHiddenPreset(id: string, hide: bool)
+    send op = toggleHiddenPreset(id, hide)
+
+  action restoreAllHiddenPresets
+    send op = restoreAllHiddenPresets()
+
+  action exportTheme(id: string)
+    send op = exportTheme(id)
+
+  action importTheme(text: string, overwrite: bool)
+    send op = importTheme(text, overwrite)
+
+  action exportThemeFile(id: string)
+    send op = exportThemeFile(id)
+
+  action importThemeFile(path: string, overwrite: bool)
+    send op = importThemeFile(path, overwrite)
+
+  action applyKeyboard(id: string)
+    send op = applyKeyboard(id)
+
+  action duplicateKeyboard(id: string)
+    send op = duplicateKeyboard(id)
+
+  action renameKeyboard(id: string, newName: string)
+    send op = renameKeyboard(id, newName)
+
+  action deleteKeyboard(id: string)
+    send op = deleteKeyboard(id)
+
+  action editKeyboard(id: string)
+    editingKbId = id
+
+  action saveKeyboardDoc(id: string, layoutJson: string, apply: bool)
+    send op = saveKeyboardDoc(id, layoutJson, apply)
+
+  action mutateKeyboardDoc(id: string, layer: string, rowIdx: number, colIdx: number, opName: string, payloadJson: string)
+    send op = mutateKeyboardDoc(id, layer, rowIdx, colIdx, opName, payloadJson)
+
+  action exportKeyboardFile(id: string)
+    send op = exportKeyboardFile(id)
+
+  action importKeyboardFile(path: string, overwrite: bool)
+    send op = importKeyboardFile(path, overwrite)
+
+  // Library, Account, User Words & Dictionary actions
+  action selectLibTargetPkg(pkg: string)
+    libTargetPkg = pkg
+    libTargetSchema = ""
+    dictTable = ""
+    dictOffset = 0
+
+  action selectLibTargetSchema(schemaId: string)
+    libTargetSchema = schemaId
+    dictTable = ""
+    dictOffset = 0
+
+  action accountLogin(name: string, password: string)
+    notice = "正在登录键道账号…"
+    send op = accountLogin(name, password)
+
+  action accountLogout
+    send op = accountLogout()
+
+  action syncUserDict
+    notice = "正在同步云端个人词库…"
+    send op = accountSyncUserDict()
+
+  action confirmUserDictSync(confirm: bool)
+    send op = confirmUserDictSync(confirm)
+
+  action uploadSchemeProfile
+    notice = "正在上传方案配置到云端…"
+    send op = uploadSchemeProfile()
+
+  action fetchApplySchemeProfile
+    notice = "正在从云端拉取并应用配置…"
+    send op = fetchAndApplySchemeProfile()
+
+  action setContribution(enabled: bool)
+    send op = setContributionEnabled(enabled)
+
+  action setFollowAccountSync(enabled: bool)
+    send op = setFollowAccountSync(enabled)
+
+  action addWord(scheme: string, word: string, code: string, weight: string)
+    send op = addUserWord(scheme, word, code, weight)
+
+  action addWordsBatch(scheme: string, text: string)
+    send op = addUserWordsBatch(scheme, text)
+
+  action updateWord(scheme: string, id: number, expWord: string, expCode: string, word: string, code: string, weight: string)
+    send op = updateUserWord(scheme, id, expWord, expCode, word, code, weight)
+
+  action deleteWord(scheme: string, id: number, word: string, code: string)
+    send op = deleteUserWord(scheme, id, word, code)
+
+  action setUserWordRemoved(scheme: string, word: string, code: string, remove: bool)
+    send op = setUserWordRemoved(scheme, word, code, remove)
+
+  action compareWords(scheme: string)
+    send op = compareUserWords(scheme)
+
+  action prepareWordSubmission(pkg: string, schema: string, wordsJson: string)
+    notice = "正在检测词条冲突并准备提交到键道加词平台…"
+    send op = prepareWordSubmission(pkg, schema, wordsJson)
+
+  action confirmWordSubmission
+    notice = "正在提交词条到键道加词平台…"
+    send op = confirmWordSubmission()
+
+  action clearSubmissionPreview
+    send op = clearSubmissionPreview()
+
+  action searchStock(v: string)
+    stockQuery = v
+
+  action deployPackage(key: string)
+    notice = "正在部署词库更改…"
+    send op = deployActivePackage(key)
+
+  action editDictQuery(v: string)
+    dictQuery = v
+    dictOffset = 0
+
+  action toggleDictExact
+    dictExactCode = not dictExactCode
+    dictOffset = 0
+
+  action selectDictTable(tb: string)
+    dictTable = tb
+    dictOffset = 0
+
+  action toggleDictModified
+    dictModifiedOnly = not dictModifiedOnly
+    dictOffset = 0
+
+  action toggleDictHomographs
+    dictHomographsOnly = not dictHomographsOnly
+    dictOffset = 0
+
+  action setDictOffset(offset: number)
+    dictOffset = offset
+
+  action lookupCodes(pkg: string, schema: string, word: string)
+    send op = lookupCandidateCodes(pkg, schema, word)
+
+  action editDictEntry(pkg: string, schema: string, oldCode: string, oldWord: string, newCode: string, replacement: string, restore: bool)
+    send op = editDictionaryEntry(pkg, schema, oldCode, oldWord, newCode, replacement, restore)
+
+  action inspectDictChain(code: string, word: string)
+    dictChainCode = code
+    dictChainWord = word
+
+  action editDictChain(pkg: string, schema: string, code: string, opName: string, word: string, targetCode: string, replacement: string)
+    send op = editDictChain(pkg, schema, code, opName, word, targetCode, replacement)
+
+  // Settings, Sound, Sync & Orphan actions
+  action toggleEngine(enabled: bool)
+    send op = setEngineEnabled(enabled)
+
+  action setInputEngine(engine: string)
+    send op = setInputEngine(engine)
+
+  action setEnglishMode(mode: string)
+    send op = setEnglishMode(mode)
+
+  action setEnglishSwitchKey(key: string)
+    send op = setEnglishSwitchKey(key)
+
+  action setShowTray(on: bool)
+    send op = setShowTrayModeIndicator(on)
+
+  action setReduceMotion(on: bool)
+    send op = setReduceMotion(on)
+
+  action setMobileKeySounds(enabled: bool, volume: number, profile: string)
+    send op = setMobileKeySounds(enabled, volume, profile)
+
+  action uploadKeySoundToLibrary(path: string)
+    send op = uploadKeySoundToLibrary(path)
+
+  action deleteKeySoundFromLibrary(filename: string)
+    send op = deleteKeySoundFromLibrary(filename)
+
+  action setKeySoundSlot(slot: string, selection: string)
+    send op = setKeySoundSlot(slot, selection)
+
+  action importCustomKeySound(slot: string, path: string)
+    send op = importCustomKeySound(slot, path)
+
+  action clearCustomKeySound(slot: string)
+    send op = clearCustomKeySound(slot)
+
+  action previewKeySound(profile: string, slot: string)
+    send audioOp = previewKeySound(profile, slot)
+
+  action saveRimeSync(installationId: string, syncDir: string)
+    send op = saveRimeSync(installationId, syncDir)
+
+  action pickRimeSyncDir
+    send op = pickRimeSyncDir()
+
+  action newRimeId
+    send op = newRimeInstallationId()
+
+  action syncRime(installationId: string, syncDir: string)
+    notice = "正在同步 Rime 用户数据…"
+    send op = syncRimeUserData(installationId, syncDir)
+
+  action syncRimeDefault
+    notice = "正在同步 Rime 用户数据…"
+    send op = syncRimeUserData("", "")
+
+  action trashOrphans
+    send op = trashAllOrphans()
+
+  action trashSelectedOrphans(pathsCsv: string, includeKeptBackups: bool)
+    send op = trashSelectedOrphans(pathsCsv, includeKeptBackups)
+
+  action uninstallKeytao(clearUserData: bool)
+    notice = "正在执行 macOS 安全卸载…"
+    send op = uninstallKeytao(clearUserData)
+
+  // About & Dual-Axis Update actions
+  action checkAppUpdate
+    notice = "正在检查对应渠道的 KeyTao 新版本…"
+    send op = checkAppUpdate()
+
+  action setPrereleases(enabled: bool)
+    send op = setAppUpdatePrereleases(enabled)
+
+  action setUpdateRuntime(runtimeName: string)
+    send op = setAppUpdateRuntime(runtimeName)
+
+  action downloadAppUpdate(version: string)
+    notice = `正在下载更新包 ${version}…`
+    send op = downloadAppUpdate(version)
+
+  action openAppUpdate(version: string, restart: bool)
+    send op = openAppUpdate(version, restart)
+
+  action openReleaseUrl(url: string)
+    send op = openExternalUrl(url)
+
+  action copyText(text: string)
+    send op = copyToClipboard(text)
+
+  action exportKeyboardShare(id: string)
+    send op = exportKeyboard(id)
+
+  action importKeyboardShare(text: string, overwrite: bool)
+    send op = importKeyboard(text, overwrite)
+
+  action submitContributionDraft(index: number)
+    notice = "正在提交词库共建草稿…"
+    send op = submitContributionDraft(index)
+
+  action setLogSettings(enabled: bool, level: string)
+    send op = setLogSettings(enabled, level)
+
+  action setLogSource(src: string)
+    logSource = src
+
+  action setLogMaxLines(n: number)
+    logMaxLines = n
+
+  action clearLogs
+    send op = clearLogs()
+
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow testId="app" viewport-fit="cover"
+      data-accent=uiPalette.accent data-tab=nav.tab
+      width="100%" height="100%" display="flex" flex-direction="column"
+      background-color=uiPalette.ground color=uiPalette.ink
+      transition="background-color 220ms ease"
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${e.id}` navigationScroll=`content-${t.name}` position="absolute" inset=0
+                display="flex" flex-direction="column" background-color=uiPalette.ground
+                if e.name == "input"
+                  header display="flex" flex-direction="row" align-items="center" gap=10 padding="12px 24px"
+                    column flex=1 min-width=0 gap=1
+                      text "输入与方案库" role="heading" aria-level=1 font-size=20 font-weight=700 color=uiPalette.ink
+                      text `${summary.activeSchemeName != "" ? summary.activeSchemeName : "键道输入法"} · 皮肤 ${uiPalette.skinName} · 引擎 ${summary.inputEngine}` font-size=12 color=uiPalette.muted
+                    button press=toggleAppDark buttonStyle="glass" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="input-theme-toggle"
+                      image (isDark ? "symbol:sparkles" : "symbol:moon")
+                      text (isDark ? "浅色" : "深色")
+                    button press=checkUpdates disabled=isBusy buttonStyle="glass" testId="input-check-updates"
+                      image "symbol:download"
+                      text "检查方案更新"
+                    button press=refreshAll buttonStyle="glass" aria-label="刷新状态" testId="input-refresh"
+                      image "symbol:refresh"
+                    button press=deployActive disabled=isBusy buttonStyle="prominent-glass" accent-color=uiPalette.accent testId="input-deploy"
+                      image "symbol:play"
+                      text (isBusy ? "部署中…" : "重新部署")
+                  InputTab(
+                    p=uiPalette,
+                    isWide=isWide,
+                    isCompact=isCompact,
+                    summary=summary,
+                    schemas=schemas,
+                    switches=switches,
+                    livePreview=livePreview,
+                    packages=packages,
+                    unifiedSchemes=unifiedSchemes,
+                    localImport=localImport,
+                    packageSchemas=packageSchemas,
+                    inspectedPkgKey=inspectedPkgKey,
+                    grammar=grammar,
+                    grammarTargetPkg=grammarTargetPkg,
+                    grammarTargetSchema=grammarTargetSchema,
+                    grammarParamModelId=grammarParamModelId,
+                    feed=feed,
+                    busy=isBusy,
+                    notice=notice,
+                    onGoSkin=pickTab("skin"),
+                    onRefreshLivePreview=refreshLivePreview,
+                    onSelectSchema=selectSchema,
+                    onSwitchPackageAndSchema=switchPackageAndSchema,
+                    onSetInputEngine=setInputEngine,
+                    onToggleSwitch=toggleSwitch,
+                    onSetSwitchOption=setSwitchOption,
+                    onSwitchPackage=switchPackage,
+                    onInspectPackageSchemas=inspectPackageSchemas,
+                    onSavePackageSchemas=savePackageSchemas,
+                    onDownloadScheme=downloadScheme,
+                    onAddBundled=addBundled,
+                    onImportLocalScheme=importLocalScheme,
+                    onInspectLocalScheme=inspectLocalScheme,
+                    onImportLocalSchemeGroups=importLocalSchemeGroups,
+                    onClearLocalImport=clearLocalImport,
+                    onMigrateToIsolated=migrateToIsolated,
+                    onDismissSchemeUpdate=dismissSchemeUpdate,
+                    onSetSchemeSyncEnabled=setSchemeSyncEnabled,
+                    onExportSchemeZip=exportSchemeZip,
+                    onOpenSchemeDir=openSchemeDir,
+                    onOpenExternalUrl=openReleaseUrl,
+                    onImportGitScheme=importGitScheme,
+                    onRepairPackage=repairPackage,
+                    onReleaseCache=releaseCache,
+                    onRemovePackage=removePackage,
+                    onImportLibjd=importLibjd,
+                    onCancelDownload=cancelDownload,
+                    onUploadCloudPackage=uploadCloudPackage,
+                    onDownloadCloudPackage=downloadCloudPackage,
+                    onDeleteCloudPackage=deleteCloudPackage,
+                    onManageAddon=manageAddon,
+                    onCheckAddonUpdate=checkAddonUpdate,
+                    onManageGrammarModel=manageGrammarModel,
+                    onSelectGrammarTarget=selectGrammarTarget,
+                    onSelectGrammarParamModel=selectGrammarParamModel,
+                    onSetPackageGrammarModel=setPackageGrammarModel,
+                    onSetPackageReranker=setPackageReranker,
+                    onSaveGrammarParamsBatch=saveGrammarParamsBatch,
+                    onResetGrammarParams=resetGrammarParams
+                  )
+                else if e.name == "skin"
+                  header display="flex" flex-direction="row" align-items="center" gap=10 padding="12px 24px"
+                    column flex=1 min-width=0 gap=1
+                      text "外观、DIY 与键盘布局" role="heading" aria-level=1 font-size=20 font-weight=700 color=uiPalette.ink
+                      text `当前皮肤：${uiPalette.skinName} · 键盘：${preview.keyboard.layoutName}` font-size=12 color=uiPalette.muted
+                    button press=toggleAppDark buttonStyle="glass" aria-label=(isDark ? "切换应用浅色模式" : "切换应用深色模式") testId="skin-theme-toggle"
+                      image (isDark ? "symbol:sparkles" : "symbol:moon")
+                      text (isDark ? "浅色" : "深色")
+                    button press=refreshAll buttonStyle="glass" aria-label="刷新皮肤与键盘" testId="skin-refresh"
+                      image "symbol:refresh"
+                    button press=togglePreviewDark buttonStyle="prominent-glass" accent-color=uiPalette.accent testId="skin-stage-dark-btn"
+                      image (previewDark ? "symbol:sparkles" : "symbol:moon")
+                      text (previewDark ? "舞台：深色" : "舞台：浅色")
+                  SkinTab(
+                    p=uiPalette,
+                    isWide=isWide,
+                    isCompact=isCompact,
+                    summary=summary,
+                    themes=themes,
+                    keyboards=keyboards,
+                    keyboardDoc=keyboardDoc,
+                    editingKbId=editingKbId,
+                    systemFonts=systemFonts,
+                    imeUi=imeUi,
+                    preview=preview,
+                    previewDark=previewDark,
+                    previewQuery=previewQuery,
+                    feed=feed,
+                    busy=isBusy,
+                    notice=notice,
+                    onTogglePreviewDark=togglePreviewDark,
+                    onEditPreviewQuery=editPreviewQuery,
+                    onSetOrientation=setOrientation,
+                    onSetColorScheme=setColorScheme,
+                    onSetFontSize=setFontSize,
+                    onSetCornerRadius=setCornerRadius,
+                    onSetAccentColor=setAccentColor,
+                    onSetBackgroundColor=setBackgroundColor,
+                    onSetPageSize=setPageSize,
+                    onSetMaxWidth=setMaxWidth,
+                    onSetEmbedded=setEmbedded,
+                    onSetHidePanel=setHidePanel,
+                    onUpdateThemeField=updateThemeField,
+                    onImportThemeBackground=importThemeBackground,
+                    onApplyTheme=applyTheme,
+                    onDuplicateTheme=duplicateTheme,
+                    onRenameTheme=renameTheme,
+                    onDeleteTheme=deleteTheme,
+                    onToggleHiddenPreset=toggleHiddenPreset,
+                    onRestoreAllHiddenPresets=restoreAllHiddenPresets,
+                    onExportTheme=exportTheme,
+                    onImportTheme=importTheme,
+                    onExportThemeFile=exportThemeFile,
+                    onImportThemeFile=importThemeFile,
+                    onApplyKeyboard=applyKeyboard,
+                    onDuplicateKeyboard=duplicateKeyboard,
+                    onRenameKeyboard=renameKeyboard,
+                    onDeleteKeyboard=deleteKeyboard,
+                    onEditKeyboard=editKeyboard,
+                    onSaveKeyboardDoc=saveKeyboardDoc,
+                    onMutateKeyboardDoc=mutateKeyboardDoc,
+                    onExportKeyboard=exportKeyboardShare,
+                    onImportKeyboard=importKeyboardShare,
+                    onExportKeyboardFile=exportKeyboardFile,
+                    onImportKeyboardFile=importKeyboardFile,
+                    onOpenDirectory=openDirectory
+                  )
+                else if e.name == "library"
+                  header display="flex" flex-direction="row" align-items="center" gap=10 padding="12px 24px"
+                    column flex=1 min-width=0 gap=1
+                      text "词库、自造词与账号" role="heading" aria-level=1 font-size=20 font-weight=700 color=uiPalette.ink
+                      text `自造词 ${userWords.length} 条 · 共 ${dictPage.total} 行 · ${effectiveLibPkg}` font-size=12 color=uiPalette.muted
+                    button press=toggleAppDark buttonStyle="glass" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="library-theme-toggle"
+                      image (isDark ? "symbol:sparkles" : "symbol:moon")
+                      text (isDark ? "浅色" : "深色")
+                    button press=refreshAll buttonStyle="glass" aria-label="刷新词库" testId="library-refresh"
+                      image "symbol:refresh"
+                    button press=deployPackage(effectiveLibPkg) disabled=isBusy buttonStyle="prominent-glass" accent-color=uiPalette.accent testId="library-deploy"
+                      image "symbol:play"
+                      text "部署词库"
+                  LibraryTab(
+                    p=uiPalette,
+                    isWide=isWide,
+                    isCompact=isCompact,
+                    summary=summary,
+                    accountStats=accountStats,
+                    packages=packages,
+                    targetPkg=effectiveLibPkg,
+                    targetSchema=effectiveLibSchema,
+                    targetSchemas=libPackageSchemas,
+                    userWords=userWords,
+                    stockWords=stockWords,
+                    stockQuery=stockQuery,
+                    dictPage=dictPage,
+                    dictChain=dictChain,
+                    chainCode=dictChainCode,
+                    pendingSync=pendingSync,
+                    submissionPreview=submissionPreview,
+                    dictQuery=dictQuery,
+                    dictExactCode=dictExactCode,
+                    dictTable=dictTable,
+                    dictModifiedOnly=dictModifiedOnly,
+                    dictHomographsOnly=dictHomographsOnly,
+                    dictOffset=dictOffset,
+                    feed=feed,
+                    busy=isBusy,
+                    notice=notice,
+                    onSelectTargetPkg=selectLibTargetPkg,
+                    onSelectTargetSchema=selectLibTargetSchema,
+                    onAccountLogin=accountLogin,
+                    onAccountLogout=accountLogout,
+                    onSyncUserDict=syncUserDict,
+                    onConfirmUserDictSync=confirmUserDictSync,
+                    onUploadSchemeProfile=uploadSchemeProfile,
+                    onFetchApplySchemeProfile=fetchApplySchemeProfile,
+                    onSetContribution=setContribution,
+                    onSetFollowAccountSync=setFollowAccountSync,
+                    onAddWord=addWord,
+                    onAddWordsBatch=addWordsBatch,
+                    onUpdateWord=updateWord,
+                    onDeleteWord=deleteWord,
+                    onSetUserWordRemoved=setUserWordRemoved,
+                    onCompareWords=compareWords,
+                    onSearchStock=searchStock,
+                    onPrepareWordSubmission=prepareWordSubmission,
+                    onConfirmWordSubmission=confirmWordSubmission,
+                    onClearSubmissionPreview=clearSubmissionPreview,
+                    onSubmitContributionDraft=submitContributionDraft,
+                    onOpenExternalUrl=openReleaseUrl,
+                    onDictQuery=editDictQuery,
+                    onDictToggleExact=toggleDictExact,
+                    onDictTable=selectDictTable,
+                    onDictToggleModified=toggleDictModified,
+                    onDictToggleHomographs=toggleDictHomographs,
+                    onDictPage=setDictOffset,
+                    onLookupCodes=lookupCodes,
+                    onEditDictEntry=editDictEntry,
+                    onInspectDictChain=inspectDictChain,
+                    onEditDictChain=editDictChain
+                  )
+                else if e.name == "settings"
+                  header display="flex" flex-direction="row" align-items="center" gap=10 padding="12px 24px"
+                    column flex=1 min-width=0 gap=1
+                      text "引擎、音效与系统设置" role="heading" aria-level=1 font-size=20 font-weight=700 color=uiPalette.ink
+                      text `引擎 ${summary.inputEngine} · 按键音效 ${mobileKeySounds.profile}` font-size=12 color=uiPalette.muted
+                    button press=toggleAppDark buttonStyle="glass" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="settings-theme-toggle"
+                      image (isDark ? "symbol:sparkles" : "symbol:moon")
+                      text (isDark ? "浅色" : "深色")
+                    button press=refreshAll buttonStyle="glass" aria-label="刷新设置" testId="settings-refresh"
+                      image "symbol:refresh"
+                    button press=syncRimeDefault disabled=isBusy buttonStyle="prominent-glass" accent-color=uiPalette.accent testId="settings-sync"
+                      image "symbol:refresh"
+                      text "同步 Rime"
+                  SettingsTab(
+                    p=uiPalette,
+                    isWide=isWide,
+                    isCompact=isCompact,
+                    summary=summary,
+                    imeUi=imeUi,
+                    mobileKeySounds=mobileKeySounds,
+                    rimeSync=rimeSync,
+                    orphans=orphans,
+                    feed=feed,
+                    busy=isBusy,
+                    notice=notice,
+                    onToggleEngine=toggleEngine,
+                    onSetInputEngine=setInputEngine,
+                    onImportLibjd=importLibjd,
+                    onSetEnglishMode=setEnglishMode,
+                    onSetEnglishSwitchKey=setEnglishSwitchKey,
+                    onSetShowTray=setShowTray,
+                    onSetReduceMotion=setReduceMotion,
+                    onSetMobileKeySounds=setMobileKeySounds,
+                    onUploadKeySoundToLibrary=uploadKeySoundToLibrary,
+                    onDeleteKeySoundFromLibrary=deleteKeySoundFromLibrary,
+                    onSetKeySoundSlot=setKeySoundSlot,
+                    onPreviewKeySound=previewKeySound,
+                    onSaveRimeSync=saveRimeSync,
+                    onPickRimeSyncDir=pickRimeSyncDir,
+                    onNewRimeId=newRimeId,
+                    onSyncRime=syncRime,
+                    onTrashOrphans=trashOrphans,
+                    onTrashSelectedOrphans=trashSelectedOrphans,
+                    onOpenDirectory=openDirectory
+                  )
+                else
+                  header display="flex" flex-direction="row" align-items="center" gap=10 padding="12px 24px"
+                    column flex=1 min-width=0 gap=1
+                      text "关于、双轴更新与日志" role="heading" aria-level=1 font-size=20 font-weight=700 color=uiPalette.ink
+                      text `KeyTao Alpha v${summary.appVersion} · Pure Rust + Exact Native Host` font-size=12 color=uiPalette.muted
+                    button press=toggleAppDark buttonStyle="glass" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="about-theme-toggle"
+                      image (isDark ? "symbol:sparkles" : "symbol:moon")
+                      text (isDark ? "浅色" : "深色")
+                    button press=refreshAll buttonStyle="glass" aria-label="刷新日志与版本" testId="about-refresh"
+                      image "symbol:refresh"
+                    button press=clearLogs disabled=isBusy buttonStyle="glass" destructive=true testId="about-clear-logs"
+                      image "symbol:delete"
+                      text "清空日志"
+                  AboutTab(
+                    p=uiPalette,
+                    isWide=isWide,
+                    platform=summary.platform,
+                    versions=versions,
+                    appUpdate=appUpdate,
+                    logs=logs,
+                    logSource=logSource,
+                    logMaxLines=logMaxLines,
+                    feed=feed,
+                    busy=isBusy,
+                    notice=notice,
+                    onCheckAppUpdate=checkAppUpdate,
+                    onSetPrereleases=setPrereleases,
+                    onSetUpdateRuntime=setUpdateRuntime,
+                    onDownloadAppUpdate=downloadAppUpdate,
+                    onOpenAppUpdate=openAppUpdate,
+                    onOpenReleaseUrl=openReleaseUrl,
+                    onCopyText=copyText,
+                    onOpenDirectory=openDirectory,
+                    onUninstallKeytao=uninstallKeytao,
+                    onSetLogSettings=setLogSettings,
+                    onSetLogSource=setLogSource,
+                    onSetLogMaxLines=setLogMaxLines
+                  )
+
+        // Global Operation Log History Overlay Panel (toggled from Sidebar Footer)
+        if showHistoryDrawer
+          column position="absolute" right=18 bottom=18 width=380 max-height=340 border-radius=16 backgroundMaterial="glass" -exact-glass-tint=(isDark ? "#0f172ae6" : "#ffffffea")
+            border-width=1 border-style="solid" border-color=uiPalette.accentBorder box-shadow="0 14px 36px #00000044" padding=14 gap=10 testId="global-history-drawer"
+            row align-items="center" justify-content="space-between" gap=8
+              text `操作日志记录 (${feed.history.length})` font-size=13 font-weight=700 color=uiPalette.ink
+              row gap=6 align-items="center"
+                if feed.history.length > 0
+                  button press=clearHistory buttonStyle="bordered" -exact-control-size="mini" testId="clear-history-btn"
+                    text "清空"
+                button press=toggleHistoryDrawer buttonStyle="bordered" -exact-control-size="mini" testId="close-history-btn"
+                  text "关闭"
+            scroll flex=1 min-height=0 max-height=260 overflow-y="auto"
+              column gap=5
+                if feed.history.length == 0
+                  text "本次会话暂无操作记录" font-size=11 color=uiPalette.muted
+                else
+                  for hLine, hIdx in feed.history key=`hist-${hIdx}`
+                    row padding="5px 8px" border-radius=8 background-color=uiPalette.surface border-width=1 border-style="solid" border-color=uiPalette.hairline
+                      text hLine font-size=10 font-family="monospace" color=uiPalette.ink overflow-wrap="anywhere" flex=1 min-width=0
+
+      nav display="flex" flex-direction="column"
+        row role="tablist" aria-label="主导航" testId="tabs"
+          button role="tab" aria-controls="panel-input" aria-selected=(nav.tab == "input") press=pickTab("input") testId="tab-input" flex=1
+            image "symbol:translate"
+            text "输入"
+          button role="tab" aria-controls="panel-skin" aria-selected=(nav.tab == "skin") press=pickTab("skin") testId="tab-skin" flex=1
+            image "symbol:sparkles"
+            text "外观"
+          button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pickTab("library") testId="tab-library" flex=1
+            image "symbol:book"
+            text "词库"
+          button role="tab" aria-controls="panel-settings" aria-selected=(nav.tab == "settings") press=pickTab("settings") testId="tab-settings" flex=1
+            image "symbol:settings"
+            text "设置"
+          button role="tab" aria-controls="panel-about" aria-selected=(nav.tab == "about") press=pickTab("about") testId="tab-about" flex=1
+            image "symbol:info"
+            text "关于"
+        footer padding="8px 10px 10px 10px" testId="sidebar-footer"
+          column gap=7
+            // Sidebar Account Quick Entry & Operation Log Trigger
+            row gap=6 align-items="center"
+              button press=pickTab("library") flex=1 min-width=0 padding="6px 9px" border-radius=10 background-color=uiPalette.surface border-width=1 border-style="solid" border-color=uiPalette.hairline
+                display="flex" flex-direction="row" align-items="center" gap=6 testId="sidebar-account-btn"
+                view width=7 height=7 border-radius=4 background-color=(summary.accountName != "" ? uiPalette.success : uiPalette.subtle)
+                text (summary.accountName != "" ? summary.accountName : "登录账号") font-size=11 font-weight=600 color=uiPalette.ink white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+              button press=toggleHistoryDrawer padding="6px 8px" border-radius=10
+                background-color=(showHistoryDrawer ? uiPalette.accent : uiPalette.surface)
+                border-width=1 border-style="solid" border-color=(showHistoryDrawer ? uiPalette.accent : uiPalette.hairline) testId="sidebar-history-btn"
+                text (feed.history.length > 0 ? `记录 ${feed.history.length}` : "记录") font-size=10 font-weight=600 color=(showHistoryDrawer ? uiPalette.accentFg : uiPalette.muted)
+            column padding="10px 11px" border-radius=12 backgroundMaterial="glass" -exact-glass-tint=(isDark ? "#0f172a66" : "#ffffffa6") gap=5
+              row align-items="center" gap=8
+                if summary.activeLogoUri != ""
+                  image summary.activeLogoUri width=26 height=26 border-radius=7 object-fit="contain"
+                else
+                  view width=24 height=24 border-radius=7 background-color=uiPalette.accent
+                column flex=1 min-width=0 gap=1
+                  text (summary.activeSchemeName != "" ? summary.activeSchemeName : "未安装方案") font-size=12 font-weight=700 color=uiPalette.ink white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+                  row align-items="center" gap=5
+                    view width=6 height=6 border-radius=3 background-color=(summary.deployed ? uiPalette.success : uiPalette.warning)
+                    text `皮肤：${uiPalette.skinName}` font-size=11 color=uiPalette.muted white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
