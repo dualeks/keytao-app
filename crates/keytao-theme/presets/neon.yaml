@@ -5,7 +5,9 @@ meta:
   appearance: both
 mobile:
   keyboard:
-    key: {shadowOffsetY: 0}
+    key: {shadowOffsetY: 0, pressEffect: glow, pressDuration: 160}
+    keyTypes:
+      enter: {pressOverlay: ring}
 light:
   common: {accentColor: "#7C4DFF", backgroundColor: "#EEF0FF"}
   pc:
@@ -28,6 +30,7 @@ light:
         pressedForeground: "#1B1440"
         shadowBlur: 5
         shadowColor: "#7C4DFF59"
+        pressEffectColor: "#7C4DFF"
       keyTypes:
         function: {background: "#E1DBFF", foreground: "#1B1440"}
         enter: {background: "#7C4DFF", foreground: "#FFFFFF"}
@@ -72,6 +75,7 @@ dark:
         shadowBlur: 6
         shadowColor: "#00E5FF99"
         pressedShadowColor: "#FF2BD6"
+        pressEffectColor: "#FF2BD6"
       keyTypes:
         function: {background: "#271A42", foreground: "#F5F3FF", shadowColor: "#FF2BD699"}
         enter: {background: "#FF2BD6", foreground: "#0B0820"}

@@ -6,6 +6,8 @@ meta:
 mobile:
   keyboard:
     backgroundGradientAngle: 180
+    backgroundTexture: grain
+    backgroundTextureScale: 2
 light:
   common: {accentColor: "#B5562F", backgroundColor: "#E9CB9C"}
   pc:
@@ -22,8 +24,10 @@ light:
     keyboard:
       background: "#E9CB9C"
       backgroundGradient: ["#F3E3C3", "#E9CB9C", "#DDAE7E"]
+      backgroundTextureColor: "#8A4F2A29"
       key:
         background: "#FFF8ECD1"
+        backgroundGradient: ["#FFFBF4D9", "#FFF3E0C9"]
         foreground: "#4A2E1A"
         pressedBackground: "#E9CB9C"
         pressedForeground: "#4A2E1A"
@@ -64,8 +68,10 @@ dark:
     keyboard:
       background: "#332116"
       backgroundGradient: ["#2A1C14", "#3B2618"]
+      backgroundTextureColor: "#E9CB9C1F"
       key:
         background: "#4A3324"
+        backgroundGradient: ["#533A2A", "#412C1F"]
         foreground: "#F1DEC2"
         pressedBackground: "#614333"
         pressedForeground: "#F1DEC2"

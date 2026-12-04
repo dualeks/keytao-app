@@ -8,6 +8,8 @@ common:
     family: "Noto Serif SC, Songti SC, STSong, Georgia, serif"
 mobile:
   keyboard:
+    backgroundTexture: grain
+    backgroundTextureScale: 1.5
     key:
       background: transparent
       borderWidth: 1
@@ -15,6 +17,7 @@ mobile:
       shadowColor: transparent
       shadowOffsetY: 0
       shadowBlur: 0
+      pressDuration: 0
     keyTypes:
       function: {background: transparent}
       enter: {borderWidth: 2}

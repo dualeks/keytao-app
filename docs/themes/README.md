@@ -6,7 +6,7 @@
 
 ## 内置主题
 
-「皮肤与键盘」的主题库提供 33 款固定内置主题，分为 13 款纯色、7 款图片和 13 款 DIY 设计主题。「外观」设为「自动」时，主题随系统切换日间和夜间配色。下表展示纯色类的 10 款，纯色类还包括静简主题、磨砂玻璃和系统液态玻璃。
+「皮肤与键盘」的主题库提供 34 款固定内置主题，分为 13 款纯色、7 款图片和 14 款 DIY 设计主题。「外观」设为「自动」时，主题随系统切换日间和夜间配色。下表展示纯色类的 10 款，纯色类还包括静简主题、磨砂玻璃和系统液态玻璃。
 
 **Material You** · Android 12+ 在系统调色板可用时额外提供的纯色主题，随壁纸更新配色。[使用说明](../theme-spec.md#material-you)
 
@@ -38,7 +38,7 @@
 
 ## DIY 设计主题
 
-这 13 款主题位于「DIY」分类。可复制一份再编辑，也可用「移出主题库」隐藏预设，之后用「恢复内置主题」找回。下表为手机键盘的日夜预览。
+这 14 款主题位于「DIY」分类。可复制一份再编辑，也可用「移出主题库」隐藏预设，之后用「恢复内置主题」找回。下表为手机键盘的日夜预览。
 
 | 日夜对照 | 日夜对照 |
 | --- | --- |
@@ -48,7 +48,7 @@
 | **霓虹** · 零偏移发光，夜间按下换成洋红光晕<br>[![霓虹日夜键盘](../images/themes/designer/keytao.neon.webp)](../images/themes/designer/keytao.neon.webp) | **日落** · 三色斜向渐变透过半透明键帽<br>[![日落日夜键盘](../images/themes/designer/keytao.sunset.webp)](../images/themes/designer/keytao.sunset.webp) |
 | **敦煌** · 砂岩渐变衬出青绿功能键与石青回车键<br>[![敦煌日夜键盘](../images/themes/designer/keytao.dunhuang.webp)](../images/themes/designer/keytao.dunhuang.webp) | **星云** · 三色渐变、半透明键帽与光晕（夜间按下变紫）<br>[![星云日夜键盘](../images/themes/designer/keytao.nebula.webp)](../images/themes/designer/keytao.nebula.webp) |
 | **奶咖键帽** · 键型与键类分色，实心偏移阴影增加键帽层次<br>[![奶咖键帽日夜键盘](../images/themes/designer/keytao.keycap-latte.webp)](../images/themes/designer/keytao.keycap-latte.webp) | **糖果胶囊** · 大圆角键帽配彩色柔影与横向渐变<br>[![糖果胶囊日夜键盘](../images/themes/designer/keytao.candy-pill.webp)](../images/themes/designer/keytao.candy-pill.webp) |
-| **墨水屏** · 衬线字体回退链、细描边与透明键帽<br>[![墨水屏日夜键盘](../images/themes/designer/keytao.eink.webp)](../images/themes/designer/keytao.eink.webp) | |
+| **墨水屏** · 衬线字体回退链、细描边与透明键帽<br>[![墨水屏日夜键盘](../images/themes/designer/keytao.eink.webp)](../images/themes/designer/keytao.eink.webp) | **新拟态** · 键帽与键盘同色，右下阴影配左上高光<br>[![新拟态日夜键盘](../images/themes/designer/keytao.softui.webp)](../images/themes/designer/keytao.softui.webp) |
 
 ## 在键盘里切换主题
 

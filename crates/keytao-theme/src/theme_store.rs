@@ -55,6 +55,7 @@ const BUILT_IN_THEMES: &[(&str, &str)] = &[
     ("keytao.keycap-latte", include_str!("../presets/keycap-latte.yaml")),
     ("keytao.candy-pill", include_str!("../presets/candy-pill.yaml")),
     ("keytao.eink", include_str!("../presets/eink.yaml")),
+    ("keytao.softui", include_str!("../presets/softui.yaml")),
     ("keytao.art-ink", include_str!("../../../docs/themes/recipes/ink.json")),
     ("keytao.art-tide", include_str!("../../../docs/themes/recipes/tide.json")),
     ("keytao.art-dune", include_str!("../../../docs/themes/recipes/dune.json")),
@@ -79,6 +80,7 @@ const DIY_BUILT_IN_IDS: &[&str] = &[
     "keytao.keycap-latte",
     "keytao.candy-pill",
     "keytao.eink",
+    "keytao.softui",
 ];
 
 static STORE_LOCK: Mutex<()> = Mutex::new(());
@@ -3149,11 +3151,28 @@ pub(crate) mod tests {
         keyboard_bg: crate::RgbaColor,
         spec: Value,
     ) -> (crate::RgbaColor, crate::RgbaColor) {
+        mobile_key_fills(mobile, keyboard_bg, spec, None)[0]
+    }
+
+    /// (bg, fg) for the solid fill, then one per gradient stop (D6).
+    fn mobile_key_fills(
+        mobile: &Value,
+        keyboard_bg: crate::RgbaColor,
+        spec: Value,
+        row: Option<usize>,
+    ) -> Vec<(crate::RgbaColor, crate::RgbaColor)> {
         let key: crate::mobile_layout::MobileKey = serde_json::from_value(spec).unwrap();
-        let style = crate::mobile_theme::resolve_mobile_key_style(mobile, &key, false, false, false);
-        let bg = over(rgba(&style["background"]), keyboard_bg);
-        let fg = over(rgba(&style["foreground"]), bg);
-        (bg, fg)
+        let style = crate::mobile_theme::resolve_mobile_key_style_at(
+            mobile, &key, row, false, false, false,
+        );
+        let stops = style["backgroundGradient"].as_array().into_iter().flatten();
+        std::iter::once(&style["background"])
+            .chain(stops)
+            .map(|fill| {
+                let bg = over(rgba(fill), keyboard_bg);
+                (bg, over(rgba(&style["foreground"]), bg))
+            })
+            .collect()
     }
 
     pub(crate) fn assert_mobile_contrast(
@@ -3184,20 +3203,30 @@ pub(crate) mod tests {
         let cb_fg = over(rgba(&cb["foreground"]), cb_item);
         let cb_sfg = over(rgba(&cb["selectedForeground"]), cb_sel);
 
-        let key_colors = |spec| mobile_key_colors(mobile, kb_bg, spec);
+        let key_colors = |spec| mobile_key_fills(mobile, kb_bg, spec, None);
+        let rows: Vec<_> = kb["keyRows"]
+            .as_object()
+            .into_iter()
+            .flat_map(Map::keys)
+            .filter_map(|row| row.parse::<usize>().ok())
+            .map(|row| {
+                let fills = mobile_key_fills(mobile, kb_bg, json!({"label": "a"}), Some(row));
+                (format!("keyRows.{row}"), fills)
+            })
+            .collect();
         let pairs = [
             ("key.fg/bg", key_colors(json!({"label": "a"}))),
             (
                 "accent.fg/bg",
                 key_colors(json!({"label": "a", "style": "accent"})),
             ),
-            ("toolbar.fg/btn", (tb_btn, tb_fg)),
-            ("toolbar.fg/act", (tb_act, tb_fg)),
-            ("toolbar.sfg/sel", (tb_sel, tb_sfg)),
-            ("toolbar.sfg/prs", (tb_prs, tb_sfg)),
-            ("candidate.fg/item", (cb_item, cb_fg)),
-            ("candidate.sfg/sel", (cb_sel, cb_sfg)),
-            ("candidate.fg/exp", (cb_exp, cb_fg)),
+            ("toolbar.fg/btn", vec![(tb_btn, tb_fg)]),
+            ("toolbar.fg/act", vec![(tb_act, tb_fg)]),
+            ("toolbar.sfg/sel", vec![(tb_sel, tb_sfg)]),
+            ("toolbar.sfg/prs", vec![(tb_prs, tb_sfg)]),
+            ("candidate.fg/item", vec![(cb_item, cb_fg)]),
+            ("candidate.sfg/sel", vec![(cb_sel, cb_sfg)]),
+            ("candidate.fg/exp", vec![(cb_exp, cb_fg)]),
             (
                 "keyTypes.function",
                 key_colors(json!({"label": "mode", "action": {"type": "mode"}})),
@@ -3223,18 +3252,27 @@ pub(crate) mod tests {
                 key_colors(json!({"label": "."})),
             ),
         ];
-        let mut lowest = ("", f64::INFINITY);
-        for (name, (bg, fg)) in pairs {
-            let ratio = crate::contrast_ratio(bg, fg);
-            assert!(
-                ratio >= 4.5,
-                "{id} {scheme:?} {name} contrast {ratio:.2} < 4.5 (bg={bg:?}, fg={fg:?})"
-            );
-            if ratio < lowest.1 {
-                lowest = (name, ratio);
+        let mut lowest = (String::new(), f64::INFINITY);
+        let named = pairs
+            .into_iter()
+            .map(|(name, fills)| (name.to_owned(), fills));
+        for (name, fills) in named.chain(rows) {
+            for (stop, (bg, fg)) in fills.into_iter().enumerate() {
+                let name = match stop {
+                    0 => name.clone(),
+                    stop => format!("{name} stop {}", stop - 1),
+                };
+                let ratio = crate::contrast_ratio(bg, fg);
+                assert!(
+                    ratio >= 4.5,
+                    "{id} {scheme:?} {name} contrast {ratio:.2} < 4.5 (bg={bg:?}, fg={fg:?})"
+                );
+                if ratio < lowest.1 {
+                    lowest = (name, ratio);
+                }
             }
         }
-        (lowest.0.into(), lowest.1)
+        lowest
     }
 
     #[test]
@@ -3253,6 +3291,22 @@ pub(crate) mod tests {
         assert_mobile_contrast(id, scheme, &theme.mobile);
     }
 
+    // D6: the explicit background passes, so only a per-stop check catches this.
+    #[test]
+    #[should_panic(expected = "key.fg/bg stop 1 contrast 1.00 < 4.5")]
+    fn mobile_contrast_checks_every_key_gradient_stop() {
+        let yaml = built_in_yaml("keytao.qinghua").unwrap();
+        let mut source = parse_built_in_theme("keytao.qinghua", yaml).value;
+        let id = "test.low-contrast-stop";
+        source["meta"]["id"] = json!(id);
+        source["light"]["mobile"]["keyboard"]["key"]["backgroundGradient"] =
+            json!(["#FFFFFF", "#163A7A"]);
+        let scheme = EffectiveColorScheme::Light;
+        let theme = resolve_theme_source(&parse_source_value(source).unwrap(), scheme);
+
+        assert_mobile_contrast(id, scheme, &theme.mobile);
+    }
+
     #[test]
     fn library_categories_and_mobile_contrast_cover_all_built_in_themes() {
         let dir = TempDir::new();
@@ -3263,7 +3317,7 @@ pub(crate) mod tests {
         let diy_count = listed.iter().filter(|t| t.category == "diy").count();
         assert_eq!(solid_count, 13);
         assert_eq!(image_count, 7);
-        assert_eq!(diy_count, 14);
+        assert_eq!(diy_count, 15);
         assert_eq!(
             listed.iter().find(|t| t.id == "keytao.art-ink").unwrap().category,
             "image"

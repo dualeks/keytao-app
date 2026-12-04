@@ -5,7 +5,9 @@ meta:
   appearance: both
 mobile:
   keyboard:
-    key: {cornerRadius: 14, borderWidth: 1}
+    backgroundTexture: grid
+    backgroundTextureScale: 0.5
+    key: {cornerRadius: 14, borderWidth: 1, pressEffect: scale, pressDuration: 160}
 light:
   common: {accentColor: "#306230", backgroundColor: "#9BBC0F"}
   pc:
@@ -24,6 +26,7 @@ light:
   mobile:
     keyboard:
       background: "#9BBC0F"
+      backgroundTextureColor: "#30623033"
       key:
         background: "#8BAC0F"
         foreground: "#0F380F"
@@ -68,6 +71,7 @@ dark:
   mobile:
     keyboard:
       background: "#0F380F"
+      backgroundTextureColor: "#8BAC0F26"
       key:
         background: "#306230"
         foreground: "#C4DE5A"
