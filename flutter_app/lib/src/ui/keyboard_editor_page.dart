@@ -94,6 +94,21 @@ const _panelTargets = <(String, String)>[
   ('close', '关闭面板 (close)'),
 ];
 
+const _hintAligns = <(String, String)>[
+  ('left', '左'),
+  ('center', '中'),
+  ('right', '右'),
+];
+
+/// Key fields that English mode edits through their ascii variant.
+const _asciiFields = {
+  'label': 'asciiLabel',
+  'value': 'asciiValue',
+  'action': 'asciiAction',
+  'longPress': 'asciiLongPress',
+  'alternates': 'asciiAlternates',
+};
+
 const _numberRowModes = <(String, String)>[
   ('auto', '跟随设置（自动数字行）'),
   ('embedded', '已内置数字行'),
@@ -155,11 +170,11 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   String? _error;
 
   Map<String, dynamic> _layout = <String, dynamic>{};
-  List<dynamic> _asciiRows = const [];
-  Map<String, dynamic> get _previewLayout => _asciiMode && _asciiRows.isNotEmpty
+  Map<String, dynamic> get _previewLayout =>
+      _asciiMode && (_layout['asciiRows'] as List?)?.isNotEmpty == true
       ? {
           ..._layout,
-          'rows': _asciiRows,
+          'rows': _layout['asciiRows'],
           if (_layout['numberRow'] == 'embedded') 'numberRow': 'auto',
         }
       : _layout;
@@ -175,6 +190,10 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   bool _shifted = false;
   bool _showMnemonics = true;
   int _editRevision = 0;
+
+  // Hints the editor filled from a swipe, by field, for the key it filled.
+  final Map<String, String> _autoHints = {};
+  Object? _autoHintOwner;
 
   // Effect test state
   final TextEditingController _testController = TextEditingController();
@@ -234,7 +253,6 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
         _selectedId = doc.id;
         _isBuiltIn = doc.builtIn;
         _isCurrent = doc.current;
-        _asciiRows = parsed.remove('asciiRows') as List<dynamic>? ?? const [];
         _layout = parsed;
         _layerName = 'letters';
         _layerHistory.clear();
@@ -256,16 +274,20 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   static Map<String, dynamic> _deepCopyMap(Map<String, dynamic> source) =>
       jsonDecode(jsonEncode(source)) as Map<String, dynamic>;
 
+  /// English edits its own letters layer; the other layers are shared.
+  String get _lettersField => _asciiMode ? 'asciiRows' : 'rows';
+
   List<List<Map<String, dynamic>>> _rowsForLayer(
     Map<String, dynamic> layout,
     String layer,
-  ) {
-    final dynamic raw = switch (layer) {
-      'letters' => layout['rows'],
-      'numbers' => layout['numberRows'],
-      'symbols' => layout['symbolRows'],
-      _ => (layout['layers'] as Map<String, dynamic>?)?[layer],
-    };
+  ) => _parseRows(switch (layer) {
+    'letters' => layout[_lettersField],
+    'numbers' => layout['numberRows'],
+    'symbols' => layout['symbolRows'],
+    _ => (layout['layers'] as Map<String, dynamic>?)?[layer],
+  });
+
+  static List<List<Map<String, dynamic>>> _parseRows(Object? raw) {
     if (raw is! List) return <List<Map<String, dynamic>>>[];
     return [
       for (final row in raw)
@@ -282,7 +304,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
     List<List<Map<String, dynamic>>> rows,
   ) {
     if (layer == 'letters') {
-      _layout['rows'] = rows;
+      _layout[_lettersField] = rows;
     } else if (layer == 'numbers') {
       _layout['numberRows'] = rows;
     } else if (layer == 'symbols') {
@@ -332,6 +354,72 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
     });
   }
 
+  String get _fieldScope =>
+      '$_selectedId-$_layerName-${_asciiMode ? 'en' : 'zh'}';
+
+  /// The field the inspector edits for [field] in the current mode.
+  String _modeField(String field) =>
+      _asciiMode ? _asciiFields[field] ?? field : field;
+
+  /// The ascii variant in English mode, or the Chinese value when unset.
+  Object? _modeValue(Map<String, dynamic> key, String field) {
+    final own = key[_modeField(field)];
+    return own == null || own is List && own.isEmpty ? key[field] : own;
+  }
+
+  /// Writes [field] for the current mode; an empty value deletes it.
+  void _setModeField(String field, Object? value) => _mutateSelectedKey((k) {
+    final target = _modeField(field);
+    if (value != null && value != '' && !(value is List && value.isEmpty)) {
+      k[target] = value;
+    } else if (target == 'label') {
+      k['label'] = '';
+    } else {
+      k.remove(target);
+    }
+  });
+
+  /// Marks fields both modes share while English edits a shared layer.
+  String _shared(String label) =>
+      _asciiMode && _layerName != 'letters' ? '$label（中英共用）' : label;
+
+  /// Sets a swipe and keeps the matching hint filled with its text (C4=b).
+  void _setSwipe(String field, Map<String, dynamic>? command) {
+    final owner = (_selectedId, _layerName, _asciiMode, _selectedKey);
+    if (_autoHintOwner != owner) {
+      _autoHints.clear();
+      _autoHintOwner = owner;
+    }
+    _mutateSelectedKey((k) {
+      if (command == null) {
+        k.remove(field);
+      } else {
+        k[field] = command;
+      }
+      final hintField = switch (field) {
+        'swipeUp' => 'hint',
+        'swipeDown' => 'bottomHint',
+        _ => null,
+      };
+      if (hintField == null) return;
+      final current = (k[hintField] as String?) ?? '';
+      // Never touch a hint the user typed or the file brought.
+      if (current.isNotEmpty && current != _autoHints[hintField]) return;
+      // The text-producing commands, as the effect test treats them.
+      final text =
+          const {'input', 'directInput', 'rimeInput'}.contains(command?['type'])
+          ? (command!['value'] as String?) ?? ''
+          : '';
+      if (text.isEmpty) {
+        k.remove(hintField);
+        _autoHints.remove(hintField);
+      } else {
+        k[hintField] = text;
+        _autoHints[hintField] = text;
+      }
+    });
+  }
+
   void _mutateSelectedKey(void Function(Map<String, dynamic> key) mutation) {
     final sel = _selectedKey;
     if (sel == null) return;
@@ -363,7 +451,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             bottom.any((l) => l.toString().trim().isNotEmpty);
       }),
     );
-    var found = hasInRows(_rowsForLayer(_layout, 'letters'));
+    var found = hasInRows(_parseRows(_layout['rows']));
     if (!found && _layout['layers'] is Map) {
       for (final name in (_layout['layers'] as Map).keys) {
         if (hasInRows(_rowsForLayer(_layout, name.toString()))) {
@@ -705,6 +793,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
     if (applied != null) {
       _mutateLayout(() {
         _layout = _deepCopyMap(applied);
+        _autoHints.clear();
         _layerName = 'letters';
         final rows = _rowsForLayer(_layout, 'letters');
         _selectedKey = rows.isNotEmpty && rows.first.isNotEmpty ? (0, 0) : null;
@@ -768,6 +857,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
       final rows = _rowsForLayer(_layout, _layerName);
       if (sel.$1 >= rows.length || rows[sel.$1].length <= 1) return;
       rows[sel.$1].removeAt(sel.$2);
+      _autoHints.clear();
       _writeRowsForLayer(_layerName, rows);
       _selectedKey = (sel.$1, math.min(sel.$2, rows[sel.$1].length - 1));
     });
@@ -795,6 +885,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
       final rows = _rowsForLayer(_layout, _layerName);
       if (rows.length <= 1 || sel.$1 >= rows.length) return;
       rows.removeAt(sel.$1);
+      _autoHints.clear();
       _writeRowsForLayer(_layerName, rows);
       final nextRow = math.min(sel.$1, rows.length - 1);
       _selectedKey = (nextRow, 0);
@@ -861,50 +952,22 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
       }
     }
 
-    if (gesture == KeyboardPreviewGesture.swipeUp) {
-      final cmd = _commandMap(key['swipeUp']);
+    if (gesture != KeyboardPreviewGesture.tap) {
+      final cmd = keyGestureCommand(
+        key,
+        gesture,
+        ascii: _asciiMode,
+        flickKeysEnabled: _controller.androidSettings?.flickKeysEnabled ?? true,
+      );
       if (cmd != null) {
         _executeCommand(cmd, gestureLabel, key);
         return;
       }
-      final hint = (key['hint'] as String?)?.trim() ?? '';
-      if (hint.isNotEmpty) {
-        _insertTextAtSelection(hint);
-        setState(() => _testFeedback = '$gestureLabel · 上滑提示「$hint」');
+      if (gesture == KeyboardPreviewGesture.swipeLeft ||
+          gesture == KeyboardPreviewGesture.swipeRight) {
+        setState(() => _testFeedback = '$gestureLabel · 未配置$gestureLabel动作');
         return;
       }
-      setState(() => _testFeedback = '$gestureLabel · 未配置上滑动作');
-      return;
-    }
-
-    if (gesture == KeyboardPreviewGesture.swipeDown) {
-      final cmd = _commandMap(key['swipeDown']);
-      if (cmd != null) {
-        _executeCommand(cmd, gestureLabel, key);
-      } else {
-        setState(() => _testFeedback = '$gestureLabel · 未配置下滑动作');
-      }
-      return;
-    }
-
-    if (gesture == KeyboardPreviewGesture.swipeLeft) {
-      final cmd = _commandMap(key['swipeLeft']);
-      if (cmd != null) {
-        _executeCommand(cmd, gestureLabel, key);
-      } else {
-        setState(() => _testFeedback = '$gestureLabel · 未配置左滑动作');
-      }
-      return;
-    }
-
-    if (gesture == KeyboardPreviewGesture.swipeRight) {
-      final cmd = _commandMap(key['swipeRight']);
-      if (cmd != null) {
-        _executeCommand(cmd, gestureLabel, key);
-      } else {
-        setState(() => _testFeedback = '$gestureLabel · 未配置右滑动作');
-      }
-      return;
     }
 
     // Tap
@@ -1042,9 +1105,12 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   void _setPreviewLanguage(bool english) {
     if (_asciiMode == english) return;
     _asciiMode = english;
-    if (english && _mode == _EditorMode.editKeys) _mode = _EditorMode.testKeyboard;
     if (_layerName == 'symbols' || _layerName == 'symbols_en') {
       _layerName = _languageSymbols;
+    }
+    if (_selectedKeyMap == null) {
+      final rows = _rowsForLayer(_layout, _layerName);
+      _selectedKey = rows.isNotEmpty && rows.first.isNotEmpty ? (0, 0) : null;
     }
   }
 
@@ -1400,10 +1466,8 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                           label: '编辑按键',
                           icon: AppIcons.adjustmentsHorizontal,
                           selected: _mode == _EditorMode.editKeys,
-                          onTap: () => setState(() {
-                            _setPreviewLanguage(false);
-                            _mode = _EditorMode.editKeys;
-                          }),
+                          onTap: () =>
+                              setState(() => _mode = _EditorMode.editKeys),
                         ),
                         _ModeChip(
                           key: const ValueKey('mode-test-keyboard'),
@@ -1794,111 +1858,72 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           children: [
             Expanded(
               child: _InlineTextField(
-                fieldKey: 'key-label-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
+                fieldKey: 'key-label-${sel.$1}-${sel.$2}-$_fieldScope',
                 inputKey: const ValueKey('key-label-input'),
-                label: '键面文字 (label)',
-                value: (keyMap['label'] as String?) ?? '',
-                onChanged: (v) => _mutateSelectedKey((k) => k['label'] = v),
+                label: '键面文字 (${_modeField('label')})',
+                value: (_modeValue(keyMap, 'label') as String?) ?? '',
+                onChanged: (v) => _setModeField('label', v),
               ),
             ),
             Expanded(
               child: _InlineTextField(
-                fieldKey: 'key-hint-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
-                inputKey: const ValueKey('key-hint-input'),
-                label: '左上提示 (hint)',
-                value: (keyMap['hint'] as String?) ?? '',
-                onChanged: (v) => _mutateSelectedKey((k) {
-                  if (v.isEmpty) {
-                    k.remove('hint');
-                  } else {
-                    k['hint'] = v;
-                  }
-                }),
+                fieldKey: 'key-value-${sel.$1}-${sel.$2}-$_fieldScope',
+                label: '输入值 (${_modeField('value')})',
+                value: (_modeValue(keyMap, 'value') as String?) ?? '',
+                onChanged: (v) => _setModeField('value', v),
               ),
             ),
+          ],
+        ),
+        Row(
+          spacing: 8,
+          children: [
+            for (final (field, label, inputKey) in const [
+              ('hint', '上提示', ValueKey('key-hint-input')),
+              ('bottomHint', '下提示', ValueKey('key-bottom-hint-input')),
+            ])
+              Expanded(
+                child: _InlineTextField(
+                  fieldKey: 'key-$field-${sel.$1}-${sel.$2}-$_fieldScope',
+                  inputKey: inputKey,
+                  label: _shared(label),
+                  value: (keyMap[field] as String?) ?? '',
+                  onChanged: (v) => _mutateSelectedKey((k) {
+                    if (v.isEmpty) {
+                      k.remove(field);
+                    } else {
+                      k[field] = v;
+                    }
+                  }),
+                ),
+              ),
           ],
         ),
         if ([keyMap['action'], keyMap['asciiAction']].whereType<Map>().any(
           (action) => const {'shift', 'backspace'}.contains(action['type']),
         ))
           _keyboardSelect<String>(
-            '功能键图标',
+            _shared('功能键图标'),
             keyMap['icon'] as String? ?? 'outline',
             const [('outline', '线框'), ('filled', '实心'), ('label', '键面文字')],
             (icon) => _mutateSelectedKey((key) => key['icon'] = icon),
             key: const ValueKey('key-icon-select'),
           ),
-        Row(
-          spacing: 8,
-          children: [
-            Expanded(
-              child: _InlineTextField(
-                fieldKey: 'key-value-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
-                label: '输入值 (value)',
-                value: (keyMap['value'] as String?) ?? '',
-                onChanged: (v) => _mutateSelectedKey((k) {
-                  if (v.isEmpty) {
-                    k.remove('value');
-                  } else {
-                    k['value'] = v;
-                  }
-                }),
-              ),
-            ),
-            Expanded(
-              child: _InlineTextField(
-                fieldKey: 'key-rime-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
-                label: 'Rime 编码值 (rimeValue)',
-                value: (keyMap['rimeValue'] as String?) ?? '',
-                onChanged: (v) => _mutateSelectedKey((k) {
-                  if (v.isEmpty) {
-                    k.remove('rimeValue');
-                  } else {
-                    k['rimeValue'] = v;
-                  }
-                }),
-              ),
-            ),
-          ],
-        ),
-        Row(
-          spacing: 8,
-          children: [
-            Expanded(
-              child: _InlineTextField(
-                fieldKey:
-                    'key-asciiLabel-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
-                label: '英文键面 (asciiLabel)',
-                value: (keyMap['asciiLabel'] as String?) ?? '',
-                onChanged: (v) => _mutateSelectedKey((k) {
-                  if (v.isEmpty) {
-                    k.remove('asciiLabel');
-                  } else {
-                    k['asciiLabel'] = v;
-                  }
-                }),
-              ),
-            ),
-            Expanded(
-              child: _InlineTextField(
-                fieldKey:
-                    'key-asciiValue-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
-                label: '英文输入值 (asciiValue)',
-                value: (keyMap['asciiValue'] as String?) ?? '',
-                onChanged: (v) => _mutateSelectedKey((k) {
-                  if (v.isEmpty) {
-                    k.remove('asciiValue');
-                  } else {
-                    k['asciiValue'] = v;
-                  }
-                }),
-              ),
-            ),
-          ],
+        _InlineTextField(
+          fieldKey: 'key-rime-${sel.$1}-${sel.$2}-$_fieldScope',
+          label: 'Rime 编码值 (rimeValue)',
+          value: (keyMap['rimeValue'] as String?) ?? '',
+          onChanged: (v) => _mutateSelectedKey((k) {
+            if (v.isEmpty) {
+              k.remove('rimeValue');
+            } else {
+              k['rimeValue'] = v;
+            }
+          }),
         ),
         Row(
           children: [
-            Text('键宽权重：${weight.toStringAsFixed(2)}'),
+            Text(_shared('键宽权重：${weight.toStringAsFixed(2)}')),
             Expanded(
               child: Slider(
                 value: weight,
@@ -1924,7 +1949,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           children: [
             SizedBox(
               width: 96,
-              child: _keyboardSelect('跨行数', rowSpan,
+              child: _keyboardSelect(_shared('跨行数'), rowSpan,
                 [for (var n = 1; n <= 8; n++) (n, '$n 行')],
                 (v) => _mutateSelectedKey((k) {
                   if (v == 1) {
@@ -1937,7 +1962,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             ),
             SizedBox(
               width: 156,
-              child: _keyboardSelect('外观风格', style,
+              child: _keyboardSelect(_shared('外观风格'), style,
                 const [('', '默认'), ('accent', '强调色 (accent)')],
                 (v) => _mutateSelectedKey((k) {
                   if (v.isEmpty) {
@@ -1950,7 +1975,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             ),
             SizedBox(
               width: 156,
-              child: _keyboardSelect('配色分组', group,
+              child: _keyboardSelect(_shared('配色分组'), group,
                 [('', '默认'), for (final name in groupNames) (name, name)],
                 (v) => _mutateSelectedKey((k) {
                   if (v.isEmpty) {
@@ -1968,71 +1993,49 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   }
 
   Widget _buildKeyActionTab((int, int) sel, Map<String, dynamic> keyMap) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          _CommandEditor(
-            keyPrefix: 'act-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
-            title: '中文 / 默认主动作 (action)',
-            command: _commandMap(keyMap['action']),
-            layerNames: _allLayerNames,
-            onChanged: (cmd) => _mutateSelectedKey((k) {
-              if (cmd == null) {
-                k.remove('action');
-              } else {
-                k['action'] = cmd;
-              }
-            }),
-          ),
-          _CommandEditor(
-            keyPrefix: 'aact-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
-            title: '英文模式动作 (asciiAction，留空则复用主动作)',
-            command: _commandMap(keyMap['asciiAction']),
-            layerNames: _allLayerNames,
-            onChanged: (cmd) => _mutateSelectedKey((k) {
-              if (cmd == null) {
-                k.remove('asciiAction');
-              } else {
-                k['asciiAction'] = cmd;
-              }
-            }),
-          ),
-        ],
+      _CommandEditor(
+        keyPrefix: 'act-${sel.$1}-${sel.$2}-$_fieldScope',
+        title: _asciiMode
+            ? '英文主动作 (asciiAction)'
+            : '中文 / 默认主动作 (action)',
+        command: _commandMap(_modeValue(keyMap, 'action')),
+        layerNames: _allLayerNames,
+        onChanged: (cmd) => _setModeField('action', cmd),
       );
 
-  Widget _buildKeySwipeTab((int, int) sel, Map<String, dynamic> keyMap) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          for (final entry in const [
-            ('swipeUp', '上滑动作 (swipeUp)'),
-            ('swipeDown', '下滑动作 (swipeDown)'),
+  Widget _buildKeySwipeTab((int, int) sel, Map<String, dynamic> keyMap) {
+    // Space and backspace keep their built-in horizontal drags.
+    final horizontal = !const {'space', 'backspace'}.contains(
+      _commandMap(_modeValue(keyMap, 'action'))?['type'],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        for (final entry in [
+          ('swipeUp', '上滑动作 (swipeUp)'),
+          ('swipeDown', '下滑动作 (swipeDown)'),
+          if (horizontal) ...[
             ('swipeLeft', '左滑动作 (swipeLeft)'),
             ('swipeRight', '右滑动作 (swipeRight)'),
-          ])
-            _CommandEditor(
-              keyPrefix:
-                  '${entry.$1}-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
-              title: entry.$2,
-              command: _commandMap(keyMap[entry.$1]),
-              layerNames: _allLayerNames,
-              onChanged: (cmd) => _mutateSelectedKey((k) {
-                if (cmd == null) {
-                  k.remove(entry.$1);
-                } else {
-                  k[entry.$1] = cmd;
-                }
-              }),
-            ),
-        ],
-      );
+          ],
+        ])
+          _CommandEditor(
+            keyPrefix: '${entry.$1}-${sel.$1}-${sel.$2}-$_fieldScope',
+            title: _shared(entry.$2),
+            command: _commandMap(keyMap[entry.$1]),
+            layerNames: _allLayerNames,
+            onChanged: (cmd) => _setSwipe(entry.$1, cmd),
+          ),
+      ],
+    );
+  }
 
   Widget _buildKeyLongPressTab((int, int) sel, Map<String, dynamic> keyMap) {
+    final altsField = _modeField('alternates');
     final alts = [
-      if (keyMap['alternates'] is List)
-        for (final item in keyMap['alternates'] as List)
+      if (_modeValue(keyMap, 'alternates') case final List list)
+        for (final item in list)
           if (item is Map) Map<String, dynamic>.from(item),
     ];
     return Column(
@@ -2040,37 +2043,18 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
       spacing: 12,
       children: [
         _CommandEditor(
-          keyPrefix: 'lp-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
-          title: '长按动作 (longPress)',
-          command: _commandMap(keyMap['longPress']),
+          keyPrefix: 'lp-${sel.$1}-${sel.$2}-$_fieldScope',
+          title: '长按动作 (${_modeField('longPress')})',
+          command: _commandMap(_modeValue(keyMap, 'longPress')),
           layerNames: _allLayerNames,
-          onChanged: (cmd) => _mutateSelectedKey((k) {
-            if (cmd == null) {
-              k.remove('longPress');
-            } else {
-              k['longPress'] = cmd;
-            }
-          }),
-        ),
-        _CommandEditor(
-          keyPrefix: 'alp-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
-          title: '英文长按动作 (asciiLongPress)',
-          command: _commandMap(keyMap['asciiLongPress']),
-          layerNames: _allLayerNames,
-          onChanged: (cmd) => _mutateSelectedKey((k) {
-            if (cmd == null) {
-              k.remove('asciiLongPress');
-            } else {
-              k['asciiLongPress'] = cmd;
-            }
-          }),
+          onChanged: (cmd) => _setModeField('longPress', cmd),
         ),
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
-                '长按候选气泡 (alternates)',
-                style: TextStyle(fontWeight: FontWeight.w600),
+                '长按候选气泡 ($altsField)',
+                style: const TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
             ActionButton(
@@ -2080,7 +2064,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                   ...alts,
                   <String, dynamic>{'label': '★', 'value': '★'},
                 ];
-                k['alternates'] = list;
+                k[altsField] = list;
               }),
             ),
           ],
@@ -2095,26 +2079,26 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                 Expanded(
                   child: _InlineTextField(
                     fieldKey:
-                        'alt-lbl-${sel.$1}-${sel.$2}-$i-${alts.length}-$_selectedId',
+                        'alt-lbl-${sel.$1}-${sel.$2}-$i-${alts.length}-$_fieldScope',
                     label: '显示',
                     value: (alts[i]['label'] as String?) ?? '',
                     onChanged: (v) => _mutateSelectedKey((k) {
                       final next = List<Map<String, dynamic>>.from(alts);
                       next[i] = {...next[i], 'label': v};
-                      k['alternates'] = next;
+                      k[altsField] = next;
                     }),
                   ),
                 ),
                 Expanded(
                   child: _InlineTextField(
                     fieldKey:
-                        'alt-val-${sel.$1}-${sel.$2}-$i-${alts.length}-$_selectedId',
+                        'alt-val-${sel.$1}-${sel.$2}-$i-${alts.length}-$_fieldScope',
                     label: '上屏值',
                     value: (alts[i]['value'] as String?) ?? '',
                     onChanged: (v) => _mutateSelectedKey((k) {
                       final next = List<Map<String, dynamic>>.from(alts);
                       next[i] = {...next[i], 'value': v};
-                      k['alternates'] = next;
+                      k[altsField] = next;
                     }),
                   ),
                 ),
@@ -2125,9 +2109,9 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                     final next = List<Map<String, dynamic>>.from(alts)
                       ..removeAt(i);
                     if (next.isEmpty) {
-                      k.remove('alternates');
+                      k.remove(altsField);
                     } else {
-                      k['alternates'] = next;
+                      k[altsField] = next;
                     }
                   }),
                   child: const Icon(AppIcons.trash, size: 15),
@@ -2190,13 +2174,16 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 10,
       children: [
-        const Text('多槽位显示 (slots)', style: TextStyle(fontWeight: FontWeight.w600)),
+        Text(
+          _shared('多槽位显示 (slots)'),
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
         Row(
           spacing: 8,
           children: [
             Expanded(
               child: _InlineTextField(
-                fieldKey: 'slot-tl-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
+                fieldKey: 'slot-tl-${sel.$1}-${sel.$2}-$_fieldScope',
                 label: '左上 (topLeft)',
                 value: (slots['topLeft'] as String?) ?? '',
                 onChanged: (v) => updateSlots('topLeft', v),
@@ -2204,7 +2191,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             ),
             Expanded(
               child: _InlineTextField(
-                fieldKey: 'slot-tc-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
+                fieldKey: 'slot-tc-${sel.$1}-${sel.$2}-$_fieldScope',
                 label: '中上 (topCenter)',
                 value: (slots['topCenter'] as String?) ?? '',
                 onChanged: (v) => updateSlots('topCenter', v),
@@ -2212,7 +2199,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             ),
             Expanded(
               child: _InlineTextField(
-                fieldKey: 'slot-tr-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
+                fieldKey: 'slot-tr-${sel.$1}-${sel.$2}-$_fieldScope',
                 label: '右上 (topRight)',
                 value: (slots['topRight'] as String?) ?? '',
                 onChanged: (v) => updateSlots('topRight', v),
@@ -2225,7 +2212,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           children: [
             Expanded(
               child: _InlineTextField(
-                fieldKey: 'slot-sub-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
+                fieldKey: 'slot-sub-${sel.$1}-${sel.$2}-$_fieldScope',
                 label: '副标题 (labelSub)',
                 value: (slots['labelSub'] as String?) ?? '',
                 onChanged: (v) => updateSlots('labelSub', v),
@@ -2233,7 +2220,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             ),
             Expanded(
               child: _InlineTextField(
-                fieldKey: 'slot-bc-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
+                fieldKey: 'slot-bc-${sel.$1}-${sel.$2}-$_fieldScope',
                 label: '底部文字 (bottomCenter)',
                 value: (slots['bottomCenter'] as String?) ?? '',
                 onChanged: (v) => updateSlots('bottomCenter', v),
@@ -2248,7 +2235,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           children: [
             Expanded(
               child: _InlineTextField(
-                fieldKey: 'mn-top-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
+                fieldKey: 'mn-top-${sel.$1}-${sel.$2}-$_fieldScope',
                 label: '顶部助记 (top)',
                 value: (mnemonic['top'] as String?) ?? '',
                 onChanged: (v) => updateMnemonic((m) => m['top'] = v),
@@ -2256,7 +2243,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             ),
             Expanded(
               child: _InlineTextField(
-                fieldKey: 'mn-badge-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
+                fieldKey: 'mn-badge-${sel.$1}-${sel.$2}-$_fieldScope',
                 label: '角标 (topBadge)',
                 value: (mnemonic['topBadge'] as String?) ?? '',
                 onChanged: (v) => updateMnemonic((m) => m['topBadge'] = v),
@@ -2265,7 +2252,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           ],
         ),
         _InlineTextField(
-          fieldKey: 'mn-bot-${sel.$1}-${sel.$2}-$_selectedId-$_layerName',
+          fieldKey: 'mn-bot-${sel.$1}-${sel.$2}-$_fieldScope',
           label: '底部助记行（用 | 分隔多行）',
           value: ((mnemonic['bottomLines'] as List?) ?? const [])
               .map((e) => e.toString())
@@ -2284,7 +2271,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           children: [
             Expanded(
               child: Text(
-                '常用符号栏 · ${stack.length} 项',
+                _shared('常用符号栏 · ${stack.length} 项'),
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
@@ -2453,6 +2440,24 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           _keyboardSelect('独立数字行模式', numberRow, _numberRowModes,
             (v) => _mutateLayout(() => _layout['numberRow'] = v),
           ),
+          for (final (field, label, fallback) in const [
+            ('hintAlign', '上提示位置', 'left'),
+            ('bottomHintAlign', '下提示位置', 'right'),
+          ])
+            _keyboardSelect(
+              label,
+              const {'left', 'center', 'right'}.contains(_layout[field])
+                  ? _layout[field] as String
+                  : fallback,
+              _hintAligns,
+              (v) => _mutateLayout(() {
+                if (v == fallback) {
+                  _layout.remove(field);
+                } else {
+                  _layout[field] = v;
+                }
+              }),
+            ),
           const Divider(),
           Text(
             '几何尺寸',
