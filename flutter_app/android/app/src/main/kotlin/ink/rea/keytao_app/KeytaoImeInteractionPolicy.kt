@@ -190,6 +190,40 @@ internal object KeytaoImeInteractionTuning {
     }
 }
 
+internal enum class SwipeDirection { TAP, UP, DOWN, LEFT, RIGHT }
+
+// horizontalEnabled: the key has swipeLeft or swipeRight; otherwise only dy counts, as before.
+internal fun swipeDirection(dx: Float, dy: Float, thresholdPx: Float, horizontalEnabled: Boolean): SwipeDirection {
+    val ax = kotlin.math.abs(dx)
+    val ay = kotlin.math.abs(dy)
+    return when {
+        horizontalEnabled && ax >= thresholdPx && ax > ay -> if (dx < 0f) SwipeDirection.LEFT else SwipeDirection.RIGHT
+        ay >= thresholdPx -> if (dy < 0f) SwipeDirection.UP else SwipeDirection.DOWN
+        else -> SwipeDirection.TAP
+    }
+}
+
+internal fun longPressCommand(key: KeySpec, english: Boolean, modeAction: KeyCommand): KeyCommand =
+    (if (english) key.asciiLongPress else null)
+        ?: key.longPress
+        ?: key.hint?.takeIf { it.length == 1 }?.let { KeyCommand.input(it) }
+        ?: modeAction
+
+// Left/right have no fallback: the unset side of a half-set key resolves to null (nothing is sent).
+internal fun resolveKeyCommand(
+    key: KeySpec,
+    direction: SwipeDirection,
+    english: Boolean,
+    flickKeysEnabled: Boolean,
+    modeAction: KeyCommand,
+): KeyCommand? = when (direction) {
+    SwipeDirection.TAP -> modeAction
+    SwipeDirection.UP -> key.swipeUp ?: longPressCommand(key, english, modeAction)
+    SwipeDirection.DOWN -> key.swipeDown ?: if (flickKeysEnabled) longPressCommand(key, english, modeAction) else modeAction
+    SwipeDirection.LEFT -> key.swipeLeft
+    SwipeDirection.RIGHT -> key.swipeRight
+}
+
 internal data class ClipboardSuggestionOffer(
     val text: String,
     val timestamp: Long,

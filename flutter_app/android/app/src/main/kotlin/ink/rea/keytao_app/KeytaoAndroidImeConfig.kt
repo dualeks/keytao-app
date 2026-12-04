@@ -136,6 +136,8 @@ data class KeySpec(
     val style: String? = null,
     val group: String? = null,
     val hint: String? = null,
+    // Display only; never part of any gesture fallback.
+    val bottomHint: String? = null,
     val slots: KeySlots? = null,
     val mnemonic: KeyMnemonic? = null,
     val action: KeyCommand = KeyCommand.input(value),
@@ -155,6 +157,8 @@ data class KeySpec(
     // The authored JSON row index, for keyRows; synthetic rows keep null.
     val row: Int? = null,
 )
+
+enum class HintAlign { LEFT, CENTER, RIGHT }
 
 data class FloatingKeyboardProfile(
     val enabled: Boolean,
@@ -223,6 +227,8 @@ data class KeytaoAndroidImeConfig(
     val numberRowMode: String = "auto",
     val keyGroups: Map<String, KeyGroup> = emptyMap(),
     val hasCustomKeyboardHeight: Boolean = false,
+    val hintAlign: HintAlign = HintAlign.LEFT,
+    val bottomHintAlign: HintAlign = HintAlign.RIGHT,
 ) {
     val effectiveKeyboardHeightDp: Float
         get() = keyboardHeightDp * numberRowHeightFactor * keyboardHeightScaleFactor
@@ -631,7 +637,16 @@ data class KeytaoAndroidImeConfig(
                     rows.any { row -> row.any { it.mnemonic?.isNonEmpty() == true } },
                 numberRowMode = root.optString("numberRow").takeIf { it in setOf("auto", "embedded", "hidden") } ?: "auto",
                 keyGroups = parseKeyGroups(root.optJSONObject("keyGroups")),
+                hintAlign = parseHintAlign(root.optString("hintAlign"), HintAlign.LEFT),
+                bottomHintAlign = parseHintAlign(root.optString("bottomHintAlign"), HintAlign.RIGHT),
             )
+        }
+
+        private fun parseHintAlign(value: String, default: HintAlign): HintAlign = when (value) {
+            "left" -> HintAlign.LEFT
+            "center" -> HintAlign.CENTER
+            "right" -> HintAlign.RIGHT
+            else -> default
         }
 
         private fun parseFloatingConfig(root: JSONObject, fallbackRoot: JSONObject?): FloatingKeyboardConfig {
@@ -1309,6 +1324,7 @@ data class KeytaoAndroidImeConfig(
                 style = json.optString("style").takeIf { it.isNotBlank() },
                 group = json.optString("group").takeIf { it.isNotBlank() },
                 hint = json.optString("hint").takeIf { it.isNotBlank() },
+                bottomHint = json.optString("bottomHint").takeIf { it.isNotBlank() && it != "null" },
                 slots = parseKeySlots(json.optJSONObject("slots")),
                 mnemonic = parseKeyMnemonic(json.optJSONObject("mnemonic")),
                 action = parseCommand(json.opt("action"), value),
