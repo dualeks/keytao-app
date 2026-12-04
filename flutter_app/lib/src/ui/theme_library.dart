@@ -178,6 +178,7 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
     await _controller.themeLibraryAction(
       () => core.applyTheme(id: theme.id),
       refresh: true,
+      appliedThemeId: theme.id,
     );
   });
 
@@ -290,6 +291,9 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
         },
         refresh: theme.current,
         libraryChanged: true,
+        appliedThemeId: theme.current
+            ? (theme.builtIn ? fallback?.id : 'keytao.default')
+            : null,
       );
       if (mounted) _notice('${theme.builtIn ? '已移出' : '已删除'} ${theme.name}');
     });

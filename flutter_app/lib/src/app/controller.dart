@@ -1008,12 +1008,14 @@ class AppController extends ChangeNotifier {
   bool followAccountSync = false;
   final Set<String> syncedSchemes = {};
   String? lastSchemeSyncAt;
+  String? activeThemeId;
   List<Map<String, dynamic>> cloudPackages = [];
   bool schemeSyncBusy = false;
   String? schemeSyncError;
   String? cloudTransferError;
   CloudTransferProgressDto? cloudTransferProgress;
   Map<String, dynamic>? pendingCloudProfile;
+  String? _pendingCloudProfileUpdateAt;
   String? pendingCloudActiveScheme;
   Timer? _schemeSyncDebounce;
   final Set<String> _pendingCloudPackageUploads = {};
@@ -2716,6 +2718,7 @@ class AppController extends ChangeNotifier {
             skinRevision++;
           }
           uiSettings = await core.getImeUiSettings();
+          await _refreshActiveThemeId();
         }),
       if (!isMobile) ...[
         read(() async {
@@ -4568,11 +4571,13 @@ class AppController extends ChangeNotifier {
     _checkingSchemeSyncAccount = null;
     _checkedSchemeSyncAccounts.clear();
     pendingCloudProfile = null;
+    _pendingCloudProfileUpdateAt = null;
     pendingCloudActiveScheme = null;
     cloudPackages = [];
     if (previous != null) {
       _pendingCloudPackageUploads.clear();
       _schemeProfileDirty = false;
+      lastSchemeSyncAt = null;
     }
   }
 
@@ -4639,6 +4644,7 @@ class AppController extends ChangeNotifier {
       pendingDictionarySync = null;
       _pendingDictionarySyncAccountId = null;
       pendingCloudProfile = null;
+      _pendingCloudProfileUpdateAt = null;
       pendingCloudActiveScheme = null;
       _readySchemeSyncAccount = null;
       cloudPackages = [];
@@ -4658,9 +4664,15 @@ class AppController extends ChangeNotifier {
       ..clear()
       ..addAll((state['synced_schemes'] as List? ?? []).cast<String>());
     lastSchemeSyncAt = state['last_sync_at'] as String?;
+    if (state.containsKey('profile_dirty')) {
+      _schemeProfileDirty = state['profile_dirty'] == true;
+    }
     _schemeSettings = Map<String, dynamic>.from(
       state['settings'] as Map? ?? const {},
-    );
+    )
+      ..remove('_ack_sync_at')
+      ..remove('_sync_dirty')
+      ..remove('_meta_only');
     if ((pendingSource ?? _schemeSettings['download_source'])
         case final String value) {
       source = value;
@@ -4735,6 +4747,9 @@ class AppController extends ChangeNotifier {
           'swipe_threshold_dp': input.swipeThresholdDp,
           'key_sound_enabled': input.keySoundEnabled,
           'key_sound_volume': input.keySoundVolume,
+          if (mobileKeySounds?.profile case final String profile
+              when profile.isNotEmpty)
+            'key_sound_profile': profile,
           'key_hint_visible': input.keyHintVisible,
           'mnemonic_hints_enabled': input.mnemonicHintsEnabled,
           'flick_keys_enabled': input.flickKeysEnabled,
@@ -4757,6 +4772,8 @@ class AppController extends ChangeNotifier {
         },
       if (ui != null)
         'ime_ui': {
+          if (activeThemeId case final String id when id.isNotEmpty)
+            'theme_id': id,
           'color_scheme': ui.colorScheme.name,
           if (ui.accentColorOverride != null)
             'accent_color': ui.accentColorOverride,
@@ -4891,6 +4908,7 @@ class AppController extends ChangeNotifier {
               'embedded_composition',
               'hide_candidate_panel',
               'show_tray_mode_indicator',
+              'candidate_panel_max_width',
             ]) {
               if (!otherUi.containsKey(key)) ui.remove(key);
             }
@@ -4909,6 +4927,34 @@ class AppController extends ChangeNotifier {
         _comparableProfile(normalizedLocal);
   }
 
+  bool _cloudIsNewerThanLastSync(String? cloudAt, String? syncedAt) {
+    if (syncedAt == null || syncedAt.isEmpty) return true;
+    if (cloudAt == null || cloudAt.isEmpty) return true;
+    if (cloudAt == syncedAt) return false;
+    final parsedCloud = DateTime.tryParse(cloudAt);
+    final parsedSynced = DateTime.tryParse(syncedAt);
+    if (parsedCloud != null && parsedSynced != null) {
+      return parsedCloud.isAfter(parsedSynced);
+    }
+    return true;
+  }
+
+  Future<void> _persistSyncMeta({String? ackSyncAt, bool? dirty}) async {
+    if (_disposed || _initializeBridge != null) return;
+    if (ackSyncAt == null && dirty == null) return;
+    final payload = <String, dynamic>{
+      ..._schemeSettings,
+      '_meta_only': true,
+      '_ack_sync_at': ?ackSyncAt,
+      '_sync_dirty': ?dirty,
+    };
+    try {
+      _readSchemeSyncState(
+        await core.setSchemeSyncPreferences(settingsJson: jsonEncode(payload)),
+      );
+    } catch (_) {}
+  }
+
   Future<void> checkCloudProfileAfterLogin() async {
     final account = accountUser?.id;
     if (_disposed ||
@@ -4919,22 +4965,38 @@ class AppController extends ChangeNotifier {
     }
     _checkingSchemeSyncAccount = account;
     _schemeSyncDebounce?.cancel();
+    final knownSyncAt = lastSchemeSyncAt;
     try {
       if (followAccountSync) {
         final envelope = jsonDecode(await core.fetchSchemeProfile()) as Map;
         final profile = envelope['profile'];
+        final cloudUpdateAt = envelope['updateAt'] as String?;
         await _persistSchemeSettings(schedule: false);
         final local = jsonDecode(await core.exportSchemeProfile());
         if (accountUser?.id != account || _disposed) return;
         _readySchemeSyncAccount = account;
         _checkedSchemeSyncAccounts.add(account);
-        if (envelope['updateAt'] case final String time) {
-          lastSchemeSyncAt = time;
-        }
-        if (profile is Map &&
-            local is Map &&
-            _cloudProfileDiffers(profile, local)) {
-          pendingCloudProfile = Map<String, dynamic>.from(profile);
+        if (profile is Map && local is Map) {
+          final differs = _cloudProfileDiffers(profile, local);
+          if (!differs) {
+            _schemeProfileDirty = false;
+            pendingCloudProfile = null;
+            _pendingCloudProfileUpdateAt = null;
+            if (cloudUpdateAt != null && cloudUpdateAt.isNotEmpty) {
+              lastSchemeSyncAt = cloudUpdateAt;
+              await _persistSyncMeta(ackSyncAt: cloudUpdateAt, dirty: false);
+            }
+          } else if (!_cloudIsNewerThanLastSync(cloudUpdateAt, knownSyncAt)) {
+            // Cloud has NOT moved since our last completed sync, so local differs
+            // only because local changes (theme/settings/scheme) hadn't finished
+            // backing up before exit. Silently upload local instead of nagging.
+            pendingCloudProfile = null;
+            _pendingCloudProfileUpdateAt = null;
+            _schemeProfileDirty = true;
+          } else {
+            pendingCloudProfile = Map<String, dynamic>.from(profile);
+            _pendingCloudProfileUpdateAt = cloudUpdateAt;
+          }
         }
       }
       schemeSyncError = null;
@@ -4960,9 +5022,22 @@ class AppController extends ChangeNotifier {
   }
 
   void dismissCloudProfileOffer() {
+    final hadPending = pendingCloudProfile != null;
+    final dismissedUpdateAt = _pendingCloudProfileUpdateAt;
     pendingCloudProfile = null;
+    _pendingCloudProfileUpdateAt = null;
     _changed();
-    if (_schemeProfileDirty) scheduleSchemeProfileSync();
+    if (!hadPending) {
+      if (_schemeProfileDirty) scheduleSchemeProfileSync();
+      return;
+    }
+    // User chose to keep current device settings instead of applying this cloud snapshot.
+    // Record this cloud revision so reopening won't re-prompt, and auto-upload local.
+    if (dismissedUpdateAt != null && dismissedUpdateAt.isNotEmpty) {
+      lastSchemeSyncAt = dismissedUpdateAt;
+      unawaited(_persistSyncMeta(ackSyncAt: dismissedUpdateAt, dirty: true));
+    }
+    scheduleSchemeProfileSync();
   }
 
   void dismissCloudActiveScheme() {
@@ -5073,7 +5148,7 @@ class AppController extends ChangeNotifier {
     final envelope = jsonDecode(await core.fetchSchemeProfile()) as Map;
     if (envelope['profile'] is! Map) throw StateError('云端暂无配置');
     pendingCloudProfile = Map<String, dynamic>.from(envelope['profile'] as Map);
-    if (envelope['updateAt'] case final String time) lastSchemeSyncAt = time;
+    _pendingCloudProfileUpdateAt = envelope['updateAt'] as String?;
   }, waitForDeployment: true);
 
   Future<void> _applyCloudSettings(Map<String, dynamic> settings) async {
@@ -5104,10 +5179,34 @@ class AppController extends ChangeNotifier {
           patch,
         ),
       );
+      if (input['key_sound_profile'] case final String profile
+          when profile.isNotEmpty) {
+        try {
+          mobileKeySounds = await core.setMobileKeySoundSettings(
+            enabled: androidSettings?.keySoundEnabled ?? false,
+            volume: androidSettings?.keySoundVolume ?? 100,
+            profile: profile,
+          );
+        } catch (_) {}
+      } else {
+        try {
+          mobileKeySounds = await core.getMobileKeySoundSettings();
+        } catch (_) {}
+      }
     }
     if (settings['ime_ui'] is Map) {
       if (isAndroid) await _requireStorage();
       final ui = settings['ime_ui'] as Map;
+      if (ui['theme_id'] case final String themeId when themeId.isNotEmpty) {
+        try {
+          await core.applyTheme(id: themeId);
+          activeThemeId = themeId;
+          themeLibraryRevision++;
+          skinRevision++;
+        } catch (_) {
+          // Local device may not have a custom theme ID; still apply UI overrides below.
+        }
+      }
       final current = await core.getImeUiSettings();
       uiSettings = await core.setImeUiSettings(
         colorScheme: UiColorSchemeDto.values.firstWhere(
@@ -5165,6 +5264,7 @@ class AppController extends ChangeNotifier {
 
   Future<bool> applyCloudProfile() {
     final profile = pendingCloudProfile;
+    final cloudUpdateAt = _pendingCloudProfileUpdateAt;
     if (profile == null || savingTheme) return Future.value(false);
     return _schemeCloudAction(() async {
       _applyingCloudProfile = true;
@@ -5174,8 +5274,13 @@ class AppController extends ChangeNotifier {
           profile['settings'] as Map? ?? const {},
         );
         await _applyCloudSettings(_schemeSettings);
+        final payload = <String, dynamic>{
+          ...profile,
+          if (cloudUpdateAt != null && cloudUpdateAt.isNotEmpty)
+            '_cloud_update_at': cloudUpdateAt,
+        };
         final result = jsonDecode(
-          await core.applySchemeProfile(profileJson: jsonEncode(profile)),
+          await core.applySchemeProfile(profileJson: jsonEncode(payload)),
         ) as Map;
         _schemeSettings = Map<String, dynamic>.from(
           result['settings'] as Map? ?? const {},
@@ -5186,6 +5291,10 @@ class AppController extends ChangeNotifier {
             ? active
             : null;
         pendingCloudProfile = null;
+        _pendingCloudProfileUpdateAt = null;
+        if (cloudUpdateAt != null && cloudUpdateAt.isNotEmpty) {
+          lastSchemeSyncAt = cloudUpdateAt;
+        }
         _pendingCloudPackageUploads.clear();
         _schemeProfileDirty = false;
       } finally {
@@ -5804,6 +5913,7 @@ class AppController extends ChangeNotifier {
       if (isIos || (isAndroid && storageReady)) {
         androidSettings = await core.getAndroidImeInputSettings();
       }
+      await _persistSchemeSettings();
       if (preview && enabled) {
         unawaited(previewMobileKeySound(profile));
       }
@@ -5889,6 +5999,7 @@ class AppController extends ChangeNotifier {
       if (isIos || (isAndroid && storageReady)) {
         androidSettings = await core.getAndroidImeInputSettings();
       }
+      await _persistSchemeSettings();
       if (selection.isNotEmpty && selection != 'follow') {
         unawaited(previewMobileKeySound(selection, slot: slot));
       } else {
@@ -5999,6 +6110,7 @@ class AppController extends ChangeNotifier {
       if (isIos || (isAndroid && storageReady)) {
         androidSettings = await core.getAndroidImeInputSettings();
       }
+      await _persistSchemeSettings();
       showToast(saved.message.isNotEmpty ? saved.message : '已导入自定义按键音效');
       return true;
     } catch (failure) {
@@ -6022,6 +6134,7 @@ class AppController extends ChangeNotifier {
       if (isIos || (isAndroid && storageReady)) {
         androidSettings = await core.getAndroidImeInputSettings();
       }
+      await _persistSchemeSettings();
       showToast(saved.message.isNotEmpty ? saved.message : '已清除自定义按键音效');
       return true;
     } catch (failure) {
@@ -6418,10 +6531,24 @@ class AppController extends ChangeNotifier {
     ),
   ) as Map<String, dynamic>;
 
+  Future<void> _refreshActiveThemeId() async {
+    try {
+      final themes = await core.getThemeLibrary();
+      for (final theme in themes) {
+        if (theme.current) {
+          activeThemeId = theme.id;
+          return;
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<T> themeLibraryAction<T>(
     Future<T> Function() action, {
     bool refresh = false,
     bool libraryChanged = false,
+    bool syncSchemeSettings = true,
+    String? appliedThemeId,
   }) async {
     if (_disposed || !canSaveTheme) throw StateError('操作中');
     savingTheme = true;
@@ -6429,11 +6556,20 @@ class AppController extends ChangeNotifier {
     try {
       if (isAndroid) await _requireStorage();
       final result = await action();
+      if (appliedThemeId != null && appliedThemeId.isNotEmpty) {
+        activeThemeId = appliedThemeId;
+      }
       if (refresh) {
         uiSettings = await core.getImeUiSettings();
+        if (appliedThemeId == null) {
+          await _refreshActiveThemeId();
+        }
         skinRevision++;
       }
       if (refresh || libraryChanged) themeLibraryRevision++;
+      if (refresh && syncSchemeSettings) {
+        await _persistSchemeSettings();
+      }
       return result;
     } finally {
       savingTheme = false;
@@ -6617,10 +6753,13 @@ class AppController extends ChangeNotifier {
   Future<bool> _saveAppearance(Future<void> Function() save) async {
     if (_disposed || !canSaveTheme) return false;
     try {
-      await themeLibraryAction(() async {
-        await save();
-        await _persistSchemeSettings();
-      });
+      await themeLibraryAction(
+        () async {
+          await save();
+          await _persistSchemeSettings();
+        },
+        syncSchemeSettings: false,
+      );
       return true;
     } catch (failure) {
       if (!_disposed) showToast(errorText(failure));

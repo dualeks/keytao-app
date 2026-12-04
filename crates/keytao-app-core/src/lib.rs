@@ -272,6 +272,11 @@ impl Core {
         if next.active_scheme != state.active_scheme {
             next.last_deploy = None;
         }
+        if next.active_scheme != state.active_scheme
+            || next.installed_packages != state.installed_packages
+        {
+            next.scheme_profile_dirty = true;
+        }
         if state.authenticated_account_id() != next.authenticated_account_id() {
             // A restored or recreated app state must not adopt an earlier dictionary session.
             next.account_generation =
@@ -281,6 +286,8 @@ impl Core {
             != next.user.as_ref().and_then(|user| user["id"].as_i64())
         {
             next.scheme_cloud_ids.clear();
+            next.last_scheme_sync_at = None;
+            next.scheme_profile_dirty = false;
         }
         if next != *state {
             next.save(&self.env.data_dir)?;
