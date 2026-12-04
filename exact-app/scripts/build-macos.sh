@@ -188,13 +188,31 @@ for arch in "${ARCH_LIST[@]}"; do
     PRIVACY_MANIFEST="$EMBED_DIR/PrivacyInfo.xcprivacy"
   fi
 
-  echo "==> [2/4] Linking native macOS $arch host (ExactMac + librime)..."
+  APPLE_LINK="$(
+    EXACT_ROOT="$REPO_ROOT/third_party/exact" \
+    EXACT_APP_DIR="$EXACT_APP_DIR" \
+    EMBED_DIR="$EMBED_DIR" \
+    EXACT_MODE="$MODE" \
+    bun -e '
+      import { existsSync, readFileSync } from "node:fs";
+      import { resolve } from "node:path";
+      const { appleComposition } = await import(resolve(process.env.EXACT_ROOT, "host/apple/link.mjs"));
+      const manifest = JSON.parse(readFileSync(resolve(process.env.EXACT_APP_DIR, "app.json"), "utf8"));
+      const compatPath = resolve(process.env.EMBED_DIR, "compat.json");
+      const compat = existsSync(compatPath) ? JSON.parse(readFileSync(compatPath, "utf8")) : null;
+      const production = process.env.EXACT_MODE === "release";
+      const { link } = appleComposition(undefined, production, manifest.link ?? [], compat);
+      console.log(link);
+    '
+  )"
+
+  echo "==> [2/4] Linking native macOS $arch host (ExactMac + librime, link=$APPLE_LINK)..."
   SWIFT_ENV=(
     env -u SDKROOT
     EXACT_LIB_DIR="$EMBED_DIR"
     EXACT_LIB="exact_app_apple"
     EXACT_APP_COMPOSITION="embedded"
-    EXACT_APPLE_LINK="all"
+    EXACT_APPLE_LINK="$APPLE_LINK"
   )
   if [[ "$MODE" == "release" ]]; then
     SWIFT_ENV+=(EXACT_UPDATE_TRUST="production")

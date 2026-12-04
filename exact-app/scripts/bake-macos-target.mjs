@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,7 +47,7 @@ const profile = release ? productionProfile : HOST_DEV;
 const env = {
   ...developmentBuildEnv(),
   EXACT_UPDATE_TRUST: release ? "production" : "development",
-  EXACT_APPLE_LINK: "all",
+  EXACT_APPLE_LINK: release ? "plan" : "all",
   EXACT_FEEDBACK: process.env.EXACT_FEEDBACK ?? "0",
   MACOSX_DEPLOYMENT_TARGET: targets.macos,
   // Preserve librime/cc env vars for cross-compiling keytao-app-core / librime-sys.
@@ -81,5 +81,8 @@ const destDir = outDir ? resolve(outDir) : resolve(exactAppDir, "build", "embed"
 mkdirSync(destDir, { recursive: true });
 const destArchive = resolve(destDir, archiveName);
 copyFileSync(builtArchive, destArchive);
+if (receipt.compat) {
+  writeFileSync(resolve(destDir, "compat.json"), JSON.stringify(receipt.compat, null, 2) + "\n");
+}
 
 console.log(JSON.stringify({ path: destDir, archive: destArchive, target: rustTarget, profile }));
