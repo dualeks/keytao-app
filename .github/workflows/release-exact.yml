@@ -149,6 +149,7 @@ jobs:
         if: matrix.os_name != 'linux'
         with:
           key: exact-${{ matrix.os_name }}-${{ matrix.package_arch }}
+          cache-on-failure: true
           workspaces: |
             . -> target
             exact-app -> exact-app/target

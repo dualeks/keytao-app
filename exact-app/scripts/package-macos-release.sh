@@ -188,6 +188,24 @@ sign_bundle() {
 sign_bundle "$MAIN_APP" "$ENTITLEMENTS"
 sign_bundle "$IME_APP" "$PROJECT_DIR/crates/keytao-macos-ime/dev.entitlements.plist"
 
+thin_bundle() {
+    local bundle="$1" target_arch="$2" binary archs perms tmp
+    while IFS= read -r -d '' binary; do
+        case "$(file -b "$binary")" in
+            *Mach-O*)
+                archs="$(lipo -archs "$binary" 2>/dev/null || true)"
+                if [[ "$archs" == *" "* ]]; then
+                    tmp="${binary}.thin.${target_arch}"
+                    lipo -thin "$target_arch" "$binary" -output "$tmp"
+                    perms="$(/usr/bin/stat -f '%Lp' "$binary")"
+                    chmod "$perms" "$tmp"
+                    mv -f "$tmp" "$binary"
+                fi
+                ;;
+        esac
+    done < <(find "$bundle" -type f -print0)
+}
+
 PKG_PAYLOAD="$PKG_BUILD_DIR/payload"
 PKG_SCRIPTS="$PKG_BUILD_DIR/scripts"
 PKG_COMPONENTS="$PKG_BUILD_DIR/KeyTao-components.plist"
@@ -284,8 +302,10 @@ for arch in "${PACKAGE_ARCHS[@]}"; do
         ditto --noextattr --norsrc "$IME_APP" "$payload_ime_app"
     else
         output+="-$arch"
-        ditto --noextattr --norsrc --arch "$arch" "$MAIN_APP" "$payload_main_app"
-        ditto --noextattr --norsrc --arch "$arch" "$IME_APP" "$payload_ime_app"
+        ditto --noextattr --norsrc "$MAIN_APP" "$payload_main_app"
+        ditto --noextattr --norsrc "$IME_APP" "$payload_ime_app"
+        thin_bundle "$payload_main_app" "$arch"
+        thin_bundle "$payload_ime_app" "$arch"
     fi
     final_output="$PKG_OUTPUT_DIR/$(basename "$output")"
     find "$PKG_PAYLOAD" "$PKG_SCRIPTS" \( -name '._*' -o -name '.DS_Store' \) -delete
