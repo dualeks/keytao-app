@@ -559,7 +559,7 @@ fn android_ime_haptics_settings_from_config(
     let key_sound_enabled = config
         .get("keySoundEnabled")
         .and_then(|value| value.as_bool())
-        .unwrap_or(true);
+        .unwrap_or(false);
     let key_sound_volume = config
         .get("keySoundVolume")
         .and_then(|value| value.as_u64())
@@ -1301,7 +1301,7 @@ pub fn is_synthesizable_key_sound_profile(profile: &str) -> bool {
     trimmed == "system" || is_builtin_key_sound_profile(trimmed)
 }
 
-const BUILTIN_KEY_SOUND_SYNTH_VERSION: &str = "v2";
+const BUILTIN_KEY_SOUND_SYNTH_VERSION: &str = "v3";
 
 pub fn builtin_key_sound_filename(profile: &str, slot: &str) -> String {
     format!("builtin-{}-{}.wav", profile.trim(), slot.trim())
@@ -1444,7 +1444,7 @@ pub fn synthesize_builtin_key_sound_wav(profile: &str, slot: &str) -> Option<Vec
     if !is_synthesizable_key_sound_profile(profile) || !KEY_SOUND_SLOTS.contains(&slot) {
         return None;
     }
-    const SR: u32 = 44_100;
+    const SR: u32 = 48_000;
     let duration_ms: f32 = match (profile, slot) {
         ("typewriter", "return") => 185.0,
         ("waterdrop", "return") => 135.0,
@@ -1590,9 +1590,9 @@ pub fn synthesize_builtin_key_sound_wav(profile: &str, slot: &str) -> Option<Vec
         };
 
         // Soft 0.5 ms fade-in & 4 ms fade-out to avoid DC clicks.
-        let fade_in = (i as f32 / 22.0).min(1.0);
+        let fade_in = (i as f32 / 24.0).min(1.0);
         let remain = total.saturating_sub(1 + i) as f32;
-        let fade_out = (remain / 176.0).min(1.0);
+        let fade_out = (remain / 192.0).min(1.0);
         v *= fade_in * fade_out;
         *sample = v;
     }
@@ -1984,7 +1984,7 @@ pub fn read_mobile_key_sound_settings_from_root(
         enabled: config
             .get("keySoundEnabled")
             .and_then(|v| v.as_bool())
-            .unwrap_or(true),
+            .unwrap_or(false),
         volume: config
             .get("keySoundVolume")
             .and_then(|v| v.as_u64())
@@ -3196,12 +3196,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
 
-        // Default settings when no config file exists yet.
+        // Default settings when no config file exists yet: keypress sound defaults to OFF.
         let initial = read_mobile_key_sound_settings_from_root(root, String::new());
-        assert!(initial.enabled);
+        assert!(!initial.enabled);
         assert_eq!(initial.volume, 100);
         assert_eq!(initial.profile, "system");
         assert!(initial.custom_standard.is_none());
+
+        // Persisting explicit enable/disable must be remembered across reads.
+        let turned_on = save_mobile_key_sound_settings_at(root, true, 75, "system").unwrap();
+        assert!(turned_on.enabled);
+        assert!(read_mobile_key_sound_settings_from_root(root, String::new()).enabled);
+        let turned_off = save_mobile_key_sound_settings_at(root, false, 75, "system").unwrap();
+        assert!(!turned_off.enabled);
+        assert!(!read_mobile_key_sound_settings_from_root(root, String::new()).enabled);
 
         // Create a valid minimal WAV file (RIFF....WAVE).
         let wav_path = root.join("click.wav");

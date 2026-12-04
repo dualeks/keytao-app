@@ -603,7 +603,7 @@ data class KeytaoAndroidImeConfig(
                     mergedStringList(root, fallbackRoot, "toolbarActionOrder"),
                 ),
                 toolbarPinnedCount = mergedInt(root, fallbackRoot, "toolbarPinnedCount", 5).coerceIn(1, 12),
-                keySoundEnabled = mergedBoolean(root, fallbackRoot, "keySoundEnabled", true),
+                keySoundEnabled = mergedBoolean(root, fallbackRoot, "keySoundEnabled", false),
                 keySoundVolume = mergedInt(root, fallbackRoot, "keySoundVolume", 100).coerceIn(0, 100),
                 keySoundProfile = normalizeKeySoundProfile(mergedString(root, fallbackRoot, "keySoundProfile", "system")),
                 keySoundCustomStandard = KeytaoKeySoundPlayer.sanitizeFilename(

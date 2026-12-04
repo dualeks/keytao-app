@@ -958,6 +958,19 @@ final class KeyTaoIOSKeyboardView: UIView {
         return clipboardSuggestion
     }
 
+    func warmUpKeySoundPlayer() {
+        customKeySoundPlayer.warmUp()
+        if config.hapticsEnabled && hapticsAvailable {
+            lightHapticGenerator.prepare()
+            mediumHapticGenerator.prepare()
+            selectionHapticGenerator.prepare()
+        }
+    }
+
+    func pauseKeySoundPlayer() {
+        customKeySoundPlayer.pause()
+    }
+
     func releaseKeySoundPlayer() {
         customKeySoundPlayer.release()
     }

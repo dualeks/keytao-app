@@ -15,30 +15,47 @@ public enum KeyTaoKeySoundSlot: String, CaseIterable {
 ///
 /// Design constraints for keyboard extensions:
 /// - Only activates when `hasFullAccess` is granted, `keySoundEnabled` is true,
-///   and `keySoundProfile == "custom"` with at least one valid file under
+///   and a built-in sound pack or custom audio file exists under
 ///   `<AppGroupContainer>/keytao/key-sounds/`.
-/// - Uses `AVAudioSession.Category.ambient` with `.mixWithOthers` so it always
-///   respects the hardware silent switch and never interrupts background audio.
-/// - Pre-decodes clips into bounded `AVAudioPCMBuffer` instances (<= 1.5s,
-///   <= 1 MiB decoded PCM per slot) to stay safely inside iOS extension Jetsam
-///   memory budgets, and releases immediately on memory warning / disappear.
+/// - Uses `AVAudioSession.Category.ambient` with `.mixWithOthers` and a 5 ms
+///   preferred IO buffer duration so keypress audio stays tightly synchronized
+///   with Taptic Engine haptics, respects the hardware silent switch, and never
+///   interrupts background audio.
+/// - Pre-warms `AVAudioSession`, `AVAudioEngine`, and the voice-pool
+///   `AVAudioPlayerNode`s off the main thread in `viewWillAppear` so the first
+///   keystroke has no cold-start delay, pauses without discarding decoded PCM
+///   buffers in `viewDidDisappear`, and releases everything on memory warning
+///   or idle reclamation.
 final class KeyTaoIOSKeySoundPlayer {
     #if canImport(AVFoundation) && canImport(UIKit)
     private static let maxAudioFileBytes: Int = 2 * 1024 * 1024
     private static let maxDurationSeconds: Double = 1.5
     private static let maxDecodedPCMBytes: Int = 1024 * 1024
     private static let voicePoolSize: Int = 4
+    private static let preferredIOBufferSeconds: TimeInterval = 0.005
 
     private let lock = NSLock()
+    private let audioQueue = DispatchQueue(label: "ink.rea.keytao.ios.keysound", qos: .userInteractive)
     private var engine: AVAudioEngine?
     private var players: [AVAudioPlayerNode] = []
     private var nextVoiceIndex: Int = 0
     private var buffers: [KeyTaoKeySoundSlot: AVAudioPCMBuffer] = [:]
     private var loadedSignature: String?
     private var outputFormat: AVAudioFormat?
+    private var keyboardVisible: Bool = false
+    private var needsEngineRestart: Bool = false
+    private var configChangeObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+
+    deinit {
+        lock.lock()
+        releaseLocked()
+        lock.unlock()
+    }
     #endif
 
     private static let builtinProfiles: Set<String> = [
+        "system",
         "mechanical_blue",
         "mechanical_brown",
         "mahjong_thock",
@@ -120,7 +137,7 @@ final class KeyTaoIOSKeySoundPlayer {
                     nextSystemSlots.insert(slot)
                     rawSlots.append((slot, nil))
                 }
-            } else if Self.builtinProfiles.contains(config.keySoundProfile) {
+            } else if config.keySoundProfile != "system", Self.builtinProfiles.contains(config.keySoundProfile) {
                 rawSlots.append((slot, "builtin-\(config.keySoundProfile)-\(slot.rawValue).wav"))
             } else {
                 nextSystemSlots.insert(slot)
@@ -208,6 +225,47 @@ final class KeyTaoIOSKeySoundPlayer {
         self.outputFormat = format
         self.loadedSignature = signature
         self.nextVoiceIndex = 0
+        self.needsEngineRestart = false
+        installObserversLocked(for: newEngine)
+        if keyboardVisible {
+            scheduleWarmUpAsync()
+        }
+        #endif
+    }
+
+    func warmUp() {
+        #if canImport(AVFoundation) && canImport(UIKit)
+        lock.lock()
+        keyboardVisible = true
+        let hasEngine = (engine != nil && !buffers.isEmpty)
+        lock.unlock()
+        guard hasEngine else { return }
+        scheduleWarmUpAsync()
+        #endif
+    }
+
+    func pause() {
+        #if canImport(AVFoundation) && canImport(UIKit)
+        lock.lock()
+        keyboardVisible = false
+        let hasEngine = (engine != nil)
+        lock.unlock()
+        guard hasEngine else { return }
+        audioQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let shouldPause = !self.keyboardVisible
+            if shouldPause {
+                for player in self.players {
+                    player.stop()
+                }
+                self.engine?.pause()
+            }
+            self.lock.unlock()
+            if shouldPause {
+                try? AVAudioSession.sharedInstance().setActive(false, options: [])
+            }
+        }
         #endif
     }
 
@@ -229,12 +287,17 @@ final class KeyTaoIOSKeySoundPlayer {
         if clamped <= 0 {
             return true
         }
-        if !engine.isRunning {
+        if !engine.isRunning || needsEngineRestart {
             do {
                 let session = AVAudioSession.sharedInstance()
                 try session.setCategory(.ambient, options: [.mixWithOthers])
+                try? session.setPreferredIOBufferDuration(Self.preferredIOBufferSeconds)
                 try session.setActive(true)
+                if needsEngineRestart {
+                    engine.prepare()
+                }
                 try engine.start()
+                needsEngineRestart = false
             } catch {
                 return false
             }
@@ -242,9 +305,12 @@ final class KeyTaoIOSKeySoundPlayer {
         let player = players[nextVoiceIndex % players.count]
         nextVoiceIndex = (nextVoiceIndex + 1) % players.count
         player.volume = clamped
-        player.stop()
+        // Schedule directly with `.interrupts` on a running player node instead of calling
+        // `player.stop()`, avoiding a 25-50 ms render-pipeline flush on every keystroke.
         player.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
-        player.play()
+        if !player.isPlaying {
+            player.play()
+        }
         return true
         #else
         return false
@@ -260,7 +326,103 @@ final class KeyTaoIOSKeySoundPlayer {
     }
 
     #if canImport(AVFoundation) && canImport(UIKit)
+    private func scheduleWarmUpAsync() {
+        audioQueue.async { [weak self] in
+            guard let self else { return }
+            let session = AVAudioSession.sharedInstance()
+            do {
+                try session.setCategory(.ambient, options: [.mixWithOthers])
+                try? session.setPreferredIOBufferDuration(Self.preferredIOBufferSeconds)
+                try session.setActive(true)
+            } catch {
+                return
+            }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard self.keyboardVisible, let engine = self.engine, !self.players.isEmpty else {
+                return
+            }
+            if !engine.isRunning || self.needsEngineRestart {
+                if self.needsEngineRestart {
+                    engine.prepare()
+                }
+                do {
+                    try engine.start()
+                    self.needsEngineRestart = false
+                } catch {
+                    return
+                }
+            }
+            for player in self.players {
+                if !player.isPlaying {
+                    player.play()
+                }
+            }
+        }
+    }
+
+    private func installObserversLocked(for audioEngine: AVAudioEngine) {
+        removeObserversLocked()
+        configChangeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: audioEngine,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.lock.lock()
+            self.needsEngineRestart = true
+            let visible = self.keyboardVisible
+            self.lock.unlock()
+            if visible {
+                self.scheduleWarmUpAsync()
+            }
+        }
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: nil
+        ) { [weak self] notification in
+            guard let self,
+                  let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType) else {
+                return
+            }
+            switch type {
+            case .began:
+                self.lock.lock()
+                self.needsEngineRestart = true
+                for player in self.players {
+                    player.stop()
+                }
+                self.engine?.pause()
+                self.lock.unlock()
+            case .ended:
+                self.lock.lock()
+                self.needsEngineRestart = true
+                let visible = self.keyboardVisible
+                self.lock.unlock()
+                if visible {
+                    self.scheduleWarmUpAsync()
+                }
+            @unknown default:
+                break
+            }
+        }
+    }
+
+    private func removeObserversLocked() {
+        if let observer = configChangeObserver {
+            NotificationCenter.default.removeObserver(observer)
+            configChangeObserver = nil
+        }
+        if let observer = interruptionObserver {
+            NotificationCenter.default.removeObserver(observer)
+            interruptionObserver = nil
+        }
+    }
+
     private func releaseLocked() {
+        removeObserversLocked()
         for player in players {
             player.stop()
         }
@@ -272,6 +434,7 @@ final class KeyTaoIOSKeySoundPlayer {
         outputFormat = nil
         loadedSignature = nil
         nextVoiceIndex = 0
+        needsEngineRestart = false
     }
 
     private static func decodeBoundedBuffer(url: URL, targetFormat: AVAudioFormat?) -> AVAudioPCMBuffer? {

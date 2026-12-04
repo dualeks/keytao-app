@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -446,6 +447,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         }
         keyboardView?.updateTheme(resolvePresentationTheme())
         applyKeyboardPresentation(loadPresentationConfig())
+        keyboardView?.warmUpKeySoundPlayer()
         registerClipboardListener()
         rememberCurrentClipboard(suggest = false)
         if (resetNavigationForShow) offerCurrentClipboardSuggestionOnShow()
@@ -466,6 +468,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     override fun onFinishInputView(finishingInput: Boolean) {
         releaseHardwareChordKeys()
         keyboardView?.clearActiveKeyTouches()
+        keyboardView?.onKeyboardHidden()
         val started = System.nanoTime()
         discardPendingHostBackspace(resetOutstanding = true)
         inputViewShown = false
@@ -516,6 +519,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         consumedKeyUps.clear()
         releaseHardwareChordKeys()
         keyboardView?.clearActiveKeyTouches()
+        keyboardView?.onKeyboardHidden()
         cancelVoiceInput()
         if (!configurationChanging) navigationResetOnShow = true
         panelBackDownConsumed = false
@@ -528,7 +532,15 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         releaseClipboardMediaThumbnails()
-        keyboardView?.releaseKeySoundPlayer()
+        // Android dispatches TRIM_MEMORY_UI_HIDDEN (20) whenever the keyboard hides; releasing
+        // SoundPool on every hide forces cold reload + 200-400ms first-key audio lag on reopen.
+        // Only tear down the decoded SoundPool under real system memory pressure
+        // (TRIM_MEMORY_RUNNING_CRITICAL = 15, TRIM_MEMORY_MODERATE = 60, TRIM_MEMORY_COMPLETE = 80).
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE
+        ) {
+            keyboardView?.releaseKeySoundPlayer()
+        }
         KeytaoRuntimeLog.event("memory", "mem_trim") { put("level", level) }
         logMemorySnapshot("trim_memory")
     }
@@ -1674,7 +1686,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         "numberRowEnabled" to false,
         "haptics.enabled" to true,
         "haptics.intensity" to 42,
-        "keySoundEnabled" to true,
+        "keySoundEnabled" to false,
         "keySoundVolume" to 100,
         "keyPreviewEnabled" to true,
     )
