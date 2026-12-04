@@ -1,0 +1,75 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+var failures: [String] = []
+var checks = 0
+
+func expect<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
+    checks += 1
+    if actual != expected {
+        failures.append("line \(line): \(message) (expected \(expected), got \(actual))")
+    }
+}
+
+func load(_ json: String) -> KeyTaoIOSImeConfig? {
+    KeyTaoIOSImeConfig.loadIfAvailable(resolvedKeyboardJson: json, userConfigURL: nil)
+}
+
+// Decode: the new fields parse, unknown values fall back, and unknown keys never fail the file.
+let full = load(#"""
+{"id":"test.kb","hintAlign":"center","bottomHintAlign":"sideways",
+ "rows":[[{"label":"q","hint":"1","bottomHint":"Q","futureField":{"x":1}}]],
+ "asciiRows":[[{"label":"a","bottomHint":"@"}],[{"label":"b"}]]}
+"""#)
+expect(full?.id, "test.kb", "a keyboard with the new fields still decodes")
+expect(full?.rows.first?.first?.bottomHint, "Q", "bottomHint is read on a Chinese key")
+expect(full?.asciiRows.first?.first?.bottomHint, "@", "bottomHint is read on an English key")
+expect(full?.rows.first?.first?.hint, "1", "hint keeps its meaning")
+expect(full?.hintAlign, "center", "a known hintAlign is kept")
+expect(full?.bottomHintAlign, "right", "an unknown bottomHintAlign means right")
+
+let unknownTop = load(#"{"id":"test.kb","hintAlign":"middle","rows":[[{"label":"q"}]]}"#)
+expect(unknownTop?.hintAlign, "left", "an unknown hintAlign means left")
+expect(unknownTop?.bottomHintAlign, "right", "an absent bottomHintAlign means right")
+expect(unknownTop?.rows.first?.first?.bottomHint, nil as String?, "an absent bottomHint stays nil")
+expect(load(#"{"id":"test.kb","bottomHintAlign":"left","rows":[[{"label":"q"}]]}"#)?.bottomHintAlign, "left",
+       "bottomHintAlign can move left")
+
+if let full {
+    let decoded = try? JSONDecoder().decode(KeyTaoIOSImeConfig.self, from: JSONEncoder().encode(full))
+    expect(decoded?.hintAlign, "center", "the config round trip keeps hintAlign")
+    expect(decoded?.bottomHintAlign, "right", "the config round trip keeps bottomHintAlign")
+    expect(decoded?.rows.first?.first?.bottomHint, "Q", "the config round trip keeps bottomHint")
+}
+
+// Compact landscape counts the taller of the Chinese and English letter layers.
+func keyboard(rows: Int, asciiRows: Int) -> KeyTaoIOSImeConfig {
+    let row = [KeyTaoKeySpec(label: "q")]
+    return KeyTaoIOSImeConfig(
+        keyboardHeightDp: 260, candidateBarHeightDp: 44, keyboardBottomInsetDp: 0,
+        horizontalGapDp: 6, verticalGapDp: 8, outerInsetDp: 4, maxKeyHeightDp: 54,
+        hapticsEnabled: false, hapticIntensity: 50, swipeThresholdDp: 34,
+        rows: Array(repeating: row, count: rows), asciiRows: Array(repeating: row, count: asciiRows),
+        numberRows: [], symbolRows: []
+    )
+}
+let shortScreen: CGFloat = 320
+let three = keyboard(rows: 3, asciiRows: 3).fittedToCompactLandscape(screenHeight: shortScreen)
+let five = keyboard(rows: 5, asciiRows: 5).fittedToCompactLandscape(screenHeight: shortScreen)
+let tallerEnglish = keyboard(rows: 3, asciiRows: 5).fittedToCompactLandscape(screenHeight: shortScreen)
+let tallerChinese = keyboard(rows: 5, asciiRows: 3).fittedToCompactLandscape(screenHeight: shortScreen)
+expect(three.keyboardHeightDp == five.keyboardHeightDp, false, "precondition: the row count matters on this screen")
+expect(tallerEnglish.keyboardHeightDp, five.keyboardHeightDp, "a taller English layer sizes the landscape keyboard")
+expect(tallerEnglish.verticalGapDp, five.verticalGapDp, "a taller English layer sets the landscape gaps")
+expect(tallerChinese.keyboardHeightDp, five.keyboardHeightDp, "a taller Chinese layer still sizes it")
+
+if failures.isEmpty {
+    print("keyboard config tests passed (\(checks) checks)")
+} else {
+    for failure in failures {
+        FileHandle.standardError.write(Data("FAIL \(failure)\n".utf8))
+    }
+    exit(1)
+}

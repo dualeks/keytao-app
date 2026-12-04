@@ -405,6 +405,10 @@ pub fn mobile_layout_preview_json(layout: &MobileLayout) -> Result<String, serde
         vertical_gap: f32,
         outer_inset: f32,
         max_key_height: f32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hint_align: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bottom_hint_align: Option<&'a str>,
         rows: &'a [Vec<MobileKey>],
     }
     serde_json::to_string(&PreviewLayout {
@@ -419,6 +423,8 @@ pub fn mobile_layout_preview_json(layout: &MobileLayout) -> Result<String, serde
         vertical_gap: layout.vertical_gap,
         outer_inset: layout.outer_inset,
         max_key_height: layout.max_key_height,
+        hint_align: layout.hint_align.as_deref(),
+        bottom_hint_align: layout.bottom_hint_align.as_deref(),
         rows: &layout.rows,
     })
 }
@@ -658,7 +664,10 @@ impl PartialMobileLayout {
             || self.phrases.is_some()
             || self.floating.is_some()
             || self.rows.is_some()
-            || self.ascii_rows.as_ref().is_some_and(|rows| !rows.is_empty())
+            || self
+                .ascii_rows
+                .as_ref()
+                .is_some_and(|rows| rows.iter().any(|row| !row.is_empty()))
             || self.number_rows.is_some()
             || self.symbol_rows.is_some()
             || self
@@ -715,10 +724,12 @@ impl MobileLayout {
             self.floating.apply(floating);
         }
         assign(&mut self.rows, partial.rows);
-        // An empty asciiRows keeps the inherited English rows.
+        // An empty or all-empty-rows asciiRows keeps the inherited English rows.
         assign(
             &mut self.ascii_rows,
-            partial.ascii_rows.filter(|rows| !rows.is_empty()),
+            partial
+                .ascii_rows
+                .filter(|rows| rows.iter().any(|row| !row.is_empty())),
         );
         assign(&mut self.number_rows, partial.number_rows);
         assign(&mut self.symbol_rows, partial.symbol_rows);
@@ -1199,5 +1210,38 @@ rows:
         assert_eq!(layout.height, 300.0);
         assert_eq!(layout.rows.len(), 1);
         assert_eq!(layout.rows[0][0].label, "z");
+    }
+
+    #[test]
+    fn all_empty_ascii_rows_keeps_inherited_english_rows() {
+        let layout = resolve_mobile_layout_from_yaml(
+            "id: custom.empty_ascii\nasciiRows:\n  - []\n  - []\n",
+        );
+        assert!(
+            layout.ascii_rows.iter().any(|row| !row.is_empty()),
+            "all-empty asciiRows should fall back to default English rows"
+        );
+        assert_eq!(
+            serde_json::to_value(&layout.ascii_rows).unwrap(),
+            serde_json::to_value(&resolve_mobile_layout_from_yaml("").ascii_rows).unwrap()
+        );
+    }
+
+    #[test]
+    fn preview_json_includes_hint_aligns_when_set_and_omits_when_unset() {
+        let default_preview: serde_json::Value = serde_json::from_str(
+            &mobile_layout_preview_json(&resolve_mobile_layout_from_yaml("")).unwrap(),
+        )
+        .unwrap();
+        assert!(default_preview.get("hintAlign").is_none());
+        assert!(default_preview.get("bottomHintAlign").is_none());
+
+        let custom = resolve_mobile_layout_from_yaml(
+            "hintAlign: center\nbottomHintAlign: left\n",
+        );
+        let custom_preview: serde_json::Value =
+            serde_json::from_str(&mobile_layout_preview_json(&custom).unwrap()).unwrap();
+        assert_eq!(custom_preview["hintAlign"], "center");
+        assert_eq!(custom_preview["bottomHintAlign"], "left");
     }
 }
