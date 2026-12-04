@@ -117,6 +117,10 @@ try {
         if ($exactRustToolchain) { $env:RUSTUP_TOOLCHAIN = $exactRustToolchain }
         $env:EXACT_UPDATE_TRUST = "production"
         $env:EXACT_FEEDBACK = "0"
+        $exactRepoDir = Join-Path $repoRoot "third_party\exact"
+        if (-not (Test-Path -LiteralPath (Join-Path $exactRepoDir "node_modules") -PathType Container)) {
+            Invoke-Checked $bun @("install", "--frozen-lockfile", "--cwd", $exactRepoDir)
+        }
         Invoke-Checked $cargo @("fetch", "--manifest-path", (Join-Path $exactAppDir "Cargo.toml"))
         Invoke-Checked $bun @((Join-Path $repoRoot "third_party\exact\host\windows\build.mjs"), $exactAppDir, "--release", "--out", $exactOutDir)
     } finally {

@@ -101,6 +101,11 @@ fi
 # shellcheck disable=SC1091
 source "$VENDOR_RIME/env.sh"
 
+if [[ ! -d "$REPO_ROOT/third_party/exact/node_modules" ]]; then
+  echo "==> Installing Exact JS tooling dependencies..."
+  bun install --frozen-lockfile --cwd "$REPO_ROOT/third_party/exact"
+fi
+
 SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
 MOD_GEN_DIR="$EXACT_APP_DIR/build/module-gen"
 APP_APPLE_MODS=("$EXACT_APP_DIR"/modules/apple/*.swift)

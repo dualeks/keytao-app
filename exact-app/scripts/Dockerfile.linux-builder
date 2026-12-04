@@ -19,6 +19,8 @@ RUN set -e; for attempt in 1 2 3; do \
             liblzma-dev libglu1-mesa libegl1 libgl1 \
             libwayland-dev \
             libdbus-1-dev \
+            libudev-dev libinput-dev libdrm-dev libgbm-dev \
+            libfontconfig1-dev \
             libboost-regex-dev libsnappy-dev \
             libfreetype6-dev \
             libxcb1-dev \
@@ -47,7 +49,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends rustup \
     && EXACT_RUST="$(sed -n 's/^channel = "\(.*\)"/\1/p' /tmp/exact-rust-toolchain.toml)" \
     && rustup default "$KEYTAO_RUST" \
     && if [ -n "$EXACT_RUST" ] && [ "$EXACT_RUST" != "$KEYTAO_RUST" ]; then \
-         rustup toolchain install "$EXACT_RUST" --profile minimal; \
+         rustup toolchain install --no-self-update "$EXACT_RUST" --profile minimal; \
        fi \
     && rustup show
 

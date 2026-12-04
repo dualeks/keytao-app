@@ -128,6 +128,11 @@ jobs:
         with:
           bun-version: '1.4.2'
 
+      - name: Install Exact JS tooling dependencies
+        if: matrix.os_name != 'linux'
+        shell: bash
+        run: bun install --frozen-lockfile --cwd third_party/exact
+
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ needs.prepare.outputs.rust-toolchain }}

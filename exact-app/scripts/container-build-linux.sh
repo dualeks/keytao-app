@@ -13,6 +13,7 @@ tar -C /app \
   --exclude='exact-app/build' \
   --exclude='exact-app/.exact' \
   --exclude='third_party/exact/.git' \
+  --exclude='third_party/exact/node_modules' \
   --exclude='third_party/exact/target' \
   --exclude='third_party/exact/apps' \
   --exclude='third_party/exact/docs' \
