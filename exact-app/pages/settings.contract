@@ -43,6 +43,7 @@ component SettingsTab
   derive activeSyncId = syncDraftEdited ? syncIdDraft : rimeSync.installationId
   derive activeSyncDir = syncDraftEdited ? syncDirDraft : (rimeSync.syncDir != "" ? rimeSync.syncDir : rimeSync.defaultSyncDir)
   derive isMac = summary.platform == "macos"
+  derive isMobile = summary.platform == "android" or summary.platform == "ios"
   derive altName = isMac ? "Option" : "Alt"
   derive hasAnyCustomSound = mobileKeySounds.customStandard != "" or mobileKeySounds.customDelete != "" or mobileKeySounds.customSpace != "" or mobileKeySounds.customReturn != ""
   derive selectedOrphanList = selectedOrphanPaths == "" ? [] : selectedOrphanPaths.split("\n")
@@ -241,102 +242,103 @@ component SettingsTab
                     text "切换中英文时在屏幕光标附近浮动提示" font-size=11 color=p.muted
                   input type="checkbox" switch checked=imeUi.showTrayModeIndicator change=onSetShowTray aria-label="状态栏中英指示器" testId="toggle-tray-indicator"
 
-          // Mobile Keyboard Keypress Sound Effects, 5 Built-in Presets & Custom Audio Import
-          column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
-            box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=14 testId="mobile-key-sound-card"
-            row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
-              column flex=1 min-width=200 gap=2
-                row gap=8 align-items="center" flex-wrap="wrap"
-                  text "移动端键盘按键音效" font-size=15 font-weight=700 color=p.ink
-                  row padding="2px 9px" border-radius=999 background-color=p.accentSoft
-                    text "内置 5 套音色 + 自定义导入" font-size=11 font-weight=600 color=p.accent
-                text "配置写入移动端键盘共享配置与 key-sounds 目录，Android 与 iOS 键盘实时生效；iOS 自定义音色需开启完全访问" font-size=11 color=p.muted
-              row gap=8 align-items="center"
-                text "启用按键音" font-size=12 font-weight=600 color=p.ink
-                input type="checkbox" switch checked=mobileKeySounds.enabled change=toggleKeySoundEnabled aria-label="启用按键音" testId="toggle-key-sound"
+          // Mobile Keyboard Keypress Sound Effects (mobile-only; hidden on desktop)
+          if isMobile
+            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+              box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=14 testId="mobile-key-sound-card"
+              row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
+                column flex=1 min-width=200 gap=2
+                  row gap=8 align-items="center" flex-wrap="wrap"
+                    text "移动端键盘按键音效" font-size=15 font-weight=700 color=p.ink
+                    row padding="2px 9px" border-radius=999 background-color=p.accentSoft
+                      text "内置 5 套音色 + 自定义导入" font-size=11 font-weight=600 color=p.accent
+                  text "配置写入移动端键盘共享配置与 key-sounds 目录，Android 与 iOS 键盘实时生效；iOS 自定义音色需开启完全访问" font-size=11 color=p.muted
+                row gap=8 align-items="center"
+                  text "启用按键音" font-size=12 font-weight=600 color=p.ink
+                  input type="checkbox" switch checked=mobileKeySounds.enabled change=toggleKeySoundEnabled aria-label="启用按键音" testId="toggle-key-sound"
 
-            // Built-in Sound Packs + System + Custom Picker
-            column gap=8
-              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
-                text "音效方案（选择即试听）" font-size=12 font-weight=600 color=p.muted
-                row gap=6 align-items="center" flex-wrap="wrap"
-                  button press=onPreviewKeySound(mobileKeySounds.profile, "standard") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-standard"
-                    text "试听常规"
-                  button press=onPreviewKeySound(mobileKeySounds.profile, "delete") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-delete"
-                    text "试听退格"
-                  button press=onPreviewKeySound(mobileKeySounds.profile, "space") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-space"
-                    text "试听空格"
-                  button press=onPreviewKeySound(mobileKeySounds.profile, "return") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-return"
-                    text "试听回车"
+              // Built-in Sound Packs + System + Custom Picker
+              column gap=8
+                row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                  text "音效方案（选择即试听）" font-size=12 font-weight=600 color=p.muted
+                  row gap=6 align-items="center" flex-wrap="wrap"
+                    button press=onPreviewKeySound(mobileKeySounds.profile, "standard") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-standard"
+                      text "试听常规"
+                    button press=onPreviewKeySound(mobileKeySounds.profile, "delete") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-delete"
+                      text "试听退格"
+                    button press=onPreviewKeySound(mobileKeySounds.profile, "space") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-space"
+                      text "试听空格"
+                    button press=onPreviewKeySound(mobileKeySounds.profile, "return") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="preview-sound-return"
+                      text "试听回车"
 
-              view display="grid" grid-template-columns=(isWide ? "repeat(4, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
-                for prof in ["system", "mechanical_blue", "mechanical_brown", "mahjong_thock", "typewriter", "waterdrop", "custom"] key=prof
-                  button press=pickKeySoundProfile(prof) disabled=busy testId=`sound-profile-${prof}`
-                    padding="10px 12px" border-radius=12
-                    background-color=(mobileKeySounds.profile == prof ? p.accentSoft : p.surfaceAlt)
-                    border-width=(mobileKeySounds.profile == prof ? 2 : 1) border-style="solid" border-color=(mobileKeySounds.profile == prof ? p.accent : p.hairline)
-                    display="flex" flex-direction="column" align-items="flex-start" gap=2
-                    text (prof == "system" ? "系统默认" : (prof == "mechanical_blue" ? "机械青轴" : (prof == "mechanical_brown" ? "机械茶轴" : (prof == "mahjong_thock" ? "麻将石子音" : (prof == "typewriter" ? "复古打字机" : (prof == "waterdrop" ? "清脆水滴" : "自定义音频")))))) font-size=13 font-weight=700 color=(mobileKeySounds.profile == prof ? p.accent : p.ink)
-                    text (prof == "system" ? "跟随系统按键音" : (prof == "mechanical_blue" ? "清脆段落金属感" : (prof == "mechanical_brown" ? "温润轻段落手感" : (prof == "mahjong_thock" ? "厚实闷响 HiFi 音" : (prof == "typewriter" ? "复古击锤+回车铃" : (prof == "waterdrop" ? "空灵水滴音阶" : "4 槽位自由导入")))))) font-size=10 color=p.muted
+                view display="grid" grid-template-columns=(isWide ? "repeat(4, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
+                  for prof in ["system", "mechanical_blue", "mechanical_brown", "mahjong_thock", "typewriter", "waterdrop", "custom"] key=prof
+                    button press=pickKeySoundProfile(prof) disabled=busy testId=`sound-profile-${prof}`
+                      padding="10px 12px" border-radius=12
+                      background-color=(mobileKeySounds.profile == prof ? p.accentSoft : p.surfaceAlt)
+                      border-width=(mobileKeySounds.profile == prof ? 2 : 1) border-style="solid" border-color=(mobileKeySounds.profile == prof ? p.accent : p.hairline)
+                      display="flex" flex-direction="column" align-items="flex-start" gap=2
+                      text (prof == "system" ? "系统默认" : (prof == "mechanical_blue" ? "机械青轴" : (prof == "mechanical_brown" ? "机械茶轴" : (prof == "mahjong_thock" ? "麻将石子音" : (prof == "typewriter" ? "复古打字机" : (prof == "waterdrop" ? "清脆水滴" : "自定义音频")))))) font-size=13 font-weight=700 color=(mobileKeySounds.profile == prof ? p.accent : p.ink)
+                      text (prof == "system" ? "跟随系统按键音" : (prof == "mechanical_blue" ? "清脆段落金属感" : (prof == "mechanical_brown" ? "温润轻段落手感" : (prof == "mahjong_thock" ? "厚实闷响 HiFi 音" : (prof == "typewriter" ? "复古击锤+回车铃" : (prof == "waterdrop" ? "空灵水滴音阶" : "4 槽位自由导入")))))) font-size=10 color=p.muted
 
-            // Volume Slider
-            column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-              row align-items="center" justify-content="space-between"
-                text "按键音量" font-size=12 font-weight=600 color=p.muted
-                row padding="2px 8px" border-radius=6 background-color=p.accentSoft
-                  text `${round(mobileKeySounds.volume)}%` font-size=11 font-weight=700 color=p.accent
-              input type="range" value=mobileKeySounds.volume min=0 max=100 step=5 change=changeKeySoundVolume accent-color=p.accent aria-label="按键音量" testId="key-sound-volume-slider" width="100%"
+              // Volume Slider
+              column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                row align-items="center" justify-content="space-between"
+                  text "按键音量" font-size=12 font-weight=600 color=p.muted
+                  row padding="2px 8px" border-radius=6 background-color=p.accentSoft
+                    text `${round(mobileKeySounds.volume)}%` font-size=11 font-weight=700 color=p.accent
+                input type="range" value=mobileKeySounds.volume min=0 max=100 step=5 change=changeKeySoundVolume accent-color=p.accent aria-label="按键音量" testId="key-sound-volume-slider" width="100%"
 
-            // Unified Custom Audio Library (Upload once, assign freely to any key!)
-            column gap=8
-              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
-                column flex=1 min-width=180 gap=2
-                  text `我的自定义音频库 (${mobileKeySounds.library.length})` font-size=12 font-weight=600 color=p.ink
-                  text "统一上传 .wav / .mp3 / .m4a / .caf / .ogg（≤ 2 MB），上传后下方任意按键可直接从列表选用" font-size=11 color=p.muted
-                button press=onUploadKeySoundToLibrary("") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="upload-key-sound-library"
-                  text "上传音频"
+              // Unified Custom Audio Library (Upload once, assign freely to any key!)
+              column gap=8
+                row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                  column flex=1 min-width=180 gap=2
+                    text `我的自定义音频库 (${mobileKeySounds.library.length})` font-size=12 font-weight=600 color=p.ink
+                    text "统一上传 .wav / .mp3 / .m4a / .caf / .ogg（≤ 2 MB），上传后下方任意按键可直接从列表选用" font-size=11 color=p.muted
+                  button press=onUploadKeySoundToLibrary("") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="upload-key-sound-library"
+                    text "上传音频"
 
-              if mobileKeySounds.library.length > 0
-                view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=8
-                  for item in mobileKeySounds.library key=item.filename
-                    row align-items="center" gap=8 padding="8px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                      column flex=1 min-width=0 gap=1
-                        text item.name font-size=12 font-weight=600 color=p.ink overflow-wrap="anywhere"
-                        text item.sizeLabel font-size=10 color=p.muted
-                      button press=onPreviewKeySound(item.filename, "standard") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                        text "试听"
-                      button press=onDeleteKeySoundFromLibrary(item.filename) disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="mini"
-                        text "删除"
+                if mobileKeySounds.library.length > 0
+                  view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=8
+                    for item in mobileKeySounds.library key=item.filename
+                      row align-items="center" gap=8 padding="8px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                        column flex=1 min-width=0 gap=1
+                          text item.name font-size=12 font-weight=600 color=p.ink overflow-wrap="anywhere"
+                          text item.sizeLabel font-size=10 color=p.muted
+                        button press=onPreviewKeySound(item.filename, "standard") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                          text "试听"
+                        button press=onDeleteKeySoundFromLibrary(item.filename) disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="mini"
+                          text "删除"
 
-            // Per-Key Independent Sound Picker (Follow Main / System / Built-in / Uploaded Library)
-            column gap=8
-              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
-                column gap=2
-                  text "分按键音色分配（从列表独立选择）" font-size=12 font-weight=600 color=p.ink
-                  text "支持任意混搭：内置 5 套音色、复古打字机回车铃或音频库中已上传的自定义音频" font-size=11 color=p.muted
-                if hasAnyCustomSound
-                  button press=onSetKeySoundSlot("all", "") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="reset-all-key-sound-slots"
-                    text "全部恢复跟随主方案"
+              // Per-Key Independent Sound Picker (Follow Main / System / Built-in / Uploaded Library)
+              column gap=8
+                row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                  column gap=2
+                    text "分按键音色分配（从列表独立选择）" font-size=12 font-weight=600 color=p.ink
+                    text "支持任意混搭：内置 5 套音色、复古打字机回车铃或音频库中已上传的自定义音频" font-size=11 color=p.muted
+                  if hasAnyCustomSound
+                    button press=onSetKeySoundSlot("all", "") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="reset-all-key-sound-slots"
+                      text "全部恢复跟随主方案"
 
-              view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=10
-                for slot in ["standard", "delete", "space", "return"] key=slot
-                  column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                    row align-items="center" justify-content="space-between" gap=8
-                      text (slot == "standard" ? "常规按键" : (slot == "delete" ? "退格删除键" : (slot == "space" ? "空格键" : "回车键"))) font-size=13 font-weight=600 color=p.ink
-                      button press=onPreviewKeySound(`slot:${slot}`, slot) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId=`preview-slot-${slot}`
-                        text "试听"
-                    select value=(slot == "standard" ? mobileKeySounds.customStandard : (slot == "delete" ? mobileKeySounds.customDelete : (slot == "space" ? mobileKeySounds.customSpace : mobileKeySounds.customReturn))) change=selectSlotSound(slot) aria-label=`${slot} 按键音色` testId=`select-sound-${slot}` width="100%"
-                      option "跟随主方案" value=""
-                      option "系统默认" value="system"
-                      option "内置：机械青轴" value=`builtin:mechanical_blue:${slot}`
-                      option "内置：机械茶轴" value=`builtin:mechanical_brown:${slot}`
-                      option "内置：麻将石子音" value=`builtin:mahjong_thock:${slot}`
-                      option "内置：复古打字机" value=`builtin:typewriter:${slot}`
-                      option "内置：清脆水滴" value=`builtin:waterdrop:${slot}`
-                      if slot != "return"
-                        option "内置：复古打字机 · 回车铃" value="builtin:typewriter:return"
-                      for item in mobileKeySounds.library key=item.filename
-                        option `自定义：${item.name}` value=item.filename
+                view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=10
+                  for slot in ["standard", "delete", "space", "return"] key=slot
+                    column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      row align-items="center" justify-content="space-between" gap=8
+                        text (slot == "standard" ? "常规按键" : (slot == "delete" ? "退格删除键" : (slot == "space" ? "空格键" : "回车键"))) font-size=13 font-weight=600 color=p.ink
+                        button press=onPreviewKeySound(`slot:${slot}`, slot) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId=`preview-slot-${slot}`
+                          text "试听"
+                      select value=(slot == "standard" ? mobileKeySounds.customStandard : (slot == "delete" ? mobileKeySounds.customDelete : (slot == "space" ? mobileKeySounds.customSpace : mobileKeySounds.customReturn))) change=selectSlotSound(slot) aria-label=`${slot} 按键音色` testId=`select-sound-${slot}` width="100%"
+                        option "跟随主方案" value=""
+                        option "系统默认" value="system"
+                        option "内置：机械青轴" value=`builtin:mechanical_blue:${slot}`
+                        option "内置：机械茶轴" value=`builtin:mechanical_brown:${slot}`
+                        option "内置：麻将石子音" value=`builtin:mahjong_thock:${slot}`
+                        option "内置：复古打字机" value=`builtin:typewriter:${slot}`
+                        option "内置：清脆水滴" value=`builtin:waterdrop:${slot}`
+                        if slot != "return"
+                          option "内置：复古打字机 · 回车铃" value="builtin:typewriter:return"
+                        for item in mobileKeySounds.library key=item.filename
+                          option `自定义：${item.name}` value=item.filename
 
           // Row 3: Rime User Data Sync + Isolated Package Health & Orphan Cleanup
           view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=16

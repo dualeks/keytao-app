@@ -927,8 +927,8 @@ component KeyTaoApp
                 else if e.name == "settings"
                   header display="flex" flex-direction="row" align-items="center" gap=10 padding="12px 24px"
                     column flex=1 min-width=0 gap=1
-                      text "引擎、音效与系统设置" role="heading" aria-level=1 font-size=20 font-weight=700 color=uiPalette.ink
-                      text `引擎 ${summary.inputEngine} · 按键音效 ${mobileKeySounds.profile}` font-size=12 color=uiPalette.muted
+                      text ((summary.platform == "android" or summary.platform == "ios") ? "引擎、音效与系统设置" : "引擎与系统设置") role="heading" aria-level=1 font-size=20 font-weight=700 color=uiPalette.ink
+                      text ((summary.platform == "android" or summary.platform == "ios") ? `引擎 ${summary.inputEngine} · 按键音效 ${mobileKeySounds.profile}` : `引擎 ${summary.inputEngine}`) font-size=12 color=uiPalette.muted
                     button press=toggleAppDark buttonStyle="glass" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="settings-theme-toggle"
                       image (isDark ? "symbol:sparkles" : "symbol:moon")
                       text (isDark ? "浅色" : "深色")
