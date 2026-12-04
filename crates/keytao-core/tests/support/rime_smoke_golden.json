@@ -6,6 +6,7 @@
     "sel_start": 0,
     "sel_end": 1,
     "candidates": [],
+    "prediction": false,
     "highlighted_candidate_index": 0,
     "page_size": 0,
     "page": 0,
@@ -37,6 +38,7 @@
       { "text": "子", "comment": null },
       { "text": "丑", "comment": null }
     ],
+    "prediction": false,
     "highlighted_candidate_index": 0,
     "page_size": 12,
     "page": 0,
@@ -55,6 +57,7 @@
     "sel_start": 0,
     "sel_end": 0,
     "candidates": [],
+    "prediction": false,
     "highlighted_candidate_index": 0,
     "page_size": 0,
     "page": 0,

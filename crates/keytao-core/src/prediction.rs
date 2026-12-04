@@ -1,0 +1,330 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PredictionKind {
+    Word,
+    Phrase,
+    Sentence,
+    Emoji,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PredictionItem {
+    pub text: String,
+    pub kind: PredictionKind,
+}
+
+/// Blocking; core calls it on its own background thread with no engine/Rime lock held.
+/// The provider enforces its own network timeout.
+pub trait PredictionProvider: Send + Sync {
+    fn predict(&self, context: &str) -> Result<Vec<PredictionItem>, String>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PredictionTrigger {
+    Auto,
+    Space,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PredictionSettings {
+    pub enabled: bool,
+    pub trigger: PredictionTrigger,
+    pub delay_ms: u32,
+    pub digit_select: bool,
+    pub context_chars: u32,
+}
+
+impl Default for PredictionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            trigger: PredictionTrigger::Auto,
+            delay_ms: 250,
+            digit_select: false,
+            context_chars: 24,
+        }
+    }
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android",
+    target_os = "ios"
+))]
+pub(crate) use runtime::{Context, PredictionRuntime};
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android",
+    target_os = "ios"
+))]
+mod runtime {
+    use super::{PredictionProvider, PredictionSettings};
+    use crate::{english_mode, lock_ignore_poison, Candidate, ImeState, PendingRuntimeInput};
+    use std::{
+        collections::VecDeque,
+        panic::{catch_unwind, AssertUnwindSafe},
+        path::Path,
+        sync::{Arc, Condvar, Mutex, PoisonError, Weak},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    const HISTORY_CHARS: usize = 64;
+    const MAX_ITEMS: usize = 8;
+
+    impl PredictionSettings {
+        pub(crate) fn read(root: &Path) -> Self {
+            let settings: Option<Self> =
+                crate::runtime_dirs::read_regular_file(&root.join(english_mode::SETTINGS_FILE))
+                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                    .and_then(|mut value| {
+                        let settings = value.get_mut("cloudPrediction")?;
+                        settings.is_object().then_some(())?;
+                        serde_json::from_value(settings.take()).ok()
+                    });
+            let mut settings = settings.unwrap_or_default();
+            settings.delay_ms = settings.delay_ms.min(2000);
+            settings.context_chars = settings.context_chars.clamp(4, HISTORY_CHARS as u32);
+            settings
+        }
+    }
+
+    #[derive(Default)]
+    pub(crate) struct Context {
+        pub(crate) settings: PredictionSettings,
+        pub(crate) generation: u64,
+        pub(crate) active_entries: usize,
+        pub(crate) armed: Option<ImeState>,
+        pub(crate) overlay: Option<ImeState>,
+        history: VecDeque<char>,
+    }
+
+    impl Context {
+        pub(crate) fn advance(&mut self) -> u64 {
+            self.generation = self.generation.wrapping_add(1);
+            self.generation
+        }
+
+        pub(crate) fn clear(&mut self) {
+            self.advance();
+            self.history.clear();
+            self.armed = None;
+            self.overlay = None;
+        }
+
+        pub(crate) fn record(&mut self, text: &str) {
+            let start = text
+                .char_indices()
+                .rev()
+                .nth(HISTORY_CHARS - 1)
+                .map_or(0, |(index, _)| index);
+            for ch in text[start..].chars() {
+                if self.history.len() == HISTORY_CHARS {
+                    self.history.pop_front();
+                }
+                self.history.push_back(ch);
+            }
+        }
+
+        fn text(&self) -> String {
+            let skip = self
+                .history
+                .len()
+                .saturating_sub(self.settings.context_chars as usize);
+            self.history.iter().skip(skip).collect()
+        }
+    }
+
+    #[derive(Default)]
+    pub(crate) struct PredictionRuntime {
+        worker: Arc<Worker>,
+    }
+
+    impl PredictionRuntime {
+        pub(crate) fn set_provider(&self, provider: Option<Arc<dyn PredictionProvider>>) {
+            let previous = {
+                let mut input = lock_ignore_poison(&self.worker.input);
+                input.provider_generation = input.provider_generation.wrapping_add(1);
+                input.request = None;
+                std::mem::replace(&mut input.provider, provider)
+            };
+            self.worker.ready.notify_one();
+            drop(previous);
+        }
+
+        pub(crate) fn has_provider(&self) -> bool {
+            lock_ignore_poison(&self.worker.input).provider.is_some()
+        }
+
+        pub(crate) fn request(
+            &self,
+            pending: &Arc<Mutex<PendingRuntimeInput>>,
+            context: &Context,
+            state: &ImeState,
+            delay_ms: u32,
+        ) {
+            if !context.settings.enabled
+                || context.history.is_empty()
+                || !state.preedit.is_empty()
+                || !state.candidates.is_empty()
+            {
+                return;
+            }
+            let mut input = lock_ignore_poison(&self.worker.input);
+            if input.provider.is_none() {
+                return;
+            }
+            if !input.started {
+                let worker = Arc::clone(&self.worker);
+                if thread::Builder::new()
+                    .name("keytao-prediction".into())
+                    .spawn(move || worker.run())
+                    .is_err()
+                {
+                    return;
+                }
+                input.started = true;
+            }
+            input.request = Some(Request {
+                pending: Arc::downgrade(pending),
+                generation: context.generation,
+                provider_generation: input.provider_generation,
+                ready_at: Instant::now() + Duration::from_millis(u64::from(delay_ms)),
+                state: ImeState {
+                    ascii_mode: state.ascii_mode,
+                    chord_composer: state.chord_composer,
+                    schema_shortcuts: state.schema_shortcuts.clone(),
+                    modifier_taps: state.modifier_taps.clone(),
+                    schema_id: state.schema_id.clone(),
+                    schema_name: state.schema_name.clone(),
+                    select_keys: context.settings.digit_select.then(|| "12345678".into()),
+                    ..ImeState::empty()
+                },
+            });
+            self.worker.ready.notify_one();
+        }
+    }
+
+    impl Drop for PredictionRuntime {
+        fn drop(&mut self) {
+            let mut input = lock_ignore_poison(&self.worker.input);
+            input.shutdown = true;
+            input.request = None;
+            self.worker.ready.notify_one();
+        }
+    }
+
+    struct Request {
+        pending: Weak<Mutex<PendingRuntimeInput>>,
+        generation: u64,
+        provider_generation: u64,
+        ready_at: Instant,
+        state: ImeState,
+    }
+
+    impl Request {
+        fn context_text(&self, worker: &Worker) -> Option<String> {
+            let pending = self.pending.upgrade()?;
+            let pending = lock_ignore_poison(&pending);
+            let context = &pending.prediction;
+            (context.generation == self.generation
+                && worker.current_provider(self.provider_generation))
+            .then(|| context.text())
+        }
+    }
+
+    #[derive(Default)]
+    struct WorkerInput {
+        provider: Option<Arc<dyn PredictionProvider>>,
+        provider_generation: u64,
+        request: Option<Request>,
+        started: bool,
+        shutdown: bool,
+    }
+
+    #[derive(Default)]
+    struct Worker {
+        input: Mutex<WorkerInput>,
+        ready: Condvar,
+    }
+
+    impl Worker {
+        fn next_request(&self) -> Option<(Request, Arc<dyn PredictionProvider>)> {
+            let mut input = lock_ignore_poison(&self.input);
+            while !input.shutdown {
+                if let Some(request) = &input.request {
+                    let remaining = request.ready_at.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        let provider = Arc::clone(input.provider.as_ref()?);
+                        return Some((input.request.take()?, provider));
+                    }
+                    (input, _) = self
+                        .ready
+                        .wait_timeout(input, remaining)
+                        .unwrap_or_else(PoisonError::into_inner);
+                } else {
+                    input = self
+                        .ready
+                        .wait(input)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            }
+            None
+        }
+
+        fn current_provider(&self, generation: u64) -> bool {
+            let input = lock_ignore_poison(&self.input);
+            !input.shutdown && input.provider_generation == generation
+        }
+
+        fn run(&self) {
+            while let Some((mut request, provider)) = self.next_request() {
+                let Some(context) = request.context_text(self) else {
+                    continue;
+                };
+                let Ok(Ok(items)) = catch_unwind(AssertUnwindSafe(|| provider.predict(&context)))
+                else {
+                    continue;
+                };
+                if items.is_empty() {
+                    continue;
+                }
+                let Some(pending) = request.pending.upgrade() else {
+                    continue;
+                };
+                request.state.candidates = items
+                    .into_iter()
+                    .take(MAX_ITEMS)
+                    .map(|item| Candidate {
+                        text: item.text,
+                        comment: Some("☁".into()),
+                    })
+                    .collect();
+                request.state.page_size = request.state.candidates.len();
+                request.state.prediction = true;
+                let callback = {
+                    let mut pending = lock_ignore_poison(&pending);
+                    if pending.prediction.generation != request.generation
+                        || !self.current_provider(request.provider_generation)
+                    {
+                        continue;
+                    }
+                    pending.prediction.overlay = Some(request.state);
+                    pending.state_callback.clone()
+                };
+                if let Some(callback) = callback {
+                    let _ = catch_unwind(AssertUnwindSafe(|| callback()));
+                }
+            }
+        }
+    }
+}

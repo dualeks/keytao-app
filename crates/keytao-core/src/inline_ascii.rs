@@ -18,6 +18,7 @@ use crate::{
     RIME_MOD_LOCK, RIME_MOD_SHIFT, RIME_RELEASE_MASK,
 };
 use std::{
+    ops::Range,
     path::Path,
     sync::Mutex,
     time::{Duration, Instant},
@@ -407,26 +408,37 @@ impl ImeBackend for InlineAsciiBackend {
     }
 
     fn process_key_result(&self, keycode: u32, mask: u32) -> KeyProcessResult {
+        self.process_key_result_with_raw(keycode, mask).0
+    }
+
+    fn process_key_result_with_raw(
+        &self,
+        keycode: u32,
+        mask: u32,
+    ) -> (KeyProcessResult, Option<Range<usize>>) {
         let mut inline = lock_ignore_poison(&self.inline);
         if inline.is_active() {
-            return self.process_active_key(&mut inline, keycode, mask);
+            return (self.process_active_key(&mut inline, keycode, mask), None);
         }
         if matches!(keycode, XK_SHIFT_L | XK_SHIFT_R) {
             if mask & RIME_RELEASE_MASK == 0 {
                 inline.suppress_outer_shift_release = None;
                 inline.pending_outer_shift = (mask & !RIME_MOD_LOCK == 0).then_some(keycode);
-                return self.inner.process_key_result(keycode, mask);
+                return self.inner.process_key_result_with_raw(keycode, mask);
             }
             if inline.suppress_outer_shift_release == Some(keycode) {
                 inline.suppress_outer_shift_release = None;
                 inline.pending_outer_shift = None;
-                return KeyProcessResult {
-                    state: self.inner.state(),
-                    accepted: false,
-                };
+                return (
+                    KeyProcessResult {
+                        state: self.inner.state(),
+                        accepted: false,
+                    },
+                    None,
+                );
             }
             inline.pending_outer_shift = None;
-            return self.inner.process_key_result(keycode, mask);
+            return self.inner.process_key_result_with_raw(keycode, mask);
         }
         if mask & RIME_RELEASE_MASK == 0 {
             if is_uppercase_starter(keycode, mask)
@@ -437,15 +449,18 @@ impl ImeBackend for InlineAsciiBackend {
                 // Clear any armed modifier tap inside the inner backend while it
                 // is idle so releasing Shift after `Shift+A` cannot toggle mode.
                 self.inner.discard_composition();
-                return KeyProcessResult {
-                    state: inline.overlay(self.inner.state()),
-                    accepted: true,
-                };
+                return (
+                    KeyProcessResult {
+                        state: inline.overlay(self.inner.state()),
+                        accepted: true,
+                    },
+                    None,
+                );
             }
             inline.pending_outer_shift = None;
             inline.suppress_outer_shift_release = None;
         }
-        self.inner.process_key_result(keycode, mask)
+        self.inner.process_key_result_with_raw(keycode, mask)
     }
 
     fn switcher_hotkeys(&self) -> &[SchemaShortcut] {
@@ -461,17 +476,24 @@ impl ImeBackend for InlineAsciiBackend {
     }
 
     fn process_enter(&self) -> KeyProcessResult {
+        self.process_enter_with_raw().0
+    }
+
+    fn process_enter_with_raw(&self) -> (KeyProcessResult, Option<Range<usize>>) {
         let mut inline = lock_ignore_poison(&self.inline);
         if inline.is_active() {
             let committed = inline.take_commit();
             let mut state = self.inner.state();
             state.committed = committed;
-            return KeyProcessResult {
-                state,
-                accepted: true,
-            };
+            return (
+                KeyProcessResult {
+                    state,
+                    accepted: true,
+                },
+                None,
+            );
         }
-        self.inner.process_enter()
+        self.inner.process_enter_with_raw()
     }
 
     fn select_candidate_on_page(&self, index: usize) -> ImeState {
@@ -560,14 +582,19 @@ impl ImeBackend for InlineAsciiBackend {
     }
 
     fn commit_raw_input(&self) -> ImeState {
+        self.commit_raw_input_with_raw().0
+    }
+
+    fn commit_raw_input_with_raw(&self) -> (ImeState, Option<Range<usize>>) {
         let mut inline = lock_ignore_poison(&self.inline);
         if inline.is_active() {
             let committed = inline.take_commit();
             let mut state = self.inner.state();
+            let raw = committed.as_ref().map(|text| 0..text.len());
             state.committed = committed;
-            return state;
+            return (state, raw);
         }
-        self.inner.commit_raw_input()
+        self.inner.commit_raw_input_with_raw()
     }
 
     fn list_schemas(&self) -> Vec<SchemaInfo> {
@@ -660,6 +687,7 @@ mod tests {
                 sel_start: caret,
                 sel_end: caret,
                 candidates: inner.candidates.clone(),
+                prediction: false,
                 highlighted_candidate_index: 0,
                 page_size: 5,
                 page: 0,
