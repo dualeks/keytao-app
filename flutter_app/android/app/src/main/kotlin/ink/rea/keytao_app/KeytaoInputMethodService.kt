@@ -75,6 +75,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     private var voiceInputConnection: InputConnection? = null
     private var voiceEditorInfo: EditorInfo? = null
     private var voiceRecognitionAvailable = false
+    private var voiceNoSpeechTimeoutRunnable: Runnable? = null
     private val candidateExecutor = Executors.newSingleThreadExecutor()
     private var clipboardHistory = ClipboardHistoryState()
     private val clipboardPreferences by lazy { getSharedPreferences("keytao_ime_clipboard", MODE_PRIVATE) }
@@ -3561,7 +3562,42 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         )
     }
 
+    private fun cancelVoiceNoSpeechTimeout() {
+        voiceNoSpeechTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        voiceNoSpeechTimeoutRunnable = null
+    }
+
+    private fun scheduleVoiceNoSpeechTimeout(token: Long) {
+        cancelVoiceNoSpeechTimeout()
+        val runnable = Runnable {
+            voiceNoSpeechTimeoutRunnable = null
+            if (voiceInput.shouldTimeoutForNoSpeech(token, SystemClock.elapsedRealtime())) {
+                cancelVoiceInput()
+            }
+        }
+        voiceNoSpeechTimeoutRunnable = runnable
+        mainHandler.postDelayed(runnable, KeytaoVoiceInput.NO_SPEECH_TIMEOUT_MS)
+    }
+
+    private fun createVoiceRecognitionIntent(
+        noSpeechWindowMs: Long = KeytaoVoiceInput.NO_SPEECH_TIMEOUT_MS,
+    ): Intent {
+        val silenceMs = noSpeechWindowMs
+            .coerceIn(KeytaoVoiceInput.MIN_RETRY_REMAINING_MS, KeytaoVoiceInput.NO_SPEECH_TIMEOUT_MS)
+            .toInt()
+        val completeSilenceMs = KeytaoVoiceInput.NO_SPEECH_TIMEOUT_MS.toInt()
+        return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (currentState.asciiMode) "en-US" else "zh-CN")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, silenceMs)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, completeSilenceMs)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, completeSilenceMs)
+        }
+    }
+
     private fun cancelVoiceInput() {
+        cancelVoiceNoSpeechTimeout()
         // Clear the captured connection, never a different editor that now has focus.
         val connection = voiceInputConnection?.takeIf {
             it !== currentInputConnection || voiceEditorInfo === currentInputEditorInfo
@@ -3614,9 +3650,20 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             val recognizer = KeytaoVoiceSupport.createRecognizer(this)
             speechRecognizer = recognizer
             recognizer.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) = voiceInput.runIfCurrent(token) { }
-                override fun onBeginningOfSpeech() = voiceInput.runIfCurrent(token) { }
+                override fun onReadyForSpeech(params: Bundle?) = voiceInput.runIfCurrent(token) {
+                    if (voiceInput.markReady(token, SystemClock.elapsedRealtime())) {
+                        scheduleVoiceNoSpeechTimeout(token)
+                    }
+                }
+                override fun onBeginningOfSpeech() = voiceInput.runIfCurrent(token) {
+                    if (voiceInput.markSpeechDetected(token)) {
+                        cancelVoiceNoSpeechTimeout()
+                    }
+                }
                 override fun onRmsChanged(rmsdB: Float) = voiceInput.runIfCurrent(token) {
+                    if (voiceInput.onRmsLevel(token, rmsdB)) {
+                        cancelVoiceNoSpeechTimeout()
+                    }
                     keyboardView?.updateVoiceLevel(rmsdB)
                 }
                 override fun onBufferReceived(buffer: ByteArray?) = voiceInput.runIfCurrent(token) { }
@@ -3632,6 +3679,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                         val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                         val unstableText = partialResults?.getStringArrayList("android.speech.extra.UNSTABLE_TEXT")?.firstOrNull()
                         voiceInput.partial(token, target, text, unstableText)?.let {
+                            cancelVoiceNoSpeechTimeout()
                             target.setComposingText(it, 1)
                         }
                     }
@@ -3639,29 +3687,51 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                 override fun onEvent(eventType: Int, params: Bundle?) = voiceInput.runIfCurrent(token) { }
 
                 override fun onError(error: Int) = voiceInput.runIfCurrent(token) {
+                    val isSilenceOrNoMatch = error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_NO_MATCH
+                    if (isSilenceOrNoMatch) {
+                        val remainingMs = voiceInput.consumePrematureNoSpeechRetry(token, SystemClock.elapsedRealtime())
+                        if (remainingMs != null) {
+                            refreshVoiceInput()
+                            try {
+                                recognizer.startListening(createVoiceRecognitionIntent(remainingMs))
+                                return@runIfCurrent
+                            } catch (_: RuntimeException) {
+                                // Fall through to cleanly stop if the engine rejects immediate restart.
+                            }
+                        }
+                    }
                     cancelVoiceInput()
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                         KeytaoVoicePermissionActivity.hasPermission(this@KeytaoInputMethodService)
                         refreshVoiceInput()
                     }
-                    if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                    if (!isSilenceOrNoMatch) {
                         Toast.makeText(this@KeytaoInputMethodService, "语音输入失败", Toast.LENGTH_SHORT).show()
                     }
                 }
 
                 override fun onResults(results: Bundle?) = voiceInput.runIfCurrent(token) {
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (text.isNullOrEmpty()) {
+                        val remainingMs = voiceInput.consumePrematureNoSpeechRetry(token, SystemClock.elapsedRealtime())
+                        if (remainingMs != null) {
+                            refreshVoiceInput()
+                            try {
+                                recognizer.startListening(createVoiceRecognitionIntent(remainingMs))
+                                return@runIfCurrent
+                            } catch (_: RuntimeException) {
+                                // Fall through to finish/cancel below.
+                            }
+                        }
+                    }
                     val target = currentVoiceInputConnection()
                     val finalText = voiceInput.finish(token, target, text)
                     cancelVoiceInput()
                     if (finalText != null && target != null) commitDirect(finalText, target)
                 }
             })
-            recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (currentState.asciiMode) "en-US" else "zh-CN")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            })
+            recognizer.startListening(createVoiceRecognitionIntent())
         } catch (_: RuntimeException) {
             voiceInput.runIfCurrent(token) {
                 cancelVoiceInput()
