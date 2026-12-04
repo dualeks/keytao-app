@@ -345,6 +345,7 @@ class CandidatePanelPreview extends StatelessWidget {
     this.highlightPath,
     this.onEditField,
     this.maxPanelWidth,
+    this.pressFxDemoNonce = 0,
   }) : assert(candidateCount >= 1 && candidateCount <= 255);
 
   final Map<String, dynamic> theme;
@@ -365,6 +366,7 @@ class CandidatePanelPreview extends StatelessWidget {
   final String? highlightPath;
   final ValueChanged<String>? onEditField;
   final double? maxPanelWidth;
+  final int pressFxDemoNonce;
   // The IME shows the preedit in the panel only when it is not embedded.
   final bool showPreedit;
   final String? preedit;
@@ -436,6 +438,7 @@ class CandidatePanelPreview extends StatelessWidget {
         fontFamily: family,
         highlightPath: highlightPath,
         onEditField: onEditField,
+        pressFxDemoNonce: pressFxDemoNonce,
       );
     }
     final font = theme['font'] as Map<String, dynamic>;

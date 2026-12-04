@@ -1296,6 +1296,13 @@ pub fn is_builtin_key_sound_profile(profile: &str) -> bool {
     BUILTIN_KEY_SOUND_PROFILES.contains(&profile.trim())
 }
 
+pub fn is_synthesizable_key_sound_profile(profile: &str) -> bool {
+    let trimmed = profile.trim();
+    trimmed == "system" || is_builtin_key_sound_profile(trimmed)
+}
+
+const BUILTIN_KEY_SOUND_SYNTH_VERSION: &str = "v2";
+
 pub fn builtin_key_sound_filename(profile: &str, slot: &str) -> String {
     format!("builtin-{}-{}.wav", profile.trim(), slot.trim())
 }
@@ -1390,9 +1397,13 @@ fn synth_noise(state: &mut u32) -> f32 {
 }
 
 fn encode_pcm16_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
-    let data_bytes = (samples.len() * 2) as u32;
+    // Append a brief 35 ms zero tail so OS audio players (afplay / SoundPlayer / SoundPool)
+    // never truncate the resonance tail during output teardown.
+    let tail_samples = ((sample_rate as usize) * 35) / 1000;
+    let total_samples = samples.len() + tail_samples;
+    let data_bytes = (total_samples * 2) as u32;
     let riff_size = 36u32.saturating_add(data_bytes);
-    let mut out = Vec::with_capacity(44 + samples.len() * 2);
+    let mut out = Vec::with_capacity(44 + total_samples * 2);
     out.extend_from_slice(b"RIFF");
     out.extend_from_slice(&riff_size.to_le_bytes());
     out.extend_from_slice(b"WAVE");
@@ -1406,37 +1417,52 @@ fn encode_pcm16_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
     out.extend_from_slice(&16u16.to_le_bytes()); // BitsPerSample
     out.extend_from_slice(b"data");
     out.extend_from_slice(&data_bytes.to_le_bytes());
+    // Soft-limit then peak-normalize so every profile is crisp and clearly audible
+    // on both phone speakers and desktop speakers without harsh digital clipping.
+    let mut peak = 0.0f32;
+    let mut shaped = Vec::with_capacity(samples.len());
     for &s in samples {
-        let clamped = s.tanh().clamp(-1.0, 1.0);
-        let pcm = (clamped * 31000.0).round() as i16;
+        let soft = (s * 1.15).tanh();
+        peak = peak.max(soft.abs());
+        shaped.push(soft);
+    }
+    let norm = if peak > 1e-4 { 0.94 / peak } else { 1.0 };
+    for s in shaped {
+        let clamped = (s * norm).clamp(-1.0, 1.0);
+        let pcm = (clamped * 32000.0).round() as i16;
         out.extend_from_slice(&pcm.to_le_bytes());
     }
+    out.resize(out.len() + tail_samples * 2, 0);
     out
 }
 
-/// Pure-Rust synthesizer producing crisp 44.1 kHz mono WAV clips for the 5 built-in
-/// keypress profiles across all 4 slots (`standard`, `delete`, `space`, `return`).
+/// Pure-Rust synthesizer producing crisp, normalized 44.1 kHz mono WAV clips for
+/// `"system"` plus the 5 built-in keypress profiles across all 4 slots
+/// (`standard`, `delete`, `space`, `return`).
 pub fn synthesize_builtin_key_sound_wav(profile: &str, slot: &str) -> Option<Vec<u8>> {
     use std::f32::consts::TAU;
-    if !is_builtin_key_sound_profile(profile) || !KEY_SOUND_SLOTS.contains(&slot) {
+    if !is_synthesizable_key_sound_profile(profile) || !KEY_SOUND_SLOTS.contains(&slot) {
         return None;
     }
     const SR: u32 = 44_100;
     let duration_ms: f32 = match (profile, slot) {
-        ("typewriter", "return") => 150.0,
-        ("waterdrop", "return") => 95.0,
-        ("waterdrop", _) => 68.0,
-        ("mahjong_thock", "space") => 65.0,
-        ("mahjong_thock", _) => 52.0,
-        ("mechanical_blue", "return") => 58.0,
-        ("mechanical_blue", _) => 46.0,
-        ("mechanical_brown", _) => 42.0,
-        ("typewriter", _) => 62.0,
-        _ => 48.0,
+        ("typewriter", "return") => 185.0,
+        ("waterdrop", "return") => 135.0,
+        ("waterdrop", _) => 105.0,
+        ("mahjong_thock", "space") => 108.0,
+        ("mahjong_thock", _) => 92.0,
+        ("mechanical_blue", "return") => 98.0,
+        ("mechanical_blue", _) => 82.0,
+        ("mechanical_brown", _) => 78.0,
+        ("typewriter", _) => 96.0,
+        ("system", "return") => 84.0,
+        ("system", _) => 72.0,
+        _ => 80.0,
     };
     let total = ((SR as f32) * (duration_ms / 1000.0)).round() as usize;
     let mut samples = vec![0.0f32; total];
     let mut rng: u32 = match (profile, slot) {
+        ("system", _) => 0x3A91_7E4D,
         ("mechanical_blue", _) => 0x51A7_9B31,
         ("mechanical_brown", _) => 0x2F41_C813,
         ("mahjong_thock", _) => 0x9E37_79B9,
@@ -1445,7 +1471,7 @@ pub fn synthesize_builtin_key_sound_wav(profile: &str, slot: &str) -> Option<Vec
     } ^ (slot.len() as u32 * 0x0101_0101);
 
     let slot_pitch: f32 = match slot {
-        "space" => 0.72,
+        "space" => 0.74,
         "return" => 0.88,
         "delete" => 1.18,
         _ => 1.0,
@@ -1461,23 +1487,39 @@ pub fn synthesize_builtin_key_sound_wav(profile: &str, slot: &str) -> Option<Vec
         let t = (i as f32) / (SR as f32);
         let raw_noise = synth_noise(&mut rng);
         // Simple 1-pole low-pass and high-pass helpers for realistic transient shaping.
-        lp_state += 0.22 * (raw_noise - lp_state);
+        lp_state += 0.24 * (raw_noise - lp_state);
         let hp = 0.78 * (hp_prev_out + raw_noise - hp_prev_in);
         hp_prev_in = raw_noise;
         hp_prev_out = hp;
 
         let mut v = match profile {
+            "system" => {
+                // Clean, modern smartphone key-tap (Tock-like soft wooden/glass click)
+                let f_tap = (1180.0 * (-t * 90.0).exp() + 520.0) * slot_pitch;
+                phase_a += TAU * f_tap / (SR as f32);
+                let body = phase_a.sin() * (-t * 68.0).exp() * 0.78
+                    + (t * 1950.0 * slot_pitch * TAU).sin() * (-t * 140.0).exp() * 0.38
+                    + lp_state * (-t * 150.0).exp() * 0.36
+                    + hp * (-t * 260.0).exp() * 0.22;
+                let tail = if slot == "return" && t >= 0.012 {
+                    let rt = t - 0.012;
+                    (rt * 1340.0 * TAU).sin() * (-rt * 78.0).exp() * 0.42
+                } else {
+                    0.0
+                };
+                body + tail
+            }
             "mechanical_blue" => {
-                // Sharp metallic click-jacket snap + crisp PBT bottom-out + second click on return
-                let click = (t * 2850.0 * slot_pitch * TAU).sin() * (-t * 240.0).exp() * 0.55
-                    + hp * (-t * 360.0).exp() * 0.65;
-                let housing = (t * 680.0 * slot_pitch * TAU).sin() * (-t * 110.0).exp() * 0.45
-                    + (t * 1420.0 * slot_pitch * TAU).sin() * (-t * 160.0).exp() * 0.28;
-                let second_t = (t - 0.011).max(0.0);
-                let second_snap = if t >= 0.011 {
-                    let gain = if slot == "return" { 0.65 } else { 0.32 };
-                    ((second_t * 3400.0 * slot_pitch * TAU).sin() * (-second_t * 280.0).exp()
-                        + hp * (-second_t * 320.0).exp() * 0.5)
+                // Sharp metallic click-jacket snap + crisp PBT bottom-out + second click
+                let click = (t * 2850.0 * slot_pitch * TAU).sin() * (-t * 145.0).exp() * 0.65
+                    + hp * (-t * 210.0).exp() * 0.72;
+                let housing = (t * 680.0 * slot_pitch * TAU).sin() * (-t * 68.0).exp() * 0.58
+                    + (t * 1420.0 * slot_pitch * TAU).sin() * (-t * 100.0).exp() * 0.38;
+                let second_t = (t - 0.013).max(0.0);
+                let second_snap = if t >= 0.013 {
+                    let gain = if slot == "return" { 0.76 } else { 0.42 };
+                    ((second_t * 3350.0 * slot_pitch * TAU).sin() * (-second_t * 160.0).exp()
+                        + hp * (-second_t * 195.0).exp() * 0.55)
                         * gain
                 } else {
                     0.0
@@ -1486,39 +1528,39 @@ pub fn synthesize_builtin_key_sound_wav(profile: &str, slot: &str) -> Option<Vec
             }
             "mechanical_brown" => {
                 // Balanced warm tactile bump without piercing click-jacket highs
-                let bump = (t * 580.0 * slot_pitch * TAU).sin() * (-t * 125.0).exp() * 0.55
-                    + (t * 1120.0 * slot_pitch * TAU).sin() * (-t * 175.0).exp() * 0.30;
-                let tap = lp_state * (-t * 210.0).exp() * 0.55
-                    + hp * (-t * 420.0).exp() * 0.18;
-                let bottom_t = (t - 0.008).max(0.0);
-                let bottom = if t >= 0.008 {
-                    (bottom_t * 420.0 * slot_pitch * TAU).sin() * (-bottom_t * 140.0).exp() * 0.38
+                let bump = (t * 620.0 * slot_pitch * TAU).sin() * (-t * 72.0).exp() * 0.72
+                    + (t * 1160.0 * slot_pitch * TAU).sin() * (-t * 110.0).exp() * 0.42;
+                let tap = lp_state * (-t * 135.0).exp() * 0.62
+                    + hp * (-t * 260.0).exp() * 0.24;
+                let bottom_t = (t - 0.010).max(0.0);
+                let bottom = if t >= 0.010 {
+                    (bottom_t * 440.0 * slot_pitch * TAU).sin() * (-bottom_t * 82.0).exp() * 0.52
                 } else {
                     0.0
                 };
                 bump + tap + bottom
             }
             "mahjong_thock" => {
-                // Deep lubed POM/FR4 creamy thock with smooth pitch drop
-                let f_body = (430.0 * (-t * 75.0).exp() + 185.0) * slot_pitch;
+                // Deep lubed POM/FR4 creamy thock with resonant woody pitch drop
+                let f_body = (460.0 * (-t * 58.0).exp() + 210.0) * slot_pitch;
                 phase_a += TAU * f_body / (SR as f32);
-                let f_wood = (880.0 * (-t * 110.0).exp() + 340.0) * slot_pitch;
+                let f_wood = (920.0 * (-t * 84.0).exp() + 360.0) * slot_pitch;
                 phase_b += TAU * f_wood / (SR as f32);
-                let thock = phase_a.sin() * (-t * 88.0).exp() * 0.82
-                    + phase_b.sin() * (-t * 150.0).exp() * 0.35
-                    + lp_state * (-t * 195.0).exp() * 0.42;
+                let thock = phase_a.sin() * (-t * 52.0).exp() * 0.90
+                    + phase_b.sin() * (-t * 92.0).exp() * 0.46
+                    + lp_state * (-t * 130.0).exp() * 0.48;
                 thock
             }
             "typewriter" => {
                 // Vintage steel hammer strike + carriage bell ring on Return
-                let strike = hp * (-t * 260.0).exp() * 0.72
-                    + (t * 1520.0 * slot_pitch * TAU).sin() * (-t * 145.0).exp() * 0.42
-                    + (t * 2980.0 * slot_pitch * TAU).sin() * (-t * 190.0).exp() * 0.32
-                    + (t * 435.0 * slot_pitch * TAU).sin() * (-t * 95.0).exp() * 0.35;
-                let bell = if slot == "return" && t >= 0.014 {
-                    let bt = t - 0.014;
-                    ((bt * 2240.0 * TAU).sin() * 0.36 + (bt * 4490.0 * TAU).sin() * 0.16)
-                        * (-bt * 24.0).exp()
+                let strike = hp * (-t * 170.0).exp() * 0.78
+                    + (t * 1540.0 * slot_pitch * TAU).sin() * (-t * 88.0).exp() * 0.54
+                    + (t * 2980.0 * slot_pitch * TAU).sin() * (-t * 125.0).exp() * 0.42
+                    + (t * 450.0 * slot_pitch * TAU).sin() * (-t * 62.0).exp() * 0.46;
+                let bell = if slot == "return" && t >= 0.016 {
+                    let bt = t - 0.016;
+                    ((bt * 2240.0 * TAU).sin() * 0.54 + (bt * 4490.0 * TAU).sin() * 0.24)
+                        * (-bt * 18.0).exp()
                 } else {
                     0.0
                 };
@@ -1527,18 +1569,18 @@ pub fn synthesize_builtin_key_sound_wav(profile: &str, slot: &str) -> Option<Vec
             "waterdrop" => {
                 // Melodic resonant droplet pitch sweep
                 let f_drop = match slot {
-                    "delete" => 820.0 - 380.0 * (1.0 - (-t * 48.0).exp()),
-                    "space" => 310.0 + 360.0 * (1.0 - (-t * 55.0).exp()),
-                    "return" => 580.0 + 620.0 * (1.0 - (-t * 52.0).exp()),
-                    _ => 520.0 + 540.0 * (1.0 - (-t * 58.0).exp()),
+                    "delete" => 840.0 - 380.0 * (1.0 - (-t * 36.0).exp()),
+                    "space" => 330.0 + 380.0 * (1.0 - (-t * 42.0).exp()),
+                    "return" => 580.0 + 640.0 * (1.0 - (-t * 40.0).exp()),
+                    _ => 530.0 + 560.0 * (1.0 - (-t * 44.0).exp()),
                 };
                 phase_a += TAU * f_drop / (SR as f32);
                 let attack = (t / 0.0025).min(1.0);
-                let drop = phase_a.sin() * attack * (-t * 58.0).exp() * 0.78;
-                let chord = if slot == "return" && t >= 0.022 {
-                    let ct = t - 0.022;
+                let drop = phase_a.sin() * attack * (-t * 38.0).exp() * 0.88;
+                let chord = if slot == "return" && t >= 0.024 {
+                    let ct = t - 0.024;
                     phase_b += TAU * (f_drop * 1.498) / (SR as f32);
-                    phase_b.sin() * (ct / 0.003).min(1.0) * (-ct * 44.0).exp() * 0.42
+                    phase_b.sin() * (ct / 0.003).min(1.0) * (-ct * 30.0).exp() * 0.56
                 } else {
                     0.0
                 };
@@ -1547,10 +1589,10 @@ pub fn synthesize_builtin_key_sound_wav(profile: &str, slot: &str) -> Option<Vec
             _ => 0.0,
         };
 
-        // Soft 0.5 ms fade-in & 3 ms fade-out to avoid DC clicks.
+        // Soft 0.5 ms fade-in & 4 ms fade-out to avoid DC clicks.
         let fade_in = (i as f32 / 22.0).min(1.0);
         let remain = total.saturating_sub(1 + i) as f32;
-        let fade_out = (remain / 132.0).min(1.0);
+        let fade_out = (remain / 176.0).min(1.0);
         v *= fade_in * fade_out;
         *sample = v;
     }
@@ -1558,17 +1600,39 @@ pub fn synthesize_builtin_key_sound_wav(profile: &str, slot: &str) -> Option<Vec
     Some(encode_pcm16_wav(&samples, SR))
 }
 
-/// Ensures the 4 synthesized WAV clips for a built-in sound profile exist under `<userRoot>/key-sounds/`.
+/// Ensures the 4 synthesized WAV clips for `"system"` or a built-in sound profile exist
+/// under `<userRoot>/key-sounds/` and stay upgraded to the latest synthesis version.
 pub fn ensure_builtin_key_sounds_materialized(root: &Path, profile: &str) -> Result<(), String> {
-    if !is_builtin_key_sound_profile(profile) {
+    if !is_synthesizable_key_sound_profile(profile) {
         return Ok(());
     }
     let sounds_dir = mobile_key_sounds_dir(root);
     std::fs::create_dir_all(&sounds_dir)
         .map_err(|e| format!("创建内置按键音效目录失败: {e}"))?;
+    let stamp_path = sounds_dir.join(".builtin-synth-version");
+    let stamp_matches = std::fs::read_to_string(&stamp_path)
+        .map(|s| s.trim() == BUILTIN_KEY_SOUND_SYNTH_VERSION)
+        .unwrap_or(false);
+    if !stamp_matches {
+        // Purge stale synthesized clips from older versions so every profile regenerates cleanly.
+        if let Ok(rd) = std::fs::read_dir(&sounds_dir) {
+            for entry in rd.flatten() {
+                let path = entry.path();
+                if path.is_file()
+                    && path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("builtin-") && n.ends_with(".wav"))
+                {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+        let _ = write_file_atomic(&stamp_path, BUILTIN_KEY_SOUND_SYNTH_VERSION.as_bytes());
+    }
     for slot in KEY_SOUND_SLOTS {
         let target = sounds_dir.join(builtin_key_sound_filename(profile, slot));
-        if target.is_file() && std::fs::metadata(&target).is_ok_and(|m| m.len() >= 44) {
+        if stamp_matches && target.is_file() && std::fs::metadata(&target).is_ok_and(|m| m.len() >= 44) {
             continue;
         }
         if let Some(wav) = synthesize_builtin_key_sound_wav(profile, slot) {
@@ -1714,12 +1778,15 @@ fn resolve_selection_to_file(
     fallback_slot: &str,
 ) -> Result<Option<PathBuf>, String> {
     if selection == "system" {
-        return Ok(None);
+        ensure_builtin_key_sounds_materialized(root, "system")?;
+        return Ok(Some(
+            mobile_key_sounds_dir(root).join(builtin_key_sound_filename("system", fallback_slot)),
+        ));
     }
     if let Some(rest) = selection.strip_prefix("builtin:") {
         let mut parts = rest.split(':');
         if let Some(prof) = parts.next() {
-            if is_builtin_key_sound_profile(prof) {
+            if is_synthesizable_key_sound_profile(prof) {
                 let target_slot = parts
                     .next()
                     .filter(|s| KEY_SOUND_SLOTS.contains(s))
@@ -1741,7 +1808,7 @@ fn resolve_selection_to_file(
     Ok(None)
 }
 
-/// Resolves the on-disk audio file path for preview playback (built-in, library item, or slot).
+/// Resolves the on-disk audio file path for preview playback (system, built-in, library item, or slot).
 pub fn resolve_key_sound_preview_file(
     root: &Path,
     source: &str,
@@ -1754,7 +1821,10 @@ pub fn resolve_key_sound_preview_file(
     };
     let trimmed = source.trim();
     if trimmed.is_empty() || trimmed == "system" {
-        return Ok(None);
+        ensure_builtin_key_sounds_materialized(root, "system")?;
+        return Ok(Some(
+            mobile_key_sounds_dir(root).join(builtin_key_sound_filename("system", norm_slot)),
+        ));
     }
     if trimmed.starts_with("builtin:") {
         return resolve_selection_to_file(root, trimmed, norm_slot);
@@ -1779,9 +1849,12 @@ pub fn resolve_key_sound_preview_file(
             if let Some(std_sel) = settings.custom_standard.as_deref() {
                 return resolve_selection_to_file(root, std_sel, s);
             }
-            return Ok(None);
+            ensure_builtin_key_sounds_materialized(root, "system")?;
+            return Ok(Some(
+                mobile_key_sounds_dir(root).join(builtin_key_sound_filename("system", s)),
+            ));
         }
-        if is_builtin_key_sound_profile(&settings.profile) {
+        if is_synthesizable_key_sound_profile(&settings.profile) {
             ensure_builtin_key_sounds_materialized(root, &settings.profile)?;
             return Ok(Some(
                 mobile_key_sounds_dir(root).join(builtin_key_sound_filename(&settings.profile, s)),
@@ -1789,7 +1862,7 @@ pub fn resolve_key_sound_preview_file(
         }
         return Ok(None);
     }
-    if is_builtin_key_sound_profile(trimmed) {
+    if is_synthesizable_key_sound_profile(trimmed) {
         ensure_builtin_key_sounds_materialized(root, trimmed)?;
         return Ok(Some(
             mobile_key_sounds_dir(root).join(builtin_key_sound_filename(trimmed, norm_slot)),
@@ -1941,7 +2014,7 @@ pub fn save_mobile_key_sound_settings_at(
     }
     let mut config = read_json_object(&path);
     let normalized_profile = normalize_key_sound_profile(Some(profile));
-    if is_builtin_key_sound_profile(&normalized_profile) {
+    if is_synthesizable_key_sound_profile(&normalized_profile) {
         ensure_builtin_key_sounds_materialized(root, &normalized_profile)?;
     }
     config.insert("keySoundEnabled".into(), serde_json::Value::Bool(enabled));
@@ -2246,7 +2319,9 @@ pub fn set_mobile_key_sound_slot_at(
                 if let Some(prof) = rest.split(':').next() {
                     ensure_builtin_key_sounds_materialized(root, prof)?;
                 }
-            } else if clean != "system" && !sounds_dir.join(&clean).is_file() {
+            } else if clean == "system" {
+                ensure_builtin_key_sounds_materialized(root, "system")?;
+            } else if !sounds_dir.join(&clean).is_file() {
                 return Err(format!("音频库中不存在文件：{clean}"));
             }
             config.insert(json_key.into(), serde_json::Value::String(clean));
@@ -2312,10 +2387,14 @@ pub async fn get_mobile_key_sound_settings(
     host: impl ImeHost,
 ) -> Result<MobileKeySoundSettings, CoreError> {
     let root = host.user_root().map_err(CoreError::Other)?;
-    Ok(read_mobile_key_sound_settings_from_root(
-        &root,
-        "已读取按键音效配置".into(),
-    ))
+    let settings = read_mobile_key_sound_settings_from_root(&root, "已读取按键音效配置".into());
+    if root.is_dir() {
+        let _ = ensure_builtin_key_sounds_materialized(&root, "system");
+        if is_synthesizable_key_sound_profile(&settings.profile) {
+            let _ = ensure_builtin_key_sounds_materialized(&root, &settings.profile);
+        }
+    }
+    Ok(settings)
 }
 
 pub async fn set_mobile_key_sound_settings(
@@ -3163,8 +3242,11 @@ mod tests {
         assert_eq!(cleared.profile, "system");
         assert!(!mobile_key_sounds_dir(root).join(&standard_name).exists());
 
-        // Built-in presets materialize valid non-silent WAVs for all 5 profiles × 4 slots.
-        for profile in BUILTIN_KEY_SOUND_PROFILES {
+        // Built-in presets + system default materialize valid non-silent normalized WAVs.
+        for profile in ["system"]
+            .into_iter()
+            .chain(BUILTIN_KEY_SOUND_PROFILES.into_iter())
+        {
             let preset_saved = save_mobile_key_sound_settings_at(root, true, 85, profile).unwrap();
             assert_eq!(preset_saved.profile, profile);
             for slot in KEY_SOUND_SLOTS {
@@ -3172,7 +3254,14 @@ mod tests {
                 assert!(wav_file.is_file(), "missing {profile}/{slot}");
                 let bytes = std::fs::read(&wav_file).unwrap();
                 assert!(validate_key_sound_audio("wav", &bytes).is_ok(), "invalid wav {profile}/{slot}");
-                assert!(bytes.len() > 1000, "too short wav {profile}/{slot}");
+                assert!(bytes.len() > 6000, "too short wav {profile}/{slot}: {}", bytes.len());
+                // Verify peak PCM amplitude is clearly audible (> 25000 / 32767)
+                let peak = bytes[44..]
+                    .chunks_exact(2)
+                    .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
+                    .max()
+                    .unwrap_or(0);
+                assert!(peak > 25_000, "wav too quiet {profile}/{slot}: peak={peak}");
             }
         }
 
@@ -3200,7 +3289,15 @@ mod tests {
             Some(mobile_key_sounds_dir(root).join("builtin-typewriter-return.wav").as_path())
         );
         let p_delete = resolve_key_sound_preview_file(root, "slot:delete", "delete").unwrap();
-        assert!(p_delete.is_none());
+        assert_eq!(
+            p_delete.as_deref(),
+            Some(mobile_key_sounds_dir(root).join("builtin-system-delete.wav").as_path())
+        );
+        let p_system = resolve_key_sound_preview_file(root, "system", "standard").unwrap();
+        assert_eq!(
+            p_system.as_deref(),
+            Some(mobile_key_sounds_dir(root).join("builtin-system-standard.wav").as_path())
+        );
 
         // Deleting from library removes file and clears slots referencing it.
         let deleted = delete_custom_key_sound_from_library_at(root, &lib_file).unwrap();

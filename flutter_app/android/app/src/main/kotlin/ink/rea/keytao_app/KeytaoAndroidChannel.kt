@@ -104,43 +104,125 @@ class KeytaoAndroidChannel(
     }
 
     private var previewSoundPool: android.media.SoundPool? = null
+    private val previewSoundCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val previewSoundReady = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    private val previewPendingPlays = java.util.concurrent.ConcurrentHashMap<Int, Float>()
+    private var previewMediaPlayer: android.media.MediaPlayer? = null
 
     fun dispose() {
+        runCatching { previewMediaPlayer?.release() }
+        previewMediaPlayer = null
+        previewSoundCache.clear()
+        previewSoundReady.clear()
+        previewPendingPlays.clear()
         runCatching { previewSoundPool?.release() }
         previewSoundPool = null
+    }
+
+    private fun ensurePreviewSoundPool(): android.media.SoundPool {
+        previewSoundPool?.let { return it }
+        val attrs = android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val pool = android.media.SoundPool.Builder()
+            .setMaxStreams(4)
+            .setAudioAttributes(attrs)
+            .build()
+        pool.setOnLoadCompleteListener { sp, sampleId, status ->
+            if (status == 0 && sampleId != 0) {
+                previewSoundReady.add(sampleId)
+                val vol = previewPendingPlays.remove(sampleId)
+                if (vol != null && vol > 0f) {
+                    runCatching { sp.play(sampleId, vol, vol, 1, 0, 1f) }
+                }
+            } else if (sampleId != 0) {
+                previewPendingPlays.remove(sampleId)
+            }
+        }
+        previewSoundPool = pool
+        return pool
+    }
+
+    private fun playPreviewWithMediaPlayer(file: File, volume: Float): Boolean {
+        return runCatching {
+            runCatching { previewMediaPlayer?.release() }
+            previewMediaPlayer = null
+            val attrs = android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val mp = android.media.MediaPlayer()
+            mp.setAudioAttributes(attrs)
+            mp.setDataSource(file.absolutePath)
+            mp.setVolume(volume, volume)
+            mp.setOnCompletionListener { player ->
+                runCatching { player.release() }
+                if (previewMediaPlayer === player) previewMediaPlayer = null
+            }
+            mp.setOnErrorListener { player, _, _ ->
+                runCatching { player.release() }
+                if (previewMediaPlayer === player) previewMediaPlayer = null
+                true
+            }
+            mp.prepare()
+            mp.start()
+            previewMediaPlayer = mp
+            true
+        }.getOrDefault(false)
     }
 
     private fun previewKeySound(call: MethodCall, reply: Reply) {
         val rawPath = call.argument<String>("path")?.trim().orEmpty()
         val volume = (call.argument<Number>("volume")?.toFloat() ?: 1.0f).coerceIn(0f, 1f)
-        if (rawPath.isEmpty()) {
+        if (volume <= 0f) {
+            reply.success(true)
+            return
+        }
+        val file = if (rawPath.isEmpty()) {
+            KeytaoKeySoundPlayer.ensureFallbackSystemClickWav(activity, "standard")
+        } else {
+            File(rawPath).takeIf { it.isFile }
+                ?: KeytaoKeySoundPlayer.ensureFallbackSystemClickWav(activity, "standard")
+        }
+        if (file == null || !file.isFile) {
             val am = activity.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
             runCatching { am?.playSoundEffect(android.media.AudioManager.FX_KEYPRESS_STANDARD, volume) }
             reply.success(true)
             return
         }
-        val file = File(rawPath)
-        if (!file.isFile) {
-            reply.success(false)
-            return
+        // Larger custom clips (e.g. > 256 KB or non-WAV formats) play most reliably via MediaPlayer.
+        val ext = file.extension.lowercase(Locale.ROOT)
+        if (file.length() > 256L * 1024L || ext != "wav") {
+            if (playPreviewWithMediaPlayer(file, volume)) {
+                reply.success(true)
+                return
+            }
         }
-        runCatching {
-            previewSoundPool?.release()
-            val attrs = android.media.AudioAttributes.Builder()
-                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            val pool = android.media.SoundPool.Builder()
-                .setMaxStreams(2)
-                .setAudioAttributes(attrs)
-                .build()
-            previewSoundPool = pool
-            pool.setOnLoadCompleteListener { sp, sampleId, status ->
-                if (status == 0 && sampleId != 0) {
-                    runCatching { sp.play(sampleId, volume, volume, 1, 0, 1f) }
+        val played = runCatching {
+            val pool = ensurePreviewSoundPool()
+            val key = "${file.absolutePath}:${file.lastModified()}:${file.length()}"
+            val cachedId = previewSoundCache[key]
+            if (cachedId != null) {
+                if (previewSoundReady.contains(cachedId)) {
+                    pool.play(cachedId, volume, volume, 1, 0, 1f) != 0
+                } else {
+                    previewPendingPlays[cachedId] = volume
+                    true
+                }
+            } else {
+                val sampleId = pool.load(file.absolutePath, 1)
+                if (sampleId != 0) {
+                    previewSoundCache[key] = sampleId
+                    previewPendingPlays[sampleId] = volume
+                    true
+                } else {
+                    false
                 }
             }
-            pool.load(file.absolutePath, 1)
+        }.getOrDefault(false)
+        if (!played) {
+            playPreviewWithMediaPlayer(file, volume)
         }
         reply.success(true)
     }

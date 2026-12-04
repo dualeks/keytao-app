@@ -1613,6 +1613,7 @@ class _SettingsCardState extends State<SettingsCard> {
                     enabled: soundOn,
                     volume: v.round(),
                     profile: profile,
+                    preview: v.round() > 0,
                   )
                 : null,
           ),

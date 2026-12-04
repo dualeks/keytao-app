@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -248,6 +249,7 @@ class MobileKeyboardPreview extends StatelessWidget {
     this.highlightPath,
     this.keyboardSettings,
     this.onEditField,
+    this.pressFxDemoNonce = 0,
   });
 
   final Map<String, dynamic> theme;
@@ -276,6 +278,7 @@ class MobileKeyboardPreview extends StatelessWidget {
   final String? highlightPath;
   final AndroidImeInputSettingsDto? keyboardSettings;
   final ValueChanged<String>? onEditField;
+  final int pressFxDemoNonce;
 
   static const _letterRows = [
     ('qwertyuiop', '1234567890'),
@@ -684,9 +687,20 @@ class MobileKeyboardPreview extends StatelessWidget {
         ? path.substring(candidatePath.length)
         : null;
     final fxActive =
-        onKeyGesture != null &&
+        (onKeyGesture != null || onEditField != null || pressFxDemoNonce > 0) &&
         candidateField != 'expandedBackground' &&
-        _hasKeyboardPressFx(baseKey, types, classes);
+        (onEditField != null || _hasKeyboardPressFx(baseKey, types, classes));
+    final fallbackFxColor = switch (theme['ui']?['accentColor']) {
+      final Map<String, dynamic> c
+          when const [
+            'red',
+            'green',
+            'blue',
+            'alpha',
+          ].every((name) => c[name] is int) =>
+        _rgbaColor(c),
+      _ => _color(baseKey, 'pressedBackground'),
+    };
     final surfaceShadow = _keyShadows(baseKey);
     Widget edit(Widget child, String field, String label) {
       final callback = onEditField;
@@ -735,7 +749,18 @@ class MobileKeyboardPreview extends StatelessWidget {
       bool plainTap = false,
       double pressRadius = 0,
     }) {
-      if (layerRow == null || layerCol == null) return buildKey(false);
+      if (layerRow == null || layerCol == null) {
+        if (pressFxKey) {
+          return _PressFxPreviewKey(
+            buildChild: buildKey,
+            fx: fx,
+            glyph: glyph,
+            plainTap: plainTap,
+            pressRadius: pressRadius,
+          );
+        }
+        return buildKey(false);
+      }
       final isSelected =
           selectedKey != null &&
           selectedKey!.$1 == layerRow &&
@@ -770,6 +795,25 @@ class MobileKeyboardPreview extends StatelessWidget {
           asciiMode: asciiMode,
           pressRadius: pressRadius,
         );
+      }
+      if (pressFxKey) {
+        final previewKey = _PressFxPreviewKey(
+          key: ValueKey('keyboard-fx-preview-key-$layerRow-$layerCol'),
+          buildChild: buildChild,
+          fx: fx,
+          glyph: glyph,
+          plainTap: plainTap,
+          pressRadius: pressRadius,
+        );
+        if (onKeyTap != null) {
+          return GestureDetector(
+            key: ValueKey('keyboard-editable-key-$layerRow-$layerCol'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => onKeyTap!(layerRow, layerCol),
+            child: previewKey,
+          );
+        }
+        return previewKey;
       }
       final child = buildChild(false);
       if (onKeyTap != null) {
@@ -1279,7 +1323,14 @@ class MobileKeyboardPreview extends StatelessWidget {
       }
 
       final idleBody = buildBody(foreground, null);
-      final fx = fxActive ? _PressFx.parse(style, _rgbaColor) : null;
+      final fx = fxActive
+          ? _PressFx.parse(
+              style,
+              _rgbaColor,
+              fallbackColor: fallbackFxColor,
+              alwaysParse: onEditField != null,
+            )
+          : null;
       final keySource =
           nativeRows != null &&
               nativeRows.isNotEmpty &&
@@ -2013,11 +2064,12 @@ class MobileKeyboardPreview extends StatelessWidget {
     );
     if (fxActive) {
       keyboardSurface = _PressFxHost(
-        key: ValueKey((layerName, width, height, baseKey, types, classes)),
-        barHeight: showCandidates || candidateField != null ? barHeight : 0,
+        key: ValueKey(('press-fx-host', layerName)),
+        barHeight: showToolbar ? barHeight : 0,
         font: textStyle(18, Colors.black, FontWeight.w400),
         allowsNeighbors:
             !_isPressFxSymbolLayer(layerName) || letterRows.length < 3,
+        demoNonce: pressFxDemoNonce,
         child: keyboardSurface,
       );
     }
@@ -2164,6 +2216,12 @@ class _InteractivePreviewKeyState extends State<_InteractivePreviewKey> {
   Widget build(BuildContext context) {
     final fx = widget.fx;
     final effect = _effect;
+    effect?.configure(
+      fx: fx,
+      radius: widget.pressRadius,
+      glyph: widget.glyph,
+      plainTap: widget.plainTap,
+    );
     final idle = fx == null
         ? AnimatedOpacity(
             duration: const Duration(milliseconds: 60),
@@ -2197,6 +2255,70 @@ class _InteractivePreviewKeyState extends State<_InteractivePreviewKey> {
     return effect == null
         ? detector
         : effect.listen(detector, fx, widget.pressRadius);
+  }
+}
+
+class _PressFxPreviewKey extends StatefulWidget {
+  const _PressFxPreviewKey({
+    super.key,
+    required this.buildChild,
+    this.fx,
+    this.glyph,
+    required this.plainTap,
+    required this.pressRadius,
+  });
+
+  final Widget Function(bool, [_PressFrame?]) buildChild;
+  final _PressFx? fx;
+  final String? glyph;
+  final bool plainTap;
+  final double pressRadius;
+
+  @override
+  State<_PressFxPreviewKey> createState() => _PressFxPreviewKeyState();
+}
+
+class _PressFxPreviewKeyState extends State<_PressFxPreviewKey> {
+  _PressFxKeyBinding? _effect;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final controller = _PressFxScope.of(context);
+    if (_effect?.controller == controller) return;
+    _effect?.dispose();
+    _effect = controller == null
+        ? null
+        : _PressFxKeyBinding(controller, context);
+  }
+
+  @override
+  void dispose() {
+    _effect?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final effect = _effect;
+    final idle = widget.buildChild(false);
+    if (effect == null) return idle;
+    effect.configure(
+      fx: widget.fx,
+      radius: widget.pressRadius,
+      glyph: widget.glyph,
+      plainTap: widget.plainTap,
+    );
+    final autoGlyph =
+        widget.glyph != null && widget.glyph!.characters.length == 1
+        ? widget.glyph
+        : null;
+    return effect.listen(
+      effect.buildKey(idle, widget.buildChild),
+      widget.fx,
+      widget.pressRadius,
+      autoGlyph: autoGlyph,
+    );
   }
 }
 

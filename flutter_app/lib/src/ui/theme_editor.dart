@@ -126,6 +126,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
   late bool _mobile;
   String _target = 'light';
   String? _error;
+  int _pressFxDemoNonce = 0;
   final Map<String, String> _textDrafts = {};
   final Map<String, bool> _expandedGroups = {};
   final _controlKeys = {false: GlobalKey(), true: GlobalKey()};
@@ -386,8 +387,24 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     return match;
   }
 
+  bool _isPressFxField(String path) =>
+      path.startsWith('mobile.keyboard.key.press');
+
+  void _triggerPressFxDemo() {
+    if (!mounted) return;
+    setState(() => _pressFxDemoNonce++);
+  }
+
   void _focusPreviewField(String path) {
     if (!_canPreview || !_supported(path)) return;
+    // When actively viewing or tuning keyboard press FX, let tapping preview keys
+    // replay press effects freely without yanking scroll focus back to key colors.
+    final editingPressFx =
+        _expandedGroups['mobile.keyEffects'] == true ||
+        (_activeField != null && _isPressFxField(_activeField!));
+    if (editingPressFx && path.startsWith('mobile.keyboard.key')) {
+      return;
+    }
     final tab = _mobile;
     Element? findField() => _findElement(
       _controlKeys[tab]!.currentContext as Element?,
@@ -480,6 +497,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
         _draft = preview;
         _previewField = (path, value);
         _activeField = path;
+        if (_isPressFxField(path)) _pressFxDemoNonce++;
       });
       _loadFontWeights();
     } catch (failure) {
@@ -1658,6 +1676,25 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           ]),
         ]),
         _group('mobile.keyEffects', '按键特效', [
+          Row(
+            spacing: 8,
+            children: [
+              Expanded(
+                child: Text(
+                  '点击上方预览键盘任意按键，或点右侧按钮实时试看动效',
+                  style: context.theme.typography.body.xs.copyWith(
+                    color: AppPalette.of(context).muted,
+                  ),
+                ),
+              ),
+              ActionButton(
+                '试按预览',
+                key: const ValueKey('theme-preview-press-fx-demo'),
+                icon: AppIcons.playerPlay,
+                onPress: _canPreview ? _triggerPressFxDemo : null,
+              ),
+            ],
+          ),
           _choice('键帽特效', 'mobile.keyboard.key.pressEffect', const {
             'sink': '下沉',
             'none': '无',
@@ -1794,6 +1831,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
               editorPreview: true,
               highlightPath: _highlightPath,
               onEditField: _focusPreviewField,
+              pressFxDemoNonce: _pressFxDemoNonce,
               theme: _resolved,
               fontCatalog: _fonts,
               keyboard: true,

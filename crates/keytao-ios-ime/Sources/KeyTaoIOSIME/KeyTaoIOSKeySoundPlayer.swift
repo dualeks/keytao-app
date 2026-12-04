@@ -231,7 +231,9 @@ final class KeyTaoIOSKeySoundPlayer {
         }
         if !engine.isRunning {
             do {
-                try AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.ambient, options: [.mixWithOthers])
+                try session.setActive(true)
                 try engine.start()
             } catch {
                 return false

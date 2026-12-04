@@ -5,6 +5,7 @@ const _pressFields = {
   'pressOverlay',
   'pressNeighbors',
   'pressDuration',
+  'pressEffectColor',
 };
 const _plainPressActions = {'input', 'rimeInput', 'directInput'};
 
@@ -58,14 +59,26 @@ class _PressFx {
 
   static _PressFx? parse(
     Map<String, dynamic> style,
-    Color Function(Map<String, dynamic>) rgba,
-  ) {
-    if (!_pressFields.any(style.containsKey)) return null;
+    Color Function(Map<String, dynamic>) rgba, {
+    Color? fallbackColor,
+    bool alwaysParse = false,
+  }) {
+    if (!alwaysParse && !_pressFields.any(style.containsKey)) return null;
     T read<T extends Enum>(List<T> values, String field, T fallback) =>
         values.where((value) => value.name == style[field]).firstOrNull ??
         fallback;
     final duration = style['pressDuration'];
     final color = style['pressEffectColor'];
+    final parsedColor =
+        color is Map<String, dynamic> &&
+            const [
+              'red',
+              'green',
+              'blue',
+              'alpha',
+            ].every((name) => color[name] is int)
+        ? rgba(color)
+        : null;
     return _PressFx(
       read(_PressBody.values, 'pressEffect', _PressBody.sink),
       read(_PressOverlay.values, 'pressOverlay', _PressOverlay.none),
@@ -73,15 +86,7 @@ class _PressFx {
       duration is num && !duration.isNaN
           ? duration.toDouble().clamp(0, 200)
           : 80,
-      color is Map<String, dynamic> &&
-              const [
-                'red',
-                'green',
-                'blue',
-                'alpha',
-              ].every((name) => color[name] is int)
-          ? rgba(color)
-          : null,
+      parsedColor ?? fallbackColor,
     );
   }
 
@@ -395,12 +400,14 @@ class _PressFxHost extends StatefulWidget {
     required this.barHeight,
     required this.font,
     required this.allowsNeighbors,
+    this.demoNonce = 0,
     required this.child,
   });
 
   final double barHeight;
   final TextStyle font;
   final bool allowsNeighbors;
+  final int demoNonce;
   final Widget child;
 
   @override
@@ -410,6 +417,26 @@ class _PressFxHost extends StatefulWidget {
 class _PressFxHostState extends State<_PressFxHost>
     with SingleTickerProviderStateMixin {
   late final _PressFxController controller = _PressFxController(this);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.demoNonce > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) controller.demoPress();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(_PressFxHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.demoNonce != oldWidget.demoNonce && widget.demoNonce > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) controller.demoPress();
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -465,9 +492,25 @@ class _PressFxKeyBinding extends ChangeNotifier {
 
   final _PressFxController controller;
   final BuildContext context;
+  _PressFx? fx;
+  double radius = 0;
+  String? glyph;
+  bool plainTap = false;
   int? _pointer;
   _PressStroke? _released;
   String? _glyphBeforeUp;
+
+  void configure({
+    _PressFx? fx,
+    double radius = 0,
+    String? glyph,
+    bool plainTap = false,
+  }) {
+    this.fx = fx;
+    this.radius = radius;
+    this.glyph = glyph;
+    this.plainTap = plainTap;
+  }
 
   Rect? rectIn(RenderBox surface) {
     final box = context.findRenderObject();
@@ -475,7 +518,12 @@ class _PressFxKeyBinding extends ChangeNotifier {
     return box.localToGlobal(Offset.zero, ancestor: surface) & box.size;
   }
 
-  Widget listen(Widget child, _PressFx? fx, double radius) => Listener(
+  Widget listen(
+    Widget child,
+    _PressFx? fx,
+    double radius, {
+    String? autoGlyph,
+  }) => Listener(
     onPointerDown: (event) {
       if (_pointer != null) return;
       _pointer = event.pointer;
@@ -493,7 +541,7 @@ class _PressFxKeyBinding extends ChangeNotifier {
       if (event.pointer != _pointer) return;
       _pointer = null;
       _released = controller.release(this);
-      final glyph = _glyphBeforeUp;
+      final glyph = _glyphBeforeUp ?? autoGlyph;
       if (glyph != null) showGlyph(glyph);
     },
     onPointerCancel: (event) {
@@ -611,9 +659,71 @@ class _PressFxController extends ChangeNotifier {
   double barHeight = 0;
   TextStyle font = const TextStyle(fontSize: 18);
   bool allowsNeighbors = true;
+  Timer? _demoReleaseTimer;
+  _PressFxKeyBinding? _demoTarget;
 
   RenderBox? get _surface =>
       surfaceKey.currentContext?.findRenderObject() as RenderBox?;
+
+  void demoPress() {
+    _demoReleaseTimer?.cancel();
+    _demoReleaseTimer = null;
+    if (_demoTarget != null) {
+      release(_demoTarget!);
+      _demoTarget = null;
+    }
+    final surface = _surface;
+    if (surface == null || !surface.hasSize || keys.isEmpty) return;
+    final desired = Offset(
+      surface.size.width * 0.5,
+      barHeight + (surface.size.height - barHeight) * 0.42,
+    );
+    _PressFxKeyBinding? bestPlain;
+    double bestPlainDist = double.infinity;
+    _PressFxKeyBinding? bestAny;
+    double bestAnyDist = double.infinity;
+    for (final candidate in keys) {
+      if (candidate.fx == null) continue;
+      final rect = candidate.rectIn(surface);
+      if (rect == null || rect.isEmpty) continue;
+      final dist = (rect.center - desired).distanceSquared;
+      if (dist < bestAnyDist) {
+        bestAnyDist = dist;
+        bestAny = candidate;
+      }
+      final g = candidate.glyph;
+      if (candidate.plainTap && g != null && g.characters.length == 1) {
+        if (dist < bestPlainDist) {
+          bestPlainDist = dist;
+          bestPlain = candidate;
+        }
+      }
+    }
+    final target = bestPlain ?? bestAny;
+    final fx = target?.fx;
+    if (target == null || fx == null) return;
+    final rect = target.rectIn(surface);
+    if (rect == null) return;
+    _demoTarget = target;
+    final globalCenter = surface.localToGlobal(rect.center);
+    press(target, fx, target.radius, globalCenter, false);
+    final holdMs = fx.duration == 0
+        ? 140
+        : fx.duration.clamp(95, 190).round();
+    _demoReleaseTimer = Timer(Duration(milliseconds: holdMs), () {
+      _demoReleaseTimer = null;
+      final active = _demoTarget;
+      _demoTarget = null;
+      if (active == null || !keys.contains(active)) return;
+      final stroke = release(active);
+      if (stroke != null) {
+        final raw = active.glyph;
+        final demoGlyph =
+            raw != null && raw.characters.length == 1 ? raw : '键';
+        showGlyph(stroke, demoGlyph);
+      }
+    });
+  }
 
   void press(
     _PressFxKeyBinding key,
@@ -795,6 +905,9 @@ class _PressFxController extends ChangeNotifier {
   }
 
   void clearActivity() {
+    _demoReleaseTimer?.cancel();
+    _demoReleaseTimer = null;
+    _demoTarget = null;
     final changes = {..._strokes.keys, ..._neighborFrames.keys};
     _strokes.clear();
     _neighborFrames.clear();
@@ -812,6 +925,9 @@ class _PressFxController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _demoReleaseTimer?.cancel();
+    _demoReleaseTimer = null;
+    _demoTarget = null;
     _ticker.dispose();
     shake.dispose();
     super.dispose();

@@ -5915,6 +5915,7 @@ class AppController extends ChangeNotifier {
         slot: slot,
       );
       final vol = (mobileKeySounds?.volume ?? 100).clamp(0, 100) / 100.0;
+      if (vol <= 0) return;
       if (isAndroid) {
         await android.previewKeySound(path ?? '', vol);
       } else if (isIos) {
@@ -5922,27 +5923,55 @@ class AppController extends ChangeNotifier {
       } else if (path != null && path.isNotEmpty) {
         if (info.platform == BridgePlatform.macOs) {
           final gain = vol.clamp(0.05, 1.0).toStringAsFixed(2);
-          await Process.run('afplay', ['-v', gain, path]);
+          final res = await Process.run('afplay', ['-v', gain, path]);
+          if (res.exitCode != 0 && !_disposed) {
+            showToast('试听音频失败：${res.stderr.toString().trim()}');
+          }
         } else if (isLinux) {
-          final paplay = await Process.run('paplay', [path]);
-          if (paplay.exitCode != 0) {
-            await Process.run('aplay', ['-q', path]);
+          final paVol = (vol.clamp(0.05, 1.0) * 65536).round().toString();
+          ProcessResult? res;
+          try {
+            res = await Process.run('paplay', ['--volume=$paVol', path]);
+          } catch (_) {}
+          if (res == null || res.exitCode != 0) {
+            try {
+              res = await Process.run('ffplay', [
+                '-nodisp',
+                '-autoexit',
+                '-loglevel',
+                'quiet',
+                path,
+              ]);
+            } catch (_) {}
+          }
+          if (res == null || res.exitCode != 0) {
+            res = await Process.run('aplay', ['-q', path]);
+          }
+          if (res.exitCode != 0 && !_disposed) {
+            showToast('试听音频失败（请确认已安装 PulseAudio / PipeWire 或 ALSA）');
           }
         } else if (isWindows) {
-          await Process.run(
+          final lower = path.toLowerCase();
+          final script = lower.endsWith('.wav')
+              ? r'(New-Object Media.SoundPlayer $env:KEYTAO_SOUND_FILE).PlaySync()'
+              : r'Add-Type -AssemblyName presentationCore; $p = New-Object System.Windows.Media.MediaPlayer; $p.Volume = [double]$env:KEYTAO_SOUND_VOL; $p.Open([Uri]$env:KEYTAO_SOUND_FILE); Start-Sleep -Milliseconds 120; $p.Play(); $ms = if ($p.NaturalDuration.HasTimeSpan) { [Math]::Min(2000, [int]$p.NaturalDuration.TimeSpan.TotalMilliseconds + 150) } else { 600 }; Start-Sleep -Milliseconds $ms; $p.Stop(); $p.Close()';
+          final res = await Process.run(
             'powershell',
-            [
-              '-NoProfile',
-              '-NonInteractive',
-              '-Command',
-              r'(New-Object Media.SoundPlayer $env:KEYTAO_SOUND_FILE).PlaySync()',
-            ],
-            environment: {'KEYTAO_SOUND_FILE': path},
+            ['-NoProfile', '-NonInteractive', '-Command', script],
+            environment: {
+              'KEYTAO_SOUND_FILE': path,
+              'KEYTAO_SOUND_VOL': vol.clamp(0.05, 1.0).toStringAsFixed(2),
+            },
           );
+          if (res.exitCode != 0 && !_disposed) {
+            showToast('试听音频失败');
+          }
         }
+      } else if (!_disposed) {
+        showToast('当前槽位尚未配置可试听的音频');
       }
-    } catch (_) {
-      // Best-effort preview only.
+    } catch (failure) {
+      if (!_disposed) showToast('试听失败：${errorText(failure)}');
     }
   }
 

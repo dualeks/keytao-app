@@ -691,4 +691,92 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'mobile theme editor previews press effects live on key tap, edit, and demo button',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 1400);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final controller = _DragThemeEditorController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: BridgePlatform.macOs,
+          home: FScaffold(child: ThemeEditorSection(controller: controller)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to mobile tab inside the Theme Editor.
+      await tester.tap(find.text('移动端'));
+      await tester.pumpAndSettle();
+
+      // Verify press-FX preview keys are mounted on the mobile preview keyboard.
+      final fxKey = find.byKey(const ValueKey('keyboard-fx-preview-key-1-4'));
+      expect(fxKey, findsOneWidget);
+
+      // Expand 按键特效 group and verify demo button is present.
+      final groupTitle = find.text('按键特效');
+      await tester.ensureVisible(groupTitle);
+      await tester.tap(groupTitle);
+      await tester.pumpAndSettle();
+
+      final demoButton = find.byKey(
+        const ValueKey('theme-preview-press-fx-demo'),
+      );
+      expect(demoButton, findsOneWidget);
+
+      // Tapping demo button runs press + release animation cleanly with zero exceptions.
+      await tester.ensureVisible(demoButton);
+      await tester.tap(demoButton);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pumpAndSettle();
+
+      // Tapping a preview key directly replays press FX cleanly.
+      await tester.tap(fxKey);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      // Changing pressOverlay to charFly (even without custom pressEffectColor) triggers live preview cleanly.
+      final overlayControl = find.byKey(
+        const ValueKey(('theme-control', 'mobile.keyboard.key.pressOverlay')),
+      );
+      await tester.ensureVisible(overlayControl);
+      await tester.tap(
+        find.descendant(of: overlayControl, matching: find.text('无')).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('飞字').last);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+
+      // Changing pressEffect to glow (even without custom pressEffectColor) triggers live preview cleanly.
+      final bodyControl = find.byKey(
+        const ValueKey(('theme-control', 'mobile.keyboard.key.pressEffect')),
+      );
+      await tester.ensureVisible(bodyControl);
+      await tester.tap(
+        find.descendant(of: bodyControl, matching: find.text('下沉')).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('光晕').last);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+
+      expect(
+        controller.writes,
+        contains(('mobile.keyboard.key.pressOverlay', 'charFly')),
+      );
+      expect(
+        controller.writes,
+        contains(('mobile.keyboard.key.pressEffect', 'glow')),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -856,22 +856,26 @@ data class KeytaoAndroidImeConfig(
                     config.keySoundProfile
                 },
                 keySoundCustomStandard = if (runtimeRoot.has("keySoundCustomStandard")) {
-                    KeytaoKeySoundPlayer.sanitizeFilename(runtimeRoot.optString("keySoundCustomStandard"))
+                    if (runtimeRoot.isNull("keySoundCustomStandard")) null
+                    else KeytaoKeySoundPlayer.sanitizeFilename(runtimeRoot.optString("keySoundCustomStandard"))
                 } else {
                     config.keySoundCustomStandard
                 },
                 keySoundCustomDelete = if (runtimeRoot.has("keySoundCustomDelete")) {
-                    KeytaoKeySoundPlayer.sanitizeFilename(runtimeRoot.optString("keySoundCustomDelete"))
+                    if (runtimeRoot.isNull("keySoundCustomDelete")) null
+                    else KeytaoKeySoundPlayer.sanitizeFilename(runtimeRoot.optString("keySoundCustomDelete"))
                 } else {
                     config.keySoundCustomDelete
                 },
                 keySoundCustomSpace = if (runtimeRoot.has("keySoundCustomSpace")) {
-                    KeytaoKeySoundPlayer.sanitizeFilename(runtimeRoot.optString("keySoundCustomSpace"))
+                    if (runtimeRoot.isNull("keySoundCustomSpace")) null
+                    else KeytaoKeySoundPlayer.sanitizeFilename(runtimeRoot.optString("keySoundCustomSpace"))
                 } else {
                     config.keySoundCustomSpace
                 },
                 keySoundCustomReturn = if (runtimeRoot.has("keySoundCustomReturn")) {
-                    KeytaoKeySoundPlayer.sanitizeFilename(runtimeRoot.optString("keySoundCustomReturn"))
+                    if (runtimeRoot.isNull("keySoundCustomReturn")) null
+                    else KeytaoKeySoundPlayer.sanitizeFilename(runtimeRoot.optString("keySoundCustomReturn"))
                 } else {
                     config.keySoundCustomReturn
                 },

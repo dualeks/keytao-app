@@ -27,11 +27,7 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
     private val slotSoundIds = ConcurrentHashMap<String, Int>()
     private val slotUsesSystem = ConcurrentHashMap.newKeySet<String>()
     private val readySoundIds = ConcurrentHashMap.newKeySet<Int>()
-
-    @Volatile
-    private var pendingPlaySampleId: Int = 0
-    @Volatile
-    private var pendingPlayVolume: Float = 0f
+    private val pendingPlays = ConcurrentHashMap<Int, Float>()
 
     @Synchronized
     fun updateConfig(config: KeytaoAndroidImeConfig) {
@@ -39,21 +35,18 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
             if (soundPool != null) release()
             return
         }
-        val root = KeytaoAndroidPaths.userRootOrNull(context) ?: run {
-            release()
-            return
-        }
-        val soundsDir = File(root, "key-sounds")
+        val root = KeytaoAndroidPaths.userRootOrNull(context)
+        val soundsDir = root?.let { File(it, "key-sounds") }
         val resolved = resolveAllSlots(config, soundsDir)
 
         val signature = buildString {
-            append(soundsDir.absolutePath)
+            append(soundsDir?.absolutePath ?: "<cache>")
             for (slot in SLOTS) {
                 val entry = resolved[slot]
                 append('|').append(slot).append('=')
                 when (entry) {
                     is ResolvedSlot.AudioFile -> {
-                        append(entry.file.name)
+                        append(entry.file.absolutePath)
                             .append(':')
                             .append(entry.file.lastModified())
                             .append(':')
@@ -86,13 +79,12 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
         pool.setOnLoadCompleteListener { sp, sampleId, status ->
             if (status == 0 && sampleId != 0) {
                 readySoundIds.add(sampleId)
-                if (pendingPlaySampleId == sampleId) {
-                    val vol = pendingPlayVolume
-                    pendingPlaySampleId = 0
-                    if (vol > 0f) {
-                        runCatching { sp.play(sampleId, vol, vol, 1, 0, 1f) }
-                    }
+                val vol = pendingPlays.remove(sampleId)
+                if (vol != null && vol > 0f) {
+                    runCatching { sp.play(sampleId, vol, vol, 1, 0, 1f) }
                 }
+            } else if (sampleId != 0) {
+                pendingPlays.remove(sampleId)
             }
         }
         soundPool = pool
@@ -138,8 +130,7 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
         val clamped = volume.coerceIn(0f, 1f)
         if (clamped <= 0f) return true
         if (!readySoundIds.contains(soundId)) {
-            pendingPlaySampleId = soundId
-            pendingPlayVolume = clamped
+            pendingPlays[soundId] = clamped
             return true
         }
         return runCatching { pool.play(soundId, clamped, clamped, 1, 0, 1f) != 0 }.getOrDefault(false)
@@ -150,8 +141,7 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
         slotSoundIds.clear()
         slotUsesSystem.clear()
         readySoundIds.clear()
-        pendingPlaySampleId = 0
-        pendingPlayVolume = 0f
+        pendingPlays.clear()
         loadedSignature = null
         runCatching { soundPool?.release() }
         soundPool = null
@@ -164,7 +154,7 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
 
     private fun resolveAllSlots(
         config: KeytaoAndroidImeConfig,
-        soundsDir: File,
+        soundsDir: File?,
     ): Map<String, ResolvedSlot> {
         val rawOverrides = mapOf(
             "standard" to sanitizeSelection(config.keySoundCustomStandard),
@@ -179,38 +169,53 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
                 overrideVal != null -> resolveSelection(overrideVal, slot, soundsDir)
                 config.keySoundProfile == "custom" -> {
                     val fallback = rawOverrides["standard"]
-                    if (fallback != null) resolveSelection(fallback, slot, soundsDir) else ResolvedSlot.System
+                    if (fallback != null) {
+                        resolveSelection(fallback, slot, soundsDir)
+                    } else {
+                        resolveSystemSlot(slot, soundsDir)
+                    }
                 }
                 config.keySoundProfile in BUILTIN_PROFILES -> {
-                    resolveBuiltinFile(config.keySoundProfile, slot, soundsDir) ?: ResolvedSlot.System
+                    resolveBuiltinFile(config.keySoundProfile, slot, soundsDir)
+                        ?: resolveSystemSlot(slot, soundsDir)
                 }
-                else -> ResolvedSlot.System
+                else -> resolveSystemSlot(slot, soundsDir)
             }
             out[slot] = resolved
         }
         return out
     }
 
-    private fun resolveSelection(selection: String, targetSlot: String, soundsDir: File): ResolvedSlot {
-        if (selection == "system") return ResolvedSlot.System
+    private fun resolveSelection(selection: String, targetSlot: String, soundsDir: File?): ResolvedSlot {
+        if (selection == "system") return resolveSystemSlot(targetSlot, soundsDir)
         if (selection.startsWith("builtin:")) {
             val parts = selection.removePrefix("builtin:").split(':')
-            val prof = parts.firstOrNull()?.takeIf { it in BUILTIN_PROFILES } ?: return ResolvedSlot.System
+            val prof = parts.firstOrNull()?.takeIf { it in BUILTIN_PROFILES || it == "system" }
+                ?: return resolveSystemSlot(targetSlot, soundsDir)
             val srcSlot = parts.getOrNull(1)?.takeIf { it in SLOTS } ?: targetSlot
-            return resolveBuiltinFile(prof, srcSlot, soundsDir) ?: ResolvedSlot.System
+            return resolveBuiltinFile(prof, srcSlot, soundsDir)
+                ?: resolveSystemSlot(targetSlot, soundsDir)
         }
-        val file = File(soundsDir, selection).takeIf { it.isFile && it.length() in 12..MAX_AUDIO_BYTES }
-        return if (file != null) ResolvedSlot.AudioFile(file) else ResolvedSlot.System
+        val file = soundsDir?.let { File(it, selection) }
+            ?.takeIf { it.isFile && it.length() in 12..MAX_AUDIO_BYTES }
+        return if (file != null) ResolvedSlot.AudioFile(file) else resolveSystemSlot(targetSlot, soundsDir)
     }
 
-    private fun resolveBuiltinFile(profile: String, slot: String, soundsDir: File): ResolvedSlot.AudioFile? {
-        val file = File(soundsDir, "builtin-$profile-$slot.wav")
-            .takeIf { it.isFile && it.length() in 12..MAX_AUDIO_BYTES }
+    private fun resolveBuiltinFile(profile: String, slot: String, soundsDir: File?): ResolvedSlot.AudioFile? {
+        val file = soundsDir?.let { File(it, "builtin-$profile-$slot.wav") }
+            ?.takeIf { it.isFile && it.length() in 12..MAX_AUDIO_BYTES }
         return file?.let { ResolvedSlot.AudioFile(it) }
+    }
+
+    private fun resolveSystemSlot(slot: String, soundsDir: File?): ResolvedSlot {
+        resolveBuiltinFile("system", slot, soundsDir)?.let { return it }
+        ensureFallbackSystemClickWav(context, slot)?.let { return ResolvedSlot.AudioFile(it) }
+        return ResolvedSlot.System
     }
 
     companion object {
         private const val MAX_AUDIO_BYTES = 2L * 1024L * 1024L
+        private const val FALLBACK_SYNTH_VERSION = "v2"
         private val SLOTS = listOf("standard", "delete", "space", "return")
         private val BUILTIN_PROFILES = setOf(
             "mechanical_blue",
@@ -219,6 +224,91 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
             "typewriter",
             "waterdrop",
         )
+
+        /**
+         * Pure-Kotlin fallback WAV synthesizer for the default `"system"` click so Android
+         * keypress sounds and in-app previews stay reliably audible via `USAGE_MEDIA` even on
+         * OEM ROMs where system "Touch sounds" is disabled or before Rust materializes WAVs.
+         */
+        internal fun ensureFallbackSystemClickWav(context: Context, slot: String): File? {
+            val normSlot = if (slot in SLOTS) slot else "standard"
+            return runCatching {
+                val dir = File(context.cacheDir, "keytao-system-sounds-$FALLBACK_SYNTH_VERSION")
+                if (!dir.isDirectory) dir.mkdirs()
+                val outFile = File(dir, "builtin-system-$normSlot.wav")
+                if (outFile.isFile && outFile.length() >= 4000L) return@runCatching outFile
+                val sr = 44100
+                val durationMs = if (normSlot == "return") 84 else 72
+                val activeSamples = (sr * durationMs) / 1000
+                val tailSamples = (sr * 30) / 1000
+                val totalSamples = activeSamples + tailSamples
+                val pitch = when (normSlot) {
+                    "space" -> 0.74
+                    "return" -> 0.88
+                    "delete" -> 1.18
+                    else -> 1.0
+                }
+                val raw = DoubleArray(activeSamples)
+                var phase = 0.0
+                var rng = 0x3A917E4D xor (normSlot.length * 0x01010101)
+                var lp = 0.0
+                var peak = 0.0
+                for (i in 0 until activeSamples) {
+                    val t = i.toDouble() / sr
+                    rng = rng xor (rng shl 13)
+                    rng = rng xor (rng ushr 17)
+                    rng = rng xor (rng shl 5)
+                    val noise = (rng.toLong() and 0xFFFFFFFFL).toDouble() / 0xFFFFFFFFL.toDouble() * 2.0 - 1.0
+                    lp += 0.24 * (noise - lp)
+                    val freq = (1180.0 * kotlin.math.exp(-t * 90.0) + 520.0) * pitch
+                    phase += 2.0 * kotlin.math.PI * freq / sr
+                    var v = kotlin.math.sin(phase) * kotlin.math.exp(-t * 68.0) * 0.78 +
+                        kotlin.math.sin(2.0 * kotlin.math.PI * 1950.0 * pitch * t) * kotlin.math.exp(-t * 140.0) * 0.38 +
+                        lp * kotlin.math.exp(-t * 150.0) * 0.36
+                    if (normSlot == "return" && t >= 0.012) {
+                        val rt = t - 0.012
+                        v += kotlin.math.sin(2.0 * kotlin.math.PI * 1340.0 * rt) * kotlin.math.exp(-rt * 78.0) * 0.42
+                    }
+                    val fadeIn = (i / 22.0).coerceAtMost(1.0)
+                    val fadeOut = ((activeSamples - 1 - i) / 176.0).coerceAtMost(1.0)
+                    val shaped = kotlin.math.tanh(v * fadeIn * fadeOut * 1.15)
+                    raw[i] = shaped
+                    val absVal = kotlin.math.abs(shaped)
+                    if (absVal > peak) peak = absVal
+                }
+                val norm = if (peak > 1e-4) 0.94 / peak else 1.0
+                val dataBytes = totalSamples * 2
+                val buf = java.nio.ByteBuffer.allocate(44 + dataBytes)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                buf.put("RIFF".toByteArray(Charsets.US_ASCII))
+                buf.putInt(36 + dataBytes)
+                buf.put("WAVE".toByteArray(Charsets.US_ASCII))
+                buf.put("fmt ".toByteArray(Charsets.US_ASCII))
+                buf.putInt(16)
+                buf.putShort(1)
+                buf.putShort(1)
+                buf.putInt(sr)
+                buf.putInt(sr * 2)
+                buf.putShort(2)
+                buf.putShort(16)
+                buf.put("data".toByteArray(Charsets.US_ASCII))
+                buf.putInt(dataBytes)
+                for (i in 0 until activeSamples) {
+                    val pcm = (raw[i] * norm).coerceIn(-1.0, 1.0) * 32000.0
+                    buf.putShort(pcm.toInt().toShort())
+                }
+                for (i in 0 until tailSamples) {
+                    buf.putShort(0)
+                }
+                val tmp = File(dir, ".${outFile.name}.tmp")
+                tmp.writeBytes(buf.array())
+                if (!tmp.renameTo(outFile)) {
+                    outFile.writeBytes(buf.array())
+                    tmp.delete()
+                }
+                outFile
+            }.getOrNull()
+        }
 
         internal fun sanitizeFilename(raw: String?): String? = sanitizeSelection(raw)
 
@@ -237,7 +327,7 @@ internal class KeytaoKeySoundPlayer(private val context: Context) {
             if (trimmed.startsWith("builtin:")) {
                 val parts = trimmed.removePrefix("builtin:").split(':')
                 val prof = parts.firstOrNull() ?: return null
-                if (prof !in BUILTIN_PROFILES) return null
+                if (prof !in BUILTIN_PROFILES && prof != "system") return null
                 return when (parts.size) {
                     1 -> "builtin:$prof"
                     2 -> if (parts[1] in SLOTS) "builtin:$prof:${parts[1]}" else null
