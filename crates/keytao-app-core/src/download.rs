@@ -18,6 +18,7 @@ const STALE_SCRATCH_DIR_PREFIXES: &[&str] = &[
     ".git-scheme-",
     ".local-archive-",
     ".repair-",
+    ".keytao-exact-bundled-",
     "local-scheme-",
 ];
 

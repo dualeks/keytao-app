@@ -1377,13 +1377,22 @@ pub(crate) async fn add_bundled_scheme(
 
     let display_name_for_task = display_name.clone();
     let res = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        let tmp = std::env::temp_dir().join(format!(
-            "keytao-exact-bundled-{}-{}",
+        struct TempDirGuard(std::path::PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let cache_dir = &core.env().cache_dir;
+        std::fs::create_dir_all(cache_dir).map_err(|e| format!("创建缓存目录失败：{e}"))?;
+        let tmp_guard = TempDirGuard(cache_dir.join(format!(
+            ".keytao-exact-bundled-{}-{}",
             std::process::id(),
             bundled_id
-        ));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).map_err(|e| format!("创建临时目录失败：{e}"))?;
+        )));
+        let tmp = &tmp_guard.0;
+        let _ = std::fs::remove_dir_all(tmp);
+        std::fs::create_dir_all(tmp).map_err(|e| format!("创建临时目录失败：{e}"))?;
 
         let schema_file = format!("{bundled_id}.schema.yaml");
         if bundled_id == "keytao_pinyin_t9" {
@@ -1405,16 +1414,14 @@ pub(crate) async fn add_bundled_scheme(
             }
         }
 
-        let imported = keytao_app_core::packages::import_local_scheme_selected(
+        keytao_app_core::packages::import_local_scheme_selected(
             &core,
-            &tmp,
+            tmp,
             &display_name_for_task,
             Some(&scheme_key),
             Some(&[bundled_id.clone()]),
         )
-        .map_err(|e| e.to_string());
-        let _ = std::fs::remove_dir_all(&tmp);
-        imported
+        .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())

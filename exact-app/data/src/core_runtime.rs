@@ -3758,6 +3758,8 @@ async fn open_app_update(state: &RuntimeState, version: &str, restart: bool) -> 
     match keytao_app_core::update::open_app_update_package(&state.core, version, restart).await {
         Ok(path) => {
             if !restart && !path.trim().is_empty() {
+                // Windows already launches the verified installer via ShellExecuteExW inside
+                // `open_app_update_package`; only macOS / Linux need to open the package path.
                 #[cfg(target_os = "macos")]
                 {
                     let _ = std::process::Command::new("open").arg(&path).spawn();
@@ -3766,16 +3768,28 @@ async fn open_app_update(state: &RuntimeState, version: &str, restart: bool) -> 
                 {
                     let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
                 }
-                #[cfg(windows)]
+            }
+            if restart {
+                if let Some(ref mut cached) = *state
+                    .last_app_update
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
                 {
-                    let _ = std::process::Command::new("cmd")
-                        .args(["/C", "start", "", &path])
-                        .spawn();
+                    cached.downloaded = false;
                 }
             }
             ActionResult {
                 ok: true,
-                message: if path.trim().is_empty() {
+                message: if restart {
+                    #[cfg(target_os = "linux")]
+                    {
+                        "升级包安装完成，已自动清理安装包缓存，请重启应用".into()
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        "已启动安装程序，升级完成后将自动清理安装包缓存".into()
+                    }
+                } else if path.trim().is_empty() {
                     "已打开更新安装包".into()
                 } else {
                     format!("已打开更新安装包：{path}")

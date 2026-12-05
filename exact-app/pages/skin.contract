@@ -65,6 +65,9 @@ component SkinTab
     onOpenDirectory: action
 
   state stageMode = "both"
+  state stageCollapsed = false
+  state hideGalleryQuickDeck = false
+  state showDiyQuickDeck = false
   state subTab = "gallery"
   state diyScope = "pc"
   state category = "all"
@@ -174,6 +177,7 @@ component SkinTab
   state kIsSpaceOrBs = false
 
   derive editTarget = previewDark ? "dark" : "light"
+  derive quickDeckOpen = subTab == "gallery" ? not hideGalleryQuickDeck : showDiyQuickDeck
   derive solidCount = themes.filter(t => t.category == "solid").length
   derive imageCount = themes.filter(t => t.category == "image").length
   derive diyCount = themes.filter(t => t.category == "diy" or not t.builtIn).length
@@ -194,6 +198,16 @@ component SkinTab
 
   action setStageMode(m: string)
     stageMode = m
+    stageCollapsed = false
+
+  action toggleStageCollapsed
+    stageCollapsed = not stageCollapsed
+
+  action toggleQuickDeck
+    if subTab == "gallery"
+      hideGalleryQuickDeck = not hideGalleryQuickDeck
+    else
+      showDiyQuickDeck = not showDiyQuickDeck
 
   action clearPressFxOverrides
     pressFxEffectOverride = ""
@@ -881,212 +895,218 @@ component SkinTab
                 if pressedKey != ""
                   button press=clearPressedPreview padding="4px 10px" border-radius=999 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder
                     text (pressedOverlay != "" and pressedOverlay != "none" ? `试打：${pressedKey} · ${pressedOverlay} ×` : `试打：${pressedKey} ×`) font-size=11 font-weight=600 color=p.accent
+                button press=toggleQuickDeck buttonStyle="bordered" -exact-control-size="small" testId="toggle-quick-deck"
+                  text (quickDeckOpen ? "收起快捷参数" : "快捷参数") color=p.ink
+                button press=toggleStageCollapsed buttonStyle="bordered" -exact-control-size="small" testId="toggle-stage-preview"
+                  text (stageCollapsed ? "展开预览" : "收起预览") color=p.ink
                 button press=toggleDarkAndResetFx buttonStyle="bordered" -exact-control-size="small" testId="preview-dark-toggle"
                   image (previewDark ? "symbol:sparkles" : "symbol:moon")
                   text (previewDark ? "舞台：深色" : "舞台：浅色") color=p.ink
 
             // Canvas 2D Architectural Studio Stage
-            canvas surface=stageDots(previewDark, p.accent) width="100%" min-height=240 border-radius=14
-              row width="100%" min-height=240 padding="18px 16px" align-items="center" justify-content="center" gap=20 flex-wrap="wrap" box-sizing="border-box"
+            if not stageCollapsed
+              canvas surface=stageDots(previewDark, p.accent) width="100%" min-height=(subTab == "diy" and stageMode == "desktop" ? 148 : 220) border-radius=14
+                row width="100%" min-height=(subTab == "diy" and stageMode == "desktop" ? 148 : 220) padding="14px 16px" align-items="center" justify-content="center" gap=20 flex-wrap="wrap" box-sizing="border-box"
 
-                // 1) Desktop Candidate Panel Preview
-                if stageMode == "both" or stageMode == "desktop"
-                  column gap=8 align-items="center"
-                    text "桌面端候选条 + 模式徽章（点击徽章可切换中/英）" font-size=11 font-weight=600 color=(previewDark ? "#94a3b8" : "#64748b")
-                    row gap=12 align-items="flex-start" justify-content="center" flex-wrap="wrap"
-                      column position="relative" overflow="hidden"
-                        backgroundMaterial=(preview.panelMaterial == "liquid" ? "glass" : (preview.panelMaterial == "frosted" ? "ultra-thin" : "none"))
-                        background-color=preview.panelBg
-                        border-color=preview.panelBorder
-                        border-width=preview.panelBorderWidth
-                        border-style="solid"
-                        border-radius=preview.panelRadius
-                        padding-left=preview.panelPaddingX
-                        padding-right=preview.panelPaddingX
-                        padding-top=preview.panelPaddingY
-                        padding-bottom=preview.panelPaddingY
-                        gap=preview.panelGap
-                        box-shadow=(preview.editor.pcShadow ? "0 10px 28px #00000038" : "none")
-                        testId="candidate-panel-preview"
-                        if preview.panelBgImageUri != ""
-                          image preview.panelBgImageUri position="absolute" inset=0 width="100%" height="100%" object-fit="cover" opacity=0.45 testId="panel-bg-img"
-                        if preview.preedit != ""
-                          text preview.preedit color=preview.preeditColor font-size=(preview.fontSize - 1) font-weight=500
-                        if preview.separatorVisible and preview.preedit != ""
-                          view width="100%" height=1 background-color=preview.separatorColor opacity=0.7
-                        if preview.vertical
-                          column gap=preview.panelGap
-                            for item in preview.items key=item.index
-                              row
-                                background-color=(item.selected ? preview.selBg : preview.candBg)
-                                border-radius=preview.candRadius
-                                padding="4px 10px"
-                                gap=6
-                                align-items=(preview.editor.pcCommentPosition == "below" ? "center" : "baseline")
-                                if item.selected and preview.selIndicatorColor != ""
-                                  view width=3 height=preview.fontSize background-color=preview.selIndicatorColor border-radius=2
-                                text item.index color=(item.selected ? preview.selLabelColor : preview.candLabelColor) font-size=(preview.fontSize - 2)
-                                if preview.editor.pcCommentPosition == "below" and item.comment != ""
-                                  column gap=1
+                  // 1) Desktop Candidate Panel Preview
+                  if stageMode == "both" or stageMode == "desktop"
+                    column gap=8 align-items="center"
+                      text "桌面端候选条 + 模式徽章（点击徽章可切换中/英）" font-size=11 font-weight=600 color=(previewDark ? "#94a3b8" : "#64748b")
+                      row gap=12 align-items="flex-start" justify-content="center" flex-wrap="wrap"
+                        column position="relative" overflow="hidden"
+                          backgroundMaterial=(preview.panelMaterial == "liquid" ? "glass" : (preview.panelMaterial == "frosted" ? "ultra-thin" : "none"))
+                          background-color=preview.panelBg
+                          border-color=preview.panelBorder
+                          border-width=preview.panelBorderWidth
+                          border-style="solid"
+                          border-radius=preview.panelRadius
+                          padding-left=preview.panelPaddingX
+                          padding-right=preview.panelPaddingX
+                          padding-top=preview.panelPaddingY
+                          padding-bottom=preview.panelPaddingY
+                          gap=preview.panelGap
+                          box-shadow=(preview.editor.pcShadow ? "0 10px 28px #00000038" : "none")
+                          testId="candidate-panel-preview"
+                          if preview.panelBgImageUri != ""
+                            image preview.panelBgImageUri position="absolute" inset=0 width="100%" height="100%" object-fit="cover" opacity=0.45 testId="panel-bg-img"
+                          if preview.preedit != ""
+                            text preview.preedit color=preview.preeditColor font-size=(preview.fontSize - 1) font-weight=500
+                          if preview.separatorVisible and preview.preedit != ""
+                            view width="100%" height=1 background-color=preview.separatorColor opacity=0.7
+                          if preview.vertical
+                            column gap=preview.panelGap
+                              for item in preview.items key=item.index
+                                row
+                                  background-color=(item.selected ? preview.selBg : preview.candBg)
+                                  border-radius=preview.candRadius
+                                  padding="4px 10px"
+                                  gap=6
+                                  align-items=(preview.editor.pcCommentPosition == "below" ? "center" : "baseline")
+                                  if item.selected and preview.selIndicatorColor != ""
+                                    view width=3 height=preview.fontSize background-color=preview.selIndicatorColor border-radius=2
+                                  text item.index color=(item.selected ? preview.selLabelColor : preview.candLabelColor) font-size=(preview.fontSize - 2)
+                                  if preview.editor.pcCommentPosition == "below" and item.comment != ""
+                                    column gap=1
+                                      text item.text color=(item.selected ? preview.selFg : preview.candFg) font-size=preview.fontSize font-weight=(item.selected ? 600 : 400)
+                                      text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 4)
+                                  else
                                     text item.text color=(item.selected ? preview.selFg : preview.candFg) font-size=preview.fontSize font-weight=(item.selected ? 600 : 400)
-                                    text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 4)
-                                else
-                                  text item.text color=(item.selected ? preview.selFg : preview.candFg) font-size=preview.fontSize font-weight=(item.selected ? 600 : 400)
-                                  if item.comment != ""
-                                    text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 3)
-                        else
-                          row gap=preview.panelGap align-items="center" flex-wrap="wrap"
-                            for item in preview.items key=item.index
-                              row
-                                background-color=(item.selected ? preview.selBg : preview.candBg)
-                                border-radius=preview.candRadius
-                                padding="4px 9px"
-                                gap=5
-                                align-items=(preview.editor.pcCommentPosition == "below" ? "center" : "baseline")
-                                text item.index color=(item.selected ? preview.selLabelColor : preview.candLabelColor) font-size=(preview.fontSize - 2)
-                                if preview.editor.pcCommentPosition == "below" and item.comment != ""
-                                  column gap=1
+                                    if item.comment != ""
+                                      text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 3)
+                          else
+                            row gap=preview.panelGap align-items="center" flex-wrap="wrap"
+                              for item in preview.items key=item.index
+                                row
+                                  background-color=(item.selected ? preview.selBg : preview.candBg)
+                                  border-radius=preview.candRadius
+                                  padding="4px 9px"
+                                  gap=5
+                                  align-items=(preview.editor.pcCommentPosition == "below" ? "center" : "baseline")
+                                  text item.index color=(item.selected ? preview.selLabelColor : preview.candLabelColor) font-size=(preview.fontSize - 2)
+                                  if preview.editor.pcCommentPosition == "below" and item.comment != ""
+                                    column gap=1
+                                      text item.text color=(item.selected ? preview.selFg : preview.candFg) font-size=preview.fontSize font-weight=(item.selected ? 600 : 400)
+                                      text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 4)
+                                  else
                                     text item.text color=(item.selected ? preview.selFg : preview.candFg) font-size=preview.fontSize font-weight=(item.selected ? 600 : 400)
-                                    text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 4)
-                                else
-                                  text item.text color=(item.selected ? preview.selFg : preview.candFg) font-size=preview.fontSize font-weight=(item.selected ? 600 : 400)
-                                  if item.comment != ""
-                                    text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 3)
+                                    if item.comment != ""
+                                      text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 3)
 
-                      button press=togglePreviewModeEn
-                        background-color=preview.modeBg
-                        border-color=preview.modeBorder
-                        border-width=1
-                        border-style="solid"
-                        border-radius=9
-                        padding="7px 11px"
-                        align-items="center"
-                        justify-content="center"
-                        box-shadow="0 6px 16px #00000028"
-                        testId="mode-hint-preview"
-                        text (previewModeEn ? "En" : preview.modeText) color=preview.modeFg font-size=15 font-weight=700
+                        button press=togglePreviewModeEn
+                          background-color=preview.modeBg
+                          border-color=preview.modeBorder
+                          border-width=1
+                          border-style="solid"
+                          border-radius=9
+                          padding="7px 11px"
+                          align-items="center"
+                          justify-content="center"
+                          box-shadow="0 6px 16px #00000028"
+                          testId="mode-hint-preview"
+                          text (previewModeEn ? "En" : preview.modeText) color=preview.modeFg font-size=15 font-weight=700
 
-                // 2) Real Active Mobile Keyboard Layout Preview (CN / EN asciiRows / 123 / Symbols + Top & Bottom Hints + 4-Way Swipe Feedback!)
-                if stageMode == "both" or stageMode == "keyboard"
-                  column gap=7 align-items="center"
-                    row gap=8 align-items="center" flex-wrap="wrap"
-                      text `移动端键盘 · ${preview.keyboard.layoutName}` font-size=11 font-weight=600 color=(previewDark ? "#94a3b8" : "#64748b")
-                      row role="radiogroup" aria-label="预览键盘层" accent-color=p.accent -exact-control-size="mini"
-                        button role="radio" aria-checked=(previewKbLayer == "rows") press=setPreviewKbLayer("rows") testId="preview-kb-cn"
-                          text "中文"
-                        button role="radio" aria-checked=(previewKbLayer == "ascii") press=setPreviewKbLayer("ascii") testId="preview-kb-en"
-                          text "英文"
-                        if preview.keyboard.numberRows.length > 0
-                          button role="radio" aria-checked=(previewKbLayer == "numbers") press=setPreviewKbLayer("numbers") testId="preview-kb-num"
-                            text "123"
-                        if preview.keyboard.symbolRows.length > 0
-                          button role="radio" aria-checked=(previewKbLayer == "symbols") press=setPreviewKbLayer("symbols") testId="preview-kb-sym"
-                            text "符号"
-                      button press=togglePreviewShift
-                        background-color=(previewShift ? p.accent : p.controlBg) border-radius=6 padding="2px 7px"
-                        text "⇧" font-size=10 font-weight=700 color=(previewShift ? p.accentFg : p.ink)
-                      button press=triggerPressFxDemo testId="preview-kb-demo-fx"
-                        background-color=p.accentSoft border-radius=6 padding="2px 8px" border-width=1 border-style="solid" border-color=p.accentBorder
-                        text "试按动效" font-size=10 font-weight=700 color=p.accent
+                  // 2) Real Active Mobile Keyboard Layout Preview (CN / EN asciiRows / 123 / Symbols + Top & Bottom Hints + 4-Way Swipe Feedback!)
+                  if stageMode == "both" or stageMode == "keyboard"
+                    column gap=7 align-items="center"
+                      row gap=8 align-items="center" flex-wrap="wrap"
+                        text `移动端键盘 · ${preview.keyboard.layoutName}` font-size=11 font-weight=600 color=(previewDark ? "#94a3b8" : "#64748b")
+                        row role="radiogroup" aria-label="预览键盘层" accent-color=p.accent -exact-control-size="mini"
+                          button role="radio" aria-checked=(previewKbLayer == "rows") press=setPreviewKbLayer("rows") testId="preview-kb-cn"
+                            text "中文"
+                          button role="radio" aria-checked=(previewKbLayer == "ascii") press=setPreviewKbLayer("ascii") testId="preview-kb-en"
+                            text "英文"
+                          if preview.keyboard.numberRows.length > 0
+                            button role="radio" aria-checked=(previewKbLayer == "numbers") press=setPreviewKbLayer("numbers") testId="preview-kb-num"
+                              text "123"
+                          if preview.keyboard.symbolRows.length > 0
+                            button role="radio" aria-checked=(previewKbLayer == "symbols") press=setPreviewKbLayer("symbols") testId="preview-kb-sym"
+                              text "符号"
+                        button press=togglePreviewShift
+                          background-color=(previewShift ? p.accent : p.controlBg) border-radius=6 padding="2px 7px"
+                          text "⇧" font-size=10 font-weight=700 color=(previewShift ? p.accentFg : p.ink)
+                        button press=triggerPressFxDemo testId="preview-kb-demo-fx"
+                          background-color=p.accentSoft border-radius=6 padding="2px 8px" border-width=1 border-style="solid" border-color=p.accentBorder
+                          text "试按动效" font-size=10 font-weight=700 color=p.accent
 
-                    column width=356 border-radius=15 overflow="hidden" position="relative"
-                      background-color=preview.keyboard.kbBg
-                      background-image=preview.keyboard.kbBgGradient
-                      border-width=1 border-style="solid" border-color=preview.keyboard.kbBorder
-                      box-shadow="0 12px 32px #0000003d"
-                      testId="mobile-keyboard-preview"
-                      if preview.keyboard.kbBgImageUri != ""
-                        image preview.keyboard.kbBgImageUri position="absolute" inset=0 width="100%" height="100%" object-fit="cover" opacity=0.48 testId="kb-bg-img"
+                      column width=356 border-radius=15 overflow="hidden" position="relative"
+                        background-color=preview.keyboard.kbBg
+                        background-image=preview.keyboard.kbBgGradient
+                        border-width=1 border-style="solid" border-color=preview.keyboard.kbBorder
+                        box-shadow="0 12px 32px #0000003d"
+                        testId="mobile-keyboard-preview"
+                        if preview.keyboard.kbBgImageUri != ""
+                          image preview.keyboard.kbBgImageUri position="absolute" inset=0 width="100%" height="100%" object-fit="cover" opacity=0.48 testId="kb-bg-img"
 
-                      canvas surface=kbTexture(preview.keyboard.kbTexture, preview.keyboard.kbTextureColor, preview.keyboard.kbTextureScale) width="100%"
-                        column width="100%"
-                          row padding="5px 9px" gap=7 align-items="center" background-color=preview.keyboard.candBarBg border-bottom-width=1 border-bottom-style="solid" border-bottom-color=preview.keyboard.kbBorder
-                            if preview.keyboard.logoUri != ""
-                              image preview.keyboard.logoUri width=18 height=18 border-radius=4 object-fit="contain"
-                            row padding="2px 8px" border-radius=6 background-color=preview.keyboard.candSelBg
-                              text (previewKbLayer == "ascii" ? "KeyTao" : "键道") font-size=12 font-weight=600 color=preview.keyboard.candSelFg
-                            text (previewKbLayer == "ascii" ? "keyboard" : "键盘") font-size=12 color=preview.keyboard.candFg
-                            text (previewKbLayer == "ascii" ? "input" : "简便") font-size=12 color=preview.keyboard.candFg
-                            text (previewKbLayer == "ascii" ? "layout" : "箭头") font-size=12 color=preview.keyboard.candFg flex=1
-                            button press=setPreviewKbLayer(previewKbLayer == "ascii" ? "rows" : "ascii") padding="2px 6px" border-radius=5 background-color=preview.keyboard.primaryBg
-                              text (previewKbLayer == "ascii" ? "En" : "中") font-size=10 font-weight=700 color=preview.keyboard.primaryFg
+                        canvas surface=kbTexture(preview.keyboard.kbTexture, preview.keyboard.kbTextureColor, preview.keyboard.kbTextureScale) width="100%"
+                          column width="100%"
+                            row padding="5px 9px" gap=7 align-items="center" background-color=preview.keyboard.candBarBg border-bottom-width=1 border-bottom-style="solid" border-bottom-color=preview.keyboard.kbBorder
+                              if preview.keyboard.logoUri != ""
+                                image preview.keyboard.logoUri width=18 height=18 border-radius=4 object-fit="contain"
+                              row padding="2px 8px" border-radius=6 background-color=preview.keyboard.candSelBg
+                                text (previewKbLayer == "ascii" ? "KeyTao" : "键道") font-size=12 font-weight=600 color=preview.keyboard.candSelFg
+                              text (previewKbLayer == "ascii" ? "keyboard" : "键盘") font-size=12 color=preview.keyboard.candFg
+                              text (previewKbLayer == "ascii" ? "input" : "简便") font-size=12 color=preview.keyboard.candFg
+                              text (previewKbLayer == "ascii" ? "layout" : "箭头") font-size=12 color=preview.keyboard.candFg flex=1
+                              button press=setPreviewKbLayer(previewKbLayer == "ascii" ? "rows" : "ascii") padding="2px 6px" border-radius=5 background-color=preview.keyboard.primaryBg
+                                text (previewKbLayer == "ascii" ? "En" : "中") font-size=10 font-weight=700 color=preview.keyboard.primaryFg
 
-                          column padding="8px 6px 8px 6px" gap=6
-                            for kbRow in stageKbRows key=`kbr-${previewKbLayer}-${kbRow.index}`
-                              row gap=4 width="100%"
-                                for k, ki in kbRow.keys key=`k-${previewKbLayer}-${kbRow.index}-${ki}-${k.label}`
-                                  button press=pressPreviewKey(k.action, k.rowIdx, k.colIdx, kbRow.keys.length, (previewShift and k.label.length == 1 ? k.label.toUpperCase() : k.label), k.pressOverlay, `${k.swipeUpLabel != "" ? `↑${k.swipeUpLabel} ` : ""}${k.swipeDownLabel != "" ? `↓${k.swipeDownLabel} ` : ""}${k.swipeLeftLabel != "" ? `←${k.swipeLeftLabel} ` : ""}${k.swipeRightLabel != "" ? `→${k.swipeRightLabel} ` : ""}${k.longPressLabel != "" ? `长按:${k.longPressLabel}` : ""}`) flex=k.width min-width=0 height=38 border-radius=k.cornerRadius
-                                    background-color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? k.pressedBg : k.bg)
-                                    background-image=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? "none" : k.bgGradient)
-                                    border-width=k.borderWidth border-style="solid" border-color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and effPressEffect == "outline") ? effPressColor : k.borderColor)
-                                    box-shadow=((pressedRow == k.rowIdx and pressedCol == k.colIdx) ? k.pressedBoxShadow : k.boxShadow)
-                                    scale=((pressedRow == k.rowIdx and pressedCol == k.colIdx) ? (effPressEffect == "scale" ? 0.92 : (effPressEffect == "bounce" or effPressEffect == "jelly" or effPressEffect == "labelPop" ? 1.07 : 1)) : ((pressedRow == k.rowIdx and (pressedCol == k.colIdx - 1 or pressedCol == k.colIdx + 1) and effPressNeighbors == "shrink") ? 0.93 : 1))
-                                    translate=((pressedRow == k.rowIdx and pressedCol == k.colIdx) ? (effPressEffect == "lift" ? "0px -3px" : (effPressEffect == "sink" ? "0px 1.5px" : "0px 0px")) : ((pressedRow == k.rowIdx and pressedCol == k.colIdx - 1 and (effPressNeighbors == "avoid" or effPressNeighbors == "domino")) ? "2px 0px" : ((pressedRow == k.rowIdx and pressedCol == k.colIdx + 1 and (effPressNeighbors == "avoid" or effPressNeighbors == "domino")) ? "-2px 0px" : "0px 0px")))
-                                    display="flex" flex-direction="column" align-items="center" justify-content="center" gap=0 padding="1px 3px"
-                                    if k.subLabel != ""
-                                      text k.subLabel font-size=7.5 color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? k.pressedFg : k.hintFg) align-self=(k.hintAlign == "left" ? "flex-start" : (k.hintAlign == "right" ? "flex-end" : "center"))
-                                    text (previewShift and k.label.length == 1 ? k.label.toUpperCase() : k.label) font-size=(k.label.length > 3 ? 10 : 12) font-weight=600 color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? k.pressedFg : k.fg)
-                                    if k.bottomHint != ""
-                                      text k.bottomHint font-size=7.5 color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? k.pressedFg : k.hintFg) align-self=(k.bottomHintAlign == "left" ? "flex-start" : (k.bottomHintAlign == "right" ? "flex-end" : "center"))
-                      canvas surface=kbPressFx(pressFxSeq, pressFxRow, pressFxCol, pressFxRowCount, pressFxColCount, pressFxGlyph, effPressEffect, effPressOverlay, effPressNeighbors, effPressDuration, effPressColor) position="absolute" inset=0 width="100%" height="100%" pointer-events="none" testId="kb-press-fx-canvas"
-                    if pressedSwipeInfo.trim() != ""
-                      row padding="3px 10px" border-radius=8 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder
-                        text `该键手势：${pressedSwipeInfo}` font-size=10 font-family="monospace" color=p.accent
+                            column padding="8px 6px 8px 6px" gap=6
+                              for kbRow in stageKbRows key=`kbr-${previewKbLayer}-${kbRow.index}`
+                                row gap=4 width="100%"
+                                  for k, ki in kbRow.keys key=`k-${previewKbLayer}-${kbRow.index}-${ki}-${k.label}`
+                                    button press=pressPreviewKey(k.action, k.rowIdx, k.colIdx, kbRow.keys.length, (previewShift and k.label.length == 1 ? k.label.toUpperCase() : k.label), k.pressOverlay, `${k.swipeUpLabel != "" ? `↑${k.swipeUpLabel} ` : ""}${k.swipeDownLabel != "" ? `↓${k.swipeDownLabel} ` : ""}${k.swipeLeftLabel != "" ? `←${k.swipeLeftLabel} ` : ""}${k.swipeRightLabel != "" ? `→${k.swipeRightLabel} ` : ""}${k.longPressLabel != "" ? `长按:${k.longPressLabel}` : ""}`) flex=k.width min-width=0 height=38 border-radius=k.cornerRadius
+                                      background-color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? k.pressedBg : k.bg)
+                                      background-image=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? "none" : k.bgGradient)
+                                      border-width=k.borderWidth border-style="solid" border-color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and effPressEffect == "outline") ? effPressColor : k.borderColor)
+                                      box-shadow=((pressedRow == k.rowIdx and pressedCol == k.colIdx) ? k.pressedBoxShadow : k.boxShadow)
+                                      scale=((pressedRow == k.rowIdx and pressedCol == k.colIdx) ? (effPressEffect == "scale" ? 0.92 : (effPressEffect == "bounce" or effPressEffect == "jelly" or effPressEffect == "labelPop" ? 1.07 : 1)) : ((pressedRow == k.rowIdx and (pressedCol == k.colIdx - 1 or pressedCol == k.colIdx + 1) and effPressNeighbors == "shrink") ? 0.93 : 1))
+                                      translate=((pressedRow == k.rowIdx and pressedCol == k.colIdx) ? (effPressEffect == "lift" ? "0px -3px" : (effPressEffect == "sink" ? "0px 1.5px" : "0px 0px")) : ((pressedRow == k.rowIdx and pressedCol == k.colIdx - 1 and (effPressNeighbors == "avoid" or effPressNeighbors == "domino")) ? "2px 0px" : ((pressedRow == k.rowIdx and pressedCol == k.colIdx + 1 and (effPressNeighbors == "avoid" or effPressNeighbors == "domino")) ? "-2px 0px" : "0px 0px")))
+                                      display="flex" flex-direction="column" align-items="center" justify-content="center" gap=0 padding="1px 3px"
+                                      if k.subLabel != ""
+                                        text k.subLabel font-size=7.5 color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? k.pressedFg : k.hintFg) align-self=(k.hintAlign == "left" ? "flex-start" : (k.hintAlign == "right" ? "flex-end" : "center"))
+                                      text (previewShift and k.label.length == 1 ? k.label.toUpperCase() : k.label) font-size=(k.label.length > 3 ? 10 : 12) font-weight=600 color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? k.pressedFg : k.fg)
+                                      if k.bottomHint != ""
+                                        text k.bottomHint font-size=7.5 color=((pressedRow == k.rowIdx and pressedCol == k.colIdx and not k.keepFillOnPress) ? k.pressedFg : k.hintFg) align-self=(k.bottomHintAlign == "left" ? "flex-start" : (k.bottomHintAlign == "right" ? "flex-end" : "center"))
+                        canvas surface=kbPressFx(pressFxSeq, pressFxRow, pressFxCol, pressFxRowCount, pressFxColCount, pressFxGlyph, effPressEffect, effPressOverlay, effPressNeighbors, effPressDuration, effPressColor) position="absolute" inset=0 width="100%" height="100%" pointer-events="none" testId="kb-press-fx-canvas"
+                      if pressedSwipeInfo.trim() != ""
+                        row padding="3px 10px" border-radius=8 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder
+                          text `该键手势：${pressedSwipeInfo}` font-size=10 font-family="monospace" color=p.accent
 
-            // Candidate Panel Behavior & Display Deck (Flutter-aligned placement inside 外观!)
-            view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=12
-              column gap=10 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                row align-items="center" justify-content="space-between" gap=10
-                  text "候选框模式" font-size=12 font-weight=600 color=p.muted
-                  row role="radiogroup" aria-label="候选框模式" accent-color=p.accent -exact-control-size="small"
-                    button role="radio" aria-checked=(candidateLayoutMode == "horizontal") press=setCandidateMode("horizontal") testId="orient-horizontal"
-                      text "横排"
-                    button role="radio" aria-checked=(candidateLayoutMode == "vertical") press=setCandidateMode("vertical") testId="orient-vertical"
-                      text "竖排"
-                    button role="radio" aria-checked=(candidateLayoutMode == "hidden") press=setCandidateMode("hidden") testId="orient-hidden"
-                      text "隐藏"
+            // Candidate Panel Behavior & Display Deck (shown in gallery by default; collapsed in DIY/keyboards/share for vertical room!)
+            if quickDeckOpen
+              view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=12 testId="skin-quick-deck"
+                column gap=10 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                  row align-items="center" justify-content="space-between" gap=10
+                    text "候选框模式" font-size=12 font-weight=600 color=p.muted
+                    row role="radiogroup" aria-label="候选框模式" accent-color=p.accent -exact-control-size="small"
+                      button role="radio" aria-checked=(candidateLayoutMode == "horizontal") press=setCandidateMode("horizontal") testId="orient-horizontal"
+                        text "横排"
+                      button role="radio" aria-checked=(candidateLayoutMode == "vertical") press=setCandidateMode("vertical") testId="orient-vertical"
+                        text "竖排"
+                      button role="radio" aria-checked=(candidateLayoutMode == "hidden") press=setCandidateMode("hidden") testId="orient-hidden"
+                        text "隐藏"
 
-                row align-items="center" justify-content="space-between" gap=10
-                  text "外观模式" font-size=12 font-weight=600 color=p.muted
-                  row role="radiogroup" aria-label="候选框外观模式" accent-color=p.accent -exact-control-size="small"
-                    button role="radio" aria-checked=(imeUi.colorScheme == "auto") press=onSetColorScheme("auto") testId="scheme-auto"
-                      text "自动"
-                    button role="radio" aria-checked=(imeUi.colorScheme == "light") press=onSetColorScheme("light") testId="scheme-light"
-                      text "浅色"
-                    button role="radio" aria-checked=(imeUi.colorScheme == "dark") press=onSetColorScheme("dark") testId="scheme-dark"
-                      text "深色"
+                  row align-items="center" justify-content="space-between" gap=10
+                    text "外观模式" font-size=12 font-weight=600 color=p.muted
+                    row role="radiogroup" aria-label="候选框外观模式" accent-color=p.accent -exact-control-size="small"
+                      button role="radio" aria-checked=(imeUi.colorScheme == "auto") press=onSetColorScheme("auto") testId="scheme-auto"
+                        text "自动"
+                      button role="radio" aria-checked=(imeUi.colorScheme == "light") press=onSetColorScheme("light") testId="scheme-light"
+                        text "浅色"
+                      button role="radio" aria-checked=(imeUi.colorScheme == "dark") press=onSetColorScheme("dark") testId="scheme-dark"
+                        text "深色"
 
-                row align-items="center" justify-content="space-between" gap=10
-                  column gap=1
-                    text "嵌入式编码" font-size=12 font-weight=600 color=p.ink
-                    text "直接在输入光标处内嵌显示预编辑" font-size=10 color=p.muted
-                  input type="checkbox" switch checked=imeUi.embeddedComposition change=onSetEmbedded aria-label="嵌入式编码" testId="toggle-embedded"
+                  row align-items="center" justify-content="space-between" gap=10
+                    column gap=1
+                      text "嵌入式编码" font-size=12 font-weight=600 color=p.ink
+                      text "直接在输入光标处内嵌显示预编辑" font-size=10 color=p.muted
+                    input type="checkbox" switch checked=imeUi.embeddedComposition change=onSetEmbedded aria-label="嵌入式编码" testId="toggle-embedded"
 
-              column gap=10 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                row align-items="center" gap=10
-                  text "候选字号" font-size=12 font-weight=600 color=p.muted
-                  row padding="2px 8px" border-radius=6 background-color=p.accentSoft
-                    text `${round(imeUi.fontSize)} pt` font-size=11 font-weight=700 color=p.accent
-                  input type="range" value=imeUi.fontSize min=10 max=36 step=1 change=onSetFontSize accent-color=p.accent aria-label="候选字号" testId="font-size-slider" flex=1 min-width=0
+                column gap=10 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                  row align-items="center" gap=10
+                    text "候选字号" font-size=12 font-weight=600 color=p.muted
+                    row padding="2px 8px" border-radius=6 background-color=p.accentSoft
+                      text `${round(imeUi.fontSize)} pt` font-size=11 font-weight=700 color=p.accent
+                    input type="range" value=imeUi.fontSize min=10 max=36 step=1 change=onSetFontSize accent-color=p.accent aria-label="候选字号" testId="font-size-slider" flex=1 min-width=0
 
-                row align-items="center" gap=10
-                  text "每页候选" font-size=12 font-weight=600 color=p.muted
-                  select value=`${summary.candidatePageSize}` change=onSetPageSize aria-label="每页候选数" testId="page-size-select" flex=1 min-width=0
-                    option "跟随方案默认" value="0"
-                    for opt in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"] key=opt
-                      option `${opt} 个候选` value=opt
+                  row align-items="center" gap=10
+                    text "每页候选" font-size=12 font-weight=600 color=p.muted
+                    select value=`${summary.candidatePageSize}` change=onSetPageSize aria-label="每页候选数" testId="page-size-select" flex=1 min-width=0
+                      option "跟随方案默认" value="0"
+                      for opt in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"] key=opt
+                        option `${opt} 个候选` value=opt
 
-                row align-items="center" gap=8
-                  text "最大宽度" font-size=12 font-weight=600 color=p.muted
-                  row padding="2px 7px" border-radius=6 background-color=p.accentSoft
-                    text `${round(imeUi.maxWidth > 0 ? imeUi.maxWidth : 640)} px` font-size=11 font-weight=700 color=p.accent
-                  input type="range" value=(imeUi.maxWidth > 0 ? imeUi.maxWidth : 640) min=240 max=1600 step=20 change=onSetMaxWidth accent-color=p.accent aria-label="候选条最大宽度" testId="max-width-slider" flex=1 min-width=0
-                  button press=onSetMaxWidth(0) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="reset-max-width"
-                    text "默认"
+                  row align-items="center" gap=8
+                    text "最大宽度" font-size=12 font-weight=600 color=p.muted
+                    row padding="2px 7px" border-radius=6 background-color=p.accentSoft
+                      text `${round(imeUi.maxWidth > 0 ? imeUi.maxWidth : 640)} px` font-size=11 font-weight=700 color=p.accent
+                    input type="range" value=(imeUi.maxWidth > 0 ? imeUi.maxWidth : 640) min=240 max=1600 step=20 change=onSetMaxWidth accent-color=p.accent aria-label="候选条最大宽度" testId="max-width-slider" flex=1 min-width=0
+                    button press=onSetMaxWidth(0) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="reset-max-width"
+                      text "默认"
 
-                row align-items="center" gap=10
-                  text "预览词" font-size=12 font-weight=600 color=p.muted
-                  input value=previewQuery input=onEditPreviewQuery placeholder="输入或点击上方键盘试打…" aria-label="自定义预览词" testId="preview-query-input" flex=1 min-width=0
+                  row align-items="center" gap=10
+                    text "预览词" font-size=12 font-weight=600 color=p.muted
+                    input value=previewQuery input=onEditPreviewQuery placeholder="输入或点击上方键盘试打…" aria-label="自定义预览词" testId="preview-query-input" flex=1 min-width=0
 
           // Sub-Section Switcher: 皮肤画廊 | 主题 DIY 定制 | 键盘布局库 | 导入导出
           row role="radiogroup" aria-label="外观功能分区" accent-color=p.accent align-self="flex-start"
@@ -1201,11 +1221,15 @@ component SkinTab
 
           // SUB-TAB 2: THEME DIY EDITOR (PC 候选框 + 移动端键盘 Full Parity!)
           else if subTab == "diy"
-            column gap=16 testId="diy-editor-root"
-              row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap" padding="11px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
-                column gap=2 flex=1 min-width=200
-                  text `正在定制「${summary.activeThemeName}」· ${previewDark ? "深色外观 (dark)" : "浅色外观 (light)"}` font-size=13 font-weight=700 color=p.ink
-                  text (preview.editor.builtIn ? "修改内置主题会自动复制为自定义主题保存，不会破坏原预设。" : "修改会实时同步上方桌面候选框与移动端 Canvas Engine v2 键盘预览。") font-size=11 color=p.muted
+            column gap=14 testId="diy-editor-root"
+              row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap" padding="10px 14px" border-radius=12 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline testId="diy-toolbar"
+                row gap=8 align-items="center" flex=1 min-width=200 flex-wrap="wrap"
+                  text `正在定制「${summary.activeThemeName}」` font-size=13 font-weight=700 color=p.ink
+                  row padding="2px 8px" border-radius=999 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                    text (previewDark ? "深色层 (dark)" : "浅色层 (light)") font-size=11 font-weight=600 color=p.muted
+                  if preview.editor.builtIn
+                    row padding="2px 8px" border-radius=999 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder
+                      text "内置预设 · 编辑自动保存为 DIY" font-size=10 font-weight=600 color=p.accent
                 row gap=8 align-items="center" flex-wrap="wrap"
                   row role="radiogroup" aria-label="DIY 编辑端" accent-color=p.accent -exact-control-size="small"
                     button role="radio" aria-checked=(diyScope == "pc") press=setDiyScope("pc") testId="diy-scope-pc"
@@ -1218,15 +1242,17 @@ component SkinTab
                     text "主题目录"
 
               if diyScope == "pc"
-                view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=16 testId="diy-pc-grid"
+                view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=14 testId="diy-pc-grid"
                   // PC Card 1: Accent, Panel Background, Candidate & Mode Colors
-                  column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=14
+                  column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
                     text "强调色、面板底色与候选文字配色" font-size=15 font-weight=700 color=p.ink
-                    column gap=7
-                      row align-items="center" justify-content="space-between"
-                        text `强调色 (${imeUi.accentColor})` font-size=12 font-weight=600 color=p.muted
+                    column gap=8 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      row align-items="center" justify-content="space-between" gap=8
+                        row gap=7 align-items="center"
+                          view width=16 height=16 border-radius=5 background-color=(imeUi.accentColor != "" ? imeUi.accentColor : p.accent) border-width=1 border-style="solid" border-color=p.hairlineStrong
+                          text `强调色 (${imeUi.accentColor})` font-size=12 font-weight=600 color=p.ink
                         button press=onSetAccentColor("") disabled=busy
-                          background-color=p.controlBg border-radius=7 padding="3px 8px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
                           text "恢复默认" font-size=10 color=p.muted
                       row gap=7 flex-wrap="wrap"
                         for hex in ["#3B73D9", "#0F9F8F", "#D87A32", "#8B5CF6", "#4F46E5", "#0284C7", "#16A34A", "#E5484D", "#DB2777", "#475569"] key=hex
@@ -1238,11 +1264,13 @@ component SkinTab
                           background-color=p.accent border-radius=8 padding="6px 12px" opacity=((busy or accentDraft.trim() == "") ? 0.55 : 1)
                           text "应用" font-size=11 font-weight=600 color=p.accentFg
 
-                    column gap=7
-                      row align-items="center" justify-content="space-between"
-                        text `自定义面板背景色 (${imeUi.backgroundColor != "" ? imeUi.backgroundColor : "跟随主题"})` font-size=12 font-weight=600 color=p.muted
+                    column gap=8 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      row align-items="center" justify-content="space-between" gap=8
+                        row gap=7 align-items="center"
+                          view width=16 height=16 border-radius=5 background-color=(imeUi.backgroundColor != "" ? imeUi.backgroundColor : preview.panelBg) border-width=1 border-style="solid" border-color=p.hairlineStrong
+                          text `自定义面板背景色 (${imeUi.backgroundColor != "" ? imeUi.backgroundColor : "跟随主题"})` font-size=12 font-weight=600 color=p.ink
                         button press=onSetBackgroundColor("") disabled=busy
-                          background-color=p.controlBg border-radius=7 padding="3px 8px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
                           text "清除覆盖" font-size=10 color=p.muted
                       row gap=7 flex-wrap="wrap"
                         for hex in ["#1C1D21", "#1D2230", "#1E2924", "#272230", "#F6F5F2", "#F1ECE4", "#EDF1F6", "#EDF3EE"] key=hex
@@ -1251,94 +1279,127 @@ component SkinTab
                       row gap=8 align-items="center" width="100%"
                         input value=bgColorDraft input=editBgColorDraft submit=applyBgColorDraft placeholder="自定义 HEX，留空清除" aria-label="自定义背景色" testId="bg-hex-input" flex=1 min-width=0 height=30 padding="0 10px" border-radius=8 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=12
                         button press=applyBgColorDraft disabled=busy flex-shrink=0
-                          background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="6px 12px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="6px 12px"
                           text "设置" font-size=11 font-weight=600 color=p.ink
 
-                    column gap=7
-                      text "精细配色（边框 / 候选项 / 选中项 / 模式徽章）" font-size=12 font-weight=600 color=p.muted
+                    column gap=8 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text "精细配色（边框 / 候选项 / 选中项 / 模式徽章）" font-size=12 font-weight=600 color=p.ink
                       view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=8
-                        row gap=5 align-items="center"
-                          input value=pcBorderDraft input=editPcBorderDraft submit=applyPcBorderDraft placeholder=`边框 ${preview.editor.pcBorderColor}` aria-label="面板边框色" flex=1 min-width=0 height=28 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyPcBorderDraft disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
-                            text "设" font-size=10 color=p.ink
-                        row gap=5 align-items="center"
-                          input value=pcSepDraft input=editPcSepDraft submit=applyPcSepDraft placeholder=`分隔线 ${preview.editor.pcSeparatorColor}` aria-label="分隔线颜色" flex=1 min-width=0 height=28 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyPcSepDraft disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
-                            text "设" font-size=10 color=p.ink
-                        row gap=5 align-items="center"
-                          input value=pcCandBgDraft input=editPcCandBgDraft submit=applyPcCandBg placeholder=`候选底 ${preview.editor.pcCandBg}` aria-label="候选项底色" flex=1 min-width=0 height=28 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyPcCandBg disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
-                            text "设" font-size=10 color=p.ink
-                        row gap=5 align-items="center"
-                          input value=pcCandFgDraft input=editPcCandFgDraft submit=applyPcCandFg placeholder=`候选字 ${preview.editor.pcCandFg}` aria-label="候选项文字色" flex=1 min-width=0 height=28 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyPcCandFg disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
-                            text "设" font-size=10 color=p.ink
-                        row gap=5 align-items="center"
-                          input value=pcSelBgDraft input=editPcSelBgDraft submit=applyPcSelBg placeholder=`选中底 ${preview.editor.pcSelBg}` aria-label="选中候选底色" flex=1 min-width=0 height=28 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyPcSelBg disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
-                            text "设" font-size=10 color=p.ink
-                        row gap=5 align-items="center"
-                          input value=pcSelFgDraft input=editPcSelFgDraft submit=applyPcSelFg placeholder=`选中字 ${preview.editor.pcSelFg}` aria-label="选中候选文字色" flex=1 min-width=0 height=28 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyPcSelFg disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
-                            text "设" font-size=10 color=p.ink
-                        row gap=5 align-items="center"
-                          input value=pcModeBgDraft input=editPcModeBgDraft submit=applyPcModeBg placeholder=`徽章底 ${preview.editor.pcModeBg}` aria-label="模式徽章底色" flex=1 min-width=0 height=28 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyPcModeBg disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
-                            text "设" font-size=10 color=p.ink
-                        row gap=5 align-items="center"
-                          input value=pcModeFgDraft input=editPcModeFgDraft submit=applyPcModeFg placeholder=`徽章字 ${preview.editor.pcModeFg}` aria-label="模式徽章文字色" flex=1 min-width=0 height=28 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyPcModeFg disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
-                            text "设" font-size=10 color=p.ink
+                        column gap=5 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.panelBorder border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "面板边框" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=pcBorderDraft input=editPcBorderDraft submit=applyPcBorderDraft placeholder=preview.editor.pcBorderColor aria-label="面板边框色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyPcBorderDraft disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
+                              text "设" font-size=10 color=p.ink
+                        column gap=5 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.separatorColor border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "分隔线" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=pcSepDraft input=editPcSepDraft submit=applyPcSepDraft placeholder=preview.editor.pcSeparatorColor aria-label="分隔线颜色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyPcSepDraft disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
+                              text "设" font-size=10 color=p.ink
+                        column gap=5 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.candBg border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "候选项底色" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=pcCandBgDraft input=editPcCandBgDraft submit=applyPcCandBg placeholder=preview.editor.pcCandBg aria-label="候选项底色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyPcCandBg disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
+                              text "设" font-size=10 color=p.ink
+                        column gap=5 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.candFg border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "候选项文字" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=pcCandFgDraft input=editPcCandFgDraft submit=applyPcCandFg placeholder=preview.editor.pcCandFg aria-label="候选项文字色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyPcCandFg disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
+                              text "设" font-size=10 color=p.ink
+                        column gap=5 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.selBg border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "高亮底色" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=pcSelBgDraft input=editPcSelBgDraft submit=applyPcSelBg placeholder=preview.editor.pcSelBg aria-label="选中候选底色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyPcSelBg disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
+                              text "设" font-size=10 color=p.ink
+                        column gap=5 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.selFg border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "高亮文字" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=pcSelFgDraft input=editPcSelFgDraft submit=applyPcSelFg placeholder=preview.editor.pcSelFg aria-label="选中候选文字色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyPcSelFg disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
+                              text "设" font-size=10 color=p.ink
+                        column gap=5 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.modeBg border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "徽章底色" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=pcModeBgDraft input=editPcModeBgDraft submit=applyPcModeBg placeholder=preview.editor.pcModeBg aria-label="模式徽章底色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyPcModeBg disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
+                              text "设" font-size=10 color=p.ink
+                        column gap=5 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.modeFg border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "徽章文字" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=pcModeFgDraft input=editPcModeFgDraft submit=applyPcModeFg placeholder=preview.editor.pcModeFg aria-label="模式徽章文字色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyPcModeFg disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
+                              text "设" font-size=10 color=p.ink
 
                   // PC Card 2: Geometry, Glass Material, Searchable System Font, Weight, Comment/Separator & Custom Background Image
-                  column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=13
+                  column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
                     text "面板几何、材质、字体与背景图片" font-size=15 font-weight=700 color=p.ink
 
-                    view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=8
-                      column gap=2
-                        row align-items="center" justify-content="space-between"
-                          text `圆角 ${round(imeUi.cornerRadius)} px` font-size=11 color=p.muted
-                          button press=onSetCornerRadius(-1) disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                            text "默认"
-                        input type="range" value=imeUi.cornerRadius min=0 max=28 step=1 change=onSetCornerRadius accent-color=p.accent aria-label="圆角半径" testId="corner-radius-slider" width="100%"
-                      column gap=2
-                        text `边框宽 ${preview.editor.pcBorderWidth} px` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.pcBorderWidth min=0 max=4 step=0.5 change=setPcBorderWidth accent-color=p.accent aria-label="候选框边框宽度" width="100%"
-                      column gap=2
-                        text `水平内边距 ${round(preview.editor.pcPaddingX)} px` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.pcPaddingX min=4 max=28 step=1 change=setPcPaddingX accent-color=p.accent aria-label="水平内边距" width="100%"
-                      column gap=2
-                        text `垂直内边距 ${round(preview.editor.pcPaddingY)} px` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.pcPaddingY min=4 max=24 step=1 change=setPcPaddingY accent-color=p.accent aria-label="垂直内边距" width="100%"
-                      column gap=2
-                        text `候选项间距 ${round(preview.editor.pcGap)} px` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.pcGap min=0 max=20 step=1 change=setPcGap accent-color=p.accent aria-label="候选项间距" width="100%"
-                      column gap=2
-                        text "编码注释位置" font-size=11 color=p.muted
-                        row role="radiogroup" aria-label="编码注释位置" accent-color=p.accent -exact-control-size="mini" width="100%"
-                          button role="radio" aria-checked=(preview.editor.pcCommentPosition != "below") press=setPcCommentPos("inline") disabled=busy
-                            text "右侧行内"
-                          button role="radio" aria-checked=(preview.editor.pcCommentPosition == "below") press=setPcCommentPos("below") disabled=busy
-                            text "词条下方"
+                    column gap=9 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text "几何与布局" font-size=12 font-weight=600 color=p.ink
+                      view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=8
+                        column gap=4 padding="8px 10px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row align-items="center" justify-content="space-between"
+                            text `圆角 ${round(imeUi.cornerRadius)} px` font-size=11 font-weight=600 color=p.muted
+                            button press=onSetCornerRadius(-1) disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                              text "默认"
+                          input type="range" value=imeUi.cornerRadius min=0 max=28 step=1 change=onSetCornerRadius accent-color=p.accent aria-label="圆角半径" testId="corner-radius-slider" width="100%"
+                        column gap=4 padding="8px 10px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `边框宽 ${preview.editor.pcBorderWidth} px` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.pcBorderWidth min=0 max=4 step=0.5 change=setPcBorderWidth accent-color=p.accent aria-label="候选框边框宽度" width="100%"
+                        column gap=4 padding="8px 10px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `水平内边距 ${round(preview.editor.pcPaddingX)} px` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.pcPaddingX min=4 max=28 step=1 change=setPcPaddingX accent-color=p.accent aria-label="水平内边距" width="100%"
+                        column gap=4 padding="8px 10px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `垂直内边距 ${round(preview.editor.pcPaddingY)} px` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.pcPaddingY min=4 max=24 step=1 change=setPcPaddingY accent-color=p.accent aria-label="垂直内边距" width="100%"
+                        column gap=4 padding="8px 10px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `候选项间距 ${round(preview.editor.pcGap)} px` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.pcGap min=0 max=20 step=1 change=setPcGap accent-color=p.accent aria-label="候选项间距" width="100%"
+                        column gap=4 padding="8px 10px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text "编码注释位置" font-size=11 font-weight=600 color=p.muted
+                          row role="radiogroup" aria-label="编码注释位置" accent-color=p.accent -exact-control-size="mini" width="100%"
+                            button role="radio" aria-checked=(preview.editor.pcCommentPosition != "below") press=setPcCommentPos("inline") disabled=busy
+                              text "右侧行内"
+                            button role="radio" aria-checked=(preview.editor.pcCommentPosition == "below") press=setPcCommentPos("below") disabled=busy
+                              text "词条下方"
+                      view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=8
+                        row align-items="center" justify-content="space-between" padding="7px 10px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text "候选框阴影" font-size=12 font-weight=600 color=p.ink
+                          input type="checkbox" switch checked=preview.editor.pcShadow change=setPcShadow aria-label="候选框阴影"
+                        row align-items="center" justify-content="space-between" padding="7px 10px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text "预编辑分隔线" font-size=12 font-weight=600 color=p.ink
+                          input type="checkbox" switch checked=preview.editor.pcSeparatorVisible change=setPcSepVisible aria-label="预编辑分隔线"
 
-                    row gap=12 align-items="center" flex-wrap="wrap"
-                      row gap=6 align-items="center"
-                        text "候选框阴影" font-size=12 font-weight=600 color=p.ink
-                        input type="checkbox" switch checked=preview.editor.pcShadow change=setPcShadow aria-label="候选框阴影"
-                      row gap=6 align-items="center"
-                        text "预编辑分隔线" font-size=12 font-weight=600 color=p.ink
-                        input type="checkbox" switch checked=preview.editor.pcSeparatorVisible change=setPcSepVisible aria-label="预编辑分隔线"
-
-                    column gap=5
-                      text "候选框材质" font-size=12 font-weight=600 color=p.muted
+                    column gap=7 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text "候选框材质" font-size=12 font-weight=600 color=p.ink
                       row role="radiogroup" aria-label="候选框材质" accent-color=p.accent width="100%"
                         for mat in ["flat", "frosted", "liquid"] key=mat
                           button role="radio" aria-checked=(imeUi.panelMaterial == mat) press=setMaterial(mat) disabled=busy testId=`mat-${mat}`
                             text (mat == "flat" ? "普通纯色" : (mat == "frosted" ? "磨砂玻璃" : "液态玻璃"))
 
-                    column gap=5
+                    column gap=7 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
                       row align-items="center" justify-content="space-between" gap=8
-                        text "字体族与字重" font-size=12 font-weight=600 color=p.muted
+                        text "字体族与字重" font-size=12 font-weight=600 color=p.ink
                         input type="search" value=fontSearch input=editFontSearch placeholder="筛选字体…" aria-label="筛选系统字体" width="9rem" testId="font-filter-input"
                       row gap=8 align-items="center"
                         select value=imeUi.fontFamily change=setFontFamily aria-label="系统字体族" testId="font-family-select" flex=2 min-width=0
@@ -1351,41 +1412,41 @@ component SkinTab
                           option "半粗 (semibold)" value="semibold"
                           option "粗体 (bold)" value="bold"
 
-                    column gap=6
+                    column gap=8 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
                       row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
-                        text "候选框背景图片" font-size=12 font-weight=600 color=p.muted
+                        text "候选框背景图片" font-size=12 font-weight=600 color=p.ink
                         button press=onImportThemeBackground(editTarget, "pc.panel.backgroundImage", "") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="mini" testId="upload-pc-bg-img"
                           text "上传本地图片…"
                       row gap=6 flex-wrap="wrap"
                         button press=setBgImagePreset("") disabled=busy
-                          background-color=(imeUi.panelBgImageId == "" ? p.accent : p.controlBg) border-radius=8 padding="4px 10px"
+                          background-color=(imeUi.panelBgImageId == "" ? p.accent : p.surface) border-width=1 border-style="solid" border-color=(imeUi.panelBgImageId == "" ? p.accent : p.hairline) border-radius=8 padding="4px 10px"
                           text "无背景" font-size=11 font-weight=600 color=(imeUi.panelBgImageId == "" ? p.accentFg : p.ink)
                         button press=setBgImagePreset("ink-mist") disabled=busy
-                          background-color=(imeUi.panelBgImageId == "ink-mist" ? p.accent : p.controlBg) border-radius=8 padding="4px 10px"
+                          background-color=(imeUi.panelBgImageId == "ink-mist" ? p.accent : p.surface) border-width=1 border-style="solid" border-color=(imeUi.panelBgImageId == "ink-mist" ? p.accent : p.hairline) border-radius=8 padding="4px 10px"
                           text "雾山" font-size=11 font-weight=600 color=(imeUi.panelBgImageId == "ink-mist" ? p.accentFg : p.ink)
                         button press=setBgImagePreset("tidal-blue") disabled=busy
-                          background-color=(imeUi.panelBgImageId == "tidal-blue" ? p.accent : p.controlBg) border-radius=8 padding="4px 10px"
+                          background-color=(imeUi.panelBgImageId == "tidal-blue" ? p.accent : p.surface) border-width=1 border-style="solid" border-color=(imeUi.panelBgImageId == "tidal-blue" ? p.accent : p.hairline) border-radius=8 padding="4px 10px"
                           text "潮汐" font-size=11 font-weight=600 color=(imeUi.panelBgImageId == "tidal-blue" ? p.accentFg : p.ink)
                         button press=setBgImagePreset("dune-light") disabled=busy
-                          background-color=(imeUi.panelBgImageId == "dune-light" ? p.accent : p.controlBg) border-radius=8 padding="4px 10px"
+                          background-color=(imeUi.panelBgImageId == "dune-light" ? p.accent : p.surface) border-width=1 border-style="solid" border-color=(imeUi.panelBgImageId == "dune-light" ? p.accent : p.hairline) border-radius=8 padding="4px 10px"
                           text "沙丘" font-size=11 font-weight=600 color=(imeUi.panelBgImageId == "dune-light" ? p.accentFg : p.ink)
                         button press=setBgImagePreset("custom-f80ae9090305f6bd85369eb7bc27d3043777686b797c73c12c6bc2bad96c913d") disabled=busy
-                          background-color=(imeUi.panelBgImageId == "custom-f80ae9090305f6bd85369eb7bc27d3043777686b797c73c12c6bc2bad96c913d" ? p.accent : p.controlBg) border-radius=8 padding="4px 10px"
+                          background-color=(imeUi.panelBgImageId == "custom-f80ae9090305f6bd85369eb7bc27d3043777686b797c73c12c6bc2bad96c913d" ? p.accent : p.surface) border-width=1 border-style="solid" border-color=(imeUi.panelBgImageId == "custom-f80ae9090305f6bd85369eb7bc27d3043777686b797c73c12c6bc2bad96c913d" ? p.accent : p.hairline) border-radius=8 padding="4px 10px"
                           text "苔石" font-size=11 font-weight=600 color=(imeUi.panelBgImageId == "custom-f80ae9090305f6bd85369eb7bc27d3043777686b797c73c12c6bc2bad96c913d" ? p.accentFg : p.ink)
                         button press=setBgImagePreset("custom-61a9f343dfbf3ec5b7497b2852f82aaffc86e4572105f0f95c03deec0e6b756c") disabled=busy
-                          background-color=(imeUi.panelBgImageId == "custom-61a9f343dfbf3ec5b7497b2852f82aaffc86e4572105f0f95c03deec0e6b756c" ? p.accent : p.controlBg) border-radius=8 padding="4px 10px"
+                          background-color=(imeUi.panelBgImageId == "custom-61a9f343dfbf3ec5b7497b2852f82aaffc86e4572105f0f95c03deec0e6b756c" ? p.accent : p.surface) border-width=1 border-style="solid" border-color=(imeUi.panelBgImageId == "custom-61a9f343dfbf3ec5b7497b2852f82aaffc86e4572105f0f95c03deec0e6b756c" ? p.accent : p.hairline) border-radius=8 padding="4px 10px"
                           text "贝母" font-size=11 font-weight=600 color=(imeUi.panelBgImageId == "custom-61a9f343dfbf3ec5b7497b2852f82aaffc86e4572105f0f95c03deec0e6b756c" ? p.accentFg : p.ink)
                         button press=setBgImagePreset("custom-8f75a438425e92b4c4ab56b7e1de1e8bf09664f4360ecdd7670dae871809d665") disabled=busy
-                          background-color=(imeUi.panelBgImageId == "custom-8f75a438425e92b4c4ab56b7e1de1e8bf09664f4360ecdd7670dae871809d665" ? p.accent : p.controlBg) border-radius=8 padding="4px 10px"
+                          background-color=(imeUi.panelBgImageId == "custom-8f75a438425e92b4c4ab56b7e1de1e8bf09664f4360ecdd7670dae871809d665" ? p.accent : p.surface) border-width=1 border-style="solid" border-color=(imeUi.panelBgImageId == "custom-8f75a438425e92b4c4ab56b7e1de1e8bf09664f4360ecdd7670dae871809d665" ? p.accent : p.hairline) border-radius=8 padding="4px 10px"
                           text "紫晶星云" font-size=11 font-weight=600 color=(imeUi.panelBgImageId == "custom-8f75a438425e92b4c4ab56b7e1de1e8bf09664f4360ecdd7670dae871809d665" ? p.accentFg : p.ink)
                         button press=setBgImagePreset("custom-8c35907987edab6f94e4a850c1a860af159914ef5e3f7cc242f7ce0511bc6f65") disabled=busy
-                          background-color=(imeUi.panelBgImageId == "custom-8c35907987edab6f94e4a850c1a860af159914ef5e3f7cc242f7ce0511bc6f65" ? p.accent : p.controlBg) border-radius=8 padding="4px 10px"
+                          background-color=(imeUi.panelBgImageId == "custom-8c35907987edab6f94e4a850c1a860af159914ef5e3f7cc242f7ce0511bc6f65" ? p.accent : p.surface) border-width=1 border-style="solid" border-color=(imeUi.panelBgImageId == "custom-8c35907987edab6f94e4a850c1a860af159914ef5e3f7cc242f7ce0511bc6f65" ? p.accent : p.hairline) border-radius=8 padding="4px 10px"
                           text "蓝晒植物" font-size=11 font-weight=600 color=(imeUi.panelBgImageId == "custom-8c35907987edab6f94e4a850c1a860af159914ef5e3f7cc242f7ce0511bc6f65" ? p.accentFg : p.ink)
 
               else
-                view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=16 testId="diy-editor-grid"
+                view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=14 testId="diy-editor-grid"
                   // Canvas Engine v2 Card 1: Mobile Keyboard Background, Custom Image, Multi-Stop Gradient & Procedural Texture
-                  column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=14 testId="diy-kb-surface-card"
+                  column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12 testId="diy-kb-surface-card"
                     row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
                       text "移动端键盘背景、图片与纹理" font-size=15 font-weight=700 color=p.ink
                       row gap=6 align-items="center"
@@ -1395,11 +1456,13 @@ component SkinTab
                           button press=clearMobileBgImage disabled=busy buttonStyle="bordered" -exact-control-size="mini"
                             text "清除图"
 
-                    column gap=6
-                      row align-items="center" justify-content="space-between"
-                        text `键盘背景色 (${preview.editor.kbBackground})` font-size=12 font-weight=600 color=p.muted
+                    column gap=7 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      row align-items="center" justify-content="space-between" gap=8
+                        row gap=7 align-items="center"
+                          view width=16 height=16 border-radius=5 background-color=preview.keyboard.kbBg border-width=1 border-style="solid" border-color=p.hairlineStrong
+                          text `键盘背景色 (${preview.editor.kbBackground})` font-size=12 font-weight=600 color=p.ink
                         button press=setKbBackground("") disabled=busy
-                          background-color=p.controlBg border-radius=7 padding="3px 8px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
                           text "恢复默认" font-size=10 color=p.muted
                       row gap=7 flex-wrap="wrap"
                         for hex in ["#E4E9F0", "#F4E2F7", "#EFEAE2", "#D5D9E2", "#2B3038", "#181C24", "#0B1E3B", "#0F380F"] key=hex
@@ -1408,28 +1471,28 @@ component SkinTab
                       row gap=8 align-items="center" width="100%"
                         input value=kbBgDraft input=editKbBgDraft submit=applyKbBgDraft placeholder="键盘背景 HEX，如 #E4E9F0" aria-label="自定义键盘背景色" flex=1 min-width=0 height=30 padding="0 10px" border-radius=8 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=12
                         button press=applyKbBgDraft disabled=busy flex-shrink=0
-                          background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="6px 12px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="6px 12px"
                           text "设置" font-size=11 font-weight=600 color=p.ink
 
-                    column gap=6
+                    column gap=7 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
                       row align-items="center" justify-content="space-between"
-                        text "键盘背景渐变（预设或自定义 2–3 色）" font-size=12 font-weight=600 color=p.muted
+                        text "键盘背景渐变（预设或自定义 2–3 色）" font-size=12 font-weight=600 color=p.ink
                         text (preview.editor.kbHasGradient ? `${preview.editor.kbGradStop1} → ${preview.editor.kbGradStop2}` : "已关闭") font-size=11 color=p.accent
                       row gap=6 flex-wrap="wrap"
                         button press=setKbGradient("[]", "关闭键盘渐变") disabled=busy
-                          background-color=(not preview.editor.kbHasGradient ? p.accent : p.controlBg) border-radius=8 padding="4px 10px"
+                          background-color=(not preview.editor.kbHasGradient ? p.accent : p.surface) border-width=1 border-style="solid" border-color=(not preview.editor.kbHasGradient ? p.accent : p.hairline) border-radius=8 padding="4px 10px"
                           text "关闭" font-size=11 font-weight=600 color=(not preview.editor.kbHasGradient ? p.accentFg : p.ink)
                         button press=setKbGradient("[\"#FFE3EE\",\"#E9E1FF\"]", "糖果粉紫渐变") disabled=busy
-                          background-color=p.controlBg border-radius=8 padding="4px 10px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 10px"
                           text "糖果粉紫" font-size=11 color=p.ink
                         button press=setKbGradient("[\"#DDF5F0\",\"#E4E9FF\",\"#F3E6FF\"]", "星云浅色渐变") disabled=busy
-                          background-color=p.controlBg border-radius=8 padding="4px 10px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 10px"
                           text "星云极光" font-size=11 color=p.ink
                         button press=setKbGradient("[\"#0B1E3B\",\"#1B5E6B\",\"#5B2A86\"]", "深空星云渐变") disabled=busy
-                          background-color=p.controlBg border-radius=8 padding="4px 10px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 10px"
                           text "深空星云" font-size=11 color=p.ink
                         button press=setKbGradient("[\"#FFE6D4\",\"#FFD3E2\"]", "日落暖霞渐变") disabled=busy
-                          background-color=p.controlBg border-radius=8 padding="4px 10px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 10px"
                           text "日落暖霞" font-size=11 color=p.ink
                       row gap=6 align-items="center" flex-wrap="wrap"
                         input value=kbGrad1Draft input=editKbGrad1 placeholder=`起色 ${preview.editor.kbGradStop1}` aria-label="渐变起色" flex=1 min-width=74 height=26 padding="0 6px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
@@ -1442,8 +1505,8 @@ component SkinTab
                           text `渐变方向 ${round(preview.editor.kbGradAngle)}°` font-size=11 color=p.muted
                           input type="range" value=preview.editor.kbGradAngle min=0 max=360 step=15 change=setKbGradientAngle accent-color=p.accent aria-label="键盘渐变方向" flex=1 min-width=0
 
-                    column gap=6
-                      text "键盘背景纹理 (Canvas Engine v2)" font-size=12 font-weight=600 color=p.muted
+                    column gap=7 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text "键盘背景纹理 (Canvas Engine v2)" font-size=12 font-weight=600 color=p.ink
                       row role="radiogroup" aria-label="键盘背景纹理" accent-color=p.accent -exact-control-size="small" width="100%"
                         for tex in ["none", "grain", "dots", "grid", "scanlines"] key=tex
                           button role="radio" aria-checked=(preview.editor.kbTexture == tex) press=setKbTexture(tex) disabled=busy testId=`kb-tex-${tex}`
@@ -1454,25 +1517,27 @@ component SkinTab
                           for hex in ["#0000001F", "#00000040", "#FFFFFF2E", "#FFFFFF66", "#30623033", "#7C3AED40"] key=hex
                             button press=setKbTextureColor(hex) disabled=busy width=22 height=22 border-radius=6 background-color=hex border-width=1 border-style="solid" border-color=p.hairlineStrong aria-label=`纹理色 ${hex}`
                           button press=setKbTextureColor("") disabled=busy
-                            background-color=p.controlBg border-radius=6 padding="2px 7px"
+                            background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="2px 7px"
                             text "自动" font-size=10 color=p.muted
                         row align-items="center" gap=8
                           text `纹理缩放 ${round(preview.editor.kbTextureScale)}%` font-size=11 color=p.muted
                           input type="range" value=preview.editor.kbTextureScale min=50 max=200 step=10 change=setKbTextureScale accent-color=p.accent aria-label="纹理缩放" flex=1 min-width=0
 
-                    row align-items="center" gap=8
-                      text `背景不透明度 ${round(preview.editor.kbOpacity)}%` font-size=12 font-weight=600 color=p.muted
+                    row align-items="center" gap=10 padding="10px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text `背景不透明度 ${round(preview.editor.kbOpacity)}%` font-size=12 font-weight=600 color=p.ink
                       input type="range" value=preview.editor.kbOpacity min=20 max=100 step=5 change=setKbOpacity accent-color=p.accent aria-label="背景不透明度" flex=1 min-width=0
 
                   // Canvas Engine v2 Card 2: Keycap 6-Colors, Gradient, Typography Scale, Dual-Layer Shadow & Highlight
-                  column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=13 testId="diy-keycap-card"
+                  column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12 testId="diy-keycap-card"
                     text "键帽全套配色、渐变、字号与阴影高光" font-size=15 font-weight=700 color=p.ink
 
-                    column gap=6
-                      row align-items="center" justify-content="space-between"
-                        text `按键底色 (${preview.editor.keyBackground})` font-size=12 font-weight=600 color=p.muted
+                    column gap=7 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      row align-items="center" justify-content="space-between" gap=8
+                        row gap=7 align-items="center"
+                          view width=16 height=16 border-radius=5 background-color=preview.editor.keyBackground border-width=1 border-style="solid" border-color=p.hairlineStrong
+                          text `按键底色 (${preview.editor.keyBackground})` font-size=12 font-weight=600 color=p.ink
                         button press=setKeyBackground("") disabled=busy
-                          background-color=p.controlBg border-radius=7 padding="3px 8px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
                           text "恢复默认" font-size=10 color=p.muted
                       row gap=7 flex-wrap="wrap"
                         for hex in ["#FFFFFF", "#E4E9F0", "#FAF7F2", "#FFEAF2", "#2B3038", "#3A2747", "#306230", "#1E293B"] key=hex
@@ -1481,54 +1546,78 @@ component SkinTab
                       row gap=8 align-items="center" width="100%"
                         input value=keyBgDraft input=editKeyBgDraft submit=applyKeyBgDraft placeholder="键帽底色 HEX，如 #FFFFFF" aria-label="自定义按键底色" flex=1 min-width=0 height=28 padding="0 10px" border-radius=8 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=12
                         button press=applyKeyBgDraft disabled=busy flex-shrink=0
-                          background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="5px 11px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="5px 11px"
                           text "设置" font-size=11 font-weight=600 color=p.ink
 
                     // Wire the 6 keycap colors (Foreground, HintForeground, PressedBg, Border, Shadow, PressedShadow)
-                    column gap=6
-                      text "键帽文字 / 角标 / 按下态 / 边框 / 阴影色" font-size=12 font-weight=600 color=p.muted
+                    column gap=7 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text "键帽文字 / 角标 / 按下态 / 边框 / 阴影色" font-size=12 font-weight=600 color=p.ink
                       view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=7
-                        row gap=5 align-items="center"
-                          input value=keyFgDraft input=editKeyFgDraft submit=applyKeyFg placeholder=`主文字 ${preview.editor.keyForeground}` aria-label="键帽主文字色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyKeyFg disabled=busy background-color=p.controlBg border-radius=6 padding="3px 7px"
-                            text "设" font-size=10 color=p.ink
-                        row gap=5 align-items="center"
-                          input value=keyHintFgDraft input=editKeyHintFgDraft submit=applyKeyHintFg placeholder=`角标色 ${preview.editor.keyHintForeground}` aria-label="键帽角标色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyKeyHintFg disabled=busy background-color=p.controlBg border-radius=6 padding="3px 7px"
-                            text "设" font-size=10 color=p.ink
-                        row gap=5 align-items="center"
-                          input value=keyPressedBgDraft input=editKeyPressedBgDraft submit=applyKeyPressedBg placeholder=`按下底 ${preview.editor.keyPressedBackground}` aria-label="键帽按下底色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyKeyPressedBg disabled=busy background-color=p.controlBg border-radius=6 padding="3px 7px"
-                            text "设" font-size=10 color=p.ink
-                        row gap=5 align-items="center"
-                          input value=keyBorderDraft input=editKeyBorderDraft submit=applyKeyBorderColor placeholder=`边框色 ${preview.editor.keyBorderColor}` aria-label="键帽边框色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyKeyBorderColor disabled=busy background-color=p.controlBg border-radius=6 padding="3px 7px"
-                            text "设" font-size=10 color=p.ink
-                        row gap=5 align-items="center"
-                          input value=keyShadowDraft input=editKeyShadowDraft submit=applyKeyShadowColor placeholder=`阴影色 ${preview.editor.keyShadowColor}` aria-label="键帽阴影色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyKeyShadowColor disabled=busy background-color=p.controlBg border-radius=6 padding="3px 7px"
-                            text "设" font-size=10 color=p.ink
-                        row gap=5 align-items="center"
-                          input value=keyPressedShadowDraft input=editKeyPressedShadowDraft submit=applyKeyPressedShadowColor placeholder=`按下影 ${preview.editor.keyPressedShadowColor}` aria-label="按下阴影色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                          button press=applyKeyPressedShadowColor disabled=busy background-color=p.controlBg border-radius=6 padding="3px 7px"
-                            text "设" font-size=10 color=p.ink
+                        column gap=4 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.editor.keyForeground border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "主文字" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=keyFgDraft input=editKeyFgDraft submit=applyKeyFg placeholder=preview.editor.keyForeground aria-label="键帽主文字色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyKeyFg disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="3px 7px"
+                              text "设" font-size=10 color=p.ink
+                        column gap=4 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.editor.keyHintForeground border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "角标色" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=keyHintFgDraft input=editKeyHintFgDraft submit=applyKeyHintFg placeholder=preview.editor.keyHintForeground aria-label="键帽角标色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyKeyHintFg disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="3px 7px"
+                              text "设" font-size=10 color=p.ink
+                        column gap=4 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.editor.keyPressedBackground border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "按下底" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=keyPressedBgDraft input=editKeyPressedBgDraft submit=applyKeyPressedBg placeholder=preview.editor.keyPressedBackground aria-label="键帽按下底色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyKeyPressedBg disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="3px 7px"
+                              text "设" font-size=10 color=p.ink
+                        column gap=4 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.editor.keyBorderColor border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "边框色" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=keyBorderDraft input=editKeyBorderDraft submit=applyKeyBorderColor placeholder=preview.editor.keyBorderColor aria-label="键帽边框色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyKeyBorderColor disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="3px 7px"
+                              text "设" font-size=10 color=p.ink
+                        column gap=4 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.editor.keyShadowColor border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "阴影色" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=keyShadowDraft input=editKeyShadowDraft submit=applyKeyShadowColor placeholder=preview.editor.keyShadowColor aria-label="键帽阴影色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyKeyShadowColor disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="3px 7px"
+                              text "设" font-size=10 color=p.ink
+                        column gap=4 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          row gap=6 align-items="center"
+                            view width=13 height=13 border-radius=4 background-color=preview.editor.keyPressedShadowColor border-width=1 border-style="solid" border-color=p.hairlineStrong
+                            text "按下影" font-size=11 font-weight=600 color=p.muted
+                          row gap=5 align-items="center"
+                            input value=keyPressedShadowDraft input=editKeyPressedShadowDraft submit=applyKeyPressedShadowColor placeholder=preview.editor.keyPressedShadowColor aria-label="按下阴影色" flex=1 min-width=0 height=26 padding="0 7px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
+                            button press=applyKeyPressedShadowColor disabled=busy background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="3px 7px"
+                              text "设" font-size=10 color=p.ink
 
-                    column gap=6
+                    column gap=7 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
                       row align-items="center" justify-content="space-between"
-                        text "键帽渐变底色" font-size=12 font-weight=600 color=p.muted
+                        text "键帽渐变底色" font-size=12 font-weight=600 color=p.ink
                         text (preview.editor.keyHasGradient ? `${preview.editor.keyGradStop1} → ${preview.editor.keyGradStop2}` : "纯色") font-size=11 color=p.accent
                       row gap=6 flex-wrap="wrap"
                         button press=setKeyGradient("[]", "关闭按键渐变") disabled=busy
-                          background-color=(not preview.editor.keyHasGradient ? p.accent : p.controlBg) border-radius=8 padding="4px 10px"
+                          background-color=(not preview.editor.keyHasGradient ? p.accent : p.surface) border-width=1 border-style="solid" border-color=(not preview.editor.keyHasGradient ? p.accent : p.hairline) border-radius=8 padding="4px 10px"
                           text "关闭" font-size=11 font-weight=600 color=(not preview.editor.keyHasGradient ? p.accentFg : p.ink)
                         button press=setKeyGradient("[\"#FFFFFF\",\"#EDF1F7\"]", "立体柔白渐变") disabled=busy
-                          background-color=p.controlBg border-radius=8 padding="4px 10px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 10px"
                           text "立体柔白" font-size=11 color=p.ink
                         button press=setKeyGradient("[\"#FFF7EE\",\"#F1E5D7\"]", "奶咖键帽渐变") disabled=busy
-                          background-color=p.controlBg border-radius=8 padding="4px 10px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 10px"
                           text "奶咖立体" font-size=11 color=p.ink
                         button press=setKeyGradient("[\"#3B4254\",\"#242936\"]", "深灰金属渐变") disabled=busy
-                          background-color=p.controlBg border-radius=8 padding="4px 10px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 10px"
                           text "深灰金属" font-size=11 color=p.ink
                       row gap=6 align-items="center"
                         input value=keyGrad1Draft input=editKeyGrad1 placeholder=`起色 ${preview.editor.keyGradStop1}` aria-label="键帽渐变起色" flex=1 min-width=74 height=26 padding="0 6px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
@@ -1540,54 +1629,56 @@ component SkinTab
                           text `键帽渐变方向 ${round(preview.editor.keyGradAngle)}°` font-size=11 color=p.muted
                           input type="range" value=preview.editor.keyGradAngle min=0 max=360 step=15 change=setKeyGradientAngle accent-color=p.accent aria-label="按键渐变方向" flex=1 min-width=0
 
-                    column gap=6
+                    column gap=7 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
                       row align-items="center" justify-content="space-between"
-                        text `键帽高光色 (${preview.editor.keyHighlightColor != "" ? preview.editor.keyHighlightColor : "未开启"})` font-size=12 font-weight=600 color=p.muted
+                        text `键帽高光色 (${preview.editor.keyHighlightColor != "" ? preview.editor.keyHighlightColor : "未开启"})` font-size=12 font-weight=600 color=p.ink
                         button press=setKeyHighlightColor("") disabled=busy
-                          background-color=p.controlBg border-radius=7 padding="3px 8px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
                           text "清除高光" font-size=10 color=p.muted
                       row gap=6 flex-wrap="wrap"
                         for hex in ["#FFFFFFCC", "#FFFFFFB3", "#FFFFFF40", "#FFFFFF1F", "#C4DE5A66"] key=hex
                           button press=setKeyHighlightColor(hex) disabled=busy width=24 height=24 border-radius=7 background-color=hex border-width=1 border-style="solid" border-color=p.hairlineStrong aria-label=`高光色 ${hex}`
                         input value=keyHighlightDraft input=editKeyHighlightDraft submit=applyKeyHighlightDraft placeholder="#FFFFFFCC" aria-label="自定义高光色" flex=1 min-width=90 height=26 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
                         button press=applyKeyHighlightDraft disabled=busy
-                          background-color=p.controlBg border-radius=7 padding="4px 9px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 9px"
                           text "设" font-size=10 font-weight=600 color=p.ink
 
-                    view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=8
-                      column gap=2
-                        text `主字号缩放 ${round(preview.editor.keyFontScale)}%` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.keyFontScale min=70 max=140 step=5 change=setKeyFontScale accent-color=p.accent aria-label="主字号缩放" width="100%"
-                      column gap=2
-                        text `角标缩放 ${round(preview.editor.keyHintFontScale)}%` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.keyHintFontScale min=70 max=140 step=5 change=setKeyHintFontScale accent-color=p.accent aria-label="角标缩放" width="100%"
-                      column gap=2
-                        text `按键圆角 ${round(preview.editor.keyCornerRadius)} px` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.keyCornerRadius min=0 max=24 step=1 change=setKeyCornerRadius accent-color=p.accent aria-label="按键圆角" width="100%"
-                      column gap=2
-                        text `边框宽度 ${preview.editor.keyBorderWidth} px` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.keyBorderWidth min=0 max=2 step=0.5 change=setKeyBorderWidth accent-color=p.accent aria-label="按键边框宽度" width="100%"
-                      column gap=2
-                        text `阴影横移 ${preview.editor.keyShadowOffsetX}` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.keyShadowOffsetX min=-4 max=4 step=0.5 change=setKeyShadowOffsetX accent-color=p.accent aria-label="阴影横移" width="100%"
-                      column gap=2
-                        text `阴影纵移 ${preview.editor.keyShadowOffsetY}` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.keyShadowOffsetY min=0 max=4 step=0.5 change=setKeyShadowOffsetY accent-color=p.accent aria-label="阴影纵移" width="100%"
-                      column gap=2
-                        text `阴影模糊 ${preview.editor.keyShadowBlur}` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.keyShadowBlur min=0 max=8 step=0.5 change=setKeyShadowBlur accent-color=p.accent aria-label="阴影模糊" width="100%"
-                      column gap=2
-                        text `高光横移 ${preview.editor.keyHighlightOffsetX}` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.keyHighlightOffsetX min=-4 max=4 step=0.5 change=setKeyHighlightOffsetX accent-color=p.accent aria-label="高光横移" width="100%"
-                      column gap=2
-                        text `高光纵移 ${preview.editor.keyHighlightOffsetY}` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.keyHighlightOffsetY min=-4 max=4 step=0.5 change=setKeyHighlightOffsetY accent-color=p.accent aria-label="高光纵移" width="100%"
-                      column gap=2
-                        text `高光模糊 ${preview.editor.keyHighlightBlur}` font-size=11 color=p.muted
-                        input type="range" value=preview.editor.keyHighlightBlur min=0 max=8 step=0.5 change=setKeyHighlightBlur accent-color=p.accent aria-label="高光模糊" width="100%"
+                    column gap=7 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text "字号、圆角、阴影与高光几何" font-size=12 font-weight=600 color=p.ink
+                      view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=7
+                        column gap=3 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `主字号缩放 ${round(preview.editor.keyFontScale)}%` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.keyFontScale min=70 max=140 step=5 change=setKeyFontScale accent-color=p.accent aria-label="主字号缩放" width="100%"
+                        column gap=3 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `角标缩放 ${round(preview.editor.keyHintFontScale)}%` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.keyHintFontScale min=70 max=140 step=5 change=setKeyHintFontScale accent-color=p.accent aria-label="角标缩放" width="100%"
+                        column gap=3 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `按键圆角 ${round(preview.editor.keyCornerRadius)} px` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.keyCornerRadius min=0 max=24 step=1 change=setKeyCornerRadius accent-color=p.accent aria-label="按键圆角" width="100%"
+                        column gap=3 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `边框宽度 ${preview.editor.keyBorderWidth} px` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.keyBorderWidth min=0 max=2 step=0.5 change=setKeyBorderWidth accent-color=p.accent aria-label="按键边框宽度" width="100%"
+                        column gap=3 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `阴影横移 ${preview.editor.keyShadowOffsetX}` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.keyShadowOffsetX min=-4 max=4 step=0.5 change=setKeyShadowOffsetX accent-color=p.accent aria-label="阴影横移" width="100%"
+                        column gap=3 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `阴影纵移 ${preview.editor.keyShadowOffsetY}` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.keyShadowOffsetY min=0 max=4 step=0.5 change=setKeyShadowOffsetY accent-color=p.accent aria-label="阴影纵移" width="100%"
+                        column gap=3 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `阴影模糊 ${preview.editor.keyShadowBlur}` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.keyShadowBlur min=0 max=8 step=0.5 change=setKeyShadowBlur accent-color=p.accent aria-label="阴影模糊" width="100%"
+                        column gap=3 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `高光横移 ${preview.editor.keyHighlightOffsetX}` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.keyHighlightOffsetX min=-4 max=4 step=0.5 change=setKeyHighlightOffsetX accent-color=p.accent aria-label="高光横移" width="100%"
+                        column gap=3 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `高光纵移 ${preview.editor.keyHighlightOffsetY}` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.keyHighlightOffsetY min=-4 max=4 step=0.5 change=setKeyHighlightOffsetY accent-color=p.accent aria-label="高光纵移" width="100%"
+                        column gap=3 padding="7px 9px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text `高光模糊 ${preview.editor.keyHighlightBlur}` font-size=11 font-weight=600 color=p.muted
+                          input type="range" value=preview.editor.keyHighlightBlur min=0 max=8 step=0.5 change=setKeyHighlightBlur accent-color=p.accent aria-label="高光模糊" width="100%"
 
                 // Canvas Engine v2 Card 3: Interactive Press Effects Editor (Mobile Scope)
-                column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=14 testId="diy-press-fx-card"
+                column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12 testId="diy-press-fx-card"
                   row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
                     column gap=2
                       text "按键按压特效 (Press FX)" font-size=15 font-weight=700 color=p.ink
@@ -1598,9 +1689,9 @@ component SkinTab
                       button press=triggerPressFxDemo buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="press-fx-demo-btn"
                         text "试按预览动效"
 
-                  view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=12
-                    column gap=5
-                      text "键帽主体特效 (pressEffect)" font-size=12 font-weight=600 color=p.muted
+                  view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=10
+                    column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text "键帽主体特效 (pressEffect)" font-size=12 font-weight=600 color=p.ink
                       select value=effPressEffect change=setPressEffect aria-label="键帽特效" testId="press-effect-select" width="100%"
                         option "下沉 (sink)" value="sink"
                         option "无 (none)" value="none"
@@ -1615,8 +1706,8 @@ component SkinTab
                         option "字符弹出 (labelPop)" value="labelPop"
                         option "变色 (colorCycle)" value="colorCycle"
 
-                    column gap=5
-                      text "粒子叠加特效 (pressOverlay)" font-size=12 font-weight=600 color=p.muted
+                    column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text "粒子叠加特效 (pressOverlay)" font-size=12 font-weight=600 color=p.ink
                       select value=effPressOverlay change=setPressOverlay aria-label="叠加特效" testId="press-overlay-select" width="100%"
                         option "无 (none)" value="none"
                         option "光环 (ring)" value="ring"
@@ -1628,8 +1719,8 @@ component SkinTab
                         option "墨迹 (ink)" value="ink"
                         option "飞字 (charFly)" value="charFly"
 
-                    column gap=5
-                      text "邻键联动特效 (pressNeighbors)" font-size=12 font-weight=600 color=p.muted
+                    column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text "邻键联动特效 (pressNeighbors)" font-size=12 font-weight=600 color=p.ink
                       select value=effPressNeighbors change=setPressNeighbors aria-label="邻键特效" testId="press-neighbors-select" width="100%"
                         option "无 (none)" value="none"
                         option "避让 (avoid)" value="avoid"
@@ -1637,85 +1728,101 @@ component SkinTab
                         option "多米诺 (domino)" value="domino"
                         option "晃动 (shake)" value="shake"
 
-                  view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=12
-                    column gap=4
-                      text `按压动画时长 (${round(effPressDuration)} ms)` font-size=12 font-weight=600 color=p.muted
+                  view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=10
+                    column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text `按压动画时长 (${round(effPressDuration)} ms)` font-size=12 font-weight=600 color=p.ink
                       input type="range" value=effPressDuration min=0 max=200 step=5 change=setPressDuration accent-color=p.accent aria-label="按压时长" testId="press-duration-slider" width="100%"
-                    column gap=4
-                      row align-items="center" justify-content="space-between"
-                        text `特效色 (${(pressFxColorOverride != "" ? pressFxColorOverride : preview.editor.pressEffectColor) != "" ? (pressFxColorOverride != "" ? pressFxColorOverride : preview.editor.pressEffectColor) : "跟随强调色"})` font-size=12 font-weight=600 color=p.muted
+                    column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      row align-items="center" justify-content="space-between" gap=8
+                        row gap=6 align-items="center"
+                          view width=14 height=14 border-radius=4 background-color=effPressColor border-width=1 border-style="solid" border-color=p.hairlineStrong
+                          text `特效色 (${(pressFxColorOverride != "" ? pressFxColorOverride : preview.editor.pressEffectColor) != "" ? (pressFxColorOverride != "" ? pressFxColorOverride : preview.editor.pressEffectColor) : "跟随强调色"})` font-size=12 font-weight=600 color=p.ink
                         button press=setPressEffectColor("") disabled=busy
-                          background-color=p.controlBg border-radius=7 padding="2px 8px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="2px 8px"
                           text "跟随强调色" font-size=10 color=p.muted
                       row gap=6 align-items="center" flex-wrap="wrap"
                         for hex in ["#7C3AED", "#38BDF8", "#F43F5E", "#10B981", "#F59E0B", "#B98CFF"] key=hex
                           button press=setPressEffectColor(hex) disabled=busy width=22 height=22 border-radius=11 background-color=hex border-width=1 border-style="solid" border-color=p.hairlineStrong aria-label=`特效色 ${hex}`
                         input value=keyPressColorDraft input=editKeyPressColorDraft submit=applyKeyPressColorDraft placeholder="#7C3AED" aria-label="自定义特效色" flex=1 min-width=90 height=26 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
                         button press=applyKeyPressColorDraft disabled=busy
-                          background-color=p.controlBg border-radius=7 padding="4px 9px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 9px"
                           text "应用" font-size=10 font-weight=600 color=p.ink
 
                 // Canvas Engine v2 Card 4: Mobile Toolbar & Candidate Bar Color Tokens
-                column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12 testId="diy-mobile-bars-card"
+                column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12 testId="diy-mobile-bars-card"
                   column gap=2
                     text "工具栏与候选栏配色 (Toolbar / Candidate Bar)" font-size=15 font-weight=700 color=p.ink
                     text "单独覆写移动端键盘工具栏与候选栏配色，留空或点击重置则自动跟随键盘主主题" font-size=12 color=p.muted
                   view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=10
-                    column gap=4
-                      text `工具栏背景 (${preview.editor.mobileToolbarBg != "" ? preview.editor.mobileToolbarBg : "跟随"})` font-size=11 font-weight=600 color=p.muted
+                    column gap=5 padding="9px 10px" border-radius=11 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      row gap=6 align-items="center"
+                        view width=13 height=13 border-radius=4 background-color=(preview.editor.mobileToolbarBg != "" ? preview.editor.mobileToolbarBg : preview.keyboard.candBarBg) border-width=1 border-style="solid" border-color=p.hairlineStrong
+                        text `工具栏背景 (${preview.editor.mobileToolbarBg != "" ? preview.editor.mobileToolbarBg : "跟随"})` font-size=11 font-weight=600 color=p.ink
                       row gap=5 align-items="center"
                         input value=mobToolbarBgDraft input=editMobToolbarBg submit=applyMobToolbarBg placeholder="#1E2430" aria-label="工具栏背景色" flex=1 min-width=0 height=26 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                        button press=applyMobToolbarBg disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
+                        button press=applyMobToolbarBg disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 8px"
                           text "设" font-size=10 font-weight=600 color=p.ink
-                        button press=setMobToolbarBg("") disabled=busy background-color=p.controlBg border-radius=7 padding="4px 7px"
+                        button press=setMobToolbarBg("") disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 7px"
                           text "重置" font-size=10 color=p.muted
-                    column gap=4
-                      text `工具栏文字 (${preview.editor.mobileToolbarFg != "" ? preview.editor.mobileToolbarFg : "跟随"})` font-size=11 font-weight=600 color=p.muted
+                    column gap=5 padding="9px 10px" border-radius=11 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      row gap=6 align-items="center"
+                        view width=13 height=13 border-radius=4 background-color=(preview.editor.mobileToolbarFg != "" ? preview.editor.mobileToolbarFg : preview.keyboard.candFg) border-width=1 border-style="solid" border-color=p.hairlineStrong
+                        text `工具栏文字 (${preview.editor.mobileToolbarFg != "" ? preview.editor.mobileToolbarFg : "跟随"})` font-size=11 font-weight=600 color=p.ink
                       row gap=5 align-items="center"
                         input value=mobToolbarFgDraft input=editMobToolbarFg submit=applyMobToolbarFg placeholder="#E2E8F0" aria-label="工具栏文字色" flex=1 min-width=0 height=26 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                        button press=applyMobToolbarFg disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
+                        button press=applyMobToolbarFg disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 8px"
                           text "设" font-size=10 font-weight=600 color=p.ink
-                        button press=setMobToolbarFg("") disabled=busy background-color=p.controlBg border-radius=7 padding="4px 7px"
+                        button press=setMobToolbarFg("") disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 7px"
                           text "重置" font-size=10 color=p.muted
-                    column gap=4
-                      text `工具栏高亮 (${preview.editor.mobileToolbarAccent != "" ? preview.editor.mobileToolbarAccent : "跟随"})` font-size=11 font-weight=600 color=p.muted
+                    column gap=5 padding="9px 10px" border-radius=11 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      row gap=6 align-items="center"
+                        view width=13 height=13 border-radius=4 background-color=(preview.editor.mobileToolbarAccent != "" ? preview.editor.mobileToolbarAccent : p.accent) border-width=1 border-style="solid" border-color=p.hairlineStrong
+                        text `工具栏高亮 (${preview.editor.mobileToolbarAccent != "" ? preview.editor.mobileToolbarAccent : "跟随"})` font-size=11 font-weight=600 color=p.ink
                       row gap=5 align-items="center"
                         input value=mobToolbarAccentDraft input=editMobToolbarAccent submit=applyMobToolbarAccent placeholder="#38BDF8" aria-label="工具栏高亮色" flex=1 min-width=0 height=26 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                        button press=applyMobToolbarAccent disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
+                        button press=applyMobToolbarAccent disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 8px"
                           text "设" font-size=10 font-weight=600 color=p.ink
-                        button press=setMobToolbarAccent("") disabled=busy background-color=p.controlBg border-radius=7 padding="4px 7px"
+                        button press=setMobToolbarAccent("") disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 7px"
                           text "重置" font-size=10 color=p.muted
-                    column gap=4
-                      text `候选栏背景 (${preview.editor.mobileCandBarBg != "" ? preview.editor.mobileCandBarBg : "跟随"})` font-size=11 font-weight=600 color=p.muted
+                    column gap=5 padding="9px 10px" border-radius=11 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      row gap=6 align-items="center"
+                        view width=13 height=13 border-radius=4 background-color=(preview.editor.mobileCandBarBg != "" ? preview.editor.mobileCandBarBg : preview.keyboard.candBarBg) border-width=1 border-style="solid" border-color=p.hairlineStrong
+                        text `候选栏背景 (${preview.editor.mobileCandBarBg != "" ? preview.editor.mobileCandBarBg : "跟随"})` font-size=11 font-weight=600 color=p.ink
                       row gap=5 align-items="center"
                         input value=mobCandBarBgDraft input=editMobCandBarBg submit=applyMobCandBarBg placeholder="#181C24" aria-label="候选栏背景色" flex=1 min-width=0 height=26 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                        button press=applyMobCandBarBg disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
+                        button press=applyMobCandBarBg disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 8px"
                           text "设" font-size=10 font-weight=600 color=p.ink
-                        button press=setMobCandBarBg("") disabled=busy background-color=p.controlBg border-radius=7 padding="4px 7px"
+                        button press=setMobCandBarBg("") disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 7px"
                           text "重置" font-size=10 color=p.muted
-                    column gap=4
-                      text `候选文字 (${preview.editor.mobileCandBarFg != "" ? preview.editor.mobileCandBarFg : "跟随"})` font-size=11 font-weight=600 color=p.muted
+                    column gap=5 padding="9px 10px" border-radius=11 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      row gap=6 align-items="center"
+                        view width=13 height=13 border-radius=4 background-color=(preview.editor.mobileCandBarFg != "" ? preview.editor.mobileCandBarFg : preview.keyboard.candFg) border-width=1 border-style="solid" border-color=p.hairlineStrong
+                        text `候选文字 (${preview.editor.mobileCandBarFg != "" ? preview.editor.mobileCandBarFg : "跟随"})` font-size=11 font-weight=600 color=p.ink
                       row gap=5 align-items="center"
                         input value=mobCandBarFgDraft input=editMobCandBarFg submit=applyMobCandBarFg placeholder="#F8FAFC" aria-label="候选栏文字色" flex=1 min-width=0 height=26 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                        button press=applyMobCandBarFg disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
+                        button press=applyMobCandBarFg disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 8px"
                           text "设" font-size=10 font-weight=600 color=p.ink
-                        button press=setMobCandBarFg("") disabled=busy background-color=p.controlBg border-radius=7 padding="4px 7px"
+                        button press=setMobCandBarFg("") disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 7px"
                           text "重置" font-size=10 color=p.muted
-                    column gap=4
-                      text `首选底色 (${preview.editor.mobileCandSelBg != "" ? preview.editor.mobileCandSelBg : "跟随"})` font-size=11 font-weight=600 color=p.muted
+                    column gap=5 padding="9px 10px" border-radius=11 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      row gap=6 align-items="center"
+                        view width=13 height=13 border-radius=4 background-color=(preview.editor.mobileCandSelBg != "" ? preview.editor.mobileCandSelBg : preview.keyboard.candSelBg) border-width=1 border-style="solid" border-color=p.hairlineStrong
+                        text `首选底色 (${preview.editor.mobileCandSelBg != "" ? preview.editor.mobileCandSelBg : "跟随"})` font-size=11 font-weight=600 color=p.ink
                       row gap=5 align-items="center"
                         input value=mobCandSelBgDraft input=editMobCandSelBg submit=applyMobCandSelBg placeholder="#2563EB" aria-label="候选首选底色" flex=1 min-width=0 height=26 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                        button press=applyMobCandSelBg disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
+                        button press=applyMobCandSelBg disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 8px"
                           text "设" font-size=10 font-weight=600 color=p.ink
-                        button press=setMobCandSelBg("") disabled=busy background-color=p.controlBg border-radius=7 padding="4px 7px"
+                        button press=setMobCandSelBg("") disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 7px"
                           text "重置" font-size=10 color=p.muted
-                    column gap=4
-                      text `首选文字 (${preview.editor.mobileCandSelFg != "" ? preview.editor.mobileCandSelFg : "跟随"})` font-size=11 font-weight=600 color=p.muted
+                    column gap=5 padding="9px 10px" border-radius=11 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      row gap=6 align-items="center"
+                        view width=13 height=13 border-radius=4 background-color=(preview.editor.mobileCandSelFg != "" ? preview.editor.mobileCandSelFg : preview.keyboard.candSelFg) border-width=1 border-style="solid" border-color=p.hairlineStrong
+                        text `首选文字 (${preview.editor.mobileCandSelFg != "" ? preview.editor.mobileCandSelFg : "跟随"})` font-size=11 font-weight=600 color=p.ink
                       row gap=5 align-items="center"
                         input value=mobCandSelFgDraft input=editMobCandSelFg submit=applyMobCandSelFg placeholder="#FFFFFF" aria-label="候选首选文字色" flex=1 min-width=0 height=26 padding="0 8px" border-radius=7 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline color=p.ink font-size=11
-                        button press=applyMobCandSelFg disabled=busy background-color=p.controlBg border-radius=7 padding="4px 8px"
+                        button press=applyMobCandSelFg disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 8px"
                           text "设" font-size=10 font-weight=600 color=p.ink
-                        button press=setMobCandSelFg("") disabled=busy background-color=p.controlBg border-radius=7 padding="4px 7px"
+                        button press=setMobCandSelFg("") disabled=busy background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 7px"
                           text "重置" font-size=10 color=p.muted
 
           // SUB-TAB 3: MOBILE KEYBOARD LAYOUT LIBRARY + FULL VISUAL LAYOUT EDITOR (CN / EN asciiRows / 4-Way Swipes / Top+Bottom Hints!)
