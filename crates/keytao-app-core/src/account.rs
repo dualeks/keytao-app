@@ -105,6 +105,24 @@ pub(crate) const API_BASE: &'static str = match option_env!("KEYTAO_DEV_API_BASE
     None => "https://keytao.rea.ink",
 };
 
+pub(crate) fn sync_prediction_auth(root: &Path, token: Option<&str>) {
+    let path = root.join("cloud-prediction-auth.json");
+    let write = |token| -> Result<(), CoreError> {
+        let mut temporary = tempfile::NamedTempFile::new_in(root)?;
+        serde_json::to_writer(
+            temporary.as_file_mut(),
+            &serde_json::json!({"auth_token": token, "api_base": API_BASE}),
+        )?;
+        temporary.as_file().sync_all()?;
+        temporary.persist(&path).map_err(|error| error.error)?;
+        Ok(())
+    };
+    if token.is_none_or(|token| write(token).is_err()) {
+        // Fail closed if a new credential cannot replace the previous one.
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 const fn is_loopback_api_base(base: &str) -> bool {
     let Some((b"http://127.0.0.1:" | b"http://localhost:", mut rest)) =
         base.as_bytes().split_at_checked("http://localhost:".len())

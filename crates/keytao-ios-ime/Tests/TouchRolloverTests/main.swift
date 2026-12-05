@@ -157,6 +157,13 @@ final class CADisplayLink: NSObject {
     func invalidate() {}
 }
 struct HarnessConfig { var swipeThresholdDp: CGFloat = 34 }
+struct HarnessTheme {
+    struct Mobile {
+        struct Keyboard { let resolvedKeyPressDuration = KeyTaoMotion.keyPressDuration }
+        let keyboard = Keyboard()
+    }
+    let mobile = Mobile()
+}
 enum TouchNavigationDestination { case reset(String?) }
 final class TouchDelegate {
     var events: [KeyTaoChordKeyEvent] = []
@@ -181,6 +188,7 @@ final class KeyTaoIOSKeyboardView: NSObject {
     var stackOffsets: [Int: CGFloat] = [:]
     var hasActiveComposition = false
     var config = HarnessConfig()
+    let theme = HarnessTheme()
     let keyHitLayout = KeyTaoImmediateHitLayout<KeyRect>()
     var keyRects: [KeyRect] {
         get { keyHitLayout.items }
@@ -275,6 +283,8 @@ final class ContextResetHarness {
     func cancelBackspaceSelection() {}
     func resetClipboardState() {}
     func clearHostMarkedText() {}
+    func invalidateCloudPredictionContext() {}
+    func updateKeyboardState() { keyboardView?.update(state: currentState) }
 }
 
 for resetNavigation in [false, true] {

@@ -333,6 +333,15 @@ final class KeyTaoIOSKeyboardView: UIView {
     private var keyGlassBackdrop: UIImageView?
     private var keyGlassViews: [UIVisualEffectView] = []
     private let dismissKeyboardButton = UIButton(type: .system)
+    var replacesToolbarWithCloudBar = false {
+        didSet {
+            if oldValue != replacesToolbarWithCloudBar { invalidateLayoutAndDisplay() }
+        }
+    }
+
+    var allowsCloudBar: Bool {
+        !functionPanelActive && !isEmojiSearching && !usesFullHeightSymbolKeyboard()
+    }
     private static let backgroundImageQueue = DispatchQueue(label: "ink.rea.keytao.keyboard.background", qos: .utility)
     private var state: KeyTaoImeState
     private var layoutPresentation = KeyTaoIOSKeyboardLayoutPresentation(
@@ -2892,9 +2901,10 @@ final class KeyTaoIOSKeyboardView: UIView {
             x: candidateBarContentWidth, y: 0, width: bounds.width - candidateBarContentWidth,
             height: config.candidateBarHeightDp
         )
-        dismissKeyboardButton.isHidden = barContent == .fullHeightSymbolKeyboard
+        dismissKeyboardButton.isHidden = replacesToolbarWithCloudBar || barContent == .fullHeightSymbolKeyboard
         candidateExpandRect = barContent == .candidates ? expandButtonRect() : nil
-        toolbarRects = barContent == .functionPanel || barContent == .toolbar ? toolbarLayout() : []
+        toolbarRects = !replacesToolbarWithCloudBar && (barContent == .functionPanel || barContent == .toolbar)
+            ? toolbarLayout() : []
         switch barContent {
         case .candidates:
             layoutInlineCandidateBar()
@@ -3266,6 +3276,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func drawCandidateBar() {
+        guard !replacesToolbarWithCloudBar else { return }
         let barHeight = config.candidateBarHeightDp
         let content = candidateBarContent()
         if candidateBackdrop?.isHidden != false && keyGlassBackdrop?.isHidden != false {
@@ -6818,8 +6829,8 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         let source = !expandedCandidates.isEmpty
             ? expandedCandidates
-            : (!state.candidates.isEmpty
-                ? state.candidates
+            : (!state.nativeCandidates.isEmpty
+                ? Array(state.nativeCandidates)
                 : state.candidatePanel.candidates.map {
                     KeyTaoCandidate(
                         text: $0.text,

@@ -9333,11 +9333,17 @@ impl ImeRuntimeSession {
         global: bool,
         commits: &mut PredictionCommits,
     ) -> Option<ImeState> {
-        if commits.composing_candidate(index).is_some() {
+        // iOS uses page indices for cloud chips and global indices for expanded native candidates.
+        let select_cloud = !cfg!(target_os = "ios") || !global;
+        if select_cloud && commits.composing_candidate(index).is_some() {
+            commits.space = cfg!(target_os = "ios");
             return self.select_composing_prediction(index, commits);
         }
-        if let Some(state) = self.select_prediction(index) {
-            return Some(state);
+        if select_cloud {
+            if let Some(state) = self.select_prediction(index) {
+                commits.space = cfg!(target_os = "ios");
+                return Some(state);
+            }
         }
         let mut raw = None;
         if let Some(result) = self.decide_package_menu(

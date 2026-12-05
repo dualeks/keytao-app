@@ -157,6 +157,7 @@ final class MarkedTextHarness {
     var inputContextGeneration: UInt64 = 0
     var currentState = KeyTaoImeState.empty
     var keyboardView: KeyboardViewStub? = KeyboardViewStub()
+    func updateCloudBar() {}
     var baseKeyboardConfig: ConfigStub?
     var backspaceRestoreStack: [String] = []
     var markedTextOwnership = KeyTaoMarkedTextOwnership()
@@ -351,6 +352,23 @@ for model in hostModels {
     x8.key(committed: "啊", preedit: "")
     expect(model, "X8 chain then space", x8.textDocumentProxy.rendered, "你好我们啊|")
 }
+
+let idleCloud = KeyTaoImeState.decode(json: #"{"prediction":true,"candidates":[{"text":"next"}]}"#)!
+precondition(!idleCloud.hasComposition && idleCloud.nativeCandidates.isEmpty)
+precondition(idleCloud.cloudCandidates.map(\.index) == [0])
+
+let fusedCloud = KeyTaoImeState.decode(json: """
+    {"preedit":"ab","cloud_start":1,"cloud_focused":true,
+     "candidates":[{"text":"local"},{"text":"cloud"}],
+     "candidatePanel":{"candidates":[
+        {"index":0,"label":"1","text":"local","selected":false},
+        {"index":1,"label":"2","text":"cloud","selected":true}],
+        "navigation":{"canGoPrevious":false,"canGoNext":false}}}
+    """)!
+precondition(fusedCloud.hasComposition && fusedCloud.cloudFocused)
+precondition(fusedCloud.nativeCandidates.map(\.text) == ["local"])
+precondition(fusedCloud.candidatePanel.candidates.map(\.text) == ["local"])
+precondition(fusedCloud.cloudCandidates.map(\.index) == [1])
 
 if failures.isEmpty {
     print("marked text tests passed (\(assertions) assertions, \(hostModels.count) host models)")

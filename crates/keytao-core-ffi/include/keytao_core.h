@@ -207,6 +207,25 @@ void keytao_set_focused_session(void *session);
 void keytao_set_state_callback(void (*cb)(void*), void *ctx);
 
 /**
+ * Register async prediction notifications using the same slot as keytao_set_state_callback.
+ */
+void keytao_set_prediction_callback(void (*cb)(void*), void *ctx);
+
+/**
+ * Install a process-wide provider, or clear it with a null predict function.
+ * Both functions run on the prediction worker. The request is borrowed for
+ * the duration of the call. Return null or a JSON array string.
+ *
+ * # Safety
+ * The callbacks and context must remain valid for any in-flight calls after
+ * replacement. Each non-null response must be a NUL-terminated string owned
+ * by the provider and valid until freed with `free`.
+ */
+void keytao_set_custom_prediction_provider(char *(*predict)(const char*, void*),
+                                           void (*free)(char*),
+                                           void *ctx);
+
+/**
  * Clear prediction history and invalidate any visible or pending predictions.
  */
 void keytao_clear_prediction_context(void);

@@ -903,6 +903,21 @@ final class KeyTaoIOSEngine {
         return lastState
     }
 
+    static func configureCloudPrediction(authFile: URL?) {
+        guard let generation = KeyTaoIOSCloudPredictionClient.shared.configure(authFile: authFile) else { return }
+        if authFile == nil {
+            keytao_set_custom_prediction_provider(nil, nil, nil)
+        } else {
+            // The context is an opaque generation number. No Swift object crosses the ABI.
+            keytao_set_custom_prediction_provider({ request, context in
+                guard let request else { return nil }
+                return KeyTaoIOSCloudPredictionClient.shared.predict(
+                    Data(bytes: request, count: strlen(request)), generation: UInt(bitPattern: context)
+                )
+            }, { response in free(response) }, UnsafeMutableRawPointer(bitPattern: generation))
+        }
+    }
+
     func processKey(_ keyCode: UInt32, modifiers: UInt32 = 0) -> KeyTaoImeState {
         guard let session, let state = decodeState(keytao_session_process_key_json(session, keyCode, modifiers)) else {
             return KeyTaoImeState.empty

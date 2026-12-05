@@ -76,6 +76,7 @@ pub(crate) fn initialize(config: BridgeConfig) -> Result<BridgeInfo, String> {
     let _operation = keytao_core::runtime_log::AppOperation::start("bridge_initialize");
     let events = Arc::new(BridgeEvents::default());
     let core = Core::new(env, events.clone()).map_err(|error| error.to_string())?;
+    core.set_ios_prediction_auth_root(root.clone());
     core.initialize_onboarding(Some(root.clone()))
         .map_err(|error| error.to_string())?;
     #[cfg(target_os = "windows")]

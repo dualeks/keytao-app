@@ -110,6 +110,7 @@ pub struct Core {
     runtime: AppRuntime,
     sink: Arc<dyn EventSink>,
     state: Mutex<AppState>,
+    prediction_auth_root: Mutex<Option<PathBuf>>,
     download_cancel: tokio::sync::watch::Sender<u64>,
     app_update_package: tokio::sync::Mutex<Option<update::VerifiedPackage>>,
     recovered_state_file: Option<PathBuf>,
@@ -170,6 +171,7 @@ impl Core {
             runtime,
             sink,
             state: Mutex::new(state),
+            prediction_auth_root: Mutex::default(),
             download_cancel,
             app_update_package: tokio::sync::Mutex::new(None),
             recovered_state_file,
@@ -226,6 +228,18 @@ impl Core {
 
     pub fn state(&self) -> AppState {
         self.lock_state().clone()
+    }
+
+    pub fn set_ios_prediction_auth_root(&self, root: PathBuf) {
+        if self.env.platform == Platform::Ios {
+            let state = self.lock_state();
+            let mut auth_root = self
+                .prediction_auth_root
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            account::sync_prediction_auth(&root, state.auth_token.as_deref());
+            *auth_root = Some(root);
+        }
     }
 
     /// Classify fresh/recovered state once a local IME root can be resolved.
@@ -293,6 +307,15 @@ impl Core {
         }
         if next != *state {
             next.save(&self.env.data_dir)?;
+            if next.auth_token != state.auth_token {
+                let root = self
+                    .prediction_auth_root
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if let Some(root) = root.as_deref() {
+                    account::sync_prediction_auth(root, next.auth_token.as_deref());
+                }
+            }
             *state = next;
         }
         Ok(())

@@ -22,7 +22,7 @@ fi
     printf 'import Foundation\nextension MarkedTextHarness {\n'
     for decl in 'private var hostMarkedTextEnabled: Bool {' 'private func withHostTextMutation<' \
         'private func insertHostText(' 'private func updateHostMarkedText(' 'private func clearHostMarkedText(' \
-        'private func apply(_ state: KeyTaoImeState)' 'private func inputContextIsCurrent(' \
+        'private func apply(_ state: KeyTaoImeState)' 'private func updateKeyboardState(' 'private func inputContextIsCurrent(' \
         'private func scheduleHostMarkedText(' 'private func flushPendingHostInsert('; do
         body="$(sed -n "/^    $decl/,/^    }/p" "$CONTROLLER")"
         if [ -z "$body" ]; then

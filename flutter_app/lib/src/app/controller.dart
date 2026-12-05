@@ -2707,6 +2707,7 @@ class AppController extends ChangeNotifier {
           candidatePageSize = await core.getCandidatePageSize();
         }),
       if (info.platform == BridgePlatform.macOs ||
+          isIos ||
           (isAndroid && storageReady))
         read(() async {
           final previous = cloudPredictionSettings;

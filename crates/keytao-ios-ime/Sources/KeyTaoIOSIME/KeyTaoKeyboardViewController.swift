@@ -93,6 +93,11 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     private var layoutSideButton: UIButton?
     private var inputModeSwitchButton: UIButton?
     private var heightConstraint: NSLayoutConstraint?
+    private static weak var predictionOwner: KeyTaoKeyboardViewController?
+    private let cloudBar = KeyTaoIOSCloudBar()
+    private var cloudBarHeight: NSLayoutConstraint?
+    private var keyboardCloudInset: NSLayoutConstraint?
+    private var predictionAccess = false
     private var keyboardWidthConstraint: NSLayoutConstraint?
     private var keyboardHeightConstraint: NSLayoutConstraint?
     private var keyboardLeadingConstraint: NSLayoutConstraint?
@@ -253,12 +258,24 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         self.view.addSubview(sideButton)
         self.view.addSubview(switchButton)
         container.addSubview(view)
+        cloudBar.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(cloudBar)
+        let keyboardCloudInset = view.topAnchor.constraint(equalTo: container.topAnchor)
+        let cloudBarHeight = cloudBar.heightAnchor.constraint(equalToConstant: KeyTaoIOSCloudBar.height)
+        self.keyboardCloudInset = keyboardCloudInset
+        self.cloudBarHeight = cloudBarHeight
         NSLayoutConstraint.activate([
             view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            view.topAnchor.constraint(equalTo: container.topAnchor),
+            keyboardCloudInset,
             view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            cloudBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            cloudBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            cloudBar.topAnchor.constraint(equalTo: container.topAnchor),
+            cloudBarHeight,
         ])
+        cloudBar.onSelect = { [weak self] candidate in self?.selectCloudCandidate(candidate) }
+        cloudBar.onDismiss = { [weak self] in self?.dismissCloudPrediction() }
         currentTheme = theme
         currentThemeCacheKey = resolvedTheme.cacheKey
         keyboardContainer = container
@@ -284,6 +301,11 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         }
         super.viewWillAppear(animated)
         keyboardVisible = true
+        Self.predictionOwner = self
+        keytao_set_prediction_callback({ _ in
+            DispatchQueue.main.async { KeyTaoKeyboardViewController.predictionOwner?.refreshCloudPrediction() }
+        }, nil)
+        refreshCloudPredictionAccess(force: true)
         watchAlgorithmControl()
         hiddenMemoryReleaseWorkItem?.cancel()
         hiddenMemoryReleaseWorkItem = nil
@@ -307,7 +329,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         updateThemeForCurrentAppearance(systemColorScheme: systemColorScheme)
         applyHostTraits()
         startRuntimeIfNeeded()
-        keyboardView?.update(state: currentState)
+        updateKeyboardState()
     }
 
     public override func viewWillDisappear(_ animated: Bool) {
@@ -319,6 +341,12 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         }
         super.viewWillDisappear(animated)
         keyboardVisible = false
+        if Self.predictionOwner === self {
+            Self.predictionOwner = nil
+            keytao_set_prediction_callback(nil, nil)
+            KeyTaoIOSEngine.configureCloudPrediction(authFile: nil)
+        }
+        predictionAccess = false
         if let clipboardChangeObserver { NotificationCenter.default.removeObserver(clipboardChangeObserver) }
         clipboardChangeObserver = nil
         keyboardView?.clearActiveTouches()
@@ -460,6 +488,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        refreshCloudPredictionAccess()
         applyKeyboardPresentationIfOrientationChanged()
         updateKeyboardPositionConstraints()
         updateLayoutSideButton()
@@ -508,6 +537,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             releaseMemoryIfNeeded()
         }
         keyboardView?.releaseChordTouches()
+        invalidateCloudPredictionContext()
         inputContextGeneration &+= 1
         inputDocumentIdentifier = currentDocumentIdentifier()
         // Cold-start keystrokes belong to the context where they were queued.
@@ -526,11 +556,11 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         }
         guard engine.nativeReady else {
             currentState = currentState.withoutTransientCommit()
-            keyboardView?.update(state: currentState)
+            updateKeyboardState()
             return
         }
         currentState = engine.reset().withoutTransientCommit()
-        keyboardView?.update(state: currentState)
+        updateKeyboardState()
     }
 
     /// Host notifications can arrive after the proxy has already switched.
@@ -570,6 +600,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     }
 
     func keyboardView(_ view: KeyTaoIOSKeyboardView, didTriggerChordKey event: KeyTaoChordKeyEvent) {
+        refreshCloudPredictionAccess()
+        if !event.released, currentState.prediction { dismissCloudPrediction() }
         // Release before a context reset: the ending touch has already left the view's held-key store.
         let result = engine.processKey(event.key, modifiers: event.modifiers)
         if !resettingInputContext, refreshInputDocumentIfNeeded() {
@@ -583,6 +615,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
 
     private func performCommand(_ command: KeyTaoKeyCommand) {
         refreshInputDocumentIfNeeded()
+        refreshCloudPredictionAccess()
+        if currentState.prediction { dismissCloudPrediction() }
         defer { releaseMemoryIfNeeded() }
         if runtimeReleased && (command.requiresInstalledSchema || command.type == KeyTaoCommandType.rimeMenu) {
             startRuntimeIfNeeded()
@@ -1140,8 +1174,9 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         let presented = presentedKeyboardConfig(settingsConfig, state: normalized, presentation: presentation)
         keyboardView.update(settingsConfig: settingsConfig)
         keyboardView.update(config: presented)
+        if currentState.prediction { cloudBarHeight?.constant = max(KeyTaoIOSCloudBar.height, presented.candidateBarHeightDp) }
         let keyboardHeight = presented.effectiveKeyboardHeightDp + presented.candidateBarHeightDp
-            + keyboardView.emojiSearchExtraHeight
+            + keyboardView.emojiSearchExtraHeight + (keyboardCloudInset?.constant ?? 0)
         keyboardHeightConstraint?.constant = keyboardHeight
         let margin = presentation.isCompact ? config.floating.marginDp : 0
         heightConstraint?.constant = keyboardHeight + (presentation.isCompact ? margin * 2 : 0)
@@ -1528,7 +1563,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         clearHostMarkedText()
         guard inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return }
         currentState = engine.nativeReady ? engine.state().withoutTransientCommit() : currentState.withoutTransientCommit()
-        keyboardView?.update(state: currentState)
+        updateKeyboardState()
     }
 
     private func handleEnter() {
@@ -2070,7 +2105,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         _ = engine.reset()
         clearHostMarkedText()
         currentState = engine.nativeReady ? engine.state().withoutTransientCommit() : currentState.withoutTransientCommit()
-        keyboardView?.update(state: currentState)
+        updateKeyboardState()
     }
 
     /// Reading `UIPasteboard.general.string` needs Full Access, and since iOS 16
@@ -2372,7 +2407,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             lastCommittedText = hostTraits.isSensitive ? nil : text
         }
         currentState = engine.nativeReady ? engine.state().withoutTransientCommit() : currentState.withoutTransientCommit()
-        keyboardView?.update(state: currentState)
+        updateKeyboardState()
         keyboardView?.didCommitDirectInput()
     }
 
@@ -2395,9 +2430,101 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         currentState = state.withoutTransientCommit()
         updateHostMarkedText()
         guard inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return }
-        keyboardView?.update(state: currentState)
+        updateKeyboardState()
         if let hint = state.switchHint, !hint.isEmpty {
             keyboardView?.showSwitchHint(hint)
+        }
+    }
+
+    private func updateKeyboardState() {
+        keyboardView?.update(state: currentState)
+        updateCloudBar()
+    }
+
+    private func refreshCloudPredictionAccess(force: Bool = false) {
+        guard keyboardVisible, Self.predictionOwner === self else { return }
+        let allowed = hasFullAccess
+        guard force || allowed != predictionAccess else { return }
+        predictionAccess = allowed
+        let file = allowed ? KeyTaoIOSAppGroup.resolve()?.predictionAuthFile : nil
+        KeyTaoIOSEngine.configureCloudPrediction(authFile: file)
+        if file == nil, currentState.prediction || currentState.cloudStart != nil {
+            currentState = engine.state().withoutTransientCommit()
+            updateKeyboardState()
+        }
+    }
+
+    private func refreshCloudPrediction() {
+        refreshCloudPredictionAccess()
+        guard keyboardVisible, predictionAccess, inputAvailable, engine.nativeReady,
+              !resettingInputContext, !hostTraits.bypassesRime,
+              refreshInputDocumentIfNeeded() else { return }
+        let state = engine.state().withoutTransientCommit()
+        guard state != currentState,
+              state.prediction || state.cloudStart != nil || currentState.prediction || currentState.cloudStart != nil
+        else { return }
+        currentState = state
+        updateKeyboardState()
+    }
+
+    private func selectCloudCandidate(_ candidate: KeyTaoCandidate) {
+        refreshCloudPredictionAccess()
+        guard predictionAccess, keyboardVisible, inputAvailable, refreshInputDocumentIfNeeded(),
+              let index = candidate.index,
+              engine.state().cloudCandidates.contains(candidate) else { return }
+        apply(engine.selectCandidate(index))
+    }
+
+    private func dismissCloudPrediction() {
+        invalidateCloudPredictionContext()
+        currentState = engine.state().withoutTransientCommit()
+        updateKeyboardState()
+    }
+
+    private func invalidateCloudPredictionContext() {
+        if Self.predictionOwner === self { keytao_clear_prediction_context() }
+    }
+
+    private func updateCloudBar() {
+        guard let keyboardView, let keyboardCloudInset else { return }
+        let candidates = keyboardVisible && predictionAccess && inputAvailable
+            && !hostTraits.bypassesRime && keyboardView.allowsCloudBar
+            ? currentState.cloudCandidates : []
+        let postCommit = currentState.prediction && !candidates.isEmpty
+        let fused = !candidates.isEmpty && !currentState.nativeCandidates.isEmpty
+        let inset = fused ? KeyTaoIOSCloudBar.height : 0
+        let delta = inset - keyboardCloudInset.constant
+        let visible = postCommit || fused
+        let animate = delta != 0 && keyboardVisible && !UIAccessibility.isReduceMotionEnabled
+        keyboardView.replacesToolbarWithCloudBar = postCommit
+        if visible {
+            cloudBar.update(candidates: candidates, postCommit: postCommit, theme: currentTheme)
+            if cloudBar.isHidden { cloudBar.alpha = animate ? 0 : 1 }
+            cloudBar.isHidden = false
+        } else if !animate {
+            cloudBar.isHidden = true
+        }
+        cloudBar.isUserInteractionEnabled = visible
+        cloudBarHeight?.constant = postCommit
+            ? max(KeyTaoIOSCloudBar.height, keyboardView.currentConfig().candidateBarHeightDp)
+            : KeyTaoIOSCloudBar.height
+        guard delta != 0 else {
+            if visible { cloudBar.alpha = 1 }
+            return
+        }
+        keyboardCloudInset.constant = inset
+        if let keyboardHeightConstraint { keyboardHeightConstraint.constant += delta }
+        if let heightConstraint { heightConstraint.constant += delta }
+        if animate {
+            UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+                self.cloudBar.alpha = visible ? 1 : 0
+                self.view.layoutIfNeeded()
+            }, completion: { [weak self] _ in
+                guard let self, !self.cloudBar.isUserInteractionEnabled else { return }
+                self.cloudBar.isHidden = true
+            })
+        } else {
+            view.layoutIfNeeded()
         }
     }
 
@@ -2633,7 +2760,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
                 updateUnavailableRimeOptions()
             }
         }
-        keyboardView?.update(state: currentState)
+        updateKeyboardState()
     }
 
     private var configuredEnglishMode: String {
@@ -2779,7 +2906,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             bypassAsciiActive = false
             currentState = engine.setAsciiMode(asciiModeBeforeBypass).withoutTransientCommit()
         }
-        keyboardView?.update(state: currentState)
+        updateKeyboardState()
     }
 
     private func updateThemeForCurrentAppearance(systemColorScheme: KeyTaoEffectiveColorScheme? = nil) {
@@ -2793,6 +2920,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         currentThemeCacheKey = resolved.cacheKey
         applyInterfaceStyle(for: theme)
         keyboardView?.update(theme: theme)
+        updateCloudBar()
         updateLayoutAppearance()
         updateLayoutSideButton()
     }
@@ -2870,7 +2998,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         )
         keyboardHeightConstraint = container.heightAnchor.constraint(
             equalToConstant: presentedConfig.effectiveKeyboardHeightDp + presentedConfig.candidateBarHeightDp
-                + keyboardView.emojiSearchExtraHeight
+                + keyboardView.emojiSearchExtraHeight + (keyboardCloudInset?.constant ?? 0)
         )
         keyboardLeadingConstraint = container.leadingAnchor.constraint(
             equalTo: self.view.leadingAnchor
@@ -2883,6 +3011,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             equalToConstant: presentedConfig.effectiveKeyboardHeightDp
                 + presentedConfig.candidateBarHeightDp
                 + keyboardView.emojiSearchExtraHeight
+                + (keyboardCloudInset?.constant ?? 0)
                 + (presentation.isCompact ? margin * 2 : 0)
         )
         heightConstraint?.priority = .defaultHigh
@@ -2897,6 +3026,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
                 .compactMap { $0 }
         )
         container.configure(state: normalized, presentation: presentation)
+        updateCloudBar()
         self.view.layoutIfNeeded()
         updateKeyboardPositionConstraints()
         updateLayoutAppearance()

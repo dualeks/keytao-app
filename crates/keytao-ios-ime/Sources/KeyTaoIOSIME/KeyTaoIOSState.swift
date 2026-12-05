@@ -80,9 +80,24 @@ public struct KeyTaoImeState: Codable, Equatable {
     public var schemaName: String
     public var accepted: Bool
     public var candidatePanel: KeyTaoPanelModel
+    public var prediction = false
+    public var cloudStart: Int?
+    public var cloudFocused = false
 
     public var hasComposition: Bool {
-        !preedit.isEmpty || !candidates.isEmpty || !candidatePanel.candidates.isEmpty
+        !prediction && (!preedit.isEmpty || !candidates.isEmpty || !candidatePanel.candidates.isEmpty)
+    }
+
+    var nativeCandidates: ArraySlice<KeyTaoCandidate> {
+        candidates.prefix(prediction ? 0 : cloudStart ?? candidates.count)
+    }
+
+    var cloudCandidates: [KeyTaoCandidate] {
+        guard let start = prediction ? 0 : cloudStart,
+              candidates.indices.contains(start) else { return [] }
+        return candidates[start...].enumerated().map { offset, candidate in
+            KeyTaoCandidate(text: candidate.text, comment: nil, index: start + offset)
+        }
     }
 
     var isPackageSwitcher: Bool {
@@ -134,6 +149,9 @@ public struct KeyTaoImeState: Codable, Equatable {
         case schemaName
         case accepted
         case candidatePanel
+        case prediction
+        case cloudStart = "cloud_start"
+        case cloudFocused = "cloud_focused"
     }
 
     // Decoded field by field so that a runtime that adds or drops a key in the
@@ -160,6 +178,15 @@ public struct KeyTaoImeState: Codable, Equatable {
         schemaName = Self.field(container, .schemaName, empty.schemaName)
         accepted = Self.field(container, .accepted, empty.accepted)
         candidatePanel = Self.field(container, .candidatePanel, empty.candidatePanel)
+        prediction = Self.field(container, .prediction, false)
+        cloudStart = (try? container.decodeIfPresent(Int.self, forKey: .cloudStart))
+            .flatMap { $0 >= 0 && $0 < candidates.count ? $0 : nil }
+        cloudFocused = Self.field(container, .cloudFocused, false)
+        if prediction {
+            candidatePanel = .empty
+        } else if let cloudStart {
+            candidatePanel.candidates.removeAll { $0.index >= cloudStart }
+        }
     }
 
     private static func field<Value: Decodable>(
