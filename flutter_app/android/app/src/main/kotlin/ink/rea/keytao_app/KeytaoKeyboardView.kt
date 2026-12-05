@@ -972,7 +972,16 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun updateState(next: KeytaoImeState) {
+    var onCloudStateChanged: ((KeytaoImeState) -> Unit)? = null
+
+    fun updateState(fullState: KeytaoImeState) {
+        onCloudStateChanged?.invoke(fullState)
+        val next = if (fullState.prediction || fullState.cloudStart != null) {
+            fullState.copy(
+                candidates = fullState.nativeCandidates,
+                candidatePanel = fullState.nativeCandidatePanel,
+            )
+        } else fullState
         val wasEnglish = isEnglishMode
         if (next.isPackageSwitcher && functionPanelActive) closeCandidatePanel()
         val started = if (candidatePanelExpanded) System.nanoTime() else 0L

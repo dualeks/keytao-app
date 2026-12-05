@@ -581,7 +581,7 @@ class _SettingsCardState extends State<SettingsCard> {
               _candidateSettings(),
             if (c.isMobile) ..._mobile(context),
             ...widget.inputCells,
-            if (c.info.platform == BridgePlatform.macOs)
+            if (c.info.platform == BridgePlatform.macOs || c.isAndroid)
               HairlineGridCell(child: _cloudPrediction(context)),
           ],
         ),

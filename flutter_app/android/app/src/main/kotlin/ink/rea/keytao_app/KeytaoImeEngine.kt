@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import java.io.File
 import java.io.RandomAccessFile
@@ -86,6 +88,9 @@ class KeytaoImeEngine(context: Context) {
         private set
     @Volatile var onSchemaLogoChanged: (() -> Unit)? = null
     @Volatile var onReloadStarted: (() -> ((Long) -> Unit))? = null
+    @Volatile var onPredictionChanged: (() -> Unit)? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var predictionCallback: Runnable? = null
 
     /**
      * Everything that touches the filesystem or librime runs here: the IME main
@@ -256,6 +261,15 @@ class KeytaoImeEngine(context: Context) {
     }
 
     @Synchronized
+    fun triggerArmedPrediction(): Boolean =
+        nativeReady && session != 0L && KeytaoNativeBridge.nativeTriggerArmedPrediction(session)
+
+    @Synchronized
+    fun invalidatePredictionContext() {
+        if (nativeReady && session != 0L) KeytaoNativeBridge.nativeInvalidatePredictionContext(session)
+    }
+
+    @Synchronized
     fun drainPendingState(expectedSession: Long): KeytaoImeState? {
         if (closed || session != expectedSession) return null
         val state = KeytaoNativeBridge.drainPendingState(session)
@@ -302,8 +316,8 @@ class KeytaoImeEngine(context: Context) {
     }
 
     @Synchronized
-    fun selectCandidateGlobal(index: Int): KeytaoImeState {
-        val state = KeytaoNativeBridge.selectCandidateGlobal(session, index)
+    fun selectCandidateGlobal(index: Int, nativeOnly: Boolean = false): KeytaoImeState {
+        val state = KeytaoNativeBridge.selectCandidateGlobal(session, index, nativeOnly)
             ?.let { stableSchemaState(it) }
             ?: return KeytaoImeState.empty(asciiMode = lastState.asciiMode)
         lastState = state.withoutTransientCommit()
@@ -562,6 +576,8 @@ class KeytaoImeEngine(context: Context) {
     @Synchronized
     fun close() {
         closed = true
+        onPredictionChanged = null
+        predictionCallback = null
         nativeReady = false
         KeytaoNativeBridge.destroySession(session)
         session = 0L
@@ -617,6 +633,22 @@ class KeytaoImeEngine(context: Context) {
             }
             if (session != 0L && (!inputPolicyComposing || !inputPolicyLearning)) {
                 KeytaoNativeBridge.setInputPolicy(session, inputPolicyComposing, inputPolicyLearning)
+            }
+            if (sessionCreated && onPredictionChanged != null) {
+                val activeSession = session
+                val callback = object : Runnable {
+                    override fun run() {
+                        mainHandler.post {
+                            if (!closed && session == activeSession && predictionCallback === this) {
+                                onPredictionChanged?.invoke()
+                            }
+                        }
+                    }
+                }
+                predictionCallback = callback
+                KeytaoNativeBridge.nativeConfigurePrediction(
+                    activeSession, KeytaoAndroidPaths.appDataDir(appContext).absolutePath, callback,
+                )
             }
             lastState = KeytaoNativeBridge.sessionState(session)
                 ?.let { stableSchemaState(it) }

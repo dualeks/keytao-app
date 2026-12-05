@@ -71,9 +71,33 @@ data class KeytaoImeState(
     val candidatePanel: KeytaoPanelModel = KeytaoPanelModel(),
     val modifierTapKeys: List<Int> = emptyList(),
     val switchHint: String? = null,
+    val prediction: Boolean = false,
+    val cloudStart: Int? = null,
+    val cloudFocused: Boolean = false,
 ) {
     val hasComposition: Boolean
-        get() = preedit.isNotEmpty() || candidates.isNotEmpty()
+        get() = !prediction && (preedit.isNotEmpty() || candidates.isNotEmpty())
+
+    val nativeCandidates: List<KeytaoCandidate>
+        get() = when {
+            prediction -> emptyList()
+            cloudStart != null -> candidates.take(cloudStart)
+            else -> candidates
+        }
+
+    val cloudCandidates: List<KeytaoCandidate>
+        get() = when {
+            prediction -> candidates
+            cloudStart != null -> candidates.drop(cloudStart)
+            else -> emptyList()
+        }
+
+    val nativeCandidatePanel: KeytaoPanelModel
+        get() = when {
+            prediction -> KeytaoPanelModel()
+            cloudStart != null -> candidatePanel.copy(candidates = candidatePanel.candidates.take(cloudStart))
+            else -> candidatePanel
+        }
 
     val isPackageSwitcher: Boolean
         get() = schemaId == ".keytao_packages"
@@ -111,6 +135,9 @@ data class KeytaoImeState(
                         List(keys.length()) { keys.optInt(it) }
                     }.orEmpty(),
                     switchHint = root.optionalString("switchHint"),
+                    prediction = root.optBoolean("prediction"),
+                    cloudStart = root.optInt("cloud_start", -1).takeIf { it >= 0 },
+                    cloudFocused = root.optBoolean("cloud_focused"),
                 )
             }.getOrNull()
         }

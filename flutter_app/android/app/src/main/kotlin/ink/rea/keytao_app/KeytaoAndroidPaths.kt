@@ -105,6 +105,8 @@ object KeytaoAndroidPaths {
 
     fun isUserRootResolved(): Boolean = cachedRoot != null
 
+    fun appDataDir(context: Context): File = context.dataDir
+
     @Synchronized
     internal fun retryResolution() { lastFailedRootAttemptNs = null }
 

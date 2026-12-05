@@ -301,10 +301,10 @@ object KeytaoNativeBridge {
     fun rawInput(session: Long): String? =
         if (loaded && session != 0L) runCatching { nativeRawInput(session) }.getOrNull() else null
 
-    fun selectCandidateGlobal(session: Long, index: Int): KeytaoImeState? {
+    fun selectCandidateGlobal(session: Long, index: Int, nativeOnly: Boolean = false): KeytaoImeState? {
         if (!loaded || session == 0L) return null
         return KeytaoImeState.fromJson(
-            runCatching { nativeSelectCandidateGlobal(session, index) }.getOrNull()
+            runCatching { nativeSelectCandidateGlobal(session, index, nativeOnly) }.getOrNull()
         )
     }
 
@@ -548,6 +548,12 @@ object KeytaoNativeBridge {
 
     external fun nativeCreateSession(): Long
 
+    external fun nativeConfigurePrediction(session: Long, dataDir: String, callback: Runnable)
+
+    external fun nativeTriggerArmedPrediction(session: Long): Boolean
+
+    external fun nativeInvalidatePredictionContext(session: Long)
+
     external fun nativeDestroySession(session: Long)
 
     external fun nativeSessionState(session: Long): String?
@@ -570,7 +576,7 @@ object KeytaoNativeBridge {
 
     external fun nativeLoadedPackageKey(session: Long): String?
 
-    external fun nativeSelectCandidateGlobal(session: Long, index: Int): String?
+    external fun nativeSelectCandidateGlobal(session: Long, index: Int, nativeOnly: Boolean): String?
 
     external fun nativeAllCandidates(session: Long, limit: Int): String?
 

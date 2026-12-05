@@ -8546,6 +8546,10 @@ impl ImeRuntimeSession {
         } else {
             return None;
         };
+        // Android uses chips for post-commit selection and leaves typing to the editor.
+        if cfg!(target_os = "android") && key != XK_ESCAPE {
+            return None;
+        }
         let arrow = match (key, CandidateArrowAction::from_keycode(key)) {
             (XK_UP | XK_LEFT, _)
             | (
@@ -9363,6 +9367,42 @@ impl ImeRuntimeSession {
             }
             state
         })
+    }
+
+    /// Expanded panels use native global indices, which can overlap cloud page indices.
+    #[cfg(target_os = "android")]
+    pub fn select_native_candidate_global(&self, index: usize) -> Option<ImeState> {
+        self.observe(
+            |commits| {
+                commits.composing = None;
+                self.dismiss_prediction();
+                self.select_candidate(index, true, commits)
+            },
+            Option::as_ref,
+        )
+    }
+
+    /// A soft Space key can trigger an armed prediction before falling back to editor input.
+    #[cfg(target_os = "android")]
+    pub fn trigger_armed_prediction(&self) -> bool {
+        let mut pending = lock_ignore_poison(&self.pending);
+        let policy = self.input_policy();
+        let context = &mut pending.prediction;
+        if !policy.composing || !policy.learning || !self.prediction.has_provider() {
+            return false;
+        }
+        let Some(state) = context.armed.take() else {
+            return false;
+        };
+        self.prediction.request(&self.pending, context, &state, 0);
+        true
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn invalidate_prediction_context(&self) {
+        let mut pending = lock_ignore_poison(&self.pending);
+        self.prediction.cancel_queued(&self.pending);
+        pending.prediction.clear();
     }
 
     pub fn highlight_candidate_on_page(&self, index: usize) -> Option<ImeState> {

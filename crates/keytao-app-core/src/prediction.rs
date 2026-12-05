@@ -29,7 +29,11 @@ pub struct HttpPredictionProvider {
 impl HttpPredictionProvider {
     pub fn for_macos() -> Option<Self> {
         let data_dir = dirs::data_local_dir()?.join("ink.rea.keytao-app");
-        Some(Self::new(API_BASE, data_dir.join(STATE_FILE)))
+        Some(Self::for_data_dir(data_dir))
+    }
+
+    pub fn for_data_dir(data_dir: PathBuf) -> Self {
+        Self::new(API_BASE, data_dir.join(STATE_FILE))
     }
 
     fn new(api_base: &str, state_file: PathBuf) -> Self {

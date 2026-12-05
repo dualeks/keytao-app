@@ -2706,7 +2706,8 @@ class AppController extends ChangeNotifier {
         read(() async {
           candidatePageSize = await core.getCandidatePageSize();
         }),
-      if (info.platform == BridgePlatform.macOs)
+      if (info.platform == BridgePlatform.macOs ||
+          (isAndroid && storageReady))
         read(() async {
           final previous = cloudPredictionSettings;
           final settings = await core.getCloudPredictionSettings();

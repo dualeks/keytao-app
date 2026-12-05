@@ -244,6 +244,11 @@ struct AndroidImeStateJson {
     schema_id: String,
     schema_name: String,
     accepted: bool,
+    prediction: bool,
+    #[serde(rename = "cloud_start")]
+    cloud_start: Option<usize>,
+    #[serde(rename = "cloud_focused")]
+    cloud_focused: bool,
     candidate_panel: keytao_theme::CandidatePanelModel,
 }
 
@@ -289,6 +294,9 @@ fn android_state_json(state: keytao_core::ImeState, accepted: bool) -> String {
         schema_id: state.schema_id,
         schema_name: state.schema_name,
         accepted,
+        prediction: state.prediction,
+        cloud_start: state.cloud_start,
+        cloud_focused: state.cloud_focused,
         candidate_panel,
     };
     serde_json::to_string(&value).unwrap_or_else(|_| "{}".into())
@@ -1374,6 +1382,68 @@ pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeDestroy
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeConfigurePrediction(
+    mut env: JNIEnv<'_>,
+    _receiver: JObject<'_>,
+    session: jlong,
+    data_dir: JString<'_>,
+    callback: JObject<'_>,
+) {
+    android_jni_guard("nativeConfigurePrediction", (), || {
+        let Some(session) = android_session(session) else {
+            return;
+        };
+        let Some(data_dir) = optional_jni_path(&mut env, data_dir) else {
+            return;
+        };
+        let (Ok(vm), Ok(callback)) = (env.get_java_vm(), env.new_global_ref(callback)) else {
+            return;
+        };
+        let runtime = ANDROID_IME_RUNTIME.lock().ok().and_then(|slot| slot.clone());
+        let Some(runtime) = runtime else {
+            return;
+        };
+        session.set_state_callback(Some(Arc::new(move || {
+            if let Ok(mut env) = vm.attach_current_thread() {
+                if env.call_method(callback.as_obj(), "run", "()V", &[]).is_err() {
+                    let _ = env.exception_clear();
+                }
+            }
+        })));
+        runtime.set_prediction_provider(Some(Arc::new(
+            crate::prediction::HttpPredictionProvider::for_data_dir(data_dir),
+        )));
+    })
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeTriggerArmedPrediction(
+    _env: JNIEnv<'_>,
+    _receiver: JObject<'_>,
+    session: jlong,
+) -> jboolean {
+    android_jni_guard("nativeTriggerArmedPrediction", 0, || {
+        android_session(session).is_some_and(|session| session.trigger_armed_prediction()) as jboolean
+    })
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeInvalidatePredictionContext(
+    _env: JNIEnv<'_>,
+    _receiver: JObject<'_>,
+    session: jlong,
+) {
+    android_jni_guard("nativeInvalidatePredictionContext", (), || {
+        if let Some(session) = android_session(session) {
+            session.invalidate_prediction_context();
+        }
+    })
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeSessionState(
     mut env: JNIEnv<'_>,
     _receiver: JObject<'_>,
@@ -1552,12 +1622,19 @@ pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeSelectC
     _receiver: JObject<'_>,
     session: jlong,
     index: jint,
+    native_only: jboolean,
 ) -> jstring {
     android_jni_guard("nativeSelectCandidateGlobal", std::ptr::null_mut(), || {
         let Some(session) = android_session(session) else {
             return std::ptr::null_mut();
         };
-        let Some(state) = session.select_candidate_global(index.max(0) as usize) else {
+        let index = index.max(0) as usize;
+        let state = if native_only != 0 {
+            session.select_native_candidate_global(index)
+        } else {
+            session.select_candidate_global(index)
+        };
+        let Some(state) = state else {
             return std::ptr::null_mut();
         };
         jni_string(&mut env, &android_state_json(state, true))

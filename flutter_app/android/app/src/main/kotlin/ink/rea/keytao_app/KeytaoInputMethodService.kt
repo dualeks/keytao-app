@@ -264,6 +264,18 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         configuredHardKeyboardHidden = resources.configuration.hardKeyboardHidden
         KeytaoRuntimeLog.event("lifecycle", "ime_create")
         engine = KeytaoImeEngine(applicationContext)
+        engine.onPredictionChanged = {
+            if (!serviceDestroyed && inputViewShown && !editorUpdatePending &&
+                privacyMode.allowsLearning && emojiSearchQuery == null
+            ) {
+                val state = engine.state()
+                // This notification only changes suggestions. The key path owns the editor.
+                if (state.cloudCandidates.isNotEmpty() || currentState.cloudCandidates.isNotEmpty()) {
+                    currentState = state
+                    keyboardView?.updateState(state)
+                }
+            }
+        }
         engine.onReloadStarted = {
             val generation = editorUpdateGeneration
             val completed: (Long) -> Unit = { session ->
@@ -323,6 +335,19 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         val view = KeytaoKeyboardView(this)
         view.candidateStripOnly = candidateStripOnly
         view.listener = this
+        view.onCloudStateChanged = { state ->
+            host.cloudBar.updateState(
+                if (inputViewShown && !editorUpdatePending && privacyMode.allowsLearning && emojiSearchQuery == null) {
+                    state
+                } else KeytaoImeState.empty(),
+            )
+        }
+        host.cloudBar.onCandidate = { candidate ->
+            if (canUseCloudBar() && candidate in engine.state().cloudCandidates) {
+                onCandidate(candidate.index, global = false)
+            }
+        }
+        host.cloudBar.onDismiss = { dismissPostCommitPrediction() }
         engine.onSchemaLogoChanged = {
             mainHandler.post { keyboardView?.updateSchemaLogo(engine.schemaLogo) }
         }
@@ -350,30 +375,29 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     }
 
     override fun onComputeInsets(outInsets: Insets) {
-        val mode = presentedKeyboardLayoutMode()
-        if (mode == KeyboardLayoutMode.FULL) {
-            super.onComputeInsets(outInsets)
-            return
-        }
-        if (mode == KeyboardLayoutMode.ONE_HANDED) super.onComputeInsets(outInsets)
+        super.onComputeInsets(outInsets)
+        if (!isInputViewShown || isExtractViewShown) return
         val host = keyboardHost ?: return
-        if (!host.populateFloatingTouchableRegion(floatingTouchableRegion)) {
-            if (mode == KeyboardLayoutMode.FLOATING) {
-                outInsets.contentTopInsets = host.height
-                outInsets.visibleTopInsets = host.height
-            }
+        val mode = presentedKeyboardLayoutMode()
+        if (host.width <= 0 || host.height <= 0) {
             host.requestInsetsAfterLayout()
             return
         }
+        if (mode == KeyboardLayoutMode.FULL) {
+            floatingTouchableRegion.set(0, host.keyboardTop, host.width, host.height)
+        } else if (!host.populateFloatingTouchableRegion(floatingTouchableRegion)) {
+            host.requestInsetsAfterLayout()
+            floatingTouchableRegion.setEmpty()
+        }
 
+        host.unionCloudTouchableRegion(floatingTouchableRegion)
         host.getLocationInWindow(keyboardHostLocation)
         floatingTouchableRegion.translate(keyboardHostLocation[0], keyboardHostLocation[1])
 
-        if (mode == KeyboardLayoutMode.FLOATING) {
-            val hostBottom = keyboardHostLocation[1] + host.height
-            outInsets.contentTopInsets = hostBottom
-            outInsets.visibleTopInsets = hostBottom
-        }
+        // Floating mode has always left the editor at full height.
+        val keyboardInset = if (mode == KeyboardLayoutMode.FLOATING) host.height else host.keyboardTop
+        outInsets.contentTopInsets = keyboardHostLocation[1] + keyboardInset
+        outInsets.visibleTopInsets = outInsets.contentTopInsets
         outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
         outInsets.touchableRegion.set(floatingTouchableRegion)
     }
@@ -479,6 +503,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         val started = System.nanoTime()
         discardPendingHostBackspace(resetOutstanding = true)
         inputViewShown = false
+        keyboardHost?.cloudBar?.updateState(KeytaoImeState.empty())
         if (!configurationChanging) onEmojiSearchRequested(false)
         if (!configurationChanging) navigationResetOnShow = true
         cancelVoiceInput()
@@ -1358,11 +1383,30 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         }
         applyState(
             if (global) {
-                engine.selectCandidateGlobal(index)
+                engine.selectCandidateGlobal(index, nativeOnly = true)
             } else {
                 engine.selectCandidate(index)
             }
         )
+    }
+
+    private fun canUseCloudBar(): Boolean =
+        inputViewShown && !editorUpdatePending && inputAvailable &&
+            currentInputConnection != null && privacyMode.allowsLearning && emojiSearchQuery == null
+
+    private fun dismissPostCommitPrediction() {
+        if (!currentState.prediction || editorUpdatePending || !engine.nativeReady) return
+        currentState = engine.clearComposition().withoutTransientCommit()
+        keyboardView?.updateState(currentState)
+    }
+
+    private fun invalidatePredictionBeforeHostEdit() {
+        if (editorUpdatePending || composing || currentState.hasComposition) return
+        engine.invalidatePredictionContext()
+        if (currentState.prediction) {
+            currentState = engine.state()
+            keyboardView?.updateState(currentState)
+        }
     }
 
     override fun onBeforeDirectInsertPage() {
@@ -1923,13 +1967,17 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             return
         }
         if (outstandingHostBackspaces > 0) {
+            invalidatePredictionBeforeHostEdit()
             discardPendingHostBackspace()
             sendTrackedHostBackspace()
             return
         }
         if (resolveBackspaceDecision() == BackspaceDecision.DELETE_BEFORE_CURSOR &&
             deleteTrailingBracketTokenWithHost()
-        ) return
+        ) {
+            invalidatePredictionBeforeHostEdit()
+            return
+        }
         if (resolveBackspaceDecision() != BackspaceDecision.ENGINE) {
             deleteOneBeforeCursorForRestore()
             selectionModeActive = false
@@ -2277,6 +2325,10 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             doubleSpacePeriodTracker.reset()
             applyState(engine.processKey(AndroidKeyMapper.XK_SPACE, 0))
         } else {
+            if (!editorUpdatePending && inputAvailable && engine.triggerArmedPrediction()) {
+                doubleSpacePeriodTracker.reset()
+                return
+            }
             val config = keyboardView?.currentConfig()
             val contextBefore = currentInputConnection
                 ?.getTextBeforeCursor(64, 0)
@@ -2298,6 +2350,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     }
 
     private fun handleEnter() {
+        invalidatePredictionBeforeHostEdit()
         if (emojiSearchQuery != null) {
             if (currentState.hasComposition && !bypassesComposition()) applyState(engine.processEnter())
             return
@@ -2919,6 +2972,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
 
     private fun clearCompositionBeforeEdit() {
         discardPendingHostBackspace()
+        invalidatePredictionBeforeHostEdit()
         if (!currentState.hasComposition && !composing) return
         currentInputConnection?.finishComposingText()
         composing = false
@@ -3880,6 +3934,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     private fun commitDirect(text: String, editorConnection: InputConnection? = null) {
         if (text.isEmpty()) return
         discardPendingHostBackspace()
+        invalidatePredictionBeforeHostEdit()
         inputCounts.record("commit_direct")
         if (editorConnection == null && emojiSearchQuery != null) {
             commitCompositionBeforeDirectInput()

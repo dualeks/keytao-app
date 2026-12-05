@@ -48,6 +48,13 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
     private val edgeTouchSizePx = 18f * resources.displayMetrics.density
     private val dockThresholdPx = DOCK_THRESHOLD_DP * resources.displayMetrics.density
     private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    internal val cloudBar = KeytaoCloudBar(context)
+    private val cloudBarHeight = (36f * resources.displayMetrics.density).roundToInt()
+    private val cloudBarGap = (6f * resources.displayMetrics.density).roundToInt()
+    private val cloudBarSideMargin = (9f * resources.displayMetrics.density).roundToInt()
+    private val cloudBandHeight = cloudBarHeight + cloudBarGap * 2
+    private var cloudBounds: CloudBarBounds? = null
+    val keyboardTop: Int get() = getChildAt(0)?.top ?: 0
     private val sideSwitchView = KeyboardSideSwitchView(context).apply {
         visibility = View.GONE
         setOnClickListener {
@@ -68,6 +75,8 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
                 (48f * resources.displayMetrics.density).roundToInt(),
             ),
         )
+        addView(cloudBar)
+        cloudBar.onGeometryChanged = { requestLayout() }
     }
 
     /**
@@ -114,6 +123,7 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
         normalHeightPx = (normalHeightDp.coerceAtLeast(1f) * resources.displayMetrics.density).roundToInt()
         safeBottomInsetPx = (safeBottomInsetDp.coerceIn(0f, 80f) * resources.displayMetrics.density).roundToInt()
         sideSwitchView.updateTheme(theme)
+        cloudBar.updateTheme(theme)
         sideSwitchView.destination = layoutState.oneHandedSide.opposite
         if (layoutState.mode != KeyboardLayoutMode.FLOATING) {
             resetDragState()
@@ -129,7 +139,7 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
         if (child.width <= 0 || child.height <= 0) return false
         val edge = if (layoutState.mode == KeyboardLayoutMode.FLOATING) edgeTouchSizePx else 0f
         val left = (child.left - edge).roundToInt().coerceIn(0, width)
-        val top = (child.top - edge).roundToInt().coerceIn(0, height)
+        val top = child.top.coerceIn(0, height)
         val right = (child.right + edge).roundToInt().coerceIn(left, width)
         val bottom = (child.bottom + edge).roundToInt().coerceIn(top, height)
         outRegion.set(left, top, right, bottom)
@@ -140,6 +150,16 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
             )
         }
         return true
+    }
+
+    fun unionCloudTouchableRegion(outRegion: Region) {
+        if (cloudBar.visibility != VISIBLE) return
+        val bounds = cloudBounds ?: return
+        val offsetY = cloudBar.translationY.roundToInt()
+        outRegion.op(
+            bounds.left, bounds.top + offsetY, bounds.right, bounds.bottom + offsetY,
+            Region.Op.UNION,
+        )
     }
 
     fun requestInsetsAfterLayout() {
@@ -168,13 +188,13 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
         val availableHeight = MeasureSpec.getSize(heightMeasureSpec).takeIf { it > 0 } ?: normalHeightPx
         child.measure(
             MeasureSpec.makeMeasureSpec(targetWidth, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(availableHeight.coerceAtLeast(1), MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec((availableHeight - cloudBandHeight).coerceAtLeast(1), MeasureSpec.AT_MOST),
         )
 
         val desiredHeight = layoutState.resolveHostHeight(
             availableHeight = availableHeight,
             normalHeight = normalHeightPx,
-            childHeight = child.measuredHeight + if (layoutState.mode == KeyboardLayoutMode.FULL) {
+            childHeight = cloudBandHeight + child.measuredHeight + if (layoutState.mode == KeyboardLayoutMode.FULL) {
                 paddingTop + paddingBottom
             } else {
                 0
@@ -184,6 +204,10 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
         sideSwitchView.measure(
             MeasureSpec.makeMeasureSpec(sideSwitchView.layoutParams.width, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(sideSwitchView.layoutParams.height, MeasureSpec.EXACTLY),
+        )
+        cloudBar.measure(
+            MeasureSpec.makeMeasureSpec((targetWidth - cloudBarSideMargin * 2).coerceAtLeast(0), MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(cloudBarHeight, MeasureSpec.EXACTLY),
         )
         setMeasuredDimension(
             resolveSize(width, widthMeasureSpec),
@@ -198,9 +222,9 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
                 sideSwitchView.visibility = View.GONE
                 child.layout(
                     paddingLeft,
-                    paddingTop,
+                    paddingTop + cloudBandHeight,
                     paddingLeft + child.measuredWidth,
-                    paddingTop + child.measuredHeight,
+                    paddingTop + cloudBandHeight + child.measuredHeight,
                 )
             }
             KeyboardLayoutMode.ONE_HANDED -> {
@@ -234,6 +258,11 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
                 )
             }
         }
+        cloudBounds = cloudBarBounds(
+            cloudBar.visibility == VISIBLE, child.left, child.top, child.right,
+            cloudBarSideMargin, cloudBarGap, cloudBarHeight,
+        )
+        cloudBounds?.let { cloudBar.layout(it.left, it.top, it.right, it.bottom) }
         if (insetsAfterLayoutPending && width > 0 && height > 0 && child.width > 0 && child.height > 0) {
             insetsAfterLayoutPending = false
             // A single traversal after the first usable layout recomputes IME insets.
@@ -245,6 +274,10 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
         if (layoutState.mode != KeyboardLayoutMode.FLOATING) return false
         return when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (cloudBar.visibility == VISIBLE &&
+                    event.x >= cloudBar.x && event.x < cloudBar.x + cloudBar.width &&
+                    event.y >= cloudBar.y && event.y < cloudBar.y + cloudBar.height
+                ) return false
                 dragMode = dragModeAt(event.x, event.y)
                 if (dragMode != FloatingDragMode.NONE) {
                     beginDrag(event)
@@ -494,7 +527,7 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
     private fun availableBounds(): RectF {
         val inset = if (layoutState.mode == KeyboardLayoutMode.FULL) 0f else marginPx.toFloat()
         val safeBottom = if (layoutState.mode == KeyboardLayoutMode.FLOATING) safeBottomInsetPx.toFloat() else 0f
-        val boundsTop = paddingTop + inset
+        val boundsTop = paddingTop + inset + cloudBandHeight
         return RectF(
             paddingLeft + inset,
             boundsTop,

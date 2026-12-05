@@ -21,7 +21,7 @@ pub mod system_fonts;
 pub mod rime_sync;
 pub mod ime_status;
 mod http_client;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "android", test))]
 pub mod prediction;
 pub mod download;
 pub mod libjd;
