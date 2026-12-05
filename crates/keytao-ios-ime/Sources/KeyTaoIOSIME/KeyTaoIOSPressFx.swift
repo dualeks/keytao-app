@@ -208,7 +208,7 @@ struct KeyTaoIOSNeighborTimelines {
                 let delay = TimeInterval(distance / range) * max(0, duration - motionDuration)
                 return Target(beginTime: started + delay, duration: motionDuration,
                               outward: wave ? 0.09 : 0.4 * motionDuration,
-                              peak: wave ? Transform(scale: 0.94) : Transform(y: -6), eased: false)
+                              peak: wave ? Transform(scale: 0.94) : Transform(y: -6), eased: true)
             case .shake:
                 return nil
             }

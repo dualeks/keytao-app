@@ -11,6 +11,11 @@ pc:
   panel: {material: liquid, gap: 6, paddingX: 10, paddingY: 9}
   candidate: {commentPosition: below, cornerRadius: 9, inlineGap: 6, borderWidth: 1}
 mobile:
+  keyboard:
+    motion: {keyPressDuration: 110, panelTransitionDuration: 250, tabSwitchDuration: 200, popupEnterDuration: 155}
+    key: {pressEffect: glow, pressDuration: 135}
+    keyTypes:
+      enter: {pressOverlay: stars}
   candidateBar: {cornerRadius: 8, inlineGap: 5}
 light:
   common: {accentColor: "#6940B1", backgroundColor: "#F7F3FF"}

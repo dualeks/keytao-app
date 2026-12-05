@@ -12,7 +12,8 @@ pc:
   candidate: {commentPosition: below, cornerRadius: 8, paddingX: 9, paddingY: 5, inlineGap: 5}
 mobile:
   keyboard:
-    key: {cornerRadius: 8, shadowOffsetY: 1}
+    motion: {keyPressDuration: 90, panelTransitionDuration: 200, tabSwitchDuration: 160, popupEnterDuration: 130}
+    key: {cornerRadius: 8, shadowOffsetY: 1, pressEffect: glow, pressDuration: 95}
   candidateBar: {commentPosition: inline, cornerRadius: 6, itemBackground: transparent}
 light:
   common: {accentColor: "#A96C1B", backgroundColor: "#F0F5FB"}

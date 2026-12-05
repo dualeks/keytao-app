@@ -38,9 +38,22 @@
     "keyboard": {
       "key": {
         "cornerRadius": 9,
-        "shadowOffsetY": 1
+        "shadowOffsetY": 1,
+        "pressEffect": "bounce",
+        "pressDuration": 120
       },
-      "backgroundImage": "custom-f80ae9090305f6bd85369eb7bc27d3043777686b797c73c12c6bc2bad96c913d"
+      "backgroundImage": "custom-f80ae9090305f6bd85369eb7bc27d3043777686b797c73c12c6bc2bad96c913d",
+      "motion": {
+        "keyPressDuration": 105,
+        "panelTransitionDuration": 230,
+        "tabSwitchDuration": 185,
+        "popupEnterDuration": 145
+      },
+      "keyTypes": {
+        "enter": {
+          "pressOverlay": "bubble"
+        }
+      }
     },
     "candidateBar": {
       "commentPosition": "inline",
@@ -122,14 +135,6 @@
         },
         "keyClasses": {
           "accent": {
-            "background": "#D7E2C7E8",
-            "foreground": "#26341C",
-            "hintForeground": "#354A2C",
-            "borderColor": "#91A07BBC",
-            "pressedBackground": "#4B6634FA",
-            "pressedForeground": "#F6F9DF"
-          },
-          "accentPunctuation": {
             "background": "#D7E2C7E8",
             "foreground": "#26341C",
             "hintForeground": "#354A2C",
@@ -240,14 +245,6 @@
         },
         "keyClasses": {
           "accent": {
-            "background": "#304631D5",
-            "foreground": "#F2F6D9",
-            "hintForeground": "#D4E1B5",
-            "borderColor": "#729370C0",
-            "pressedBackground": "#C2D989ED",
-            "pressedForeground": "#1B2E0E"
-          },
-          "accentPunctuation": {
             "background": "#304631D5",
             "foreground": "#F2F6D9",
             "hintForeground": "#D4E1B5",

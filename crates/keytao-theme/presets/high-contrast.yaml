@@ -5,7 +5,8 @@ meta:
   appearance: both
 mobile:
   keyboard:
-    key: {fontScale: 1.15, fontWeight: bold, borderWidth: 2, shadowOffsetY: 0}
+    motion: {keyPressDuration: 60, panelTransitionDuration: 120, tabSwitchDuration: 100, popupEnterDuration: 80}
+    key: {fontScale: 1.15, fontWeight: bold, borderWidth: 2, shadowOffsetY: 0, pressEffect: outline, pressDuration: 55}
 light:
   common: {accentColor: "#FFD400", backgroundColor: "#FFFFFF"}
   pc:
@@ -38,7 +39,6 @@ light:
         enter: {background: "#FFFFFF", foreground: "#000000"}
       keyClasses:
         accent: {background: "#FFD400", foreground: "#000000"}
-        accentPunctuation: {background: "#FFFFFF", foreground: "#000000"}
       keyStates:
         selected: {background: "#FFD400", foreground: "#000000"}
         shiftOn: {background: "#FFD400", foreground: "#000000"}
@@ -91,7 +91,6 @@ dark:
           hintForeground: "#000000"
           pressedBackground: "#DBBF00"
           pressedForeground: "#000000"
-        accentPunctuation: {background: "#000000", foreground: "#FFFFFF"}
       keyStates:
         selected:
           background: "#FFE600"

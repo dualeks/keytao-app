@@ -5,7 +5,8 @@ meta:
   appearance: both
 mobile:
   keyboard:
-    key: {shadowOffsetY: 0, pressEffect: glow, pressDuration: 160}
+    motion: {keyPressDuration: 95, panelTransitionDuration: 200, tabSwitchDuration: 160, popupEnterDuration: 130}
+    key: {shadowOffsetY: 0, pressEffect: glow, pressDuration: 145}
     keyTypes:
       enter: {pressOverlay: ring}
 light:
@@ -36,7 +37,6 @@ light:
         enter: {background: "#7C4DFF", foreground: "#FFFFFF"}
       keyClasses:
         accent: {background: "#7C4DFF", foreground: "#FFFFFF"}
-        accentPunctuation: {background: "#E1DBFF", foreground: "#1B1440"}
       keyStates:
         shiftOn: {foreground: "#1B1440"}
       toolbar:
@@ -81,7 +81,6 @@ dark:
         enter: {background: "#FF2BD6", foreground: "#0B0820"}
       keyClasses:
         accent: {background: "#00E5FF", foreground: "#0B0820"}
-        accentPunctuation: {background: "#271A42", foreground: "#F5F3FF"}
       keyStates:
         shiftOn: {foreground: "#F5F3FF"}
       toolbar:

@@ -4,6 +4,11 @@ meta:
   name: 墨金
   appearance: both
 mobile:
+  keyboard:
+    motion: {keyPressDuration: 105, panelTransitionDuration: 230, tabSwitchDuration: 185, popupEnterDuration: 145}
+    key: {pressEffect: glow, pressDuration: 130}
+    keyTypes:
+      enter: {pressOverlay: sparkle}
   candidateBar: {material: frosted}
 light:
   common: {accentColor: "#9C7A2E", backgroundColor: "#F3EEE3"}
@@ -26,7 +31,6 @@ light:
         enter: {background: "#B8923F", foreground: "#1E1C19"}
       keyClasses:
         accent: {background: "#9C7A2E", foreground: "#0C0B09", hintForeground: "#0C0B09"}
-        accentPunctuation: {background: "#2C2924", foreground: "#E2C27A"}
       keyStates:
         shiftOn: {foreground: "#E2C27A"}
       toolbar: {buttonBackground: "#E7DCC5", foreground: "#1E1C19", activeBackground: "#E2C27A", selectedBackground: "#B8923F", pressedBackground: "#9C7A2E", selectedForeground: "#0C0B09"}
@@ -52,7 +56,6 @@ dark:
         enter: {background: "#C9A24E", foreground: "#1C1A16"}
       keyClasses:
         accent: {background: "#C9A24E", foreground: "#1C1A16", hintForeground: "#1C1A16"}
-        accentPunctuation: {background: "#2C2924", foreground: "#E8C77A"}
       keyStates:
         shiftOn: {foreground: "#E8C77A"}
       toolbar: {foreground: "#E8C77A", activeBackground: "#2C2924", selectedBackground: "#C9A24E", pressedBackground: "#E8C77A", selectedForeground: "#1C1A16"}

@@ -592,6 +592,95 @@ internal object KeytaoColorMath {
     }
 
     private fun channel(value: Float): Int = kotlin.math.round(value * 255f).toInt().coerceIn(0, 255)
+
+    fun compositeOver(fg: KeytaoRgba, bg: KeytaoRgba): KeytaoRgba {
+        val alpha = fg.alpha.coerceIn(0, 255) / 255.0
+        val inv = 1.0 - alpha
+        return KeytaoRgba(
+            red = kotlin.math.round(fg.red * alpha + bg.red * inv).toInt().coerceIn(0, 255),
+            green = kotlin.math.round(fg.green * alpha + bg.green * inv).toInt().coerceIn(0, 255),
+            blue = kotlin.math.round(fg.blue * alpha + bg.blue * inv).toInt().coerceIn(0, 255),
+            alpha = 255,
+        )
+    }
+
+    fun relativeLuminance(color: KeytaoRgba): Double {
+        fun linearize(c: Int): Double {
+            val s = c.coerceIn(0, 255) / 255.0
+            return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linearize(color.red) +
+            0.7152 * linearize(color.green) +
+            0.0722 * linearize(color.blue)
+    }
+
+    fun contrastRatio(a: KeytaoRgba, b: KeytaoRgba): Double {
+        val l1 = relativeLuminance(a)
+        val l2 = relativeLuminance(b)
+        return (kotlin.math.max(l1, l2) + 0.05) / (kotlin.math.min(l1, l2) + 0.05)
+    }
+
+    fun readableForeground(
+        preferred: KeytaoRgba,
+        over: KeytaoRgba,
+        fallbacks: List<KeytaoRgba> = emptyList(),
+        minRatio: Double = 4.5,
+    ): KeytaoRgba {
+        val opaqueBg = over.copy(alpha = 255)
+        if (contrastRatio(compositeOver(preferred, opaqueBg), opaqueBg) >= minRatio) {
+            return preferred
+        }
+        for (candidate in fallbacks) {
+            if (contrastRatio(compositeOver(candidate, opaqueBg), opaqueBg) >= minRatio) {
+                return candidate
+            }
+        }
+        val light = KeytaoRgba(255, 255, 255, 255)
+        val dark = KeytaoRgba(17, 24, 39, 255)
+        return if (contrastRatio(light, opaqueBg) >= contrastRatio(dark, opaqueBg)) light else dark
+    }
+
+    fun readableAccent(
+        candidates: List<KeytaoRgba>,
+        over: KeytaoRgba,
+        fallbackForeground: KeytaoRgba,
+        minRatio: Double = 3.0,
+    ): KeytaoRgba {
+        val opaqueBg = over.copy(alpha = 255)
+        for (candidate in candidates) {
+            val opaque = candidate.copy(alpha = 255)
+            if (contrastRatio(opaque, opaqueBg) >= minRatio) {
+                return opaque
+            }
+        }
+        return readableForeground(fallbackForeground, opaqueBg, minRatio = 4.5)
+    }
+}
+
+internal data class KeytaoRgba(val red: Int, val green: Int, val blue: Int, val alpha: Int = 255)
+
+/** Unified, bounded typography hierarchy shared by Clipboard, Rime Options, Phrases, and Settings panels. */
+internal object KeytaoPanelTypography {
+    fun scale(candidateFontScale: Float, themeFontScale: Float): Float {
+        val product = candidateFontScale * themeFontScale
+        val raw = if (product.isFinite()) product.coerceIn(0.75f, 1.5f) else 1f
+        return (1f + (raw - 1f) * 0.45f).coerceIn(0.90f, 1.15f)
+    }
+
+    fun primarySizeSp(candidateFontScale: Float, themeFontScale: Float): Float =
+        (14f * scale(candidateFontScale, themeFontScale)).coerceIn(12.5f, 16f)
+
+    fun secondarySizeSp(candidateFontScale: Float, themeFontScale: Float): Float =
+        (12f * scale(candidateFontScale, themeFontScale)).coerceIn(11f, 13.5f)
+
+    fun sectionSizeSp(candidateFontScale: Float, themeFontScale: Float): Float =
+        secondarySizeSp(candidateFontScale, themeFontScale)
+
+    fun footerSizeSp(candidateFontScale: Float, themeFontScale: Float): Float =
+        (13f * scale(candidateFontScale, themeFontScale)).coerceIn(11.5f, 14.5f)
+
+    fun badgeSizeSp(candidateFontScale: Float, themeFontScale: Float): Float =
+        (10.5f * scale(candidateFontScale, themeFontScale)).coerceIn(9.5f, 12f)
 }
 
 internal enum class KeyboardShiftState { OFF, ONCE, LOCKED }

@@ -85,6 +85,10 @@ public struct KeyTaoThemeColor: Codable, Hashable {
         )
     }
 
+    var rgba: KeyTaoRgba {
+        KeyTaoRgba(red: red, green: green, blue: blue, alpha: alpha)
+    }
+
     var hex: String {
         String(format: "#%02X%02X%02X", red.clampedColor, green.clampedColor, blue.clampedColor)
     }
@@ -105,6 +109,17 @@ public struct KeyTaoThemeColor: Codable, Hashable {
             green: Int((number >> 8) & 0xFF),
             blue: Int(number & 0xFF),
             alpha: 0xFF
+        )
+    }
+}
+
+extension KeyTaoRgba {
+    var uiColor: UIColor {
+        UIColor(
+            red: CGFloat(red) / 255,
+            green: CGFloat(green) / 255,
+            blue: CGFloat(blue) / 255,
+            alpha: CGFloat(alpha) / 255
         )
     }
 }
@@ -346,6 +361,13 @@ public struct KeyTaoImeTheme: Codable {
                 public var shadowColor: KeyTaoThemeColor
             }
 
+            public struct Motion: Codable {
+                public var keyPressDuration: CGFloat?
+                public var panelTransitionDuration: CGFloat?
+                public var tabSwitchDuration: CGFloat?
+                public var popupEnterDuration: CGFloat?
+            }
+
             public var background: KeyTaoThemeColor
             public var backgroundImage: String?
             public var backgroundGradient: [KeyTaoThemeColor]?
@@ -358,11 +380,32 @@ public struct KeyTaoImeTheme: Codable {
             public var keyStates: [String: KeyStyleOverride]
             public var toolbar: Toolbar
             public var floating: Floating
+            public var motion: Motion?
             public var keyRows: [String: KeyStyleOverride]?
             public var keyIds: [String: KeyStyleOverride]?
             public var backgroundTexture: String?
             public var backgroundTextureColor: KeyTaoThemeColor?
             public var backgroundTextureScale: CGFloat?
+
+            public var resolvedKeyPressDuration: TimeInterval {
+                guard let ms = motion?.keyPressDuration, ms.isFinite else { return KeyTaoMotion.keyPressDuration }
+                return TimeInterval(min(max(ms, 0), 250)) / 1_000
+            }
+
+            public var resolvedPanelTransitionDuration: TimeInterval {
+                guard let ms = motion?.panelTransitionDuration, ms.isFinite else { return KeyTaoMotion.panelTransitionDuration }
+                return TimeInterval(min(max(ms, 0), 500)) / 1_000
+            }
+
+            public var resolvedTabSwitchDuration: TimeInterval {
+                guard let ms = motion?.tabSwitchDuration, ms.isFinite else { return KeyTaoMotion.tabSwitchDuration }
+                return TimeInterval(min(max(ms, 0), 400)) / 1_000
+            }
+
+            public var resolvedPopupEnterDuration: TimeInterval {
+                guard let ms = motion?.popupEnterDuration, ms.isFinite else { return KeyTaoMotion.popupEnterDuration }
+                return TimeInterval(min(max(ms, 0), 350)) / 1_000
+            }
         }
 
         public struct CandidateBar: Codable {

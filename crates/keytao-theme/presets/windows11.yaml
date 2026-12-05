@@ -21,7 +21,8 @@ pc:
   navigation: {buttonSize: 24}
 mobile:
   keyboard:
-    key: {cornerRadius: 8, shadowOffsetY: 1}
+    motion: {keyPressDuration: 85, panelTransitionDuration: 180, tabSwitchDuration: 150, popupEnterDuration: 115}
+    key: {cornerRadius: 8, shadowOffsetY: 1, pressEffect: scale, pressDuration: 80}
   candidateBar:
     cornerRadius: 6
     paddingX: 11

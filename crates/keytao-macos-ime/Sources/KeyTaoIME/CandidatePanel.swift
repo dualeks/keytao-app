@@ -74,8 +74,8 @@ class CandidatePanel: NSPanel {
         previousButton.action = #selector(prevPage(_:))
         nextButton.target = self
         nextButton.action = #selector(nextPage(_:))
-        candidateContent.addSubview(previousButton)
-        candidateContent.addSubview(nextButton)
+        panelContent.addSubview(previousButton)
+        panelContent.addSubview(nextButton)
         contentView = rootView
     }
 
@@ -119,8 +119,11 @@ class CandidatePanel: NSPanel {
             preeditSize.width = min(preeditSize.width, innerWidth)
         }
 
-        previousButton.isHidden = !model.navigation.canGoPrevious
-        nextButton.isHidden = !model.navigation.canGoNext
+        let hasPreedit = !(model.preedit?.isEmpty ?? true)
+        let embedded = theme.ui.effectiveEmbeddedComposition || !hasPreedit
+        let hideNav = theme.navigation.isHidden(horizontal: horizontal, embedded: embedded)
+        previousButton.isHidden = hideNav || !model.navigation.canGoPrevious
+        nextButton.isHidden = hideNav || !model.navigation.canGoNext
         let navigation = [previousButton, nextButton].filter { !$0.isHidden }
         for button in navigation {
             button.update(theme.navigation, font: fonts.navigation)
@@ -128,6 +131,8 @@ class CandidatePanel: NSPanel {
         let navigationSize = max(theme.navigation.buttonSize, fonts.navigationHeight)
         let navigationWidth = CGFloat(navigation.count) * navigationSize
         let navigationGaps = CGFloat(max(0, navigation.count - 1)) * gap
+        let navigationTotalWidth = navigationWidth + navigationGaps
+        let navInHeader = !horizontal && hasPreedit && !navigation.isEmpty
 
         while options.count < model.candidates.count {
             let option = CandidateOptionView(style: theme.candidate)
@@ -137,7 +142,7 @@ class CandidatePanel: NSPanel {
                 guard let self, isVisible, let context = wordActionContext?(index) else { return nil }
                 return context.menu(target: self, action: #selector(openWordAction(_:)))
             }
-            candidateContent.addSubview(option, positioned: .below, relativeTo: previousButton)
+            candidateContent.addSubview(option)
             options.append(option)
         }
 
@@ -200,20 +205,23 @@ class CandidatePanel: NSPanel {
         let optionHeights = visibleOptions.map { $0.0.naturalHeight(alignsFirstRow: alignsFirstRow) }
         let rowHeight = optionHeights.max() ?? 0
         let separatorHeight = max(1, theme.candidate.minHeight - theme.candidate.paddingY * 2)
-        let navHeight = navigation.isEmpty ? 0 : navigationSize
-        let itemCount = visibleOptions.count + visibleSeparators + (horizontal ? navigation.count : min(1, navigation.count))
+        let candidateNavHeight = (navigation.isEmpty || navInHeader) ? 0 : navigationSize
+        let candidateNavCount = navInHeader ? 0 : (horizontal ? navigation.count : min(1, navigation.count))
+        let itemCount = visibleOptions.count + visibleSeparators + candidateNavCount
         let distance = CGFloat(max(0, itemCount - 1)) * gap + CGFloat(visibleSeparators)
         let optionWidths = visibleOptions.map { $0.1 }
         let candidateSize = horizontal
             ? NSSize(width: min(innerWidth, (optionWidths.reduce(navigationWidth, +) + distance).rounded(.up)),
-                     height: max(rowHeight, navHeight, visibleSeparators > 0 ? separatorHeight : 0))
-            : NSSize(width: min(innerWidth, max(optionWidths.max() ?? 0, navigationWidth + navigationGaps)),
-                     height: optionHeights.reduce(navHeight, +) + distance)
-        let hasCandidates = !model.candidates.isEmpty || !navigation.isEmpty
-        let preeditHeight = preeditSize.height + (!preeditField.isHidden && hasCandidates ? theme.panel.preeditGap : 0)
+                     height: max(rowHeight, candidateNavHeight, visibleSeparators > 0 ? separatorHeight : 0))
+            : NSSize(width: min(innerWidth, max(optionWidths.max() ?? 0, navInHeader ? 0 : navigationTotalWidth)),
+                     height: optionHeights.reduce(candidateNavHeight, +) + distance)
+        let hasCandidatesBelow = !model.candidates.isEmpty || (!navInHeader && !navigation.isEmpty)
+        let headerRowHeight = hasPreedit ? (navInHeader ? max(preeditSize.height, navigationSize) : preeditSize.height) : 0
+        let headerMinWidth = hasPreedit ? (navInHeader ? min(innerWidth, preeditSize.width + gap + navigationTotalWidth) : preeditSize.width) : 0
+        let preeditHeight = headerRowHeight + (hasPreedit && hasCandidatesBelow ? theme.panel.preeditGap : 0)
         let naturalHeight = preeditHeight + candidateSize.height + theme.panel.paddingTop + theme.panel.paddingBottom
         let panelSize = NSSize(
-            width: min(max(max(preeditSize.width, candidateSize.width) + horizontalPadding, theme.panel.minWidth), maxWidth),
+            width: min(max(max(headerMinWidth, candidateSize.width) + horizontalPadding, theme.panel.minWidth), maxWidth),
             height: min(naturalHeight, maxHeight)
         )
         let windowSize = NSSize(
@@ -253,8 +261,11 @@ class CandidatePanel: NSPanel {
             exteriorMask.path = exterior
         }
         let top = panelSize.height - theme.panel.paddingTop
+        let panelInnerWidth = max(1, panelSize.width - horizontalPadding)
+        let preeditWidthLimit = navInHeader ? max(0, panelInnerWidth - navigationTotalWidth - gap) : panelInnerWidth
+        let preeditY = top - headerRowHeight + ((headerRowHeight - preeditSize.height) / 2).rounded()
         preeditField.frame = preeditField.frame(forAlignmentRect: NSRect(
-            x: theme.panel.paddingLeft, y: top - preeditSize.height, width: preeditSize.width, height: preeditSize.height
+            x: theme.panel.paddingLeft, y: preeditY, width: min(preeditSize.width, preeditWidthLimit), height: preeditSize.height
         ))
         candidateContent.frame = NSRect(
             x: theme.panel.paddingLeft, y: top - preeditHeight - candidateSize.height,
@@ -281,15 +292,30 @@ class CandidatePanel: NSPanel {
             offset += (horizontal ? width : height) + gap
         }
 
-        var navX = horizontal ? offset : 0
-        let navY = horizontal ? ((candidateSize.height - navHeight) / 2).rounded() : 0
-        for button in navigation {
-            let x = navX.rounded()
-            button.frame = NSRect(x: x, y: navY,
-                                  width: max(0, min(candidateSize.width, (navX + navigationSize).rounded()) - x),
-                                  height: navigationSize)
-            button.placeLabel()
-            navX += navigationSize + gap
+        if navInHeader {
+            let rightEdge = panelSize.width - theme.panel.paddingRight
+            var navX = max(theme.panel.paddingLeft, rightEdge - navigationTotalWidth)
+            let navY = top - headerRowHeight + ((headerRowHeight - navigationSize) / 2).rounded()
+            for button in navigation {
+                let x = navX.rounded()
+                button.frame = NSRect(x: x, y: navY,
+                                      width: max(0, min(rightEdge, (navX + navigationSize).rounded()) - x),
+                                      height: navigationSize)
+                button.placeLabel()
+                navX += navigationSize + gap
+            }
+        } else {
+            var navX = candidateContent.frame.minX + (horizontal ? offset : 0)
+            let navY = candidateContent.frame.minY + (horizontal ? ((candidateSize.height - candidateNavHeight) / 2).rounded() : 0)
+            let rightEdge = candidateContent.frame.maxX
+            for button in navigation {
+                let x = navX.rounded()
+                button.frame = NSRect(x: x, y: navY,
+                                      width: max(0, min(rightEdge, (navX + navigationSize).rounded()) - x),
+                                      height: navigationSize)
+                button.placeLabel()
+                navX += navigationSize + gap
+            }
         }
 
         // The text client stays active while IMKit presents this nonactivating panel.

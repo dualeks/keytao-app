@@ -1239,4 +1239,116 @@ public enum KeyTaoColorMath {
     private static func channel(_ value: CGFloat) -> Int {
         min(max(Int((value * 255).rounded()), 0), 255)
     }
+
+    public static func compositeOver(_ fg: KeyTaoRgba, background bg: KeyTaoRgba) -> KeyTaoRgba {
+        let alpha = Double(min(max(fg.alpha, 0), 255)) / 255.0
+        let inv = 1.0 - alpha
+        return KeyTaoRgba(
+            red: Int((Double(fg.red) * alpha + Double(bg.red) * inv).rounded()),
+            green: Int((Double(fg.green) * alpha + Double(bg.green) * inv).rounded()),
+            blue: Int((Double(fg.blue) * alpha + Double(bg.blue) * inv).rounded()),
+            alpha: 255
+        )
+    }
+
+    public static func relativeLuminance(_ color: KeyTaoRgba) -> Double {
+        func linearize(_ c: Int) -> Double {
+            let s = Double(min(max(c, 0), 255)) / 255.0
+            return s <= 0.03928 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linearize(color.red)
+            + 0.7152 * linearize(color.green)
+            + 0.0722 * linearize(color.blue)
+    }
+
+    public static func contrastRatio(_ a: KeyTaoRgba, _ b: KeyTaoRgba) -> Double {
+        let l1 = relativeLuminance(a)
+        let l2 = relativeLuminance(b)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    public static func readableForeground(
+        preferred: KeyTaoRgba,
+        over background: KeyTaoRgba,
+        fallbacks: [KeyTaoRgba] = [],
+        minRatio: Double = 4.5
+    ) -> KeyTaoRgba {
+        let opaqueBg = background.withAlpha(255)
+        let preferredEff = compositeOver(preferred, background: opaqueBg)
+        if contrastRatio(preferredEff, opaqueBg) >= minRatio {
+            return preferred
+        }
+        for candidate in fallbacks {
+            let eff = compositeOver(candidate, background: opaqueBg)
+            if contrastRatio(eff, opaqueBg) >= minRatio {
+                return candidate
+            }
+        }
+        let light = KeyTaoRgba(red: 255, green: 255, blue: 255, alpha: 255)
+        let dark = KeyTaoRgba(red: 17, green: 24, blue: 39, alpha: 255)
+        return contrastRatio(light, opaqueBg) >= contrastRatio(dark, opaqueBg) ? light : dark
+    }
+
+    public static func readableAccent(
+        candidates: [KeyTaoRgba],
+        over background: KeyTaoRgba,
+        fallbackForeground: KeyTaoRgba,
+        minRatio: Double = 3.0
+    ) -> KeyTaoRgba {
+        let opaqueBg = background.withAlpha(255)
+        for candidate in candidates {
+            let opaque = candidate.withAlpha(255)
+            if contrastRatio(opaque, opaqueBg) >= minRatio {
+                return opaque
+            }
+        }
+        return readableForeground(preferred: fallbackForeground, over: opaqueBg, minRatio: 4.5)
+    }
+}
+
+public struct KeyTaoRgba: Equatable {
+    public let red: Int
+    public let green: Int
+    public let blue: Int
+    public let alpha: Int
+
+    public init(red: Int, green: Int, blue: Int, alpha: Int = 255) {
+        self.red = min(max(red, 0), 255)
+        self.green = min(max(green, 0), 255)
+        self.blue = min(max(blue, 0), 255)
+        self.alpha = min(max(alpha, 0), 255)
+    }
+
+    public func withAlpha(_ alpha: Int) -> KeyTaoRgba {
+        KeyTaoRgba(red: red, green: green, blue: blue, alpha: alpha)
+    }
+}
+
+/// Unified, bounded typography hierarchy shared by Clipboard, Rime Options, Phrases, and Settings panels.
+public enum KeyTaoPanelTypography {
+    public static func scale(candidateFontScale: CGFloat, themeFontScale: CGFloat) -> CGFloat {
+        let product = candidateFontScale * themeFontScale
+        let raw = product.isFinite ? min(max(product, 0.75), 1.5) : 1.0
+        return min(max(1.0 + (raw - 1.0) * 0.45, 0.90), 1.15)
+    }
+
+    public static func primarySize(candidateFontScale: CGFloat, themeFontScale: CGFloat) -> CGFloat {
+        min(max(14.0 * scale(candidateFontScale: candidateFontScale, themeFontScale: themeFontScale), 12.5), 16.0)
+    }
+
+    public static func secondarySize(candidateFontScale: CGFloat, themeFontScale: CGFloat) -> CGFloat {
+        min(max(12.0 * scale(candidateFontScale: candidateFontScale, themeFontScale: themeFontScale), 11.0), 13.5)
+    }
+
+    public static func sectionSize(candidateFontScale: CGFloat, themeFontScale: CGFloat) -> CGFloat {
+        secondarySize(candidateFontScale: candidateFontScale, themeFontScale: themeFontScale)
+    }
+
+    public static func footerSize(candidateFontScale: CGFloat, themeFontScale: CGFloat) -> CGFloat {
+        min(max(13.0 * scale(candidateFontScale: candidateFontScale, themeFontScale: themeFontScale), 11.5), 14.5)
+    }
+
+    public static func badgeSize(candidateFontScale: CGFloat, themeFontScale: CGFloat) -> CGFloat {
+        min(max(10.5 * scale(candidateFontScale: candidateFontScale, themeFontScale: themeFontScale), 9.5), 12.0)
+    }
 }

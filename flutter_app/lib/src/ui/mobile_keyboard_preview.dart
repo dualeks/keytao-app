@@ -304,7 +304,6 @@ class MobileKeyboardPreview extends StatelessWidget {
     'keytao.lssp_3x5',
     'keytao.lssp_4x4',
   };
-  static const _punctuation = {'，', '。', ',', '.'};
   static final _cjk = RegExp(r'[\u3400-\u9fff]');
   static final _layoutCache = Expando<Map<String, dynamic>>();
   static final _overrideLayoutCache = <String, Map<String, dynamic>>{};
@@ -718,15 +717,12 @@ class MobileKeyboardPreview extends StatelessWidget {
         'enter',
         'backspace',
       }.contains(act);
-      final punct = _punctuation.contains(spec.label);
-      return switch ((punct, spec.accent || accentSampleFlag, act)) {
-        (true, _, _) when !accentSampleFlag =>
-          'mobile.keyboard.keyClasses.accentPunctuation.',
-        (_, true, _) => 'mobile.keyboard.keyClasses.accent.',
-        (_, _, 'space') => 'mobile.keyboard.keyTypes.space.',
-        (_, _, 'enter') => 'mobile.keyboard.keyTypes.enter.',
-        (_, _, 'backspace') => 'mobile.keyboard.keyTypes.backspace.',
-        (_, _, 'shift') => 'mobile.keyboard.keyTypes.shift.',
+      return switch ((spec.accent || accentSampleFlag, act)) {
+        (true, _) => 'mobile.keyboard.keyClasses.accent.',
+        (_, 'space') => 'mobile.keyboard.keyTypes.space.',
+        (_, 'enter') => 'mobile.keyboard.keyTypes.enter.',
+        (_, 'backspace') => 'mobile.keyboard.keyTypes.backspace.',
+        (_, 'shift') => 'mobile.keyboard.keyTypes.shift.',
         _ when fn => 'mobile.keyboard.keyTypes.function.',
         _ => 'mobile.keyboard.key.',
       };
@@ -752,8 +748,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                 cand.action == 'input' ||
                 cand.action == 'rimeInput') &&
             !cand.accent &&
-            cand.stack.isEmpty &&
-            !_punctuation.contains(cand.label);
+            cand.stack.isEmpty;
       }
     }
     final activePlainSample = focusedIsPlain && focusedSpec != null
@@ -937,7 +932,6 @@ class MobileKeyboardPreview extends StatelessWidget {
       };
       final activeMnemonic = showMnemonics ? spec.mnemonic : null;
       final groupStyle = resolveGroup(activeMnemonic?.group ?? spec.group);
-      final punctuation = _punctuation.contains(spec.label);
       final pressed =
           spec == activePlainSample &&
           path == 'mobile.keyboard.key.pressedBackground';
@@ -978,8 +972,6 @@ class MobileKeyboardPreview extends StatelessWidget {
           ...types[action] as Map<String, dynamic>,
         if (spec.accent || accentSample)
           ...classes['accent'] as Map<String, dynamic>,
-        if (punctuation && !accentSample)
-          ...classes['accentPunctuation'] as Map<String, dynamic>,
         if (idStyle is Map<String, dynamic>) ...idStyle,
         if (selected) ...states['selected'] as Map<String, dynamic>,
         if (shiftOn) ...states['shiftOn'] as Map<String, dynamic>,

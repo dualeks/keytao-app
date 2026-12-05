@@ -5,9 +5,10 @@ meta:
   appearance: both
 mobile:
   keyboard:
+    motion: {keyPressDuration: 75, panelTransitionDuration: 150, tabSwitchDuration: 120, popupEnterDuration: 95}
     backgroundTexture: grid
     backgroundTextureScale: 0.5
-    key: {cornerRadius: 14, borderWidth: 1, pressEffect: scale, pressDuration: 160}
+    key: {cornerRadius: 14, borderWidth: 1, pressEffect: scale, pressDuration: 110}
 light:
   common: {accentColor: "#306230", backgroundColor: "#9BBC0F"}
   pc:
@@ -38,7 +39,6 @@ light:
         enter: {background: "#8BAC0F", foreground: "#0F380F", borderColor: "#0F380F"}
       keyClasses:
         accent: {background: "#9BBC0F", foreground: "#0F380F", borderColor: "#0F380F"}
-        accentPunctuation: {background: "#9BBC0F", foreground: "#0F380F"}
       keyStates:
         selected: {background: "#0F380F", foreground: "#9BBC0F", hintForeground: "#C4DE5A"}
         shiftOn: {background: "#0F380F", foreground: "#9BBC0F", hintForeground: "#C4DE5A"}
@@ -83,7 +83,6 @@ dark:
         enter: {background: "#9BBC0F", foreground: "#0F380F", hintForeground: "#0F380F"}
       keyClasses:
         accent: {background: "#9BBC0F", foreground: "#0F380F", hintForeground: "#0F380F"}
-        accentPunctuation: {background: "#306230", foreground: "#C4DE5A"}
       keyStates:
         selected: {background: "#9BBC0F", foreground: "#0F380F", hintForeground: "#0F380F"}
         shiftOn: {background: "#9BBC0F", foreground: "#0F380F"}

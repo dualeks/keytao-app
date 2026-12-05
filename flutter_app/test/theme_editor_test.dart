@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
@@ -718,8 +719,8 @@ void main() {
       final fxKey = find.byKey(const ValueKey('keyboard-fx-preview-key-1-4'));
       expect(fxKey, findsOneWidget);
 
-      // Expand 按键特效 group and verify demo button is present.
-      final groupTitle = find.text('按键特效');
+      // Expand 动效与按键特效 group and verify demo button and motion duration controls are present.
+      final groupTitle = find.text('动效与按键特效');
       await tester.ensureVisible(groupTitle);
       await tester.tap(groupTitle);
       await tester.pumpAndSettle();
@@ -728,6 +729,10 @@ void main() {
         const ValueKey('theme-preview-press-fx-demo'),
       );
       expect(demoButton, findsOneWidget);
+      expect(find.text('按键过渡'), findsOneWidget);
+      expect(find.text('面板切换'), findsOneWidget);
+      expect(find.text('标签切换'), findsOneWidget);
+      expect(find.text('弹窗入场'), findsOneWidget);
 
       // Tapping demo button runs press + release animation cleanly with zero exceptions.
       await tester.ensureVisible(demoButton);
@@ -929,6 +934,144 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ThemeLibrarySection), findsNothing);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'vertical pagination sits top-right beside preedit when non-embedded, bottom when embedded, and respects 4 hide toggles',
+    (tester) async {
+      final controller = ViewController(BridgePlatform.macOs);
+      addTearDown(controller.dispose);
+      final base =
+          (await controller.getThemeEditor())['resolvedLight']
+              as Map<String, dynamic>;
+      Map<String, dynamic> themeWith({
+        required bool vertical,
+        bool hideHorizontal = false,
+        bool hideHorizontalEmbedded = false,
+        bool hideVertical = false,
+        bool hideVerticalEmbedded = false,
+      }) {
+        final copy = jsonDecode(jsonEncode(base)) as Map<String, dynamic>;
+        (copy['panel'] as Map<String, dynamic>)['orientation'] = vertical
+            ? 'vertical'
+            : 'horizontal';
+        final nav = copy['navigation'] as Map<String, dynamic>;
+        nav['hideHorizontal'] = hideHorizontal;
+        nav['hideHorizontalEmbedded'] = hideHorizontalEmbedded;
+        nav['hideVertical'] = hideVertical;
+        nav['hideVerticalEmbedded'] = hideVerticalEmbedded;
+        return copy;
+      }
+
+      // 1. Vertical + non-embedded (showPreedit: true): › sits at top-right beside preedit, above candidate 0.
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: BridgePlatform.macOs,
+          home: FScaffold(
+            child: CandidatePanelPreview(
+              theme: themeWith(vertical: true),
+              editorPreview: true,
+              showPreedit: true,
+              candidateCount: 3,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final nextTopRight = tester.getRect(find.text('›'));
+      final firstCand = tester.getRect(
+        find.byKey(const ValueKey('candidate-preview-item-0')),
+      );
+      final preeditRect = tester.getRect(find.text('f'));
+      expect(nextTopRight.bottom, lessThanOrEqualTo(firstCand.top + 1));
+      expect(nextTopRight.left, greaterThan(preeditRect.right));
+
+      // 2. Vertical + embedded (showPreedit: false): › sits at the bottom below the last candidate.
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: BridgePlatform.macOs,
+          home: FScaffold(
+            child: CandidatePanelPreview(
+              theme: themeWith(vertical: true),
+              editorPreview: true,
+              showPreedit: false,
+              candidateCount: 3,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final nextBottom = tester.getRect(find.text('›'));
+      final lastCand = tester.getRect(
+        find.byKey(const ValueKey('candidate-preview-item-2')),
+      );
+      expect(nextBottom.top, greaterThanOrEqualTo(lastCand.bottom - 1));
+
+      // 3. Respects all 4 independent hide toggles.
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: BridgePlatform.macOs,
+          home: FScaffold(
+            child: CandidatePanelPreview(
+              theme: themeWith(vertical: true, hideVertical: true),
+              editorPreview: true,
+              showPreedit: true,
+              candidateCount: 3,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('›'), findsNothing);
+
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: BridgePlatform.macOs,
+          home: FScaffold(
+            child: CandidatePanelPreview(
+              theme: themeWith(vertical: true, hideVerticalEmbedded: true),
+              editorPreview: true,
+              showPreedit: false,
+              candidateCount: 3,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('›'), findsNothing);
+
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: BridgePlatform.macOs,
+          home: FScaffold(
+            child: CandidatePanelPreview(
+              theme: themeWith(vertical: false, hideHorizontal: true),
+              editorPreview: true,
+              showPreedit: true,
+              candidateCount: 3,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('›'), findsNothing);
+
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: BridgePlatform.macOs,
+          home: FScaffold(
+            child: CandidatePanelPreview(
+              theme: themeWith(vertical: false, hideHorizontalEmbedded: true),
+              editorPreview: true,
+              showPreedit: false,
+              candidateCount: 3,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('›'), findsNothing);
     },
   );
 }

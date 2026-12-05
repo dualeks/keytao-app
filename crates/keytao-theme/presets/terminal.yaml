@@ -9,7 +9,8 @@ common:
     family: "Menlo, SF Mono, Cascadia Mono, Consolas, Droid Sans Mono, DejaVu Sans Mono, Noto Sans Mono, Courier New"
 mobile:
   keyboard:
-    key: {cornerRadius: 1, borderWidth: 1, shadowOffsetY: 0, pressEffect: glow, pressDuration: 160}
+    motion: {keyPressDuration: 75, panelTransitionDuration: 150, tabSwitchDuration: 120, popupEnterDuration: 95}
+    key: {cornerRadius: 1, borderWidth: 1, shadowOffsetY: 0, pressEffect: flash, pressDuration: 120}
 light:
   common: {accentColor: "#FFB000", backgroundColor: "#0B0A08"}
   pc:
@@ -41,7 +42,6 @@ light:
         enter: {background: "#FFB000", foreground: "#000000", hintForeground: "#000000"}
       keyClasses:
         accent: {background: "#FFB000", foreground: "#000000", hintForeground: "#000000"}
-        accentPunctuation: {background: "#211B10", foreground: "#FFB000"}
       keyStates:
         selected: {background: "#FFB000", foreground: "#000000", hintForeground: "#000000"}
         shiftOn: {background: "#FFB000", foreground: "#000000"}
@@ -87,7 +87,6 @@ dark:
         enter: {background: "#33FF66", foreground: "#000000", hintForeground: "#000000"}
       keyClasses:
         accent: {background: "#33FF66", foreground: "#000000", hintForeground: "#000000"}
-        accentPunctuation: {background: "#102017", foreground: "#33FF66"}
       keyStates:
         selected: {background: "#33FF66", foreground: "#000000", hintForeground: "#000000"}
         shiftOn: {background: "#33FF66", foreground: "#000000"}

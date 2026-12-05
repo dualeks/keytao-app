@@ -451,6 +451,21 @@ pub struct NavigationTheme {
     pub hover_background: RgbaColor,
     pub button_size: f32,
     pub corner_radius: f32,
+    pub hide_horizontal: bool,
+    pub hide_horizontal_embedded: bool,
+    pub hide_vertical: bool,
+    pub hide_vertical_embedded: bool,
+}
+
+impl NavigationTheme {
+    pub fn is_hidden(&self, orientation: PanelOrientation, embedded: bool) -> bool {
+        match (orientation, embedded) {
+            (PanelOrientation::Horizontal, false) => self.hide_horizontal,
+            (PanelOrientation::Horizontal, true) => self.hide_horizontal_embedded,
+            (PanelOrientation::Vertical, false) => self.hide_vertical,
+            (PanelOrientation::Vertical, true) => self.hide_vertical_embedded,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1209,6 +1224,10 @@ impl ResolvedImeTheme {
                 hover_background: rgba(0xF1, 0xF6, 0xFF, 0xFF),
                 button_size: 28.0,
                 corner_radius: 10.0,
+                hide_horizontal: false,
+                hide_horizontal_embedded: false,
+                hide_vertical: false,
+                hide_vertical_embedded: false,
             },
             mode_hint: ModeHintTheme {
                 background: rgba(0x2D, 0x4B, 0x63, 0xFF),
@@ -1267,13 +1286,17 @@ impl ResolvedImeTheme {
             })
             .collect();
 
+        let preedit = (!input.preedit.is_empty()).then_some(input.preedit);
+        let embedded = self.ui.effective_embedded_composition() || preedit.is_none();
+        let hide_nav = self.navigation.is_hidden(orientation, embedded);
+
         CandidatePanelModel {
-            preedit: (!input.preedit.is_empty()).then_some(input.preedit),
+            preedit,
             orientation,
             candidates,
             navigation: PageNavigationModel {
-                can_go_previous: input.page > 0,
-                can_go_next: !input.is_last_page,
+                can_go_previous: !hide_nav && input.page > 0,
+                can_go_next: !hide_nav && !input.is_last_page,
             },
             capabilities: ResolvedCapabilities {
                 custom_colors: capabilities.supports_custom_colors,
@@ -1591,6 +1614,10 @@ struct PartialNavigationTheme {
     hover_background: Option<RgbaColor>,
     button_size: Option<f32>,
     corner_radius: Option<f32>,
+    hide_horizontal: Option<bool>,
+    hide_horizontal_embedded: Option<bool>,
+    hide_vertical: Option<bool>,
+    hide_vertical_embedded: Option<bool>,
 }
 
 #[derive(Default, Clone, Deserialize)]
@@ -1764,6 +1791,16 @@ impl NavigationTheme {
         assign(&mut self.hover_background, partial.hover_background);
         assign(&mut self.button_size, partial.button_size);
         assign(&mut self.corner_radius, partial.corner_radius);
+        assign(&mut self.hide_horizontal, partial.hide_horizontal);
+        assign(
+            &mut self.hide_horizontal_embedded,
+            partial.hide_horizontal_embedded,
+        );
+        assign(&mut self.hide_vertical, partial.hide_vertical);
+        assign(
+            &mut self.hide_vertical_embedded,
+            partial.hide_vertical_embedded,
+        );
     }
 }
 
@@ -3166,6 +3203,52 @@ mod tests {
         assert!(model.candidates[0].selected);
         assert!(model.navigation.can_go_previous);
         assert!(model.navigation.can_go_next);
+    }
+
+    #[test]
+    fn navigation_hide_flags_control_each_orientation_and_embedded_combination() {
+        let cases = [
+            (PanelOrientation::Horizontal, false, "hideHorizontal"),
+            (PanelOrientation::Horizontal, true, "hideHorizontalEmbedded"),
+            (PanelOrientation::Vertical, false, "hideVertical"),
+            (PanelOrientation::Vertical, true, "hideVerticalEmbedded"),
+        ];
+        for &(orientation, embedded, key) in &cases {
+            let yaml = format!(
+                "ui:\n  embeddedComposition: {embedded}\npanel:\n  orientation: {}\nnavigation:\n  {key}: true\n",
+                if orientation == PanelOrientation::Vertical { "vertical" } else { "horizontal" }
+            );
+            let theme = resolve_compiled_theme_yaml(&yaml, EffectiveColorScheme::Light);
+            for &(test_orientation, test_embedded, _) in &cases {
+                let mut t = theme.clone();
+                t.panel.orientation = test_orientation;
+                t.ui.embedded_composition = test_embedded;
+                let model = t.candidate_panel_model(
+                    CandidatePanelInput {
+                        preedit: if test_embedded { String::new() } else { "f".into() },
+                        candidates: vec![ThemeCandidate {
+                            text: "这".into(),
+                            comment: None,
+                        }],
+                        highlighted_candidate_index: 0,
+                        page: 1,
+                        is_last_page: false,
+                        select_keys: None,
+                    },
+                    &UiCapabilities::full_custom(),
+                );
+                let should_hide =
+                    test_orientation == orientation && test_embedded == embedded;
+                assert_eq!(
+                    model.navigation.can_go_previous, !should_hide,
+                    "key={key} test=({test_orientation:?}, {test_embedded})"
+                );
+                assert_eq!(
+                    model.navigation.can_go_next, !should_hide,
+                    "key={key} test=({test_orientation:?}, {test_embedded})"
+                );
+            }
+        }
     }
 
     #[test]

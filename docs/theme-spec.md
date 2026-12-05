@@ -72,7 +72,7 @@ PC 列：M = macOS，W = Windows，Lp = Linux 自绘面板（`UiCapabilities::fu
 | 候选内边距、行内距、最小高、最大宽 | `pc.candidate.paddingX/paddingY/inlineGap/minHeight/maxWidth` | 0–28、0–24、0–18、20–72、72–640 | 见默认文件 | M W Lp ✓ | 已有 | P2 |
 | 候选间分隔线 | `pc.candidate.separatorVisible`、`pc.candidate.separatorColor` | bool、color | 默认关闭；浅色 `#DCE7F7`，深色 `#343C47` | M W Lp ✓ | 编辑器支持开关、颜色与不透明度 | P2 |
 | 序号后缀 | `pc.candidate.labelSuffix` | ≤4 字素簇 | "." | M W Lp ✓ | 已有（`lib.rs:1005`） | P1 |
-| 翻页按钮 | `pc.navigation.foreground/disabledForeground/hoverBackground/buttonSize/cornerRadius` | color、18–56、0–20 | 见默认文件 | M W Lp ✓（disabledForeground 仅 M） | 已有 | P2 |
+| 翻页按钮 | `pc.navigation.foreground/disabledForeground/hoverBackground/buttonSize/cornerRadius`、`hideHorizontal`、`hideHorizontalEmbedded`、`hideVertical`、`hideVerticalEmbedded` | color、18–56、0–20、bool | 默认均显示；竖排非内嵌时位于顶部编码右侧，内嵌时位于底部 | M W Lp ✓（disabledForeground 仅 M） | 编辑器支持横/竖排 × 内嵌/非内嵌隐藏开关 | P2 |
 | 中英提示框 | `pc.modeHint.background/foreground/borderColor/borderWidth/fontSize/width/height/cornerRadius/shadow` | color、0–4、12–42、36–180、28–140、0–32 | 见默认文件 | M W Lp ✓ | 已有 | P1 |
 | 中英提示文字 | `pc.modeHint.chineseText`、`englishText` | ≤4 字素簇 | "中"、"英" | M W Lp ✓ | 已有 | P2 |
 | 提示时长 | `pc.modeHint.duration` | 0.15–4 秒 | 0.75 | M W Lp ✓ | 已有 | P2 |
@@ -104,7 +104,6 @@ Lk 列全部为 —，表中省略。
 | 空格、回车、退格 | `keyTypes.space/enter/backspace.*` | KeyStyle | 继承 function | ✓ | ✓ | 可各自设置键帽样式 | P1 |
 | Shift | `keyTypes.shift.*` | KeyStyle | 继承 character | ✓ | ✓ | 可独立设置 Shift 样式 | P1 |
 | 强调键类 | `keyClasses.accent.*` | KeyStyle | 柔和强调底色，见 B.6 | ✓ | ✓ | 应用于 `style: accent` 的键 | P0 |
-| 强调标点类 | `keyClasses.accentPunctuation.*` | KeyStyle | 柔和强调底色，见 B.6 | ✓ | ✓ | 应用于 `，。,.`，可覆盖 `accent` | P0 |
 | 选中态 | `keyStates.selected.*` | KeyStyle 颜色子集 | B.6 | ✓ | ✓ | 可覆盖颜色，包括阴影色 | P1 |
 | Shift 开 | `keyStates.shiftOn.*` | KeyStyle 颜色子集，仅作用于 shift 键 | 继承强调键类颜色；底色取 `key.background`，边框色取 `pc.candidate.selectedBorderColor` | ✓ | ✓ | 可覆盖颜色，包括阴影色 | P1 |
 | 按行配色 | `keyRows."0"`–`"7"`.* | KeyStyle 颜色子集 | 无 | ○ | ○ | 字母层中键值为单个 `a`–`z`、`0`–`9` 的字符键（不含 Shift），见 B.7 | P1 |
@@ -265,7 +264,7 @@ dark:
 | `pc.panel.background` | `common.backgroundColor`（保留原 alpha）。若该外观下源未设置 `pc.candidate.foreground`，按对比度选用内置 light 或 dark 的整套前景与交互色，规则同 `lib.rs:852-884` |
 | `mobile.keyboard.background` | 渐变色标的 RGBA 平均值；未设渐变或用 `[]` 关闭时取 `pc.panel.background` 混 accent 7% |
 | `mobile.keyboard.key.background` | 优先取非透明的 `pc.candidate.background`（iOS 调整 alpha）；否则浅色 `#FFFFFFD2`、深色 `#2A303AAA`，iOS 分别为 `#FFFFFF94`、`#1C222A61` |
-| `keyTypes.function.background`、`keyClasses.accent/accentPunctuation.background` | Rust 从背景与强调色派生柔和底色，并检查派生颜色的对比度，见 [`mobile_theme.rs`](../crates/keytao-theme/src/mobile_theme.rs) |
+| `keyTypes.function.background`、`keyClasses.accent.background` | Rust 从背景与强调色派生柔和底色，并检查派生颜色的对比度，见 [`mobile_theme.rs`](../crates/keytao-theme/src/mobile_theme.rs) |
 | `keyStates.selected.background` | 默认沿用 `pc.candidate.selectedBackground` |
 | `mobile.keyboard.key.cornerRadius` | `pc.candidate.cornerRadius` × 10/11 |
 | `mobile.candidateBar.*` 颜色 | `pc.candidate.*` 同名字段 |
@@ -300,8 +299,12 @@ dark:
 | `pressNeighbors` | string，`none`、`avoid`、`shrink`、`domino`、`shake`，默认 `none`。可设在 `key`、`keyTypes.*`、`keyClasses.*` |
 | `pressDuration` | number，0–200 ms，默认 80 ms，超出范围时取最近边界。可设在 `key`、`keyTypes.*`、`keyClasses.*` |
 | `pressEffectColor` | color，采用 [B.8](#b8-颜色尺寸字体) 的颜色格式，解析为 RGBA。启用特效时默认取当前外观的强调色。可设在 `key`、`keyTypes.*`、`keyClasses.*`、`keyStates.*` |
+| `motion.keyPressDuration` | number，0–250 ms，默认 95 ms（0 为关闭）。按键按压/抬起过渡时长，采用非线性缓动 `cubic-bezier(0.22, 1.0, 0.36, 1.0)` |
+| `motion.panelTransitionDuration` | number，0–500 ms，默认 220 ms（0 为关闭）。面板展开/切换过渡时长，默认非线性缓动 |
+| `motion.tabSwitchDuration` | number，0–400 ms，默认 180 ms（0 为关闭）。顶部标签与符号分类切换时长，默认非线性缓动 |
+| `motion.popupEnterDuration` | number，0–350 ms，默认 140 ms（0 为关闭）。长按候选弹窗入场时长，默认非线性缓动 |
 
-**叠加顺序（低 → 高）**：`key` → `keyTypes.function` 或 `keyTypes.character` → `keyRows.<行号>` → `keyTypes.space/enter/backspace/shift` → `keyClasses.accent` → `keyClasses.accentPunctuation` → `keyIds.<键值>` → `keyStates.selected` → `keyStates.shiftOn`。高层只覆盖自己设置了的字段。每层都可以在 `light:` / `dark:` 中覆盖。布局 `keyGroups` 的配色仍在最后叠加。
+**叠加顺序（低 → 高）**：`key` → `keyTypes.function` 或 `keyTypes.character` → `keyRows.<行号>` → `keyTypes.space/enter/backspace/shift` → `keyClasses.accent` → `keyIds.<键值>` → `keyStates.selected` → `keyStates.shiftOn`。高层只覆盖自己设置了的字段。每层都可以在 `light:` / `dark:` 中覆盖。布局 `keyGroups` 的配色仍在最后叠加。
 
 `key`、`keyTypes` 和 `keyClasses` 都接受完整的阴影字段。`keyStates` 只覆盖颜色，支持 `shadowColor`、`pressedShadowColor` 和 `highlightColor`，偏移和模糊值沿用前面叠加出的样式。移动端候选项、工具栏按钮和按键预览气泡使用同一套阴影绘制逻辑。候选项和工具栏按钮绘制阴影时用基础 `key` 的阴影，气泡用对应键的样式及按下色。
 
@@ -311,11 +314,8 @@ dark:
 - `shift`：未设字段继承 `character`
 - `character`：其余所有类型，包括 `input`、`directInput`、无 action、`openPage`、`floating`、`reset`、`nextInputMethod` 和任何未知类型
 
-**内置键类（v1 只允许这两个类名，其他类名忽略并报告）**：
+**内置键类（v1 只允许该类名，其他类名忽略并报告）**：
 - `accent`：键的 `style == "accent"`（`mobile_layout.rs:77`）。
-- `accentPunctuation`：当前模式下的 label 或 value 属于 `，。,.`。
-
-同时命中两个键类时，`accentPunctuation` 最后叠加。
 
 **行与单键（只覆盖颜色，字段同 `keyStates`）**：
 - `keyRows."0"`–`"7"`：行号是布局 JSON 中 `rows` 的下标，只作用于字母层中键值为单个 `a`–`z` 或 `0`–`9` 的字符键（键值取法同 `keyIds`），不含 Shift。`，`、`。`、方向键等其他字符键，功能键、自动加入的数字行和其他层都不受影响。
@@ -539,7 +539,7 @@ Schema 只描述类型和结构，**不写数值上下限**（范围由 `sanitiz
               "propertyNames": { "enum": ["character", "function", "space", "enter", "backspace", "shift"] },
               "additionalProperties": { "$ref": "#/$defs/keyStyle" } },
             "keyClasses": { "type": "object",
-              "propertyNames": { "enum": ["accent", "accentPunctuation"] },
+              "propertyNames": { "enum": ["accent"] },
               "additionalProperties": { "$ref": "#/$defs/keyStyle" } },
             "keyStates": { "type": "object",
               "propertyNames": { "enum": ["selected", "shiftOn"] },
@@ -747,7 +747,6 @@ mobile:
       enter: { background: "#67442E", foreground: "#FFFFFF", hintForeground: "#FFF1D9" }
     keyClasses:
       accent: { background: "#F0C479", foreground: "#32261F" }
-      accentPunctuation: { background: "#EAD9F6", foreground: "#32261F" }
 ```
 
 ### 渐变键帽
@@ -832,7 +831,6 @@ mobile:
       function: { background: "#E4E9F0" }
     keyClasses:
       accent: { background: "#E4E9F0" }
-      accentPunctuation: { background: "#E4E9F0" }
 dark:
   mobile:
     keyboard:
@@ -842,7 +840,6 @@ dark:
         function: { background: "#2B3038" }
       keyClasses:
         accent: { background: "#2B3038" }
-        accentPunctuation: { background: "#2B3038" }
 ```
 
 ### 在一个外观中关闭渐变

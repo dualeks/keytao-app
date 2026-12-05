@@ -11,7 +11,10 @@ pc:
   candidate: {cornerRadius: 12, borderWidth: 1}
 mobile:
   keyboard:
-    key: {cornerRadius: 10}
+    motion: {keyPressDuration: 105, panelTransitionDuration: 240, tabSwitchDuration: 190, popupEnterDuration: 150}
+    key: {cornerRadius: 10, pressEffect: ripple, pressDuration: 125}
+    keyTypes:
+      enter: {pressOverlay: wave}
 light:
   common: {accentColor: "#18766A", backgroundColor: "#F2FAF7"}
   pc:

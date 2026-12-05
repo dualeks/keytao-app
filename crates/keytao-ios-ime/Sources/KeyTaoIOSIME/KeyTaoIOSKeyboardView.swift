@@ -1294,7 +1294,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         let toolbar = theme.mobile.keyboard.toolbar
         func placeToolbarGlass(_ frame: CGRect, active: Bool = false, selected: Bool = false) {
             let color = toolbarButtonBackground(active: active, selected: selected)
-            placeGlass(frame, color: color, radius: toolbar.buttonCornerRadius)
+            placeGlass(frame, color: color, radius: toolbar.buttonCornerRadius, tintStrength: selected ? 0.72 : 0.30)
         }
         for chip in toolbarRects {
             placeToolbarGlass((chip.drawingRect ?? chip.rect).intersection(chip.rect),
@@ -3630,6 +3630,10 @@ final class KeyTaoIOSKeyboardView: UIView {
         context.restoreGState()
 
         // Recessed translucent pill track behind tab items
+        let effectiveKbBg = effectiveKeyboardBackgroundRgba()
+        let trackFillAlpha = Int((Double(keyStyle.background.alpha) * 0.34).rounded())
+        let trackFillRgba = keyStyle.background.rgba.withAlpha(trackFillAlpha)
+        let effectiveTrackBg = KeyTaoColorMath.compositeOver(trackFillRgba, background: effectiveKbBg)
         if let firstTab = tabItems.first?.element.rect, let lastTab = tabItems.last?.element.rect {
             let trackRect = CGRect(
                 x: firstTab.minX - 2,
@@ -3638,11 +3642,44 @@ final class KeyTaoIOSKeyboardView: UIView {
                 height: max(0, barBottom - barTop - 4)
             )
             let trackRadius = min(10, trackRect.height / 2)
-            keyStyle.background.uiColor.withAlphaComponent(0.32).setFill()
+            trackFillRgba.uiColor.setFill()
             UIBezierPath(roundedRect: trackRect, cornerRadius: trackRadius).fill()
         }
 
-        // Gliding active tab indicator pill + bottom accent bar
+        // Resolve guaranteed-contrast active tab pill & ink across every light/dark/glass/DIY skin
+        let primaryPill = toolbar.selectedBackground.rgba.withAlpha(max(toolbar.selectedBackground.alpha, 218))
+        let primaryPillEff = KeyTaoColorMath.compositeOver(primaryPill, background: effectiveTrackBg)
+        let candidatePill = theme.mobile.candidateBar.selectedBackground.rgba.withAlpha(max(theme.mobile.candidateBar.selectedBackground.alpha, 218))
+        let candidatePillEff = KeyTaoColorMath.compositeOver(candidatePill, background: effectiveTrackBg)
+        let activePillRgba: KeyTaoRgba
+        let effectivePillBg: KeyTaoRgba
+        if KeyTaoColorMath.contrastRatio(primaryPillEff, effectiveTrackBg) < 1.18
+            && KeyTaoColorMath.contrastRatio(candidatePillEff, effectiveTrackBg) > KeyTaoColorMath.contrastRatio(primaryPillEff, effectiveTrackBg) {
+            activePillRgba = candidatePill
+            effectivePillBg = candidatePillEff
+        } else {
+            activePillRgba = primaryPill
+            effectivePillBg = primaryPillEff
+        }
+        let activeTextRgba = KeyTaoColorMath.readableForeground(
+            preferred: toolbar.selectedForeground.rgba,
+            over: effectivePillBg,
+            fallbacks: [
+                theme.mobile.candidateBar.selectedForeground.rgba,
+                toolbar.foreground.rgba,
+                keyStyle.foreground.rgba,
+            ],
+            minRatio: 4.5
+        )
+        let preferredAccentRgba = (theme.ui.accentColor ?? toolbar.activeBorderColor).rgba
+        let indicatorBarRgba = KeyTaoColorMath.readableAccent(
+            candidates: [preferredAccentRgba, toolbar.activeBorderColor.rgba, activeTextRgba],
+            over: effectivePillBg,
+            fallbackForeground: activeTextRgba,
+            minRatio: 3.0
+        )
+
+        // Gliding active tab indicator pill + crisp contrasting bottom accent bar
         if let activeEntry = tabItems.first(where: { isActiveKey($0.element.spec) }) {
             let targetRect = activeEntry.element.rect
             let indicatorRect: CGRect
@@ -3659,43 +3696,69 @@ final class KeyTaoIOSKeyboardView: UIView {
             } else {
                 indicatorRect = targetRect
             }
-            let pillRect = indicatorRect.insetBy(dx: 1, dy: 4)
-            let pillRadius = min(8, pillRect.height / 2)
-            let accentColor = toolbar.selectedBackground.uiColor
-            accentColor.withAlphaComponent(0.18).setFill()
-            UIBezierPath(roundedRect: pillRect, cornerRadius: pillRadius).fill()
+            let pillRect = indicatorRect.insetBy(dx: 1, dy: 3.5)
+            let pillRadius = min(8.5, pillRect.height / 2)
+            activePillRgba.uiColor.setFill()
+            let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: pillRadius)
+            pillPath.fill()
 
-            let barWidth = min(max(16, pillRect.width * 0.46), pillRect.width - 8)
+            let borderCandidate = KeyTaoColorMath.compositeOver(toolbar.activeBorderColor.rgba, background: effectiveTrackBg)
+            let pillBorderColor = KeyTaoColorMath.contrastRatio(borderCandidate, effectiveTrackBg) >= 1.35
+                ? toolbar.activeBorderColor.uiColor
+                : activeTextRgba.uiColor.withAlphaComponent(0.24)
+            pillBorderColor.setStroke()
+            pillPath.lineWidth = max(pixel, 0.85)
+            pillPath.stroke()
+
+            let barWidth = min(max(14, pillRect.width * 0.44), max(14, pillRect.width - 10))
             let underline = CGRect(
                 x: pillRect.midX - barWidth / 2,
-                y: barBottom - 2.5,
+                y: pillRect.maxY - 3,
                 width: barWidth,
-                height: 2.5
+                height: 2.2
             )
-            accentColor.withAlphaComponent(0.95).setFill()
-            UIBezierPath(roundedRect: underline, cornerRadius: 1.25).fill()
+            indicatorBarRgba.uiColor.withAlphaComponent(0.92).setFill()
+            UIBezierPath(roundedRect: underline, cornerRadius: 1.1).fill()
         }
 
-        // Draw borderless tab labels
+        // Draw borderless tab labels with guaranteed contrast on both active and inactive tabs
+        let inactiveBaseRgba = KeyTaoColorMath.readableForeground(
+            preferred: toolbar.foreground.rgba,
+            over: effectiveTrackBg,
+            fallbacks: [keyStyle.foreground.rgba, theme.mobile.candidateBar.foreground.rgba],
+            minRatio: 4.5
+        )
+        let inactiveSoftRgba = inactiveBaseRgba.withAlpha(Int((Double(inactiveBaseRgba.alpha) * 0.76).rounded()))
+        let inactiveTextColor = KeyTaoColorMath.contrastRatio(
+            KeyTaoColorMath.compositeOver(inactiveSoftRgba, background: effectiveTrackBg),
+            effectiveTrackBg
+        ) >= 4.5 ? inactiveSoftRgba.uiColor : inactiveBaseRgba.uiColor
+
         for (index, item) in tabItems {
             let active = isActiveKey(item.spec)
             let pressed = activeTouchState(forKeyAt: index, in: activeTouches).pressed
+            var labelColor = active ? activeTextRgba.uiColor : inactiveTextColor
             if pressed && !active {
-                toolbar.pressedBackground.uiColor.withAlphaComponent(0.35).setFill()
-                let pressRect = item.rect.insetBy(dx: 1, dy: 4)
-                UIBezierPath(roundedRect: pressRect, cornerRadius: min(8, pressRect.height / 2)).fill()
+                let pressFillRgba = toolbar.pressedBackground.rgba.withAlpha(max(Int((Double(toolbar.pressedBackground.alpha) * 0.65).rounded()), 140))
+                pressFillRgba.uiColor.setFill()
+                let pressRect = item.rect.insetBy(dx: 1, dy: 3.5)
+                UIBezierPath(roundedRect: pressRect, cornerRadius: min(8.5, pressRect.height / 2)).fill()
+                let effectivePressedBg = KeyTaoColorMath.compositeOver(pressFillRgba, background: effectiveTrackBg)
+                labelColor = KeyTaoColorMath.readableForeground(
+                    preferred: toolbar.selectedForeground.rgba,
+                    over: effectivePressedBg,
+                    fallbacks: [toolbar.foreground.rgba, keyStyle.foreground.rgba],
+                    minRatio: 4.5
+                ).uiColor
             }
             let label = displayLabel(item.spec)
-            let textColor = active
-                ? toolbar.selectedBackground.uiColor
-                : theme.mobile.candidateBar.commentColor.uiColor.withAlphaComponent(pressed ? 1 : 0.88)
             let labelRect = item.rect.insetBy(dx: 2, dy: 2)
             let baseSize: CGFloat = containsCJK(label) ? 13 : 16
             let weight: KeyTaoThemeFontWeight = active ? .semiBold : theme.font.weight
             drawText(
                 label,
                 in: labelRect,
-                color: textColor,
+                color: labelColor,
                 font: fittedFont(for: label, size: baseSize, maxWidth: max(8, labelRect.width), weight: weight),
                 alignment: .center
             )
@@ -3706,13 +3769,24 @@ final class KeyTaoIOSKeyboardView: UIView {
             let pressed = activeTouchState(forKeyAt: index, in: activeTouches).pressed
             let pill = item.rect.insetBy(dx: 1, dy: 3)
             let pillRadius = min(9, pill.height / 2)
-            let bgColor = pressed
-                ? toolbar.pressedBackground.uiColor.withAlphaComponent(0.85)
-                : keyStyle.background.uiColor.withAlphaComponent(0.42)
-            bgColor.setFill()
+            let btnBgRgba: KeyTaoRgba
+            if pressed {
+                btnBgRgba = toolbar.pressedBackground.rgba.withAlpha(max(toolbar.pressedBackground.alpha, 210))
+            } else if toolbar.buttonBackground.alpha >= 80 {
+                btnBgRgba = toolbar.buttonBackground.rgba
+            } else {
+                btnBgRgba = keyStyle.background.rgba.withAlpha(max(Int((Double(keyStyle.background.alpha) * 0.45).rounded()), 96))
+            }
+            btnBgRgba.uiColor.setFill()
             UIBezierPath(roundedRect: pill, cornerRadius: pillRadius).fill()
 
-            let iconColor = (pressed ? toolbar.selectedForeground : toolbar.foreground).uiColor
+            let effectiveBtnBg = KeyTaoColorMath.compositeOver(btnBgRgba, background: effectiveKbBg)
+            let iconColor = KeyTaoColorMath.readableForeground(
+                preferred: (pressed ? toolbar.selectedForeground : toolbar.foreground).rgba,
+                over: effectiveBtnBg,
+                fallbacks: [toolbar.foreground.rgba, keyStyle.foreground.rgba],
+                minRatio: 4.5
+            ).uiColor
             context.saveGState()
             context.setStrokeColor(iconColor.cgColor)
             context.setLineWidth(1.8)
@@ -3833,7 +3907,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 width: width,
                 height: 2
             )
-            theme.mobile.candidateBar.selectedLabelColor.uiColor.setFill()
+            readableAccentColor(over: effectiveCandidateBarBackgroundRgba()).setFill()
             UIBezierPath(roundedRect: rect, cornerRadius: 1).fill()
         }
     }
@@ -3957,7 +4031,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             item.label,
             in: rect,
             color: theme.mobile.candidateBar.commentColor.uiColor,
-            size: SettingsPanelLayout.sectionTextSize,
+            size: panelSectionTextSize(),
             alignment: .left
         )
     }
@@ -3983,7 +4057,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             item.text,
             in: controlRect,
             color: (item.selected ? toolbar.selectedForeground : toolbar.foreground).uiColor,
-            size: SettingsPanelLayout.secondaryTextSize,
+            size: panelSecondaryTextSize(),
             alignment: .center
         )
     }
@@ -4010,7 +4084,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 schemeLabel(value),
                 in: segmentRect,
                 color: (selected ? toolbar.selectedForeground : toolbar.foreground).uiColor,
-                size: SettingsPanelLayout.secondaryTextSize,
+                size: panelSecondaryTextSize(),
                 alignment: .center
             )
         }
@@ -4024,7 +4098,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         let trackRight = rect.maxX
         let trackY = rect.minY + SettingsPanelLayout.sliderTrackCenterY
         let ratio = max(0, min(1, (value - minimum) / (maximum - minimum)))
-        let valueFont = themedFont(size: SettingsPanelLayout.secondaryTextSize, weight: theme.font.weight)
+        let valueFont = themedFont(size: panelSecondaryTextSize(), weight: theme.font.weight)
         let valueMaxWidth = max(
             0,
             rect.width * (1 - SettingsPanelLayout.labelMaxWidthFraction) - SettingsPanelLayout.controlGap
@@ -4044,7 +4118,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             baselineY: rect.minY + SettingsPanelLayout.sliderTextBaseline,
             maxWidth: labelMaxWidth,
             color: theme.mobile.candidateBar.foreground.uiColor,
-            size: SettingsPanelLayout.labelTextSize,
+            size: panelPrimaryTextSize(),
             alignment: .left
         )
         drawSettingsBaselineText(
@@ -4053,7 +4127,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             baselineY: rect.minY + SettingsPanelLayout.sliderTextBaseline,
             maxWidth: valueWidth,
             color: theme.mobile.candidateBar.commentColor.uiColor,
-            size: SettingsPanelLayout.secondaryTextSize,
+            size: panelSecondaryTextSize(),
             alignment: .right
         )
         let trackRect = CGRect(
@@ -4064,9 +4138,10 @@ final class KeyTaoIOSKeyboardView: UIView {
         )
         theme.mobile.keyboard.key.borderColor.uiColor.setFill()
         UIBezierPath(roundedRect: trackRect, cornerRadius: SettingsPanelLayout.sliderTrackHeight / 2).fill()
+        let sliderAccent = readableAccentColor(over: effectiveExpandedBackgroundRgba())
         let filledRight = trackLeft + (trackRight - trackLeft) * ratio
         if filledRight > trackLeft {
-            theme.mobile.candidateBar.selectedLabelColor.uiColor.setFill()
+            sliderAccent.setFill()
             UIBezierPath(
                 roundedRect: CGRect(
                     x: trackLeft,
@@ -4078,7 +4153,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             ).fill()
         }
         let thumbRadius = SettingsPanelLayout.sliderThumbDiameter / 2
-        theme.mobile.candidateBar.selectedLabelColor.uiColor.setFill()
+        sliderAccent.setFill()
         UIBezierPath(
             ovalIn: CGRect(
                 x: filledRight - thumbRadius,
@@ -4134,7 +4209,12 @@ final class KeyTaoIOSKeyboardView: UIView {
                     clockwise: true
                 )
                 ring.lineWidth = SettingsPanelLayout.swatchRingWidth
-                theme.mobile.candidateBar.selectedLabelColor.uiColor.setStroke()
+                let ringBase = color?.rgba ?? effectiveExpandedBackgroundRgba()
+                KeyTaoColorMath.readableForeground(
+                    preferred: theme.mobile.candidateBar.selectedLabelColor.rgba,
+                    over: ringBase,
+                    minRatio: 4.5
+                ).uiColor.setStroke()
                 ring.stroke()
             }
         }
@@ -4284,7 +4364,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         accentBorderColor().setStroke()
         swatchPath.stroke()
 
-        let font = UIFont.monospacedSystemFont(ofSize: SettingsPanelLayout.secondaryTextSize, weight: .regular)
+        let font = UIFont.monospacedSystemFont(ofSize: panelSecondaryTextSize(), weight: .regular)
         let hex = colorPickerHex()
         let size = hex.size(withAttributes: [.font: font])
         hex.draw(
@@ -4305,15 +4385,15 @@ final class KeyTaoIOSKeyboardView: UIView {
             label,
             in: rect.insetBy(dx: SettingsPanelLayout.footerHorizontalPadding, dy: 0),
             color: (accentFilled || pressed ? toolbar.selectedForeground : toolbar.foreground).uiColor,
-            size: SettingsPanelLayout.footerTextSize,
+            size: panelFooterTextSize(),
             alignment: .center
         )
     }
 
     private func colorPickerChipRects(_ rect: CGRect) -> (cancel: CGRect, confirm: CGRect) {
         let padding = SettingsPanelLayout.footerHorizontalPadding * 2
-        let cancelWidth = textWidth("取消", size: SettingsPanelLayout.footerTextSize) + padding
-        let confirmWidth = textWidth("确定", size: SettingsPanelLayout.footerTextSize) + padding
+        let cancelWidth = textWidth("取消", size: panelFooterTextSize()) + padding
+        let confirmWidth = textWidth("确定", size: panelFooterTextSize()) + padding
         let height = SettingsPanelLayout.footerChipHeight
         let top = rect.midY - height / 2
         let confirmLeft = rect.maxX - confirmWidth
@@ -4357,7 +4437,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             label,
             in: CGRect(x: rect.minX, y: rect.minY, width: maxWidth, height: rect.height),
             color: theme.mobile.candidateBar.foreground.uiColor,
-            size: SettingsPanelLayout.labelTextSize,
+            size: panelPrimaryTextSize(),
             alignment: .left
         )
     }
@@ -4369,7 +4449,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             item.label,
             in: rect.insetBy(dx: SettingsPanelLayout.footerHorizontalPadding, dy: 0),
             color: (pressed ? toolbar.selectedForeground : toolbar.foreground).uiColor,
-            size: SettingsPanelLayout.footerTextSize,
+            size: panelFooterTextSize(),
             alignment: .center
         )
     }
@@ -4430,7 +4510,7 @@ final class KeyTaoIOSKeyboardView: UIView {
     }
 
     private func settingsFooterChipWidth(_ item: CandidateDrawItem) -> CGFloat {
-        textWidth(item.label, size: SettingsPanelLayout.footerTextSize)
+        textWidth(item.label, size: panelFooterTextSize())
             + SettingsPanelLayout.footerHorizontalPadding * 2
     }
 
@@ -4475,7 +4555,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             item.label,
             in: rect,
             color: theme.mobile.candidateBar.commentColor.uiColor,
-            size: candidateLabelSize(),
+            size: panelSecondaryTextSize(),
             alignment: .center,
             lineBreakMode: .byTruncatingMiddle
         )
@@ -4483,7 +4563,7 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func drawRimeSectionHeader(_ item: CandidateDrawItem, rect: CGRect) {
         let labelRect = CGRect(x: rect.minX + 4, y: rect.minY, width: rect.width - 4, height: rect.height)
-        let font = themedFont(size: candidateLabelSize(), weight: theme.font.weight)
+        let font = themedFont(size: panelSectionTextSize(), weight: theme.font.weight)
         let labelWidth = item.label.size(withAttributes: [.font: font]).width
         drawText(
             item.label,
@@ -4534,7 +4614,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 badgeText,
                 in: badgeRect,
                 color: badgeInk,
-                size: 10,
+                size: panelBadgeTextSize(),
                 weight: theme.font.weight,
                 alignment: .center
             )
@@ -4544,7 +4624,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             item.text,
             in: CGRect(x: textLeft, y: rect.minY, width: textWidth, height: rect.height),
             color: item.selected ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.candidateBar.foreground.uiColor,
-            size: candidateTextSize(),
+            size: panelPrimaryTextSize(),
             alignment: .left
         )
     }
@@ -4557,14 +4637,14 @@ final class KeyTaoIOSKeyboardView: UIView {
             item.label,
             in: CGRect(x: textLeft, y: rect.minY + 3, width: textWidth, height: 23),
             color: item.selected ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.candidateBar.foreground.uiColor,
-            size: candidateLabelSize(),
+            size: panelPrimaryTextSize(),
             alignment: .left
         )
         drawTruncatedText(
             item.text,
             in: CGRect(x: textLeft, y: rect.midY, width: textWidth, height: 19),
             color: (item.selected ? theme.mobile.candidateBar.selectedCommentColor : theme.mobile.candidateBar.commentColor).uiColor,
-            size: candidateSecondarySize(),
+            size: panelSecondaryTextSize(),
             alignment: .left
         )
         let unselectedPillBg = theme.mobile.candidateBar.foreground.uiColor.withAlphaComponent(0.12)
@@ -4574,7 +4654,7 @@ final class KeyTaoIOSKeyboardView: UIView {
             item.statusLabel ?? (item.selected ? "ON" : "OFF"),
             in: statusRect,
             color: item.selected ? theme.mobile.candidateBar.selectedBackground.uiColor : theme.mobile.candidateBar.foreground.uiColor.withAlphaComponent(0.78),
-            size: 10,
+            size: panelBadgeTextSize(),
             weight: theme.font.weight,
             alignment: .center
         )
@@ -4616,7 +4696,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                 x: x,
                 centerY: rect.midY,
                 color: selected ? theme.mobile.candidateBar.selectedLabelColor.uiColor : theme.mobile.candidateBar.labelColor.uiColor,
-                size: candidateLabelSize(),
+                size: panelSecondaryTextSize(),
                 weight: theme.font.weight
             ) + inlineGap
         }
@@ -4626,18 +4706,19 @@ final class KeyTaoIOSKeyboardView: UIView {
                        width: max(0, (item.clipboardKey == nil ? rect.maxX : actions.pin.minX) - paddingX - x),
                        height: rect.height),
             color: selected ? theme.mobile.candidateBar.selectedForeground.uiColor : theme.mobile.candidateBar.foreground.uiColor,
-            size: candidateTextSize(),
+            size: panelPrimaryTextSize(),
             alignment: .left
         )
 
         if item.clipboardKey != nil {
-            drawClipboardActionZone(actions.pin, label: item.clipboardEntry?.pinned == true ? "取消置顶" : "置顶")
-            drawClipboardActionZone(actions.delete, label: "删除")
+            drawClipboardActionZone(actions.pin, label: item.clipboardEntry?.pinned == true ? "取消置顶" : "置顶", selected: selected)
+            drawClipboardActionZone(actions.delete, label: "删除", selected: selected)
         }
     }
 
     private func drawClipboardMediaRow(_ item: CandidateDrawItem, rect: CGRect) {
         guard let entry = item.clipboardEntry else { return }
+        let selected = item.selected
         let inset: CGFloat = 8
         let actions = clipboardActionRects(in: rect)
         let side = max(0, min(rect.height - 2 * inset, actions.pin.minX - rect.minX - 2 * inset))
@@ -4654,17 +4735,20 @@ final class KeyTaoIOSKeyboardView: UIView {
             outline.stroke()
             let placeholder = entry.mime?.hasPrefix("image/") == true ? "IMG"
                 : entry.mime?.hasPrefix("video/") == true ? "VID" : "DOC"
-            drawText(placeholder, in: previewRect, color: theme.mobile.candidateBar.commentColor.uiColor,
-                     size: 14, weight: theme.font.weight, alignment: .center)
+            drawText(placeholder, in: previewRect,
+                     color: (selected ? theme.mobile.candidateBar.selectedCommentColor : theme.mobile.candidateBar.commentColor).uiColor,
+                     size: panelSecondaryTextSize(), weight: theme.font.weight, alignment: .center)
         }
         let textX = previewRect.maxX + inset
         let textWidth = max(0, actions.pin.minX - inset - textX)
-        drawTruncatedText(item.text, in: CGRect(x: textX, y: rect.midY - 26, width: textWidth, height: 28),
-                          color: theme.mobile.candidateBar.foreground.uiColor, size: candidateTextSize(), alignment: .left)
-        drawTruncatedText(item.comment ?? "", in: CGRect(x: textX, y: rect.midY + 3, width: textWidth, height: 24),
-                          color: theme.mobile.candidateBar.commentColor.uiColor, size: candidateSecondarySize(), alignment: .left)
-        drawClipboardActionZone(actions.pin, label: entry.pinned ? "取消置顶" : "置顶")
-        drawClipboardActionZone(actions.delete, label: "删除")
+        drawTruncatedText(item.text, in: CGRect(x: textX, y: rect.midY - 21, width: textWidth, height: 22),
+                          color: (selected ? theme.mobile.candidateBar.selectedForeground : theme.mobile.candidateBar.foreground).uiColor,
+                          size: panelPrimaryTextSize(), alignment: .left)
+        drawTruncatedText(item.comment ?? "", in: CGRect(x: textX, y: rect.midY + 2, width: textWidth, height: 19),
+                          color: (selected ? theme.mobile.candidateBar.selectedCommentColor : theme.mobile.candidateBar.commentColor).uiColor,
+                          size: panelSecondaryTextSize(), alignment: .left)
+        drawClipboardActionZone(actions.pin, label: entry.pinned ? "取消置顶" : "置顶", selected: selected)
+        drawClipboardActionZone(actions.delete, label: "删除", selected: selected)
     }
 
     private func clipboardActionRects(in rect: CGRect) -> (pin: CGRect, delete: CGRect) {
@@ -4673,7 +4757,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         return (CGRect(x: delete.minX - 68, y: rect.minY, width: 68, height: rect.height), delete)
     }
 
-    private func drawClipboardActionZone(_ deleteRect: CGRect, label: String) {
+    private func drawClipboardActionZone(_ deleteRect: CGRect, label: String, selected: Bool = false) {
         let divider = UIBezierPath()
         divider.move(to: CGPoint(x: deleteRect.minX, y: deleteRect.minY + 7))
         divider.addLine(to: CGPoint(x: deleteRect.minX, y: deleteRect.maxY - 7))
@@ -4683,8 +4767,8 @@ final class KeyTaoIOSKeyboardView: UIView {
         drawText(
             label,
             in: deleteRect,
-            color: theme.mobile.candidateBar.commentColor.uiColor,
-            size: 13,
+            color: (selected ? theme.mobile.candidateBar.selectedCommentColor : theme.mobile.candidateBar.commentColor).uiColor,
+            size: panelSecondaryTextSize(),
             weight: theme.font.weight,
             alignment: .center
         )
@@ -5458,9 +5542,10 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func drawAlternatePanel(_ panel: AlternatePanel) {
         let style = theme.mobile.keyboard.key
-        let rawProgress: CGFloat = UIAccessibility.isReduceMotionEnabled
+        let popupDuration = theme.mobile.keyboard.resolvedPopupEnterDuration
+        let rawProgress: CGFloat = (UIAccessibility.isReduceMotionEnabled || popupDuration <= 0)
             ? 1
-            : CGFloat(min(1, max(0, (CACurrentMediaTime() - panel.openedAt) / KeyTaoMotion.popupEnterDuration)))
+            : CGFloat(min(1, max(0, (CACurrentMediaTime() - panel.openedAt) / popupDuration)))
         let eased = KeyTaoMotion.easeOut(rawProgress)
         let context = UIGraphicsGetCurrentContext()
         if let context, eased < 0.999 {
@@ -7516,7 +7601,15 @@ final class KeyTaoIOSKeyboardView: UIView {
         contentTransitionDirection = direction
         tabIndicatorFromRect = mode == .tabBody ? fromTabRect : nil
         contentTransitionStartTime = CACurrentMediaTime()
-        contentTransitionDuration = mode == .tabBody ? KeyTaoMotion.tabSwitchDuration : KeyTaoMotion.panelTransitionDuration
+        contentTransitionDuration = mode == .tabBody
+            ? theme.mobile.keyboard.resolvedTabSwitchDuration
+            : theme.mobile.keyboard.resolvedPanelTransitionDuration
+        if contentTransitionDuration <= 0 {
+            contentTransitionProgress = 1
+            tabIndicatorFromRect = nil
+            setNeedsDisplay()
+            return
+        }
         contentTransitionProgress = 0
         startMotionDisplayLink()
         setNeedsDisplay()
@@ -7548,9 +7641,10 @@ final class KeyTaoIOSKeyboardView: UIView {
                 needsAnotherFrame = true
             }
         }
-        let popupAnimating = activeTouches.values.contains { touch in
+        let popupDuration = theme.mobile.keyboard.resolvedPopupEnterDuration
+        let popupAnimating = popupDuration > 0 && activeTouches.values.contains { touch in
             guard let panel = touch.alternatePanel else { return false }
-            return (now - panel.openedAt) < KeyTaoMotion.popupEnterDuration
+            return (now - panel.openedAt) < popupDuration
         }
         if popupAnimating {
             needsAnotherFrame = true
@@ -8533,7 +8627,8 @@ final class KeyTaoIOSKeyboardView: UIView {
         let rect = keyRects[keyIndex].rect
         let target: CGFloat = pressed ? 1 : 0
         let current = keyPressAnimations[keyIndex]?.progress ?? (1 - target)
-        if UIAccessibility.isReduceMotionEnabled || abs(current - target) < 0.001 {
+        let keyPressDuration = theme.mobile.keyboard.resolvedKeyPressDuration
+        if UIAccessibility.isReduceMotionEnabled || keyPressDuration <= 0 || abs(current - target) < 0.001 {
             if target == 0 {
                 keyPressAnimations.removeValue(forKey: keyIndex)
             } else {
@@ -8541,7 +8636,7 @@ final class KeyTaoIOSKeyboardView: UIView {
                     progress: target,
                     startProgress: target,
                     target: target,
-                    elapsed: KeyTaoMotion.keyPressDuration
+                    elapsed: keyPressDuration
                 )
             }
             setNeedsDisplay(keyDrawingBounds(rect))
@@ -8587,9 +8682,10 @@ final class KeyTaoIOSKeyboardView: UIView {
         }
         var completed: [Int] = []
         let dt = max(0, displayLink.timestamp - previousTimestamp)
+        let keyPressDuration = theme.mobile.keyboard.resolvedKeyPressDuration
         for (keyIndex, var animation) in keyPressAnimations {
             animation.elapsed += dt
-            let raw = CGFloat(min(1, animation.elapsed / KeyTaoMotion.keyPressDuration))
+            let raw: CGFloat = keyPressDuration <= 0 ? 1 : CGFloat(min(1, animation.elapsed / keyPressDuration))
             let eased = KeyTaoMotion.easeOut(raw)
             animation.progress = animation.startProgress + (animation.target - animation.startProgress) * eased
             if raw >= 1 || abs(animation.target - animation.progress) < 0.001 {
@@ -8866,12 +8962,6 @@ final class KeyTaoIOSKeyboardView: UIView {
         return config.normalizedLayer(navigation.resolve(value).id) == layerMode
     }
 
-    private func isSoftAccentPunctuationKey(_ key: KeyTaoKeySpec) -> Bool {
-        let label = isEnglishMode ? (key.asciiLabel ?? key.asciiValue ?? key.label) : key.label
-        let value = isEnglishMode ? (key.asciiValue ?? key.value ?? key.label) : (key.value ?? key.label)
-        return Self.softAccentPunctuation.contains(label) || Self.softAccentPunctuation.contains(value)
-    }
-
     /// Whether tapping this cell can do anything. Panel rows carry their own
     /// command and never reach librime, so only real candidates are gated: a
     /// tap on one needs `RimeSelectCandidate`/`RimeSelectCandidateOnCurrentPage`
@@ -9010,6 +9100,76 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func candidateSecondarySize() -> CGFloat {
         let desired = 12 * config.candidateFontScale * theme.mobile.candidateBar.fontScale
         return max(9, min(desired, candidateFontHeightLimit() * 0.68))
+    }
+
+    private func panelPrimaryTextSize() -> CGFloat {
+        KeyTaoPanelTypography.primarySize(
+            candidateFontScale: config.candidateFontScale,
+            themeFontScale: theme.mobile.candidateBar.fontScale
+        )
+    }
+
+    private func panelSecondaryTextSize() -> CGFloat {
+        KeyTaoPanelTypography.secondarySize(
+            candidateFontScale: config.candidateFontScale,
+            themeFontScale: theme.mobile.candidateBar.fontScale
+        )
+    }
+
+    private func panelSectionTextSize() -> CGFloat {
+        KeyTaoPanelTypography.sectionSize(
+            candidateFontScale: config.candidateFontScale,
+            themeFontScale: theme.mobile.candidateBar.fontScale
+        )
+    }
+
+    private func panelFooterTextSize() -> CGFloat {
+        KeyTaoPanelTypography.footerSize(
+            candidateFontScale: config.candidateFontScale,
+            themeFontScale: theme.mobile.candidateBar.fontScale
+        )
+    }
+
+    private func panelBadgeTextSize() -> CGFloat {
+        KeyTaoPanelTypography.badgeSize(
+            candidateFontScale: config.candidateFontScale,
+            themeFontScale: theme.mobile.candidateBar.fontScale
+        )
+    }
+
+    private func effectiveBackdropRgba() -> KeyTaoRgba {
+        theme.mobile.isDark
+            ? KeyTaoRgba(red: 17, green: 18, blue: 20, alpha: 255)
+            : KeyTaoRgba(red: 255, green: 255, blue: 255, alpha: 255)
+    }
+
+    private func effectiveKeyboardBackgroundRgba() -> KeyTaoRgba {
+        KeyTaoColorMath.compositeOver(theme.mobile.keyboard.background.rgba, background: effectiveBackdropRgba())
+    }
+
+    private func effectiveCandidateBarBackgroundRgba() -> KeyTaoRgba {
+        KeyTaoColorMath.compositeOver(theme.mobile.candidateBar.background.rgba, background: effectiveKeyboardBackgroundRgba())
+    }
+
+    private func effectiveExpandedBackgroundRgba() -> KeyTaoRgba {
+        KeyTaoColorMath.compositeOver(theme.mobile.candidateBar.expandedBackground.rgba, background: effectiveBackdropRgba())
+    }
+
+    private func readableAccentColor(over background: KeyTaoRgba) -> UIColor {
+        var candidates: [KeyTaoRgba] = []
+        if let accent = theme.ui.accentColor {
+            candidates.append(accent.rgba)
+        }
+        candidates.append(theme.mobile.candidateBar.selectedBackground.rgba)
+        candidates.append(theme.mobile.keyboard.toolbar.selectedBackground.rgba)
+        candidates.append(theme.mobile.keyboard.toolbar.activeBorderColor.rgba)
+        candidates.append(theme.mobile.candidateBar.selectedLabelColor.rgba)
+        return KeyTaoColorMath.readableAccent(
+            candidates: candidates,
+            over: background,
+            fallbackForeground: theme.mobile.candidateBar.foreground.rgba,
+            minRatio: 3.0
+        ).uiColor
     }
 
     private func candidateFontHeightLimit() -> CGFloat {
@@ -9192,12 +9352,10 @@ final class KeyTaoIOSKeyboardView: UIView {
             style = style.applying(keyboard.keyTypes[command])
         }
         let accent = key.style == "accent"
-        let punctuation = isSoftAccentPunctuationKey(key)
         if accent { style = style.applying(keyboard.keyClasses["accent"]) }
-        if punctuation { style = style.applying(keyboard.keyClasses["accentPunctuation"]) }
         if let ids = keyboard.keyIds { style = style.applying(ids[id]) }
         if selected, var state = keyboard.keyStates["selected"] {
-            if function || accent || punctuation {
+            if function || accent {
                 state.background = state.softBackground ?? state.background
             }
             style = style.applying(state)
@@ -9417,7 +9575,6 @@ final class KeyTaoIOSKeyboardView: UIView {
     private static let emojiRecentLayer = "symbols_emoji_face"
     private static let recentEmojiPreferenceKey = "recent_emoji"
     private static let maxRecentEmojiCount = 32
-    private static let softAccentPunctuation: Set<String> = ["，", "。", ",", "."]
     private static let accentPresets = ["#3B73D9", "#0F9F8F", "#D87A32", "#8B5CF6"]
     /// Sentinel occupying the last 主题色 swatch: opens the custom colour picker instead of applying a colour.
     private static let customSwatch = "custom"

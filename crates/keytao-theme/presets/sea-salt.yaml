@@ -12,7 +12,10 @@ pc:
   candidate: {cornerRadius: 18, borderWidth: 1, paddingX: 11, paddingY: 6}
 mobile:
   keyboard:
-    key: {cornerRadius: 10, shadowOffsetY: 2}
+    motion: {keyPressDuration: 100, panelTransitionDuration: 220, tabSwitchDuration: 180, popupEnterDuration: 140}
+    key: {cornerRadius: 10, shadowOffsetY: 2, pressEffect: ripple, pressDuration: 120}
+    keyTypes:
+      enter: {pressOverlay: bubble}
   candidateBar: {cornerRadius: 13, paddingX: 9, selectedBorderWidth: 1}
 light:
   common: {accentColor: "#2861AD", backgroundColor: "#F4F9FE"}

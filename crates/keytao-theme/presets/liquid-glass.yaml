@@ -12,7 +12,10 @@ pc:
   modeHint: {cornerRadius: 14, borderWidth: 0, shadow: false}
 mobile:
   keyboard:
-    key: {cornerRadius: 12, borderWidth: 0.75, shadowOffsetY: 0}
+    motion: {keyPressDuration: 110, panelTransitionDuration: 250, tabSwitchDuration: 200, popupEnterDuration: 155}
+    key: {cornerRadius: 12, borderWidth: 0.75, shadowOffsetY: 0, pressEffect: jelly, pressNeighbors: avoid, pressDuration: 145}
+    keyTypes:
+      enter: {pressOverlay: bubble}
   candidateBar: {material: liquid, cornerRadius: 12, borderWidth: 0, selectedBorderWidth: 0}
 light:
   common: {accentColor: "#3264D0", backgroundColor: "#ECF1F9"}
@@ -50,7 +53,6 @@ light:
         pressedBackground: "#B1CCFAD4"
       keyClasses:
         accent: {background: "#B7CCF48F", foreground: "#17263F"}
-        accentPunctuation: {background: "#B7CCF48F", foreground: "#17263F"}
       keyStates:
         selected: {background: "#CADBFA90", foreground: "#11254D"}
       keyTypes:

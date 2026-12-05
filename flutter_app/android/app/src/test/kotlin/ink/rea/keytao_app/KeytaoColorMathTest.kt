@@ -2,6 +2,7 @@ package ink.rea.keytao_app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeytaoColorMathTest {
@@ -56,5 +57,46 @@ class KeytaoColorMathTest {
         assertNull(KeytaoColorMath.hexToHsv("#GGGGGG"))
         assertNull(KeytaoColorMath.hexToHsv("custom"))
         assertNull(KeytaoColorMath.hexToHsv("+12345"))
+    }
+
+    @Test
+    fun `readableForeground and readableAccent prevent light-on-light and dark-on-dark conflicts`() {
+        val white = KeytaoRgba(255, 255, 255)
+        val black = KeytaoRgba(12, 14, 18)
+        val softLightPill = KeytaoRgba(230, 234, 238)
+        val softDarkPill = KeytaoRgba(54, 63, 70)
+        val sakuraPill = KeytaoRgba(201, 72, 111)
+        val terminalPill = KeytaoRgba(51, 255, 102)
+
+        val fixedOnLight = KeytaoColorMath.readableForeground(white, softLightPill)
+        assertTrue(KeytaoColorMath.contrastRatio(fixedOnLight, softLightPill) >= 4.5)
+
+        val fixedOnDark = KeytaoColorMath.readableForeground(black, softDarkPill)
+        assertTrue(KeytaoColorMath.contrastRatio(fixedOnDark, softDarkPill) >= 4.5)
+
+        assertEquals(white, KeytaoColorMath.readableForeground(white, sakuraPill))
+        assertEquals(black, KeytaoColorMath.readableForeground(black, terminalPill))
+
+        val accentOnLight = KeytaoColorMath.readableAccent(listOf(white, sakuraPill), softLightPill, black)
+        assertEquals(sakuraPill, accentOnLight)
+        assertTrue(KeytaoColorMath.contrastRatio(accentOnLight, softLightPill) >= 3.0)
+
+        val accentOnDark = KeytaoColorMath.readableAccent(listOf(black, terminalPill), softDarkPill, white)
+        assertEquals(terminalPill, accentOnDark)
+    }
+
+    @Test
+    fun `panel typography stays unified and gently bounded across candidate font scales`() {
+        val primaryDefault = KeytaoPanelTypography.primarySizeSp(1.0f, 1.0f)
+        val secondaryDefault = KeytaoPanelTypography.secondarySizeSp(1.0f, 1.0f)
+        val primarySmall = KeytaoPanelTypography.primarySizeSp(0.8f, 1.0f)
+        val primaryLarge = KeytaoPanelTypography.primarySizeSp(1.4f, 1.0f)
+        val primaryExtreme = KeytaoPanelTypography.primarySizeSp(2.0f, 1.5f)
+
+        assertEquals(14.0f, primaryDefault, 0.001f)
+        assertEquals(12.0f, secondaryDefault, 0.001f)
+        assertTrue(primarySmall < primaryDefault && primarySmall >= 12.5f)
+        assertTrue(primaryLarge > primaryDefault && primaryLarge <= 16.0f)
+        assertTrue(primaryExtreme <= 16.0f)
     }
 }
