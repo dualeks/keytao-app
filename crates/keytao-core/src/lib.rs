@@ -8370,7 +8370,8 @@ impl ImeRuntimeSession {
         let focused = overlay.state.cloud_focused;
         let highlighted = overlay.state.highlighted_candidate_index;
         let count = overlay.state.candidates.len();
-        let digit = (mask == 0 && (0x31..=0x39).contains(&key)).then(|| (key - 0x31) as usize);
+        let digit_key = (0x31..=0x39).contains(&key);
+        let digit = (mask == 0 && digit_key).then(|| (key - 0x31) as usize);
         let cloud_index = digit
             .map(|index| if focused { start + index } else { index })
             .filter(|index| (start..count).contains(index))
@@ -8388,10 +8389,12 @@ impl ImeRuntimeSession {
                 });
         }
 
+        let keep_focus = focused && digit_key && (mask == 0 || release);
         let navigation = matches!(key, XK_TAB | XK_LEFT | XK_RIGHT | XK_UP | XK_DOWN);
         let dismiss = focused && key == XK_ESCAPE;
         let native_digit = digit.filter(|index| !focused && *index < start);
-        if !(navigation && (mask == 0 || release)
+        if !(keep_focus
+            || navigation && (mask == 0 || release)
             || mask == 0 && (dismiss || native_digit.is_some()))
         {
             return None;
@@ -8415,28 +8418,21 @@ impl ImeRuntimeSession {
                             overlay.state.cloud_focused = !focused;
                             overlay.state.highlighted_candidate_index = start;
                         }
-                        XK_LEFT | XK_RIGHT | XK_UP | XK_DOWN
-                            if focused || matches!(key, XK_LEFT | XK_RIGHT) =>
-                        {
-                            let len = count - start;
-                            let next_offset = if focused {
-                                let offset = highlighted - start;
-                                let step = if matches!(key, XK_RIGHT | XK_DOWN) {
-                                    1
-                                } else {
-                                    len - 1
-                                };
-                                (offset + step) % len
-                            } else if key == XK_RIGHT {
-                                0
-                            } else {
-                                len - 1
-                            };
+                        XK_UP if !focused => {
                             overlay.state.cloud_focused = true;
-                            overlay.state.highlighted_candidate_index = start + next_offset;
+                            overlay.state.highlighted_candidate_index = start;
                         }
-                        XK_UP | XK_DOWN => {
-                            let step = if key == XK_DOWN { 1 } else { start - 1 };
+                        XK_DOWN if focused => {
+                            overlay.state.cloud_focused = false;
+                        }
+                        XK_LEFT | XK_RIGHT | XK_UP if focused => {
+                            let len = count - start;
+                            let step = if key == XK_RIGHT { 1 } else { len - 1 };
+                            overlay.state.highlighted_candidate_index =
+                                start + (highlighted - start + step) % len;
+                        }
+                        XK_LEFT | XK_RIGHT | XK_DOWN => {
+                            let step = if key == XK_LEFT { start - 1 } else { 1 };
                             let index = (state.highlighted_candidate_index + step) % start;
                             drop(pending);
                             state = engine.highlight_candidate_on_page(index);
@@ -8448,6 +8444,7 @@ impl ImeRuntimeSession {
                             mode.switch_key.apply_to_state(&mut state);
                             return Some(state);
                         }
+                        _ if keep_focus => {}
                         _ => {
                             drop(pending);
                             state = engine.select_candidate_on_page(native_digit?);

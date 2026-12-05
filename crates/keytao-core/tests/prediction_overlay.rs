@@ -23,7 +23,8 @@ const QUIET: Duration = Duration::from_millis(350);
 const AUTO: &str = r#"{"enabled":true,"delayMs":0,"contextChars":4,"composing":false}"#;
 const SPACE: &str = r#"{"enabled":true,"trigger":"space","delayMs":0,"composing":false}"#;
 const COMPOSING: &str = r#"{"enabled":true,"delayMs":150,"composing":true}"#;
-const COMPOSING_SPACE: &str = r#"{"enabled":true,"trigger":"space","delayMs":150,"composing":true}"#;
+const COMPOSING_SPACE: &str =
+    r#"{"enabled":true,"trigger":"space","delayMs":150,"composing":true}"#;
 
 struct Request {
     query: PredictionRequest,
@@ -565,6 +566,9 @@ fn composing_prediction_delays_raw_snapshot_and_appends_distinct_cloud_candidate
         native_again.highlighted_candidate_index,
         native.highlighted_candidate_index
     );
+    let entered = fixture.key(XK_UP).state;
+    assert!(entered.cloud_focused);
+    assert_eq!(entered.highlighted_candidate_index, start);
     let selected = fixture.key(XK_LEFT).state;
     assert!(selected.cloud_focused);
     assert_eq!(selected.highlighted_candidate_index, start + 2);
@@ -578,10 +582,14 @@ fn composing_prediction_delays_raw_snapshot_and_appends_distinct_cloud_candidate
         fixture.key(XK_UP).state.highlighted_candidate_index,
         start + 2
     );
+    let down = fixture.key(XK_DOWN).state;
+    assert!(!down.cloud_focused);
+    assert_eq!(down.cloud_start, Some(start));
     assert_eq!(
-        fixture.key(XK_DOWN).state.highlighted_candidate_index,
-        start
+        down.highlighted_candidate_index,
+        native.highlighted_candidate_index
     );
+    assert_eq!(fixture.key(XK_UP).state.highlighted_candidate_index, start);
     let committed = fixture.key(XK_SPACE).state;
     assert_eq!(committed.committed.as_deref(), Some("cloud one"));
     assert!(committed.preedit.is_empty() && committed.candidates.is_empty());
@@ -646,6 +654,8 @@ fn composing_cloud_selection_supports_page_global_and_conflict_free_digits() {
         "乙",
         "cloud two",
         "cloud one",
+        "甲",
+        "cloud one",
     ];
     for (method, text) in expected.into_iter().enumerate() {
         fixture.runtime.clear_prediction_context();
@@ -670,6 +680,11 @@ fn composing_cloud_selection_supports_page_global_and_conflict_free_digits() {
                 fixture.key(XK_TAB);
                 fixture.session.process_enter().unwrap().state
             }
+            6 => fixture.key(b'1'.into()).state,
+            7 => {
+                fixture.key(XK_UP);
+                fixture.key(b'1'.into()).state
+            }
             _ => unreachable!(),
         };
         assert_eq!(state.committed.as_deref(), Some(text));
@@ -682,7 +697,7 @@ fn composing_cloud_selection_supports_page_global_and_conflict_free_digits() {
 #[test]
 fn composing_native_navigation_repredicts_and_escape_restores_native_highlight() {
     let fixture = Fixture::new(Some(COMPOSING_SPACE), false);
-    fixture.type_code();
+    let native = fixture.type_code();
     let initial = fixture.composing_request("", &smoke_fixture::WORDS[..5]);
     let start = fixture
         .publish_state(initial, &["cloud"])
@@ -700,15 +715,31 @@ fn composing_native_navigation_repredicts_and_escape_restores_native_highlight()
         .state;
     assert!(!switched.cloud_focused);
     assert_eq!(switched.highlighted_candidate_index, 1);
-    let up = fixture.key(XK_UP).state;
-    assert_eq!(up.highlighted_candidate_index, 0);
+    let left = fixture.key(XK_LEFT);
+    assert!(left.accepted && !left.state.cloud_focused);
+    assert_eq!(left.state.highlighted_candidate_index, 0);
+    assert_eq!(left.state.cursor, native.cursor);
     let restored = fixture.composing_request("", &smoke_fixture::WORDS[..5]);
     fixture.publish_state(restored, &["restored"]);
-    assert_eq!(fixture.key(XK_TAB).state.highlighted_candidate_index, start);
+    let right = fixture.key(XK_RIGHT);
+    assert!(right.accepted && !right.state.cloud_focused);
+    assert_eq!(right.state.highlighted_candidate_index, 1);
+    assert_eq!(right.state.cursor, native.cursor);
+    let selected = fixture.composing_request("", &["乙", "甲", "丙", "丁", "戊"]);
+    fixture.publish_state(selected, &["selected"]);
+    assert_eq!(fixture.key(XK_UP).state.highlighted_candidate_index, start);
+    let ignored = fixture
+        .session
+        .process_keys_result(&[(b'2'.into(), 0), (b'2'.into(), RIME_RELEASE_MASK)])
+        .unwrap();
+    assert!(ignored.accepted && ignored.state.cloud_focused);
+    assert!(ignored.state.committed.is_none());
+    assert_eq!(ignored.state.highlighted_candidate_index, start);
+    assert!(fixture.session.state().cloud_focused);
     let escaped = fixture.key(XK_ESCAPE).state;
     assert!(!escaped.cloud_focused && escaped.cloud_start.is_none());
     assert_eq!(escaped.preedit, smoke_fixture::CODE);
-    assert_eq!(escaped.highlighted_candidate_index, 0);
+    assert_eq!(escaped.highlighted_candidate_index, 1);
     fixture.expect_no_request();
 }
 

@@ -18,6 +18,7 @@ class CandidatePanel: NSPanel {
     private let cloudBackdrop = PanelBackdrop()
     private let cloudIcon = NSImageView()
     private let cloudGlyph = NSTextField(labelWithString: "☁")
+    private let cloudTabHint = NSTextField(labelWithString: "Tab")
     private var cloudOptions: [CandidateOptionView] = []
     private let shadowHost = CALayer()
     private let shadowLayer = CAShapeLayer()
@@ -80,6 +81,11 @@ class CandidatePanel: NSPanel {
         cloudIcon.image = NSImage(systemSymbolName: "cloud.fill", accessibilityDescription: "Cloud prediction")
         cloudContent.addSubview(cloudIcon)
         cloudContent.addSubview(cloudGlyph)
+        cloudTabHint.alignment = .center
+        cloudTabHint.wantsLayer = true
+        cloudTabHint.layer?.cornerRadius = 4
+        cloudTabHint.layer?.borderWidth = 0.5
+        cloudContent.addSubview(cloudTabHint)
         rootView.addSubview(cloudCard)
         panelContent.addSubview(preeditField)
         panelContent.addSubview(candidateContent)
@@ -122,6 +128,7 @@ class CandidatePanel: NSPanel {
         let screenMaxWidth = max(1, visibleFrame.width - theme.panel.screenMargin * 2 - chromeInset * 2)
         let maxWidth = min(screenMaxWidth, max(1, theme.ui.candidatePanelMaxWidth ?? 640))
         let showsCloud = !cloudCandidates.isEmpty
+        candidateContent.alphaValue = showNative && model.cloudFocused ? 0.65 : 1
         let cloudSize = layoutCloud(cloudCandidates, start: cloudStart ?? 0,
                                     focused: model.isPrediction || model.cloudFocused, maxWidth: maxWidth, theme: theme)
         let cloudGap: CGFloat = showsCloud && showNative ? 4 : 0
@@ -177,7 +184,12 @@ class CandidatePanel: NSPanel {
         let alignsFirstRow = horizontal && theme.candidate.commentPosition == .below
             && model.candidates.contains { !($0.comment ?? "").isEmpty }
         let active = options.prefix(model.candidates.count)
-        for (option, candidate) in zip(active, model.candidates) {
+        for (option, item) in zip(active, model.candidates) {
+            var candidate = item
+            if showsCloud {
+                let number = candidate.index + 1
+                candidate.label = !model.cloudFocused && (1...9).contains(number) ? String(number) : ""
+            }
             option.update(candidate, style: theme.candidate, fonts: fonts, usesNativeGlass: backdrop.usesNativeGlass)
         }
         for option in options.dropFirst(model.candidates.count) {
@@ -425,21 +437,31 @@ class CandidatePanel: NSPanel {
         let inset: CGFloat = 4
         let gap: CGFloat = 3
         let iconWidth: CGFloat = max(14, min(font.size, 24))
-        let height = max(iconWidth, active.map { $0.naturalHeight(alignsFirstRow: false) }.max() ?? 0)
-        let fixedWidth = inset * 2 + iconWidth + gap * CGFloat(active.count)
+        let foreground = ink.nsColor
+        let tint = foreground.withAlphaComponent(0.65)
+        cloudTabHint.font = .systemFont(ofSize: max(9, font.labelSize))
+        cloudTabHint.textColor = tint
+        cloudTabHint.layer?.backgroundColor = foreground.withAlphaComponent(0.08).cgColor
+        cloudTabHint.layer?.borderColor = foreground.withAlphaComponent(0.18).cgColor
+        let hintSize = cloudTabHint.intrinsicContentSize
+        let hintWidth = ceil(hintSize.width) + 8
+        let hintHeight = ceil(hintSize.height)
+        let height = max(iconWidth, hintHeight, active.map { $0.naturalHeight(alignsFirstRow: false) }.max() ?? 0)
+        let fixedWidth = inset * 2 + iconWidth + gap + hintWidth + gap * CGFloat(active.count)
         let naturalWidth = active.reduce(CGFloat(0)) { $0 + $1.naturalWidth }
         let scale = min(1, max(0, maxWidth - fixedWidth) / max(1, naturalWidth))
         let iconFrame = NSRect(x: inset, y: inset + (height - iconWidth) / 2,
                                width: iconWidth, height: iconWidth)
         cloudIcon.isHidden = cloudIcon.image == nil
         cloudGlyph.isHidden = !cloudIcon.isHidden
-        let tint = theme.candidate.foreground.nsColor.withAlphaComponent(0.65)
         cloudIcon.contentTintColor = tint
         cloudIcon.frame = iconFrame
         cloudGlyph.textColor = tint
         cloudGlyph.font = fonts.label
         cloudGlyph.frame = iconFrame
-        var x = iconFrame.maxX + gap
+        cloudTabHint.frame = NSRect(x: iconFrame.maxX + gap, y: inset + (height - hintHeight) / 2,
+                                    width: hintWidth, height: hintHeight)
+        var x = cloudTabHint.frame.maxX + gap
         for option in active {
             let width = option.naturalWidth * scale
             option.frame = NSRect(x: x, y: inset, width: width, height: height)
