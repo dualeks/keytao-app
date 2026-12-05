@@ -55,7 +55,7 @@ impl Default for PredictionSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            composing: false,
+            composing: true,
             trigger: PredictionTrigger::Auto,
             delay_ms: 250,
             digit_select: false,
@@ -111,13 +111,21 @@ mod runtime {
             if input.is_empty() || input.chars().nth(32).is_some() {
                 return None;
             }
-            let candidates: Vec<_> = self
-                .candidates
-                .iter()
-                .take(5)
-                .filter(|candidate| candidate.text.chars().nth(16).is_none())
-                .map(|candidate| candidate.text.clone())
-                .collect();
+            let mut candidates = Vec::new();
+            let native = &self.candidates[..self.cloud_start.unwrap_or(self.candidates.len())];
+            for candidate in native
+                .get(self.highlighted_candidate_index)
+                .into_iter()
+                .chain(native)
+            {
+                if candidate.text.chars().nth(16).is_none() && !candidates.contains(&candidate.text)
+                {
+                    candidates.push(candidate.text.clone());
+                    if candidates.len() == 5 {
+                        break;
+                    }
+                }
+            }
             (!candidates.is_empty()).then_some(ComposingSnapshot { input, candidates })
         }
     }
@@ -254,7 +262,7 @@ mod runtime {
                     modifier_taps: state.modifier_taps.clone(),
                     schema_id: state.schema_id.clone(),
                     schema_name: state.schema_name.clone(),
-                    select_keys: context.settings.digit_select.then(|| "12345678".into()),
+                    cloud_focused: true,
                     ..ImeState::empty()
                 }),
             );
@@ -427,6 +435,7 @@ mod runtime {
                             items.into_iter().take(MAX_ITEMS).map(cloud_item).collect();
                         state.page_size = state.candidates.len();
                         state.prediction = true;
+                        state.select_keys = Some("123456789"[..state.page_size].into());
                         publish(state, None)
                     }
                     Target::Composing(mut state, snapshot) => {
@@ -459,7 +468,7 @@ mod runtime {
     fn cloud_item(item: PredictionItem) -> Candidate {
         Candidate {
             text: item.text,
-            comment: Some("☁".into()),
+            comment: None,
         }
     }
 
@@ -476,12 +485,13 @@ mod runtime {
                 comment: None,
             })
             .collect();
+        state.highlighted_candidate_index = 4;
         assert_eq!(
             state
                 .composing_snapshot("字".repeat(32))
                 .unwrap()
                 .candidates,
-            [fits, "乙".into(), "丙".into()],
+            ["丙".into(), fits, "乙".into(), "丁".into()],
         );
         assert!(state.composing_snapshot("字".repeat(33)).is_none());
         state.candidates.truncate(1);

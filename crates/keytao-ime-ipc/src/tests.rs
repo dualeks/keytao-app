@@ -43,6 +43,7 @@ fn state() -> ImeState {
         schema_name: "星猫键道".into(),
         prediction: false,
         cloud_start: None,
+        cloud_focused: false,
     }
 }
 

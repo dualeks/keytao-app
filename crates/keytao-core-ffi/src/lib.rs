@@ -2123,6 +2123,7 @@ fn state_json(state: ImeState, accepted: bool) -> String {
         "candidates": state.candidates,
         "prediction": state.prediction,
         "cloud_start": state.cloud_start,
+        "cloud_focused": state.cloud_focused,
         "highlightedCandidateIndex": state.highlighted_candidate_index,
         "pageSize": state.page_size,
         "page": state.page,
@@ -2287,7 +2288,8 @@ mod tests {
         let prediction = decode(keytao_session_state_json(session));
         assert_eq!(prediction["prediction"], true);
         assert!(prediction["cloud_start"].is_null());
-        assert_eq!(prediction["candidates"][0]["comment"], "☁");
+        assert_eq!(prediction["cloud_focused"], true);
+        assert!(prediction["candidates"][0]["comment"].is_null());
         for key in [
             key_policy::XK_TAB,
             key_policy::XK_ESCAPE,
@@ -2312,7 +2314,16 @@ mod tests {
         let cloud_start = composing["cloud_start"].as_u64().expect("cloud_start serialized") as usize;
         assert!(cloud_start >= 1);
         assert_eq!(composing["candidates"][cloud_start]["text"], "测试");
-        assert_eq!(composing["candidates"][cloud_start]["comment"], "☁");
+        assert!(composing["candidates"][cloud_start]["comment"].is_null());
+        assert_eq!(composing["cloud_focused"], false);
+        let focused = decode(keytao_session_process_key_json(
+            session,
+            key_policy::XK_TAB,
+            0,
+        ));
+        assert_eq!(focused["cloud_focused"], true);
+        assert_eq!(focused["highlightedCandidateIndex"], cloud_start);
+        assert_eq!(focused["committed"], "");
 
         keytao_set_state_callback(None, std::ptr::null_mut());
         keytao_destroy_session(session);

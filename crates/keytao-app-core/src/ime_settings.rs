@@ -2940,10 +2940,18 @@ mod tests {
             get_cloud_prediction_settings(host()).unwrap(),
             PredictionSettings::default()
         );
-        assert!(!PredictionSettings::default().composing);
+        assert!(PredictionSettings::default().composing);
         let path = root.join(SETTINGS_FILE);
         std::fs::write(&path, br#"{"candidatePageSize":8,"cloudPrediction":[]}"#).unwrap();
         assert!(!get_cloud_prediction_settings(host()).unwrap().enabled);
+        std::fs::write(
+            &path,
+            br#"{"candidatePageSize":8,"cloudPrediction":{"enabled":true,"digitSelect":false}}"#,
+        )
+        .unwrap();
+        let legacy = get_cloud_prediction_settings(host()).unwrap();
+        assert!(legacy.enabled && legacy.composing);
+        assert!(!legacy.digit_select);
 
         let clamped = set_cloud_prediction_settings(
             host(),

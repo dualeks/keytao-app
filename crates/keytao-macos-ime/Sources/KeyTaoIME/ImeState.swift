@@ -23,6 +23,8 @@ struct KeyTaoPanelModel: Decodable {
     var preeditCaretRange: NSRange? = nil
     var isPackageSwitcher: Bool = false
     var isPrediction: Bool = false
+    var cloudStart: Int? = nil
+    var cloudFocused: Bool = false
     var schemaID: String = ""
     var orientation: CandidatePanelOrientation
     var candidates: [KeyTaoPanelCandidate]
@@ -72,6 +74,7 @@ struct KeyTaoImeState: Decodable {
     var switchHint: String? = nil
     var prediction = false
     var cloudStart: Int? = nil
+    var cloudFocused: Bool = false
 
     var hasComposition: Bool {
         !prediction && (!preedit.isEmpty || !candidatePanel.candidates.isEmpty)
@@ -114,6 +117,7 @@ struct KeyTaoImeState: Decodable {
         case switchHint
         case prediction
         case cloudStart = "cloud_start"
+        case cloudFocused = "cloud_focused"
         case selectKeys
     }
 
@@ -139,6 +143,7 @@ struct KeyTaoImeState: Decodable {
         switchHint = Self.decode(container, .switchHint, empty.switchHint)
         prediction = Self.decode(container, .prediction, empty.prediction)
         cloudStart = Self.decode(container, .cloudStart, empty.cloudStart)
+        cloudFocused = Self.decode(container, .cloudFocused, empty.cloudFocused)
 
         let selectKeys = Self.decode(container, .selectKeys, "")
         let labelCount = selectKeys.isEmpty && !prediction ? 10 : selectKeys.unicodeScalars.count

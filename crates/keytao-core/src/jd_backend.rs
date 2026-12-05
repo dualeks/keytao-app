@@ -666,6 +666,7 @@ impl Session {
             candidates,
             prediction: false,
             cloud_start: None,
+            cloud_focused: false,
             highlighted_candidate_index: index,
             page_size: self.page_size,
             page,

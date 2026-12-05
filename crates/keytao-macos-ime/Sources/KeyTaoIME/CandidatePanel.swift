@@ -13,6 +13,12 @@ class CandidatePanel: NSPanel {
     private let containerView = NSView()
     private let panelContent = NSView()
     private let backdrop = PanelBackdrop()
+    private let cloudCard = NSView()
+    private let cloudContent = NSView()
+    private let cloudBackdrop = PanelBackdrop()
+    private let cloudIcon = NSImageView()
+    private let cloudGlyph = NSTextField(labelWithString: "☁")
+    private var cloudOptions: [CandidateOptionView] = []
     private let shadowHost = CALayer()
     private let shadowLayer = CAShapeLayer()
     private let exteriorMask = CAShapeLayer()
@@ -68,6 +74,13 @@ class CandidatePanel: NSPanel {
         preeditField.lineBreakMode = .byTruncatingTail
 
         rootView.addSubview(containerView)
+        cloudCard.wantsLayer = true
+        cloudCard.isHidden = true
+        cloudBackdrop.attach(to: cloudCard, content: cloudContent)
+        cloudIcon.image = NSImage(systemSymbolName: "cloud.fill", accessibilityDescription: "Cloud prediction")
+        cloudContent.addSubview(cloudIcon)
+        cloudContent.addSubview(cloudGlyph)
+        rootView.addSubview(cloudCard)
         panelContent.addSubview(preeditField)
         panelContent.addSubview(candidateContent)
         previousButton.target = self
@@ -85,6 +98,16 @@ class CandidatePanel: NSPanel {
     /// page availability are decided there, so every frontend shows the same
     /// candidate list.
     func update(model: KeyTaoPanelModel, theme: ImeTheme, windowLevel: NSWindow.Level, near cursorRect: NSRect) {
+        var model = model
+        let cloudStart = model.isPrediction ? 0 : model.cloudStart
+        let cloudCandidates = cloudStart.map { start in
+            model.candidates.filter { $0.index >= start }
+        } ?? []
+        if let cloudStart {
+            model.candidates.removeAll { $0.index >= cloudStart }
+        }
+        let showNative = !model.isPrediction
+        containerView.isHidden = !showNative
         if level != windowLevel { level = windowLevel }
         apply(theme)
         let fonts: CandidatePanelFonts
@@ -98,7 +121,12 @@ class CandidatePanel: NSPanel {
         let visibleFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let screenMaxWidth = max(1, visibleFrame.width - theme.panel.screenMargin * 2 - chromeInset * 2)
         let maxWidth = min(screenMaxWidth, max(1, theme.ui.candidatePanelMaxWidth ?? 640))
-        let maxHeight = min(theme.panel.maxHeight, max(60, visibleFrame.height - theme.panel.screenMargin * 2 - chromeInset * 2))
+        let showsCloud = !cloudCandidates.isEmpty
+        let cloudSize = layoutCloud(cloudCandidates, start: cloudStart ?? 0,
+                                    focused: model.isPrediction || model.cloudFocused, maxWidth: maxWidth, theme: theme)
+        let cloudGap: CGFloat = showsCloud && showNative ? 4 : 0
+        let maxHeight = min(theme.panel.maxHeight, max(1, visibleFrame.height - theme.panel.screenMargin * 2
+                            - chromeInset * 2 - cloudSize.height - cloudGap))
         let horizontal = model.orientation == .horizontal
         let gap = theme.panel.gap
         let horizontalPadding = theme.panel.paddingLeft + theme.panel.paddingRight
@@ -224,16 +252,23 @@ class CandidatePanel: NSPanel {
             width: min(max(max(headerMinWidth, candidateSize.width) + horizontalPadding, theme.panel.minWidth), maxWidth),
             height: min(naturalHeight, maxHeight)
         )
-        let windowSize = NSSize(
-            width: panelSize.width + chromeInset * 2,
-            height: panelSize.height + chromeInset * 2
-        )
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let animateCloud = showsCloud && showNative && (cloudCard.isHidden || !isVisible) && !reduceMotion
+        let nativeHeight = showNative ? panelSize.height : 0
+        let nativeWidth = showNative ? panelSize.width : 0
+        let contentWidth = max(nativeWidth, cloudSize.width)
+        let contentHeight = nativeHeight + cloudGap + cloudSize.height
+        let windowSize = NSSize(width: contentWidth + chromeInset * 2,
+                                height: contentHeight + chromeInset * 2)
         let anchor = cursorRect.isUsableTextInputRect
             ? cursorRect
             : NSRect(origin: NSEvent.mouseLocation, size: .zero)
 
         let margin = theme.panel.screenMargin
-        var origin = NSPoint(x: anchor.minX - chromeInset, y: anchor.minY - panelSize.height - margin / 2 - chromeInset)
+        var origin = NSPoint(
+            x: anchor.minX - chromeInset - (showNative ? contentWidth - nativeWidth : 0),
+            y: anchor.minY - contentHeight - margin / 2 - chromeInset
+        )
         if origin.y < visibleFrame.minY + margin {
             origin.y = anchor.maxY + margin / 2 - chromeInset
         }
@@ -244,8 +279,10 @@ class CandidatePanel: NSPanel {
             setFrame(windowFrame, display: false, animate: false)
         }
 
-        let chromeFrame = NSRect(x: chromeInset, y: chromeInset, width: panelSize.width, height: panelSize.height)
-        if containerView.frame != chromeFrame || shadowCornerRadius != theme.panel.cornerRadius {
+        let chromeFrame = NSRect(x: chromeInset + contentWidth - nativeWidth, y: chromeInset,
+                                 width: panelSize.width, height: panelSize.height)
+        if containerView.frame != chromeFrame || shadowHost.frame.size != windowSize
+            || shadowCornerRadius != theme.panel.cornerRadius {
             containerView.frame = chromeFrame
             shadowCornerRadius = theme.panel.cornerRadius
             let shape = CGPath(roundedRect: chromeFrame, cornerWidth: theme.panel.cornerRadius,
@@ -318,8 +355,96 @@ class CandidatePanel: NSPanel {
             }
         }
 
+        shadowHost.isHidden = !showNative || !theme.panel.shadow
+        cloudCard.isHidden = !showsCloud
+        cloudCard.frame = NSRect(x: chromeInset + contentWidth - cloudSize.width,
+                                 y: chromeInset + nativeHeight + cloudGap,
+                                 width: cloudSize.width, height: cloudSize.height)
+        if animateCloud {
+            let slide = CABasicAnimation(keyPath: "transform.translation.y")
+            slide.fromValue = -12
+            slide.toValue = 0
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            let entrance = CAAnimationGroup()
+            entrance.animations = [slide, fade]
+            entrance.duration = 0.18
+            entrance.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            cloudCard.layer?.add(entrance, forKey: "cloudEntrance")
+        } else if !showsCloud || reduceMotion {
+            cloudCard.layer?.removeAnimation(forKey: "cloudEntrance")
+        }
+
         // The text client stays active while IMKit presents this nonactivating panel.
         orderFrontRegardless()
+    }
+
+    private func layoutCloud(_ candidates: [KeyTaoPanelCandidate], start: Int, focused: Bool,
+                             maxWidth: CGFloat, theme: ImeTheme) -> NSSize {
+        guard !candidates.isEmpty else { return .zero }
+        let radius = min(theme.panel.cornerRadius, 10)
+        cloudBackdrop.apply(theme.panel.backgroundImage, fill: theme.panel.background,
+                            material: theme.panel.material, radius: radius,
+                            scheme: theme.ui.effectiveColorScheme, showsGlassRim: theme.panel.borderWidth == 0)
+        cloudCard.layer?.cornerRadius = radius
+        cloudCard.layer?.masksToBounds = true
+        cloudCard.layer?.borderColor = theme.panel.borderColor.cgColor
+        cloudCard.layer?.borderWidth = theme.panel.borderWidth
+
+        var font = theme.font
+        font.size *= 0.84
+        font.labelSize *= 0.85
+        let fonts = CandidatePanelFonts(font)
+        var style = theme.candidate
+        style.minHeight *= 0.75
+        style.paddingX = min(style.paddingX, 6)
+        style.paddingY = min(style.paddingY, 2)
+        while cloudOptions.count < candidates.count {
+            let option = CandidateOptionView(style: style)
+            option.target = self
+            option.action = #selector(candidateClicked(_:))
+            cloudContent.addSubview(option)
+            cloudOptions.append(option)
+        }
+        for (index, option) in cloudOptions.enumerated() {
+            option.isHidden = index >= candidates.count
+            guard !option.isHidden else { continue }
+            var candidate = candidates[index]
+            let number = (focused ? candidate.index - start : candidate.index) + 1
+            candidate.label = (1...9).contains(number) ? String(number) : ""
+            candidate.selected = focused && candidate.selected
+            option.update(candidate, style: style, fonts: fonts, usesNativeGlass: cloudBackdrop.usesNativeGlass)
+        }
+
+        let active = cloudOptions.prefix(candidates.count)
+        let inset: CGFloat = 4
+        let gap: CGFloat = 3
+        let iconWidth: CGFloat = max(14, min(font.size, 24))
+        let height = max(iconWidth, active.map { $0.naturalHeight(alignsFirstRow: false) }.max() ?? 0)
+        let fixedWidth = inset * 2 + iconWidth + gap * CGFloat(active.count)
+        let naturalWidth = active.reduce(CGFloat(0)) { $0 + $1.naturalWidth }
+        let scale = min(1, max(0, maxWidth - fixedWidth) / max(1, naturalWidth))
+        let iconFrame = NSRect(x: inset, y: inset + (height - iconWidth) / 2,
+                               width: iconWidth, height: iconWidth)
+        cloudIcon.isHidden = cloudIcon.image == nil
+        cloudGlyph.isHidden = !cloudIcon.isHidden
+        let tint = theme.candidate.foreground.nsColor.withAlphaComponent(0.65)
+        cloudIcon.contentTintColor = tint
+        cloudIcon.frame = iconFrame
+        cloudGlyph.textColor = tint
+        cloudGlyph.font = fonts.label
+        cloudGlyph.frame = iconFrame
+        var x = iconFrame.maxX + gap
+        for option in active {
+            let width = option.naturalWidth * scale
+            option.frame = NSRect(x: x, y: inset, width: width, height: height)
+            option.placeFields(alignsFirstRow: false)
+            x += width + gap
+        }
+        let size = NSSize(width: min(maxWidth, fixedWidth + naturalWidth * scale),
+                          height: height + inset * 2)
+        return size
     }
 
     private func apply(_ theme: ImeTheme) {
@@ -349,7 +474,9 @@ class CandidatePanel: NSPanel {
     }
 
     @objc private func candidateClicked(_ sender: NSControl) {
-        guard isVisible, !sender.isHidden, sender.window === self, sender.isDescendant(of: candidateContent) else { return }
+        guard isVisible, !sender.isHidden, sender.window === self,
+              sender.isDescendant(of: candidateContent)
+                || (!cloudCard.isHidden && sender.isDescendant(of: cloudContent)) else { return }
         onSelect?(sender.tag)
     }
 

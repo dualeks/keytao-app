@@ -48,19 +48,20 @@ expect(surrogate.keytaoUtf16Offset(fromCharacterOffset: 3) == 4, "char 3 -> utf1
 
 let predictionPanel = """
     {"orientation":"vertical","navigation":{"canGoPrevious":false,"canGoNext":false},
-     "candidates":[{"index":1,"label":"2.","text":"next","comment":"☁","selected":true},
-                   {"index":10,"label":"11.","text":"later","comment":"☁","selected":false}]}
+     "candidates":[{"index":1,"label":"2.","text":"next","comment":null,"selected":true},
+                   {"index":10,"label":"11.","text":"later","comment":null,"selected":false}]}
     """
 let prediction = try JSONDecoder().decode(
     KeyTaoImeState.self,
     from: Data("""
-        {"prediction":true,"selectKeys":"1","candidatePanel":\(predictionPanel)}
+        {"prediction":true,"cloud_focused":true,"selectKeys":"1","candidatePanel":\(predictionPanel)}
         """.utf8)
 )
 expect(prediction.prediction && !prediction.hasComposition, "post-commit prediction doesn't own a composition")
 expect(prediction.cloudStart == nil, "missing cloud_start defaults to nil")
 expect(prediction.candidatePanel.candidates.first?.label == "", "candidate beyond the select keys has an empty label")
-expect(prediction.candidatePanel.candidates.first?.comment == "☁", "cloud candidate keeps its comment")
+expect(prediction.cloudFocused, "post-commit cloud has focus")
+expect(prediction.candidatePanel.candidates.first?.comment == nil, "cloud candidates have no icon comment")
 
 let composing = try JSONDecoder().decode(
     KeyTaoImeState.self,
@@ -69,7 +70,7 @@ let composing = try JSONDecoder().decode(
         """.utf8)
 )
 expect(
-    composing.cloudStart == 1 && !composing.prediction && composing.hasComposition,
+    composing.cloudStart == 1 && !composing.cloudFocused && !composing.prediction && composing.hasComposition,
     "optional cloud_start keeps the real composition"
 )
 expect(composing.candidatePanel.candidates.map(\.label) == ["2.", ""],

@@ -307,6 +307,8 @@ pub struct ImeState {
     /// Index of the first cloud candidate appended to page zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_start: Option<usize>,
+    #[serde(default)]
+    pub cloud_focused: bool,
     pub highlighted_candidate_index: usize,
     pub page_size: usize,
     pub page: usize,
@@ -588,6 +590,7 @@ impl ImeState {
             candidates: vec![],
             prediction: false,
             cloud_start: None,
+            cloud_focused: false,
             highlighted_candidate_index: 0,
             page_size: 0,
             page: 0,
@@ -5455,6 +5458,7 @@ mod desktop {
             candidates,
             prediction: false,
             cloud_start: None,
+            cloud_focused: false,
             highlighted_candidate_index: menu.highlighted_candidate_index,
             page_size: menu.page_size,
             page: menu.page_no,
@@ -5815,7 +5819,7 @@ pub mod key_policy {
         state: &ImeState,
         panel: CandidatePanelLayout,
     ) -> u32 {
-        if state.prediction {
+        if state.prediction || state.cloud_start.is_some() {
             return sym;
         }
         candidate_arrow_action(sym, mods, state, panel).map_or(sym, CandidateArrowAction::keycode)
@@ -6589,6 +6593,7 @@ struct PendingRuntimeInput {
 #[derive(Default)]
 struct PredictionCommits {
     composing: Option<(u64, prediction::ComposingOverlay)>,
+    skip_composing_request: bool,
     bytes: usize,
     raw: Vec<std::ops::Range<usize>>,
     edited_at: Option<usize>,
@@ -8014,6 +8019,10 @@ impl ImeRuntimeSession {
         }) {
             state.cloud_start = Some(state.candidates.len());
             state.candidates.extend_from_slice(candidates);
+            state.cloud_focused = overlay.state.cloud_focused;
+            if state.cloud_focused {
+                state.highlighted_candidate_index = overlay.state.highlighted_candidate_index;
+            }
         } else {
             pending.prediction.composing = None;
         }
@@ -8049,6 +8058,10 @@ impl ImeRuntimeSession {
         if !policy.composing || !policy.learning || !context.settings.enabled {
             return result;
         }
+        let skip_composing_request = commits.skip_composing_request;
+        if skip_composing_request {
+            context.composing = commits.composing.take().map(|(_, overlay)| overlay);
+        }
         if commits.edited_at.is_some() {
             context.clear();
         }
@@ -8066,7 +8079,11 @@ impl ImeRuntimeSession {
         // An earlier entry may reach the engine after this entry's snapshot.
         if overlapping {
             context.armed = None;
-        } else if context.settings.composing && has_provider && state.can_request_composing() {
+        } else if !skip_composing_request
+            && context.settings.composing
+            && has_provider
+            && state.can_request_composing()
+        {
             let generation = context.generation;
             drop(pending);
             self.request_composing_prediction(generation);
@@ -8132,6 +8149,7 @@ impl ImeRuntimeSession {
 
     fn without_prediction(mut state: ImeState) -> ImeState {
         state.prediction = false;
+        state.cloud_focused = false;
         state.candidates.clear();
         state.highlighted_candidate_index = 0;
         state.page_size = 0;
@@ -8284,18 +8302,7 @@ impl ImeRuntimeSession {
         keys: &[(u32, u32)],
         commits: &mut PredictionCommits,
     ) -> Option<KeyProcessResult> {
-        let composing_index = commits.composing.as_ref().and_then(|(_, overlay)| {
-            let &(key, mask) = keys.first()?;
-            if mask != 0 {
-                return None;
-            }
-            if key == key_policy::XK_TAB {
-                overlay.state.cloud_start
-            } else {
-                key_policy::candidate_index_for_select_key(key, &overlay.state)
-                    .filter(|&index| commits.composing_candidate(index).is_some())
-            }
-        });
+        let composing_visible = commits.composing.is_some();
         let intercept = {
             let mut pending = lock_ignore_poison(&self.pending);
             let context = &mut pending.prediction;
@@ -8311,34 +8318,23 @@ impl ImeRuntimeSession {
             }
             context.overlay.is_some() || armed_space
         };
-        let mut composing =
-            composing_index.and_then(|index| self.select_composing_prediction(index, commits));
-        if !intercept && composing.is_none() {
+        if !intercept && !composing_visible {
             return self.process_keys_now(keys, commits);
         }
         if let [(key, mask)] = keys {
-            if let Some(state) = composing {
-                return Some(KeyProcessResult {
-                    state,
-                    accepted: true,
-                });
-            }
             return self
-                .process_prediction_key(*key, *mask, commits)
+                .process_composing_cloud_key(*key, *mask, commits)
+                .or_else(|| self.process_prediction_key(*key, *mask, commits))
                 .or_else(|| self.process_keys_now(keys, commits));
         }
         key_batch::process_keys(keys, |key, mask| {
             if mask & RIME_RELEASE_MASK == 0 {
                 commits.space = false;
             }
-            if let Some(state) = composing.take() {
-                commits.step(&state, None);
-                return KeyProcessResult {
-                    state,
-                    accepted: true,
-                };
-            }
-            if let Some(result) = self.process_prediction_key(key, mask, commits) {
+            if let Some(result) = self
+                .process_composing_cloud_key(key, mask, commits)
+                .or_else(|| self.process_prediction_key(key, mask, commits))
+            {
                 commits.step(&result.state, None);
                 return result;
             }
@@ -8355,6 +8351,122 @@ impl ImeRuntimeSession {
                 lock_ignore_poison(&self.pending).prediction.armed = None;
             }
             result
+        })
+    }
+
+    fn process_composing_cloud_key(
+        &self,
+        key: u32,
+        mask: u32,
+        commits: &mut PredictionCommits,
+    ) -> Option<KeyProcessResult> {
+        use key_policy::*;
+        let release = mask == RIME_RELEASE_MASK;
+        if !release {
+            commits.skip_composing_request = false;
+        }
+        let (generation, mut overlay) = commits.composing.take()?;
+        let start = overlay.state.cloud_start?;
+        let focused = overlay.state.cloud_focused;
+        let highlighted = overlay.state.highlighted_candidate_index;
+        let count = overlay.state.candidates.len();
+        let digit = (mask == 0 && (0x31..=0x39).contains(&key)).then(|| (key - 0x31) as usize);
+        let cloud_index = digit
+            .map(|index| if focused { start + index } else { index })
+            .filter(|index| (start..count).contains(index))
+            .or_else(|| {
+                (mask == 0 && focused && (key == XK_SPACE || is_enter_key(key)))
+                    .then_some(highlighted)
+            });
+        if let Some(index) = cloud_index {
+            commits.composing = Some((generation, overlay));
+            return self
+                .select_composing_prediction(index, commits)
+                .map(|state| KeyProcessResult {
+                    state,
+                    accepted: true,
+                });
+        }
+
+        let navigation = matches!(key, XK_TAB | XK_LEFT | XK_RIGHT | XK_UP | XK_DOWN);
+        let dismiss = focused && key == XK_ESCAPE;
+        let native_digit = digit.filter(|index| !focused && *index < start);
+        if !(navigation && (mask == 0 || release)
+            || mask == 0 && (dismiss || native_digit.is_some()))
+        {
+            return None;
+        }
+        let state = self
+            .with_engine_and_mode(|engine, policy, mode, _, _| {
+                let mut state = engine.state();
+                let pending = lock_ignore_poison(&self.pending);
+                if pending.prediction.generation != generation
+                    || !policy.composing
+                    || !policy.learning
+                    || engine.raw_input().as_deref() != Some(overlay.input.as_str())
+                    || overlay.candidates_for(&state).is_none()
+                {
+                    return None;
+                }
+
+                if !release {
+                    match key {
+                        XK_TAB => {
+                            overlay.state.cloud_focused = !focused;
+                            overlay.state.highlighted_candidate_index = start;
+                        }
+                        XK_LEFT | XK_RIGHT | XK_UP | XK_DOWN
+                            if focused || matches!(key, XK_LEFT | XK_RIGHT) =>
+                        {
+                            let offset = if focused { highlighted - start } else { 0 };
+                            let len = count - start;
+                            let step = if matches!(key, XK_RIGHT | XK_DOWN) {
+                                1
+                            } else {
+                                len - 1
+                            };
+                            overlay.state.cloud_focused = true;
+                            overlay.state.highlighted_candidate_index =
+                                start + (offset + step) % len;
+                        }
+                        XK_UP | XK_DOWN => {
+                            let step = if key == XK_DOWN { 1 } else { start - 1 };
+                            let index = (state.highlighted_candidate_index + step) % start;
+                            drop(pending);
+                            state = engine.highlight_candidate_on_page(index);
+                            mode.switch_key.apply_to_state(&mut state);
+                            return Some(state);
+                        }
+                        XK_ESCAPE if focused => {
+                            commits.skip_composing_request = true;
+                            mode.switch_key.apply_to_state(&mut state);
+                            return Some(state);
+                        }
+                        _ => {
+                            drop(pending);
+                            state = engine.select_candidate_on_page(native_digit?);
+                            mode.switch_key.apply_to_state(&mut state);
+                            return Some(state);
+                        }
+                    }
+                }
+                mode.switch_key.apply_to_state(&mut state);
+                state
+                    .candidates
+                    .extend_from_slice(&overlay.state.candidates[start..]);
+                state.cloud_start = Some(start);
+                state.cloud_focused = overlay.state.cloud_focused;
+                if state.cloud_focused {
+                    state.highlighted_candidate_index = overlay.state.highlighted_candidate_index;
+                }
+                commits.skip_composing_request = true;
+                commits.composing = Some((generation, overlay));
+                Some(state)
+            })
+            .flatten()?;
+        Some(KeyProcessResult {
+            state,
+            accepted: !release,
         })
     }
 
@@ -8402,7 +8514,7 @@ impl ImeRuntimeSession {
         } else if mask == 0 {
             let index = match key {
                 XK_TAB => state.highlighted_candidate_index,
-                0x31..=0x39 if context.settings.digit_select => (key - 0x31) as usize,
+                0x31..=0x39 => (key - 0x31) as usize,
                 XK_ESCAPE => {
                     return Some(KeyProcessResult {
                         state: Self::without_prediction(state),
@@ -8995,7 +9107,8 @@ impl ImeRuntimeSession {
         self.observe(
             |commits| {
                 self.dismiss_prediction();
-                self.process_enter_now(commits)
+                self.process_composing_cloud_key(key_policy::XK_RETURN, 0, commits)
+                    .or_else(|| self.process_enter_now(commits))
             },
             |result| result.as_ref().map(|result| &result.state),
         )

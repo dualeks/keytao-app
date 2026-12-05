@@ -689,6 +689,7 @@ mod tests {
                 candidates: inner.candidates.clone(),
                 prediction: false,
                 cloud_start: None,
+                cloud_focused: false,
                 highlighted_candidate_index: 0,
                 page_size: 5,
                 page: 0,

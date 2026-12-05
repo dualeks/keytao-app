@@ -643,13 +643,6 @@ class _SettingsCardState extends State<SettingsCard> {
                 ? (value) => c.saveCloudPrediction(delayMs: value.round())
                 : null,
           ),
-          SwitchSetting(
-            '数字键选择',
-            value: settings.digitSelect,
-            onChanged: editable
-                ? (value) => c.saveCloudPrediction(digitSelect: value)
-                : null,
-          ),
         ],
       ],
     );

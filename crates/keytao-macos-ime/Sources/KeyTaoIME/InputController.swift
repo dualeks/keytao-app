@@ -618,6 +618,8 @@ final class KeyTaoInputController: IMKInputController {
         var model = state.candidatePanel
         model.isPackageSwitcher = state.isPackageSwitcher
         model.isPrediction = state.prediction
+        model.cloudStart = state.cloudStart
+        model.cloudFocused = state.cloudFocused
         model.schemaID = state.schemaId
         if theme.ui.effectiveEmbeddedComposition || state.preedit.isEmpty {
             model.preedit = nil
