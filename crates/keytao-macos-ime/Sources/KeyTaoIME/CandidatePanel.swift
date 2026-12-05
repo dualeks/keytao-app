@@ -826,15 +826,31 @@ private final class CandidateOptionView: NSControl {
         let foreground = (pressed ? style.pressedForeground : isSelectedOption ? style.selectedForeground : style.foreground).nsColor
         textField.textColor = foreground
         if let replacedText, let font = textField.font {
-            let diff = NSMutableAttributedString(string: replacedText, attributes: [
+            let segments = InlineCorrection.diff(replace: replacedText, text: correctedText)
+            let diff = NSMutableAttributedString()
+            let contextAttributes: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: foreground.withAlphaComponent(0.60),
+                .foregroundColor: foreground.withAlphaComponent(0.88),
+            ]
+            let wrongAttributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: foreground.withAlphaComponent(0.58),
                 .strikethroughStyle: NSUnderlineStyle.single.rawValue,
-                .strikethroughColor: NSColor.systemRed.withAlphaComponent(0.85),
-            ])
-            diff.append(NSAttributedString(string: " " + correctedText, attributes: [
-                .font: font, .foregroundColor: foreground,
-            ]))
+                .strikethroughColor: NSColor.systemRed.withAlphaComponent(0.88),
+            ]
+            let fixedAttributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: foreground,
+            ]
+            if !segments.prefix.isEmpty {
+                diff.append(NSAttributedString(string: segments.prefix, attributes: contextAttributes))
+            }
+            diff.append(NSAttributedString(string: segments.wrong, attributes: wrongAttributes))
+            let separator = segments.isWholeWord ? " " : "\u{2009}"
+            diff.append(NSAttributedString(string: separator + segments.fixed, attributes: fixedAttributes))
+            if !segments.suffix.isEmpty {
+                diff.append(NSAttributedString(string: segments.suffix, attributes: contextAttributes))
+            }
             textField.attributedStringValue = diff
             textSize = textField.intrinsicContentSize
             if let width = correctionTextWidth {

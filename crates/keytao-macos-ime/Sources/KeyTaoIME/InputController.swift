@@ -20,6 +20,9 @@ private let chordModifiers: NSEvent.ModifierFlags = [.command, .control, .option
 /// macOS creates one controller per client context and routes key events here.
 final class KeyTaoInputController: IMKInputController {
 
+    private static let syntheticCorrectionEventTag: Int64 = 0x4B544352 // "KTCR"
+    private static var hasRequestedPostEventAccess = false
+    private static var chromiumHostCache: [String: Bool] = [:]
     private static let controllers = NSHashTable<KeyTaoInputController>.weakObjects()
     private static weak var focusedController: KeyTaoInputController?
     private static var keyHandlingDepth = 0
@@ -215,6 +218,12 @@ final class KeyTaoInputController: IMKInputController {
         Self.keyHandlingDepth += 1
         defer { Self.keyHandlingDepth -= 1 }
         guard let event else { return false }
+        if event.type == .keyDown || event.type == .keyUp,
+           event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Self.syntheticCorrectionEventTag {
+            // Let our own inline-correction Backspaces pass directly to the host
+            // without clearing the freshly corrected prediction context.
+            return false
+        }
         if isActive {
             updatePredictionClient(sender as? IMKTextInput)
         }
@@ -676,36 +685,147 @@ final class KeyTaoInputController: IMKInputController {
         }
     }
 
+    private static func isChromiumOrElectronHost(_ host: NSRunningApplication?, bundleID: String?) -> Bool {
+        if let bundleID, let cached = chromiumHostCache[bundleID] {
+            return cached
+        }
+        var detected = false
+        if let bundleID {
+            let lower = bundleID.lowercased()
+            if lower.contains("chrome") || lower.contains("chromium") || lower.contains("electron")
+                || lower.contains("vscode") || lower.contains("cursor") || lower.contains("slack")
+                || lower.contains("discord") || lower.contains("notion") || lower.contains("brave")
+                || lower.contains("edge") || lower.contains("vivaldi") || lower.contains("arc")
+                || lower.contains("upcomputer") || lower.contains("todesktop") || lower.contains("lark")
+                || lower.contains("feishu")
+            {
+                detected = true
+            }
+        }
+        if !detected, let bundleURL = host?.bundleURL {
+            let frameworks = bundleURL.appendingPathComponent("Contents/Frameworks")
+            let markers = [
+                "Electron Framework.framework",
+                "Chromium Embedded Framework.framework",
+                "Google Chrome Framework.framework",
+                "Microsoft Edge Framework.framework",
+                "Brave Browser Framework.framework",
+                "Arc Framework.framework",
+                "Vivaldi Framework.framework",
+            ]
+            for marker in markers {
+                if FileManager.default.fileExists(atPath: frameworks.appendingPathComponent(marker).path) {
+                    detected = true
+                    break
+                }
+            }
+        }
+        if let bundleID {
+            chromiumHostCache[bundleID] = detected
+        }
+        return detected
+    }
+
+    private static func logCorrectionEvent(
+        bundle: String,
+        chromium: Bool,
+        postAccess: Bool,
+        marked: NSRange,
+        selection: NSRange,
+        reqLen: Int,
+        path: String
+    ) {
+        let logURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/keytao/log/inline-correction.jsonl")
+        let entry = "{\"ts\":\(Int(Date().timeIntervalSince1970)),\"bundle\":\"\(bundle)\",\"chromium\":\(chromium),\"postAccess\":\(postAccess),\"markedLoc\":\(marked.location == NSNotFound ? -1 : marked.location),\"markedLen\":\(marked.length),\"selLoc\":\(selection.location == NSNotFound ? -1 : selection.location),\"selLen\":\(selection.length),\"reqLen\":\(reqLen),\"path\":\"\(path)\"}\n"
+        guard let data = entry.data(using: .utf8) else { return }
+        if FileManager.default.fileExists(atPath: logURL.path),
+           let handle = try? FileHandle(forWritingTo: logURL) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+            try? handle.close()
+        } else {
+            try? FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: logURL)
+        }
+    }
+
     private func applyCorrection(_ state: KeyTaoImeState, to client: IMKTextInput?, generation: UInt64) -> Bool {
         guard let client else { return false }
         let length = state.replaceOriginal?.utf16.count ?? state.deleteBefore
         let marked = hasMarkedText ? client.markedRange() : NSRange(location: NSNotFound, length: 0)
+        let host = NSWorkspace.shared.frontmostApplication
+        let clientBundle = client.bundleIdentifier() ?? host?.bundleIdentifier ?? ""
+        let isChromium = Self.isChromiumOrElectronHost(host, bundleID: clientBundle)
+        let postAccess = CGPreflightPostEventAccess()
 
-        // Capture and verify the erroneous tail BEFORE clearing our zero-width
-        // placeholder, because `markedRange().location` is the exact document
-        // index before the placeholder. Then clear marked text FIRST so Blink /
-        // Chromium / Electron exits composition (`HasComposition() == false`)
-        // before `insertText(_:replacementRange:)` runs — otherwise Blink
-        // ignores `replacementRange` and appends into the composition span.
+        // In Chromium/Electron rich-text editors (Lexical/ProseMirror/TipTap/Slack/
+        // Notion/Up.computer), IMKit `insertText(_:replacementRange:)` with a non-
+        // NSNotFound range either appends when composing or wipes the entire
+        // paragraph when non-composing. Use real Backspace keystrokes + plain
+        // `insertText` when PostEvent access is granted, and never run destructive
+        // `replacementRange` on Chromium/Electron hosts.
+        if isChromium {
+            if hasMarkedText {
+                clearMarkedText(client: client, preserveCursorRect: true)
+                guard inputContextGeneration.isCurrent(generation) else { return false }
+            }
+            let selection = client.selectedRange()
+            guard state.deleteBefore <= 16,
+                  let host,
+                  host.bundleIdentifier == nil || clientBundle.isEmpty || host.bundleIdentifier == clientBundle
+            else {
+                Self.logCorrectionEvent(bundle: clientBundle, chromium: true, postAccess: postAccess,
+                                        marked: marked, selection: selection, reqLen: length, path: "chromium_guard_skip")
+                return false
+            }
+            if !postAccess {
+                if !Self.hasRequestedPostEventAccess {
+                    Self.hasRequestedPostEventAccess = true
+                    _ = CGRequestPostEventAccess()
+                }
+                Self.logCorrectionEvent(bundle: clientBundle, chromium: true, postAccess: false,
+                                        marked: marked, selection: selection, reqLen: length, path: "chromium_need_permission")
+                return false
+            }
+            guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: true),
+                  let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: false),
+                  inputContextGeneration.isCurrent(generation) else { return false }
+            down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticCorrectionEventTag)
+            up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticCorrectionEventTag)
+            for _ in 0..<state.deleteBefore {
+                down.postToPid(host.processIdentifier)
+                up.postToPid(host.processIdentifier)
+            }
+            let committed = state.committed
+            Self.logCorrectionEvent(bundle: clientBundle, chromium: true, postAccess: true,
+                                    marked: marked, selection: selection, reqLen: length, path: "chromium_backspace_insert")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.020) { [weak self, weak client] in
+                guard let self, let client, self.inputContextGeneration.isCurrent(generation) else { return }
+                client.insertText(committed, replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+            return true
+        }
+
+        // Native macOS AppKit / WebKit path: verify before clearing placeholder,
+        // clear marked text, then replace the exact range atomically.
         var preVerifiedRange: NSRange?
         if hasMarkedText, let atomic = InlineCorrection.atomicRange(before: marked, length: length) {
-            var lastActualLength = -1
             let resolved = InlineCorrection.resolveReplacement(
                 verifyRange: atomic.verify,
                 replaceRange: atomic.verify,
                 expected: state.replaceOriginal
             ) { range in
-                let text = client.attributedSubstring(from: range)?.string
-                lastActualLength = text?.utf16.count ?? -1
-                return text
+                client.attributedSubstring(from: range)?.string
             }
             guard inputContextGeneration.isCurrent(generation) else { return false }
             if let verified = resolved {
                 preVerifiedRange = verified
             } else {
-                NSLog("KeyTao: pre-clear inline correction mismatch marked=%@ reqLen=%ld actualLen=%ld",
-                      NSStringFromRange(marked), length, lastActualLength)
                 clearMarkedText(client: client, preserveCursorRect: true)
+                Self.logCorrectionEvent(bundle: clientBundle, chromium: false, postAccess: postAccess,
+                                        marked: marked, selection: NSRange(location: NSNotFound, length: 0),
+                                        reqLen: length, path: "native_marked_mismatch")
                 return false
             }
         }
@@ -717,28 +837,29 @@ final class KeyTaoInputController: IMKInputController {
 
         if let replaceRange = preVerifiedRange {
             client.insertText(state.committed, replacementRange: replaceRange)
+            Self.logCorrectionEvent(bundle: clientBundle, chromium: false, postAccess: postAccess,
+                                    marked: marked, selection: replaceRange, reqLen: length, path: "native_marked_replace")
             return true
         }
 
         let selection = client.selectedRange()
         if let range = InlineCorrection.range(before: selection, length: length) {
-            var lastActualLength = -1
             let resolved = InlineCorrection.resolveReplacement(
                 verifyRange: range,
                 replaceRange: range,
                 expected: state.replaceOriginal
             ) { probe in
-                let text = client.attributedSubstring(from: probe)?.string
-                lastActualLength = text?.utf16.count ?? -1
-                return text
+                client.attributedSubstring(from: probe)?.string
             }
             guard inputContextGeneration.isCurrent(generation) else { return false }
             if let replaceRange = resolved {
                 client.insertText(state.committed, replacementRange: replaceRange)
+                Self.logCorrectionEvent(bundle: clientBundle, chromium: false, postAccess: postAccess,
+                                        marked: marked, selection: selection, reqLen: length, path: "native_sel_replace")
                 return true
             }
-            NSLog("KeyTao: selection inline correction mismatch sel=%@ reqLen=%ld actualLen=%ld",
-                  NSStringFromRange(selection), length, lastActualLength)
+            Self.logCorrectionEvent(bundle: clientBundle, chromium: false, postAccess: postAccess,
+                                    marked: marked, selection: selection, reqLen: length, path: "native_sel_mismatch")
             return false
         }
 
@@ -746,23 +867,30 @@ final class KeyTaoInputController: IMKInputController {
             && (selection.location == NSNotFound || selection.location < length)
             && state.deleteBefore <= 16
             && (state.replaceOriginal.map({ $0.count == state.deleteBefore }) ?? true)
-        let postAccess = CGPreflightPostEventAccess()
         guard canFallback,
-              let host = NSWorkspace.shared.frontmostApplication,
+              let host,
               let bundle = host.bundleIdentifier, bundle == client.bundleIdentifier(),
               postAccess,
               let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: false),
               inputContextGeneration.isCurrent(generation) else {
-            NSLog("KeyTao: inline correction skipped marked=%@ sel=%@ reqLen=%ld postAccess=%d",
-                  NSStringFromRange(marked), NSStringFromRange(selection), length, postAccess ? 1 : 0)
+            Self.logCorrectionEvent(bundle: clientBundle, chromium: false, postAccess: postAccess,
+                                    marked: marked, selection: selection, reqLen: length, path: "native_skipped")
             return false
         }
+        down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticCorrectionEventTag)
+        up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticCorrectionEventTag)
         for _ in 0..<state.deleteBefore {
             down.postToPid(host.processIdentifier)
             up.postToPid(host.processIdentifier)
         }
-        client.insertText(state.committed, replacementRange: NSRange(location: NSNotFound, length: 0))
+        let committed = state.committed
+        Self.logCorrectionEvent(bundle: clientBundle, chromium: false, postAccess: true,
+                                marked: marked, selection: selection, reqLen: length, path: "native_backspace_insert")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.020) { [weak self, weak client] in
+            guard let self, let client, self.inputContextGeneration.isCurrent(generation) else { return }
+            client.insertText(committed, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
         return true
     }
 
@@ -779,6 +907,7 @@ final class KeyTaoInputController: IMKInputController {
         let preferAboveAnchor = correction?.replace != nil
         var staleCorrection = false
         let anchor: NSRect? = measureKeyStage(\.clientIPC) {
+            let caret = cursorRect(for: client)
             if let client, let wrong = correction?.replace, let tail = correction?.replaceTail {
                 let cursor = hasMarkedText ? client.markedRange().location : client.selectedRange().location
                 if let tailRange = InlineCorrection.range(before: NSRange(location: cursor, length: 0),
@@ -791,11 +920,22 @@ final class KeyTaoInputController: IMKInputController {
                     var actualRange = NSRange(location: NSNotFound, length: 0)
                     let word = NSRange(location: tailRange.location, length: wrong.utf16.count)
                     let rect = client.firstRect(forCharacterRange: word, actualRange: &actualRange)
-                    if actualRange.location == word.location || actualRange.location == NSNotFound,
-                       let rect = normalizeTextInputRect(rect) { return rect }
+                    if let normalized = normalizeTextInputRect(rect),
+                       actualRange.location == word.location
+                        || (caret.map { normalized.minX < $0.minX - 2 } ?? false) {
+                        return normalized
+                    }
+                }
+                // Fallback when Electron/Chromium returns caret X or zero rect for
+                // earlier character ranges: shift left by the estimated tail width
+                // so the correction card still floats directly above the wrong word.
+                if let caret, caret.isUsableTextInputRect {
+                    let shift = InlineCorrection.estimatedAdvance(of: tail, lineHeight: caret.height)
+                    let wordWidth = InlineCorrection.estimatedAdvance(of: wrong, lineHeight: caret.height)
+                    return NSRect(x: caret.minX - shift, y: caret.minY, width: wordWidth, height: caret.height)
                 }
             }
-            return cursorRect(for: client)
+            return caret
         }
         if staleCorrection {
             if hasMarkedText && !hasComposition { clearMarkedText(client: client) }

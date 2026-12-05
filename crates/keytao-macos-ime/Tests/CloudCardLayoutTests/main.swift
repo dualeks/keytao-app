@@ -91,4 +91,12 @@ let shifted = InlineCorrection.resolveReplacement(
     return nil
 }
 precondition(shifted == NSRange(location: 4, length: 5))
+
+let cjkPrefixDiff = InlineCorrection.diff(replace: "才别字", text: "错别字")
+precondition(cjkPrefixDiff == .init(prefix: "", wrong: "才", fixed: "错", suffix: "别字", isWholeWord: false))
+let cjkSuffixDiff = InlineCorrection.diff(replace: "权为", text: "权威")
+precondition(cjkSuffixDiff == .init(prefix: "权", wrong: "为", fixed: "威", suffix: "", isWholeWord: false))
+let englishDiff = InlineCorrection.diff(replace: "documetn", text: "document")
+precondition(englishDiff == .init(prefix: "", wrong: "documetn", fixed: "document", suffix: "", isWholeWord: true))
+precondition(InlineCorrection.estimatedAdvance(of: "才别字", lineHeight: 20) > 40)
 print("Inline correction range tests passed")
