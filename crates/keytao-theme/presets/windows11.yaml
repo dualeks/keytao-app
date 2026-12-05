@@ -7,18 +7,18 @@ common:
   cornerRadius: 6
   font: {weight: regular}
 pc:
-  font: {size: 17, labelSize: 14, commentSize: 13}
-  panel: {orientation: horizontal, gap: 3, paddingX: 5, paddingY: 5, preeditGap: 5}
+  font: {size: 15, labelSize: 12, commentSize: 12}
+  panel: {orientation: horizontal, gap: 3, paddingX: 4, paddingY: 4, preeditGap: 4}
   candidate:
     commentPosition: inline
     cornerRadius: 5
-    paddingX: 12
+    paddingX: 10
     paddingY: 3
-    minHeight: 30
+    minHeight: 26
     borderWidth: 0
     selectedBorderColor: transparent
     labelSuffix: ""
-  navigation: {buttonSize: 24}
+  navigation: {buttonSize: 22}
 mobile:
   keyboard:
     motion: {keyPressDuration: 85, panelTransitionDuration: 180, tabSwitchDuration: 150, popupEnterDuration: 115}

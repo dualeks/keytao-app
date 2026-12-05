@@ -289,7 +289,7 @@ Widget _modeHintPreviewText(
             foreground: Paint()
               ..color = outline
               ..style = PaintingStyle.stroke
-              ..strokeWidth = (style.fontSize ?? 24) * .08
+              ..strokeWidth = (style.fontSize ?? 18) * .08
               ..strokeJoin = StrokeJoin.round,
           ),
         ),

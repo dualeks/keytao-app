@@ -7,13 +7,13 @@ common:
   cornerRadius: 6
   font: {weight: medium}
 pc:
-  font: {size: 19, labelSize: 13, commentSize: 13}
-  panel: {orientation: horizontal, gap: 4, paddingX: 6, paddingY: 5, shadow: false}
+  font: {size: 16, labelSize: 12, commentSize: 12}
+  panel: {orientation: horizontal, gap: 3, paddingX: 5, paddingY: 4, shadow: false}
   candidate:
     cornerRadius: 3
     borderWidth: 0
-    paddingX: 8
-    paddingY: 4
+    paddingX: 7
+    paddingY: 3
     separatorVisible: true
 mobile:
   keyboard:

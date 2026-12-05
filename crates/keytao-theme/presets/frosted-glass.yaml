@@ -7,10 +7,10 @@ common:
   cornerRadius: 20
   font: {weight: medium}
 pc:
-  font: {size: 20, labelSize: 13, commentSize: 14}
-  panel: {material: frosted, orientation: horizontal, gap: 5, paddingX: 9, paddingY: 8, borderWidth: 1, shadow: true}
-  candidate: {cornerRadius: 12, borderWidth: 1, paddingX: 10, paddingY: 5, separatorVisible: false}
-  modeHint: {cornerRadius: 14, borderWidth: 1, shadow: true}
+  font: {size: 17, labelSize: 12, commentSize: 13}
+  panel: {material: frosted, orientation: horizontal, gap: 4, paddingX: 8, paddingY: 7, borderWidth: 1, shadow: true}
+  candidate: {cornerRadius: 10, borderWidth: 1, paddingX: 8, paddingY: 4, separatorVisible: false}
+  modeHint: {cornerRadius: 11, borderWidth: 1, shadow: true}
 mobile:
   keyboard:
     motion: {keyPressDuration: 95, panelTransitionDuration: 220, tabSwitchDuration: 180, popupEnterDuration: 140}

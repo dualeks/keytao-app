@@ -16,10 +16,10 @@ ui:
 
 font:
   family: ""
-  size: 20
-  labelSize: 15
-  commentSize: 16
-  preeditSize: 15
+  size: 17
+  labelSize: 13
+  commentSize: 14
+  preeditSize: 13
   weight: semibold
 
 panel:
@@ -27,11 +27,11 @@ panel:
   background: "#F8FAFFF2"
   borderColor: "#B8C3D0"
   borderWidth: 1
-  cornerRadius: 16
-  paddingX: 10
-  paddingY: 10
-  gap: 4
-  preeditGap: 10
+  cornerRadius: 13
+  paddingX: 8
+  paddingY: 8
+  gap: 3
+  preeditGap: 8
   minWidth: 0
   maxWidth: 320 # Legacy key; desktop panels use the candidate panel width setting.
   maxHeight: 460
@@ -53,11 +53,11 @@ candidate:
   borderColor: transparent
   selectedBorderColor: "#5DA7D7"
   borderWidth: 1
-  cornerRadius: 11
-  paddingX: 10
-  paddingY: 5
-  inlineGap: 4
-  minHeight: 34
+  cornerRadius: 9
+  paddingX: 8
+  paddingY: 4
+  inlineGap: 3
+  minHeight: 28
   maxWidth: 190 # Legacy key; desktop candidates have no theme width limit.
   separatorVisible: false
   separatorColor: "#DCE7F7"
@@ -67,18 +67,18 @@ navigation:
   foreground: "#687684"
   disabledForeground: "#A5B0B8"
   hoverBackground: "#F1F6FF"
-  buttonSize: 28
-  cornerRadius: 10
+  buttonSize: 24
+  cornerRadius: 8
 
 modeHint:
   background: "#F8FAFFF2"
   foreground: "#263442"
   borderColor: "#5DA7D7"
   borderWidth: 1
-  fontSize: 24
-  width: 48
-  height: 36
-  cornerRadius: 14
+  fontSize: 18
+  width: 38
+  height: 30
+  cornerRadius: 11
   duration: 0.75
   shadow: true
   chineseText: "中"

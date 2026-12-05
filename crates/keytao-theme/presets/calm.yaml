@@ -7,8 +7,8 @@ common:
   cornerRadius: 10
   font: {weight: regular}
 pc:
-  panel: {orientation: horizontal, paddingX: 8, paddingY: 6}
-  candidate: {cornerRadius: 8, borderWidth: 0, separatorVisible: false}
+  panel: {orientation: horizontal, paddingX: 7, paddingY: 5}
+  candidate: {cornerRadius: 7, borderWidth: 0, separatorVisible: false}
 mobile:
   keyboard:
     motion: {keyPressDuration: 85, panelTransitionDuration: 190, tabSwitchDuration: 150, popupEnterDuration: 120}

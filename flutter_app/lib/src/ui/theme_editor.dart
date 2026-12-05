@@ -2182,9 +2182,9 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           }),
           _compactRows([
             _slider('边框宽度', 'pc.modeHint.borderWidth', 0, 4, 8),
-            _slider('字号', 'pc.modeHint.fontSize', 12, 42, 30),
-            _slider('宽度', 'pc.modeHint.width', 36, 180, 144),
-            _slider('高度', 'pc.modeHint.height', 28, 140, 112),
+            _slider('字号', 'pc.modeHint.fontSize', 10, 42, 32),
+            _slider('宽度', 'pc.modeHint.width', 28, 180, 152),
+            _slider('高度', 'pc.modeHint.height', 22, 140, 118),
             _slider('圆角', 'pc.modeHint.cornerRadius', 0, 32, 32),
             _toggle('阴影', 'pc.modeHint.shadow'),
           ]),

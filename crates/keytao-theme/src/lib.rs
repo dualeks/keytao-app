@@ -1075,9 +1075,9 @@ fn resolve_legacy_partials(
     theme.ui = ui.clone();
     if let Some(radius) = ui.corner_radius {
         theme.panel.corner_radius = radius;
-        theme.candidate.corner_radius = radius * 11.0 / 16.0;
-        theme.navigation.corner_radius = radius * 10.0 / 16.0;
-        theme.mode_hint.corner_radius = radius * 14.0 / 16.0;
+        theme.candidate.corner_radius = radius * 9.0 / 13.0;
+        theme.navigation.corner_radius = radius * 8.0 / 13.0;
+        theme.mode_hint.corner_radius = radius * 11.0 / 13.0;
     }
     if let Some(background) = ui.background_color {
         theme.panel.background = with_alpha(background, theme.panel.background.alpha);
@@ -1161,10 +1161,10 @@ impl ResolvedImeTheme {
                 effective_file: None,
                 #[cfg(target_os = "android")]
                 effective_index: 0,
-                size: 20.0,
-                label_size: 15.0,
-                comment_size: 16.0,
-                preedit_size: 15.0,
+                size: 17.0,
+                label_size: 13.0,
+                comment_size: 14.0,
+                preedit_size: 13.0,
                 weight: FontWeight::SemiBold,
             },
             panel: PanelTheme {
@@ -1174,16 +1174,16 @@ impl ResolvedImeTheme {
                 background: rgba(0xF8, 0xFA, 0xFF, 0xF2),
                 border_color: rgba(0xB8, 0xC3, 0xD0, 0xFF),
                 border_width: 1.0,
-                corner_radius: 16.0,
-                padding_x: 10.0,
-                padding_y: 10.0,
-                padding_top: 10.0,
-                padding_right: 10.0,
-                padding_bottom: 10.0,
-                padding_left: 10.0,
+                corner_radius: 13.0,
+                padding_x: 8.0,
+                padding_y: 8.0,
+                padding_top: 8.0,
+                padding_right: 8.0,
+                padding_bottom: 8.0,
+                padding_left: 8.0,
                 padding_overrides: [None; 4],
-                gap: 4.0,
-                preedit_gap: 10.0,
+                gap: 3.0,
+                preedit_gap: 8.0,
                 min_width: 0.0,
                 max_width: 320.0,
                 max_height: 460.0,
@@ -1207,11 +1207,11 @@ impl ResolvedImeTheme {
                 selected_border_color: rgba(0x5D, 0xA7, 0xD7, 0xFF),
                 selected_indicator_color: None,
                 border_width: 1.0,
-                corner_radius: 11.0,
-                padding_x: 10.0,
-                padding_y: 5.0,
-                inline_gap: 4.0,
-                min_height: 34.0,
+                corner_radius: 9.0,
+                padding_x: 8.0,
+                padding_y: 4.0,
+                inline_gap: 3.0,
+                min_height: 28.0,
                 max_width: 190.0,
                 separator_visible: false,
                 separator_color: rgba(0xDC, 0xE7, 0xF7, 0xFF),
@@ -1222,8 +1222,8 @@ impl ResolvedImeTheme {
                 foreground: rgba(0x68, 0x76, 0x84, 0xFF),
                 disabled_foreground: rgba(0xA5, 0xB0, 0xB8, 0xFF),
                 hover_background: rgba(0xF1, 0xF6, 0xFF, 0xFF),
-                button_size: 28.0,
-                corner_radius: 10.0,
+                button_size: 24.0,
+                corner_radius: 8.0,
                 hide_horizontal: false,
                 hide_horizontal_embedded: false,
                 hide_vertical: false,
@@ -1235,10 +1235,10 @@ impl ResolvedImeTheme {
                 text_outline_color: None,
                 border_color: rgba(0x5D, 0xA7, 0xD7, 0xFF),
                 border_width: 1.0,
-                font_size: 24.0,
-                width: 48.0,
-                height: 36.0,
-                corner_radius: 14.0,
+                font_size: 18.0,
+                width: 38.0,
+                height: 30.0,
+                corner_radius: 11.0,
                 duration: 0.75,
                 shadow: true,
                 chinese_text: "中".to_string(),
@@ -1433,9 +1433,9 @@ impl ResolvedImeTheme {
         self.navigation.button_size = clamp(self.navigation.button_size, 18.0, 56.0);
         self.navigation.corner_radius = clamp(self.navigation.corner_radius, 0.0, 20.0);
         self.mode_hint.border_width = clamp(self.mode_hint.border_width, 0.0, 4.0);
-        self.mode_hint.font_size = clamp(self.mode_hint.font_size, 12.0, 42.0);
-        self.mode_hint.width = clamp(self.mode_hint.width, 36.0, 180.0);
-        self.mode_hint.height = clamp(self.mode_hint.height, 28.0, 140.0);
+        self.mode_hint.font_size = clamp(self.mode_hint.font_size, 10.0, 42.0);
+        self.mode_hint.width = clamp(self.mode_hint.width, 28.0, 180.0);
+        self.mode_hint.height = clamp(self.mode_hint.height, 22.0, 140.0);
         self.mode_hint.corner_radius = clamp(self.mode_hint.corner_radius, 0.0, 32.0);
         self.mode_hint.duration = clamp(self.mode_hint.duration, 0.15, 4.0);
         self.font.resolve_family();
@@ -2256,10 +2256,10 @@ mod tests {
             assert_eq!(theme.ui.background_color, None);
             assert_eq!(theme.panel.background, background);
             assert_eq!(theme.candidate.foreground, foreground);
-            assert_eq!(theme.panel.corner_radius, 16.0);
-            assert_eq!(theme.candidate.corner_radius, 11.0);
-            assert_eq!(theme.navigation.corner_radius, 10.0);
-            assert_eq!(theme.mode_hint.corner_radius, 14.0);
+            assert_eq!(theme.panel.corner_radius, 13.0);
+            assert_eq!(theme.candidate.corner_radius, 9.0);
+            assert_eq!(theme.navigation.corner_radius, 8.0);
+            assert_eq!(theme.mode_hint.corner_radius, 11.0);
         }
     }
 
@@ -2369,7 +2369,7 @@ mod tests {
                     scheme,
                     UiColorScheme::Auto,
                     "#3B73D9",
-                    20.0,
+                    17.0,
                     None,
                     background,
                 )
@@ -2414,9 +2414,9 @@ mod tests {
                 ).unwrap()),
             );
             assert_eq!(theme.panel.corner_radius, 24.0);
-            assert_eq!(theme.candidate.corner_radius, 16.5);
-            assert_eq!(theme.navigation.corner_radius, 15.0);
-            assert_eq!(theme.mode_hint.corner_radius, 21.0);
+            assert_eq!(theme.candidate.corner_radius, 24.0 * 9.0 / 13.0);
+            assert_eq!(theme.navigation.corner_radius, 24.0 * 8.0 / 13.0);
+            assert_eq!(theme.mode_hint.corner_radius, 24.0 * 11.0 / 13.0);
             let alpha = if scheme == EffectiveColorScheme::Light {
                 0x80
             } else {
@@ -2454,7 +2454,7 @@ mod tests {
                 Some(serde_yaml::from_str(&format!("ui:\n  cornerRadius: {value}\n")).unwrap()),
             );
             assert_eq!(theme.ui.corner_radius, expected);
-            assert_eq!(theme.panel.corner_radius, expected.unwrap_or(16.0));
+            assert_eq!(theme.panel.corner_radius, expected.unwrap_or(13.0));
         }
         for value in [
             "''",
@@ -2566,12 +2566,12 @@ mod tests {
             EffectiveColorScheme::Light,
             UiColorScheme::Light,
             "#3B73D9",
-            20.0,
+            17.0,
             None,
             "",
         )
         .unwrap();
-        assert_eq!(theme.panel.corner_radius, 16.0);
+        assert_eq!(theme.panel.corner_radius, 13.0);
         assert_eq!(theme.panel.background, rgba(0xf8, 0xfa, 0xff, 0xf2));
         assert_eq!(theme.ui.corner_radius, None);
         assert_eq!(theme.ui.background_color, None);
@@ -2698,14 +2698,14 @@ mod tests {
         assert!(theme.ui.effective_embedded_composition());
         assert_eq!(theme.panel.orientation, PanelOrientation::Horizontal);
         assert_eq!(theme.panel.min_width, 0.0);
-        assert_eq!(theme.font.size, 20.0);
+        assert_eq!(theme.font.size, 17.0);
         assert_eq!(theme.candidate.label_suffix, ".");
         assert_eq!(
             theme.candidate.selected_border_color,
             rgba(0x5d, 0xa7, 0xd7, 0xff)
         );
-        assert_eq!(theme.mode_hint.width, 48.0);
-        assert_eq!(theme.mode_hint.height, 36.0);
+        assert_eq!(theme.mode_hint.width, 38.0);
+        assert_eq!(theme.mode_hint.height, 30.0);
     }
 
     #[test]
@@ -2773,7 +2773,7 @@ mod tests {
     fn resolved_default_uses_builtin_theme_yaml() {
         let theme = ResolvedImeTheme::default();
         assert_eq!(theme.panel.orientation, PanelOrientation::Horizontal);
-        assert_eq!(theme.candidate.min_height, 34.0);
+        assert_eq!(theme.candidate.min_height, 28.0);
         assert_eq!(theme.mode_hint.background, rgba(0xf8, 0xfa, 0xff, 0xf2));
         assert_eq!(theme.mode_hint.foreground, rgba(0x26, 0x34, 0x42, 0xff));
     }
@@ -3119,19 +3119,20 @@ mod tests {
             "",
         )
         .unwrap();
+        let scale = 10.0 / base.font.size;
         assert_eq!(small.font.size, 10.0);
-        assert_eq!(small.font.label_size, base.font.label_size * 0.5);
-        assert_eq!(small.font.comment_size, base.font.comment_size * 0.5);
-        assert_eq!(small.font.preedit_size, base.font.preedit_size * 0.5);
-        assert_eq!(small.panel.padding_x, base.panel.padding_x * 0.5);
-        assert_eq!(small.panel.padding_y, base.panel.padding_y * 0.5);
-        assert_eq!(small.panel.gap, base.panel.gap * 0.5);
-        assert_eq!(small.panel.preedit_gap, base.panel.preedit_gap * 0.5);
-        assert_eq!(small.candidate.padding_x, base.candidate.padding_x * 0.5);
-        assert_eq!(small.candidate.padding_y, base.candidate.padding_y * 0.5);
-        assert_eq!(small.candidate.inline_gap, base.candidate.inline_gap * 0.5);
-        assert_eq!(small.candidate.min_height, 17.0);
-        assert_eq!(small.navigation.button_size, 14.0);
+        assert_eq!(small.font.label_size, base.font.label_size * scale);
+        assert_eq!(small.font.comment_size, base.font.comment_size * scale);
+        assert_eq!(small.font.preedit_size, base.font.preedit_size * scale);
+        assert_eq!(small.panel.padding_x, base.panel.padding_x * scale);
+        assert_eq!(small.panel.padding_y, base.panel.padding_y * scale);
+        assert_eq!(small.panel.gap, base.panel.gap * scale);
+        assert_eq!(small.panel.preedit_gap, base.panel.preedit_gap * scale);
+        assert_eq!(small.candidate.padding_x, base.candidate.padding_x * scale);
+        assert_eq!(small.candidate.padding_y, base.candidate.padding_y * scale);
+        assert_eq!(small.candidate.inline_gap, base.candidate.inline_gap * scale);
+        assert_eq!(small.candidate.min_height, base.candidate.min_height * scale);
+        assert_eq!(small.navigation.button_size, base.navigation.button_size * scale);
         assert_eq!(small.panel.corner_radius, base.panel.corner_radius);
         assert_eq!(small.panel.min_width, base.panel.min_width);
         assert_eq!(small.panel.max_width, base.panel.max_width);

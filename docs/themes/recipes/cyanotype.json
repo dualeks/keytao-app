@@ -13,24 +13,24 @@
   },
   "pc": {
     "font": {
-      "size": 20,
-      "labelSize": 13,
-      "commentSize": 14
+      "size": 17,
+      "labelSize": 12,
+      "commentSize": 13
     },
     "panel": {
       "orientation": "horizontal",
       "gap": 3,
-      "paddingX": 8,
-      "paddingY": 7,
+      "paddingX": 7,
+      "paddingY": 6,
       "shadow": false,
       "backgroundImage": "custom-8c35907987edab6f94e4a850c1a860af159914ef5e3f7cc242f7ce0511bc6f65",
       "cornerRadius": 7
     },
     "candidate": {
       "cornerRadius": 4,
-      "paddingX": 10,
-      "paddingY": 5,
-      "inlineGap": 7,
+      "paddingX": 8,
+      "paddingY": 4,
+      "inlineGap": 6,
       "separatorVisible": false,
       "labelSuffix": "·"
     }

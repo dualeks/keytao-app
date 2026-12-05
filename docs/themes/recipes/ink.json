@@ -13,15 +13,15 @@
   },
   "pc": {
     "panel": {
-      "gap": 5,
-      "paddingX": 9,
-      "paddingY": 8,
+      "gap": 4,
+      "paddingX": 8,
+      "paddingY": 7,
       "backgroundImage": "ink-mist",
       "orientation": "horizontal",
       "cornerRadius": 13
     },
     "candidate": {
-      "cornerRadius": 10,
+      "cornerRadius": 9,
       "borderWidth": 1,
       "separatorVisible": false
     }

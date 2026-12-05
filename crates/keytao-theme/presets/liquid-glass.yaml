@@ -7,9 +7,9 @@ common:
   cornerRadius: 18
   font: {weight: medium}
 pc:
-  panel: {material: liquid, orientation: horizontal, gap: 5, paddingX: 9, paddingY: 7, borderWidth: 0, shadow: false}
-  candidate: {cornerRadius: 12, paddingX: 9, paddingY: 5, borderWidth: 0.75, borderColor: "#FFFFFF00", selectedBorderColor: "#D6E6FF7A", separatorVisible: false}
-  modeHint: {cornerRadius: 14, borderWidth: 0, shadow: false}
+  panel: {material: liquid, orientation: horizontal, gap: 4, paddingX: 8, paddingY: 6, borderWidth: 0, shadow: false}
+  candidate: {cornerRadius: 10, paddingX: 8, paddingY: 4, borderWidth: 0.75, borderColor: "#FFFFFF00", selectedBorderColor: "#D6E6FF7A", separatorVisible: false}
+  modeHint: {cornerRadius: 11, borderWidth: 0, shadow: false}
 mobile:
   keyboard:
     motion: {keyPressDuration: 110, panelTransitionDuration: 250, tabSwitchDuration: 200, popupEnterDuration: 155}

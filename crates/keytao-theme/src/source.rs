@@ -654,9 +654,9 @@ pub fn resolve_theme_source(
     }
     if let Some(radius) = theme.ui.corner_radius {
         theme.panel.corner_radius = radius;
-        theme.candidate.corner_radius = radius * 11.0 / 16.0;
-        theme.navigation.corner_radius = radius * 10.0 / 16.0;
-        theme.mode_hint.corner_radius = radius * 14.0 / 16.0;
+        theme.candidate.corner_radius = radius * 9.0 / 13.0;
+        theme.navigation.corner_radius = radius * 8.0 / 13.0;
+        theme.mode_hint.corner_radius = radius * 11.0 / 13.0;
     }
     if let Some(bg) = v
         .pointer("/pc/panel/background")

@@ -594,6 +594,9 @@ shape CandidatePreviewModel
   panelGap: number
   vertical: bool
   fontSize: number
+  labelSize: number
+  commentSize: number
+  preeditSize: number
   preedit: string
   preeditColor: string
   candBg: string
@@ -606,12 +609,20 @@ shape CandidatePreviewModel
   selCommentColor: string
   selIndicatorColor: string
   candRadius: number
+  candPaddingX: number
+  candPaddingY: number
+  candInlineGap: number
   separatorVisible: bool
   separatorColor: string
   modeBg: string
   modeFg: string
   modeBorder: string
   modeText: string
+  modeEnglishText: string
+  modeFontSize: number
+  modeWidth: number
+  modeHeight: number
+  modeRadius: number
   items: CandidatePreviewRow[]
   keyboard: KeyboardPreviewModel
   editor: ThemeEditorModel

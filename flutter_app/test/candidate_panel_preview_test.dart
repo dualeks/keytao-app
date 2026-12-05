@@ -1305,7 +1305,11 @@ void main() {
     await pumpPreview(showPreedit: true);
     final preeditWidth = tester.getSize(find.text('f')).width;
     expect(preeditWidth, greaterThan(100));
-    expect(tester.getSize(_panel).width, closeTo(preeditWidth + 24, 0.01));
+    final headerGap = (panel['gap'] as num).toDouble();
+    expect(
+      tester.getSize(_panel).width,
+      closeTo(preeditWidth + headerGap + 100 + 24, 0.01),
+    );
 
     await pumpPreview(showPreedit: false, candidateCount: 6);
     expect(_pcText('›'), findsNothing);

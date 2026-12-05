@@ -65,7 +65,7 @@ fn emergency_renderer_fallbacks_match_rust_defaults() {
 #[test]
 fn editor_and_native_candidate_metrics_use_the_same_rust_scale() {
     let source_json =
-        r#"{"version":3,"meta":{"id":"my.scaled","name":"Scaled"},"pc":{"font":{"size":30}}}"#;
+        r#"{"version":3,"meta":{"id":"my.scaled","name":"Scaled"},"pc":{"font":{"size":34}}}"#;
     let source = parse_theme_source_json(source_json).unwrap();
     let theme = resolve_theme_source(&source, EffectiveColorScheme::Light);
     let preview: Value = serde_json::from_str(
@@ -77,7 +77,7 @@ fn editor_and_native_candidate_metrics_use_the_same_rust_scale() {
     )
     .unwrap();
     assert_eq!(preview, native);
-    assert_eq!(preview["panel"]["paddingX"], 15.0);
+    assert_eq!(preview["panel"]["paddingX"], 16.0);
     assert_eq!(preview["mobile"], theme.mobile);
     let legacy: Value = serde_json::from_str(&resolved_theme_json(&theme).unwrap()).unwrap();
     assert!(legacy["candidate"].get("preeditCaretColor").is_none());

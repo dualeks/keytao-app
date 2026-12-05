@@ -149,7 +149,7 @@ fn resolve_mobile_theme_for_platform(
         ("pressedForeground", color(pc.candidate.pressed_foreground)),
         (
             "cornerRadius",
-            json!(pc.candidate.corner_radius * 10.0 / 11.0),
+            json!(pc.candidate.corner_radius * 10.0 / 9.0),
         ),
         (
             "fontWeight",
@@ -240,7 +240,7 @@ fn resolve_mobile_theme_for_platform(
     for (field, value) in [
         ("borderWidth", 1.0),
         ("selectedBorderWidth", pc.candidate.border_width.max(1.0)),
-        ("cornerRadius", pc.candidate.corner_radius * 8.0 / 11.0),
+        ("cornerRadius", pc.candidate.corner_radius * 8.0 / 9.0),
         ("paddingX", pc.candidate.padding_x.clamp(7.0, 9.0)),
         ("inlineGap", pc.candidate.inline_gap.clamp(2.0, 4.0)),
     ] {
@@ -1885,8 +1885,8 @@ mod tests {
                     color(parse_color(if dark { "#8060C06B" } else { "#8060C099" }).unwrap())
                 );
                 assert_eq!(candidate["cornerRadius"], 8.0);
-                assert_eq!(candidate["paddingX"], 9.0);
-                assert_eq!(candidate["inlineGap"], 4.0);
+                assert_eq!(candidate["paddingX"], 8.0);
+                assert_eq!(candidate["inlineGap"], 3.0);
                 assert_eq!(
                     candidate["selectedBorderColor"],
                     color(pc.candidate.selected_border_color)

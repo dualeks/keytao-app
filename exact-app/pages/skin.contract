@@ -936,11 +936,11 @@ component SkinTab
                             image preview.panelBgImageUri position="absolute" inset=0 width="100%" height="100%" object-fit="cover" opacity=0.45 testId="panel-bg-img"
                           if preview.preedit != "" and not imeUi.embeddedComposition
                             row align-items="center" justify-content="space-between" gap=8 width="100%"
-                              text preview.preedit color=preview.preeditColor font-size=(preview.fontSize - 1) font-weight=500
+                              text preview.preedit color=preview.preeditColor font-size=preview.preeditSize font-weight=500
                               if preview.vertical and not preview.editor.pcNavHideVertical
                                 row gap=4 align-items="center"
-                                  text "‹" color=preview.candLabelColor font-size=(preview.fontSize + 2)
-                                  text "›" color=preview.candLabelColor font-size=(preview.fontSize + 2)
+                                  text "‹" color=preview.candLabelColor font-size=(preview.fontSize + 1)
+                                  text "›" color=preview.candLabelColor font-size=(preview.fontSize + 1)
                           if preview.separatorVisible and preview.preedit != "" and not imeUi.embeddedComposition
                             view width="100%" height=1 background-color=preview.separatorColor opacity=0.7
                           if preview.vertical
@@ -949,59 +949,67 @@ component SkinTab
                                 row
                                   background-color=(item.selected ? preview.selBg : preview.candBg)
                                   border-radius=preview.candRadius
-                                  padding="4px 10px"
-                                  gap=6
+                                  padding-left=preview.candPaddingX
+                                  padding-right=preview.candPaddingX
+                                  padding-top=preview.candPaddingY
+                                  padding-bottom=preview.candPaddingY
+                                  gap=preview.candInlineGap
                                   align-items=(preview.editor.pcCommentPosition == "below" ? "center" : "baseline")
                                   if item.selected and preview.selIndicatorColor != ""
                                     view width=3 height=preview.fontSize background-color=preview.selIndicatorColor border-radius=2
-                                  text item.index color=(item.selected ? preview.selLabelColor : preview.candLabelColor) font-size=(preview.fontSize - 2)
+                                  text item.index color=(item.selected ? preview.selLabelColor : preview.candLabelColor) font-size=preview.labelSize
                                   if preview.editor.pcCommentPosition == "below" and item.comment != ""
                                     column gap=1
                                       text item.text color=(item.selected ? preview.selFg : preview.candFg) font-size=preview.fontSize font-weight=(item.selected ? 600 : 400)
-                                      text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 4)
+                                      text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=preview.commentSize
                                   else
                                     text item.text color=(item.selected ? preview.selFg : preview.candFg) font-size=preview.fontSize font-weight=(item.selected ? 600 : 400)
                                     if item.comment != ""
-                                      text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 3)
+                                      text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=preview.commentSize
                               if imeUi.embeddedComposition and not preview.editor.pcNavHideVerticalEmbedded
                                 row gap=4 align-items="center"
-                                  text "‹" color=preview.candLabelColor font-size=(preview.fontSize + 2)
-                                  text "›" color=preview.candLabelColor font-size=(preview.fontSize + 2)
+                                  text "‹" color=preview.candLabelColor font-size=(preview.fontSize + 1)
+                                  text "›" color=preview.candLabelColor font-size=(preview.fontSize + 1)
                           else
                             row gap=preview.panelGap align-items="center" flex-wrap="wrap"
                               for item in preview.items key=item.index
                                 row
                                   background-color=(item.selected ? preview.selBg : preview.candBg)
                                   border-radius=preview.candRadius
-                                  padding="4px 9px"
-                                  gap=5
+                                  padding-left=preview.candPaddingX
+                                  padding-right=preview.candPaddingX
+                                  padding-top=preview.candPaddingY
+                                  padding-bottom=preview.candPaddingY
+                                  gap=preview.candInlineGap
                                   align-items=(preview.editor.pcCommentPosition == "below" ? "center" : "baseline")
-                                  text item.index color=(item.selected ? preview.selLabelColor : preview.candLabelColor) font-size=(preview.fontSize - 2)
+                                  text item.index color=(item.selected ? preview.selLabelColor : preview.candLabelColor) font-size=preview.labelSize
                                   if preview.editor.pcCommentPosition == "below" and item.comment != ""
                                     column gap=1
                                       text item.text color=(item.selected ? preview.selFg : preview.candFg) font-size=preview.fontSize font-weight=(item.selected ? 600 : 400)
-                                      text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 4)
+                                      text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=preview.commentSize
                                   else
                                     text item.text color=(item.selected ? preview.selFg : preview.candFg) font-size=preview.fontSize font-weight=(item.selected ? 600 : 400)
                                     if item.comment != ""
-                                      text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 3)
+                                      text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=preview.commentSize
                               if not (imeUi.embeddedComposition ? preview.editor.pcNavHideHorizontalEmbedded : preview.editor.pcNavHideHorizontal)
                                 row gap=4 align-items="center" padding-left=4
-                                  text "‹" color=preview.candLabelColor font-size=(preview.fontSize + 2)
-                                  text "›" color=preview.candLabelColor font-size=(preview.fontSize + 2)
+                                  text "‹" color=preview.candLabelColor font-size=(preview.fontSize + 1)
+                                  text "›" color=preview.candLabelColor font-size=(preview.fontSize + 1)
 
                         button press=togglePreviewModeEn
                           background-color=preview.modeBg
                           border-color=preview.modeBorder
                           border-width=1
                           border-style="solid"
-                          border-radius=9
-                          padding="7px 11px"
+                          border-radius=preview.modeRadius
+                          min-width=preview.modeWidth
+                          min-height=preview.modeHeight
+                          padding="3px 6px"
                           align-items="center"
                           justify-content="center"
                           box-shadow="0 6px 16px #00000028"
                           testId="mode-hint-preview"
-                          text (previewModeEn ? "En" : preview.modeText) color=preview.modeFg font-size=15 font-weight=700
+                          text (previewModeEn ? preview.modeEnglishText : preview.modeText) color=preview.modeFg font-size=preview.modeFontSize font-weight=700
 
                   // 2) Real Active Mobile Keyboard Layout Preview (CN / EN asciiRows / 123 / Symbols + Top & Bottom Hints + 4-Way Swipe Feedback!)
                   if stageMode == "both" or stageMode == "keyboard"
