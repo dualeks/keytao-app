@@ -9,6 +9,7 @@ xcrun swiftc \
     -module-cache-path "$BUILD_DIR/module-cache" \
     -o "$BUILD_DIR/cloud-card-layout-tests" \
     "$IME_DIR/Sources/KeyTaoIME/CloudCardLayout.swift" \
+    "$IME_DIR/Sources/KeyTaoIME/InlineCorrection.swift" \
     "$IME_DIR/Tests/CloudCardLayoutTests/main.swift"
 
 "$BUILD_DIR/cloud-card-layout-tests"

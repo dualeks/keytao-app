@@ -206,8 +206,81 @@ fn items(texts: &[&str]) -> Vec<PredictionItem> {
         .map(|text| PredictionItem {
             text: (*text).to_owned(),
             kind: PredictionKind::Phrase,
+            replace: None,
+            delete_chars: None,
+            commit_text: None,
         })
         .collect()
+}
+
+#[test]
+fn tab_replaces_correction_tail_and_records_the_corrected_context() {
+    let settings = r#"{"enabled":true,"delayMs":0,"contextChars":32,"composing":false}"#;
+    for (original, wrong, corrected, count, commit_text, expected_context) in [
+        ("我今天去吃反", "吃反", "吃饭", 2, None, "我今天去吃饭"),
+        (
+            "这个接口的返回格试不太对",
+            "格试",
+            "格式",
+            5,
+            Some("格式不太对"),
+            "这个接口的返回格式不太对",
+        ),
+    ] {
+        let fixture = Fixture::with_files(Some(settings), |dir| {
+            let dictionary = dir.join(format!("{}.dict.yaml", smoke_fixture::SCHEMA_ID));
+            let text = std::fs::read_to_string(&dictionary).unwrap();
+            std::fs::write(
+                dictionary,
+                text.replace("甲\taa", &format!("{original}\taa")),
+            )
+            .unwrap();
+        });
+        fixture.type_code();
+        let commit = fixture.session.select_candidate_on_page(0).unwrap();
+        assert_eq!(commit.committed.as_deref(), Some(original));
+        fixture
+            .request(original)
+            .reply
+            .send(vec![PredictionItem {
+                text: corrected.into(),
+                kind: PredictionKind::Correction,
+                replace: Some(wrong.into()),
+                delete_chars: Some(count),
+                commit_text: commit_text.map(str::to_owned),
+            }])
+            .unwrap();
+        fixture.arrivals.recv_timeout(TIMEOUT).unwrap();
+        let overlay = fixture.session.peek_state();
+        let expected_tail = if commit_text.is_some() {
+            "格试不太对"
+        } else {
+            wrong
+        };
+        assert_eq!(
+            overlay.candidates[0].replace_tail.as_deref(),
+            Some(expected_tail)
+        );
+        let result = fixture
+            .session
+            .process_keys_result(&[(XK_TAB, 0), (XK_TAB, RIME_RELEASE_MASK)])
+            .unwrap();
+        assert!(result.accepted);
+        assert_eq!(result.state.delete_before, count);
+        assert_eq!(
+            result.state.replace_original.as_deref(),
+            Some(expected_tail)
+        );
+        assert_eq!(
+            result.state.committed.as_deref(),
+            Some(commit_text.unwrap_or(corrected))
+        );
+        fixture
+            .request(expected_context)
+            .reply
+            .send(Vec::new())
+            .unwrap();
+    }
 }
 
 #[test]

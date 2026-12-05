@@ -453,10 +453,13 @@ final class KeyTaoInputController: IMKInputController {
             guard inputContextGeneration.perform(generation, {
                 defer { invalidatePanelQueries() }
                 measureKeyStage(\.clientIPC) {
-                    _ = client?.insertText(
-                        state.committed,
-                        replacementRange: NSRange(location: NSNotFound, length: 0)
-                    )
+                    if state.deleteBefore > 0 {
+                        if !applyCorrection(state, to: client, generation: generation) {
+                            keytao_clear_prediction_context()
+                        }
+                    } else {
+                        client?.insertText(state.committed, replacementRange: NSRange(location: NSNotFound, length: 0))
+                    }
                 }
             }) else { return }
         }
@@ -644,6 +647,34 @@ final class KeyTaoInputController: IMKInputController {
         return model
     }
 
+    private func applyCorrection(_ state: KeyTaoImeState, to client: IMKTextInput?, generation: UInt64) -> Bool {
+        guard let client else { return false }
+        let selection = client.selectedRange()
+        let length = state.replaceOriginal?.utf16.count ?? state.deleteBefore
+        if let range = InlineCorrection.range(before: selection, length: length) {
+            let actual = client.attributedSubstring(from: range)?.string
+            guard InlineCorrection.matches(actual: actual, expected: state.replaceOriginal),
+                  inputContextGeneration.isCurrent(generation) else { return false }
+            client.insertText(state.committed, replacementRange: range)
+            return true
+        }
+        guard selection.location == NSNotFound, selection.length == 0,
+              state.deleteBefore <= 16,
+              state.replaceOriginal.map({ $0.count == state.deleteBefore }) ?? true,
+              let host = NSWorkspace.shared.frontmostApplication,
+              let bundle = host.bundleIdentifier, bundle == client.bundleIdentifier(),
+              CGPreflightPostEventAccess(),
+              let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: false),
+              inputContextGeneration.isCurrent(generation) else { return false }
+        for _ in 0..<state.deleteBefore {
+            down.postToPid(host.processIdentifier)
+            up.postToPid(host.processIdentifier)
+        }
+        client.insertText(state.committed, replacementRange: NSRange(location: NSNotFound, length: 0))
+        return true
+    }
+
     private func showCandidates(_ model: KeyTaoPanelModel, client: IMKTextInput?, theme: ImeTheme) {
         let generation = inputContextGeneration.current
         guard isActive,
@@ -653,8 +684,23 @@ final class KeyTaoInputController: IMKInputController {
         }
         guard let windowLevel = measureKeyStage(\.clientIPC, { panelLevel(for: client) }),
               inputContextGeneration.isCurrent(generation), isActive else { return }
-        guard let rect = measureKeyStage(\.clientIPC, { cursorRect(for: client) }),
-              inputContextGeneration.isCurrent(generation), isActive else { return }
+        let correction = model.isPrediction ? model.candidates.first : nil
+        let preferAboveAnchor = correction?.replace != nil
+        let anchor: NSRect? = measureKeyStage(\.clientIPC) {
+            if let client, let wrong = correction?.replace, let tail = correction?.replaceTail {
+                let cursor = hasMarkedText ? client.markedRange().location : client.selectedRange().location
+                if let tailRange = InlineCorrection.range(before: NSRange(location: cursor, length: 0),
+                                                          length: tail.utf16.count) {
+                    var actualRange = NSRange(location: NSNotFound, length: 0)
+                    let word = NSRange(location: tailRange.location, length: wrong.utf16.count)
+                    let rect = client.firstRect(forCharacterRange: word, actualRange: &actualRange)
+                    if actualRange.location == word.location || actualRange.location == NSNotFound,
+                       let rect = normalizeTextInputRect(rect) { return rect }
+                }
+            }
+            return cursorRect(for: client)
+        }
+        guard let rect = anchor, inputContextGeneration.isCurrent(generation), isActive else { return }
         let panel = candidatePanel ?? CandidatePanel()
         candidatePanel = panel
 
@@ -676,7 +722,8 @@ final class KeyTaoInputController: IMKInputController {
         }
 
         measureKeyStage(\.panelUpdate) {
-            panel.update(model: model, theme: theme, windowLevel: windowLevel, near: rect)
+            panel.update(model: model, theme: theme, windowLevel: windowLevel, near: rect,
+                         preferAboveAnchor: preferAboveAnchor)
         }
     }
 

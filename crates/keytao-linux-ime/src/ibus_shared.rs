@@ -809,6 +809,7 @@ mod tests {
         state.candidates = vec![Candidate {
             text: "你".to_owned(),
             comment: None,
+            ..Candidate::default()
         }];
         state
     }

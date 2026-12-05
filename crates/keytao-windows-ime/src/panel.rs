@@ -1376,6 +1376,7 @@ fn state_to_panel_input(state: &ImeState, embedded: bool) -> CandidatePanelInput
             .map(|candidate| ThemeCandidate {
                 text: candidate.text.clone(),
                 comment: candidate.comment.clone(),
+                ..ThemeCandidate::default()
             })
             .collect(),
         highlighted_candidate_index: state.highlighted_candidate_index,
@@ -1492,6 +1493,7 @@ mod tests {
                     .map(|_| ThemeCandidate {
                         text: "word".into(),
                         comment: None,
+                        ..ThemeCandidate::default()
                     })
                     .collect(),
                 highlighted_candidate_index: 1,
@@ -1546,10 +1548,12 @@ mod tests {
                         ThemeCandidate {
                             text: "word".into(),
                             comment: Some("reverse lookup".into()),
+                            ..ThemeCandidate::default()
                         },
                         ThemeCandidate {
                             text: "word".into(),
                             comment: None,
+                            ..ThemeCandidate::default()
                         },
                     ],
                     highlighted_candidate_index: 0,
@@ -1620,11 +1624,13 @@ mod tests {
                         ThemeCandidate {
                             text: "word".into(),
                             comment: Some(text.into()),
+                            ..ThemeCandidate::default()
                         }
                     } else {
                         ThemeCandidate {
                             text: text.into(),
                             comment: None,
+                            ..ThemeCandidate::default()
                         }
                     };
                     let model = theme.candidate_panel_model(
@@ -1690,10 +1696,12 @@ mod tests {
                 ThemeCandidate {
                     text: "long candidate ".repeat(6),
                     comment: None,
+                    ..ThemeCandidate::default()
                 },
                 ThemeCandidate {
                     text: "word".into(),
                     comment: Some("reverse_lookup_code ".repeat(6)),
+                    ..ThemeCandidate::default()
                 },
             ] {
                 let model = theme.candidate_panel_model(
@@ -1746,6 +1754,7 @@ mod tests {
                     .map(|i| ThemeCandidate {
                         text: format!("{i} ").repeat(90),
                         comment: None,
+                        ..ThemeCandidate::default()
                     })
                     .collect(),
                 highlighted_candidate_index: 3,
@@ -1797,10 +1806,12 @@ mod tests {
                         ThemeCandidate {
                             text: "one".into(),
                             comment: Some("first".into()),
+                            ..ThemeCandidate::default()
                         },
                         ThemeCandidate {
                             text: "two".into(),
                             comment: Some("second".into()),
+                            ..ThemeCandidate::default()
                         },
                     ],
                     highlighted_candidate_index: 0,

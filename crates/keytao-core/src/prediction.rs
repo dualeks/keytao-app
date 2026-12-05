@@ -7,12 +7,27 @@ pub enum PredictionKind {
     Phrase,
     Sentence,
     Emoji,
+    Correction,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PredictionItem {
     pub text: String,
     pub kind: PredictionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace: Option<String>,
+    #[serde(
+        default,
+        rename = "deleteChars",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub delete_chars: Option<usize>,
+    #[serde(
+        default,
+        rename = "commitText",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub commit_text: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,7 +97,7 @@ pub(crate) use runtime::{ComposingOverlay, Context, PredictionRuntime, RequestKi
 ))]
 mod runtime {
     use super::{
-        ComposingSnapshot, PredictionItem, PredictionProvider, PredictionRequest,
+        ComposingSnapshot, PredictionItem, PredictionKind, PredictionProvider, PredictionRequest,
         PredictionSettings,
     };
     use crate::{english_mode, lock_ignore_poison, Candidate, ImeState, PendingRuntimeInput};
@@ -251,6 +266,22 @@ mod runtime {
                 }
                 self.history.push_back(ch);
             }
+        }
+
+        pub(crate) fn remove_tail(&mut self, tail: &str, count: usize) -> bool {
+            if tail.chars().count() != count
+                || !self
+                    .history
+                    .iter()
+                    .rev()
+                    .take(count)
+                    .copied()
+                    .eq(tail.chars().rev())
+            {
+                return false;
+            }
+            self.history.truncate(self.history.len() - count);
+            true
         }
 
         fn text(&self) -> String {
@@ -488,8 +519,14 @@ mod runtime {
                 };
                 let callback = match request.target {
                     Target::PostCommit(mut state) => {
-                        state.candidates =
-                            items.into_iter().take(MAX_ITEMS).map(cloud_item).collect();
+                        state.candidates = items
+                            .into_iter()
+                            .filter_map(|item| post_commit_item(item, &input.context))
+                            .take(MAX_ITEMS)
+                            .collect();
+                        if state.candidates.is_empty() {
+                            continue;
+                        }
                         state.page_size = state.candidates.len();
                         state.prediction = true;
                         state.select_keys = Some("123456789"[..state.page_size].into());
@@ -498,6 +535,7 @@ mod runtime {
                     Target::Composing(mut state, snapshot) => {
                         let candidates: Vec<_> = items
                             .into_iter()
+                            .filter(|item| item.kind != PredictionKind::Correction)
                             .filter(|item| {
                                 !state
                                     .candidates
@@ -522,11 +560,72 @@ mod runtime {
         }
     }
 
+    fn post_commit_item(item: PredictionItem, context: &str) -> Option<Candidate> {
+        if item.kind != PredictionKind::Correction {
+            return Some(cloud_item(item));
+        }
+        let count = item.delete_chars.filter(|count| (1..=32).contains(count))?;
+        let replace = item.replace.filter(|text| !text.is_empty())?;
+        let start = context.char_indices().rev().nth(count - 1)?.0;
+        let tail = &context[start..];
+        let suffix = tail.strip_prefix(&replace)?;
+        let commit = item.commit_text.unwrap_or_else(|| item.text.clone());
+        if item.text.is_empty() || commit.strip_prefix(&item.text) != Some(suffix) {
+            return None;
+        }
+        Some(Candidate {
+            text: item.text,
+            replace: Some(replace),
+            delete_chars: Some(count),
+            commit_text: Some(commit),
+            replace_tail: Some(tail.into()),
+            ..Candidate::default()
+        })
+    }
+
     fn cloud_item(item: PredictionItem) -> Candidate {
         Candidate {
             text: item.text,
             comment: None,
+            ..Candidate::default()
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn stale_correction_dismisses_without_a_replacement() {
+        let mut context = Context::default();
+        context.record("我今天去吃肉");
+        let item = serde_json::from_str(
+            r#"{"text":"吃饭","kind":"correction","replace":"吃反","deleteChars":2}"#,
+        )
+        .unwrap();
+        let candidate = post_commit_item(item, "我今天去吃反").unwrap();
+        let mut state = ImeState::empty();
+        state.prediction = true;
+        state.candidates.push(candidate);
+        let state = crate::ImeRuntimeSession::commit_prediction(&mut context, state, 0).unwrap();
+        assert!(!state.prediction);
+        assert_eq!(state.delete_before, 0);
+        assert!(state.committed.is_none() && state.replace_original.is_none());
+        assert_eq!(context.text(), "我今天去吃肉");
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn correction_preserves_the_suffix_after_the_wrong_span() {
+        let item: PredictionItem = serde_json::from_str(
+            r#"{"text":"格式","kind":"correction","replace":"格试","deleteChars":3,"commitText":"格式🙂"}"#,
+        )
+        .unwrap();
+        let candidate = post_commit_item(item.clone(), "格试🙂").unwrap();
+        assert_eq!(candidate.replace_tail.as_deref(), Some("格试🙂"));
+        assert!(post_commit_item(item.clone(), "格式🙂").is_none());
+        let missing_commit = PredictionItem {
+            commit_text: None,
+            ..item
+        };
+        assert!(post_commit_item(missing_commit, "格试🙂").is_none());
     }
 
     #[cfg(test)]
@@ -579,6 +678,7 @@ mod runtime {
             .map(|text| Candidate {
                 text: text.into(),
                 comment: None,
+                ..Candidate::default()
             })
             .collect();
         state.highlighted_candidate_index = 4;

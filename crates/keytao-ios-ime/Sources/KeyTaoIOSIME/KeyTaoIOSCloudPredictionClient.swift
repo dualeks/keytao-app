@@ -11,9 +11,12 @@ final class KeyTaoIOSCloudPredictionClient: NSObject, URLSessionDataDelegate, @u
     private struct Item: Codable {
         let text: String
         let kind: Kind
+        let replace: String?
+        let deleteChars: Int?
+        let commitText: String?
 
         enum Kind: String, Codable {
-            case word, phrase, sentence, emoji
+            case word, phrase, sentence, emoji, correction
         }
     }
 

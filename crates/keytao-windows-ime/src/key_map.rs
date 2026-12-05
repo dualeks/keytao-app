@@ -741,6 +741,7 @@ mod tests {
         state.candidates.push(Candidate {
             text: "你".into(),
             comment: None,
+            ..Candidate::default()
         });
         state
     }
@@ -897,6 +898,7 @@ mod tests {
         switcher.candidates.push(keytao_core::Candidate {
             text: "键道6".to_owned(),
             comment: None,
+            ..keytao_core::Candidate::default()
         });
         for state in [&composing, &switcher] {
             for vk in [VK_BACK, VK_RETURN, VK_SPACE, VK_UP, VK_DOWN, VK_ESCAPE, VK_1] {

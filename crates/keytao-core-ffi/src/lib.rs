@@ -2182,6 +2182,9 @@ fn state_json(state: ImeState, accepted: bool) -> String {
                 .map(|candidate| keytao_theme::ThemeCandidate {
                     text: candidate.text.clone(),
                     comment: candidate.comment.clone(),
+                    replace: candidate.replace.clone(),
+                    delete_chars: candidate.delete_chars,
+                    replace_tail: candidate.replace_tail.clone(),
                 })
                 .collect(),
             highlighted_candidate_index: state.highlighted_candidate_index,
@@ -2214,6 +2217,8 @@ fn state_json(state: ImeState, accepted: bool) -> String {
         "page": state.page,
         "isLastPage": state.is_last_page,
         "committed": state.committed.unwrap_or_default(),
+        "delete_before": state.delete_before,
+        "replace_original": state.replace_original,
         "selectKeys": state.select_keys.unwrap_or_default(),
         "asciiMode": state.ascii_mode,
         "chordComposer": state.chord_composer,
@@ -2319,7 +2324,11 @@ mod tests {
             if let Ok(request) = serde_json::from_slice(unsafe { CStr::from_ptr(raw) }.to_bytes()) {
                 lock_ignore_poison(&REQUESTS).push(request);
             }
-            CString::new(r#"[{"text":"测试","kind":"word"}]"#).unwrap().into_raw()
+            CString::new(
+                r#"[{"text":"乙","kind":"correction","replace":"甲","deleteChars":1},{"text":"测试","kind":"word"}]"#,
+            )
+            .unwrap()
+            .into_raw()
         }
 
         unsafe extern "C" fn release(raw: *mut c_char) {
@@ -2383,6 +2392,10 @@ mod tests {
         assert!(prediction["cloud_start"].is_null());
         assert_eq!(prediction["cloud_focused"], true);
         assert!(prediction["candidates"][0]["comment"].is_null());
+        let correction = &prediction["candidatePanel"]["candidates"][0];
+        assert_eq!(correction["replace"], "甲");
+        assert_eq!(correction["deleteChars"], 1);
+        assert_eq!(correction["replaceTail"], "甲");
         for key in [
             key_policy::XK_TAB,
             key_policy::XK_ESCAPE,
@@ -2393,6 +2406,10 @@ mod tests {
         ] {
             assert!(!keytao_key_policy_should_bypass(session, key, 0));
         }
+        let replacement = decode(keytao_session_select_candidate_json(session, 0));
+        assert_eq!(replacement["delete_before"], 1);
+        assert_eq!(replacement["replace_original"], "甲");
+        assert_eq!(replacement["committed"], "乙");
         keytao_clear_prediction_context();
         assert_eq!(decode(keytao_session_state_json(session))["prediction"], false);
         assert!(keytao_key_policy_should_bypass(session, key_policy::XK_SPACE, 0));

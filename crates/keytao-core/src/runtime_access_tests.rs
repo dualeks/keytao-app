@@ -542,6 +542,9 @@ fn composing_prediction_publishes_while_engine_is_held_and_checks_live_state() {
         vec![PredictionItem {
             text: "cloud".into(),
             kind: PredictionKind::Phrase,
+            replace: None,
+            delete_chars: None,
+            commit_text: None,
         }]
     };
 

@@ -175,6 +175,7 @@ fn composition(english: bool) -> ImeState {
         candidates: vec![Candidate {
             text: "fixture candidate".into(),
             comment: Some("fixture comment".into()),
+            ..Candidate::default()
         }],
         page: 2,
         schema_id: if english { "easy_en" } else { "keytao" }.into(),

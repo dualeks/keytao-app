@@ -234,6 +234,10 @@ struct AndroidImeStateJson {
     page: usize,
     is_last_page: bool,
     committed: String,
+    #[serde(rename = "delete_before")]
+    delete_before: usize,
+    #[serde(rename = "replace_original")]
+    replace_original: Option<String>,
     select_keys: String,
     ascii_mode: bool,
     chord_composer: bool,
@@ -266,6 +270,9 @@ fn android_state_json(state: keytao_core::ImeState, accepted: bool) -> String {
                 .map(|candidate| keytao_theme::ThemeCandidate {
                     text: candidate.text.clone(),
                     comment: candidate.comment.clone(),
+                    replace: candidate.replace.clone(),
+                    delete_chars: candidate.delete_chars,
+                    replace_tail: candidate.replace_tail.clone(),
                 })
                 .collect(),
             highlighted_candidate_index: state.highlighted_candidate_index,
@@ -286,6 +293,8 @@ fn android_state_json(state: keytao_core::ImeState, accepted: bool) -> String {
         page: state.page,
         is_last_page: state.is_last_page,
         committed: state.committed.unwrap_or_default(),
+        delete_before: state.delete_before,
+        replace_original: state.replace_original,
         select_keys: state.select_keys.unwrap_or_default(),
         ascii_mode: state.ascii_mode,
         chord_composer: state.chord_composer,

@@ -127,6 +127,7 @@ fn fixture() -> (CandidateUiManager, ITfThreadMgr, Rc<Host>, ImeState) {
     state.candidates.push(Candidate {
         text: "你".into(),
         comment: None,
+        ..Candidate::default()
     });
     (CandidateUiManager::new(), thread, host, state)
 }

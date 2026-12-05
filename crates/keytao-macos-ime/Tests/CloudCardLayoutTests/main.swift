@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 let tabWidth: CGFloat = 43
 let short = CloudCardLayout(widths: [49.2, 57, 51], maxWidth: 640, iconWidth: 14,
@@ -39,7 +40,18 @@ precondition(first.minY < standaloneNarrow.topRowY)
 precondition(standaloneNarrow.tabOrigin == CGPoint(x: first.maxX + 4, y: first.minY))
 precondition(first.width == 333)
 
-for layout in [short, wrapped, narrow, standalone, standaloneNarrow] {
+let correction = CloudCardLayout(widths: [100, 57], maxWidth: 400, iconWidth: 14,
+                                 tabWidth: tabWidth, tabInHeader: false, tabBeforeFirst: true, rowHeight: 24)
+precondition(correction.tabOrigin == CGPoint(x: 37, y: correction.topRowY))
+precondition(correction.frames[0].minX == 84)
+precondition(correction.frames[0].width == 100)
+
+let correctionWrapped = CloudCardLayout(widths: [330, 57], maxWidth: 400, iconWidth: 14,
+                                        tabWidth: tabWidth, tabInHeader: false, tabBeforeFirst: true, rowHeight: 24)
+precondition(correctionWrapped.frames[0].width == 330)
+precondition(correctionWrapped.tabOrigin == CGPoint(x: 10, y: correctionWrapped.frames[0].minY))
+
+for layout in [short, wrapped, narrow, standalone, standaloneNarrow, correction, correctionWrapped] {
     guard let origin = layout.tabOrigin else { preconditionFailure("Tab badge should fit") }
     let badge = CGRect(origin: origin, size: CGSize(width: tabWidth, height: 24))
     precondition(badge.maxX <= layout.size.width - CloudCardLayout.padX)
@@ -49,3 +61,14 @@ for layout in [short, wrapped, narrow, standalone, standaloneNarrow] {
 }
 
 print("Cloud card layout tests passed")
+
+let tail = "格试🙂"
+let tailRange = InlineCorrection.range(before: NSRange(location: 8, length: 0), length: tail.utf16.count)
+precondition(tailRange == NSRange(location: 4, length: 4))
+precondition(InlineCorrection.range(before: NSRange(location: NSNotFound, length: 0), length: 4) == nil)
+precondition(InlineCorrection.range(before: NSRange(location: 8, length: 1), length: 4) == nil)
+precondition(InlineCorrection.range(before: NSRange(location: 3, length: 0), length: 4) == nil)
+precondition(InlineCorrection.matches(actual: nil, expected: tail))
+precondition(InlineCorrection.matches(actual: tail, expected: tail))
+precondition(!InlineCorrection.matches(actual: "格式🙂", expected: tail))
+print("Inline correction range tests passed")

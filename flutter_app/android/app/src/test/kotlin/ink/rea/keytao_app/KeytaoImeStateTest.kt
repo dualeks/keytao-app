@@ -8,6 +8,31 @@ import org.junit.Test
 
 class KeytaoImeStateTest {
     @Test
+    fun `correction tail survives candidate decoding while commit metadata stays transient`() {
+        val state = KeytaoImeState.fromJson(
+            """
+            {
+              "prediction": true,
+              "candidates": [{"text":"格式","replace":"格试","delete_chars":3,"replace_tail":"格试🙂"}],
+              "candidatePanel": {"candidates":[
+                {"index":0,"text":"格式","replace":"格试","deleteChars":3,"replaceTail":"格试🙂"}
+              ]},
+              "committed": "格式🙂",
+              "delete_before": 3,
+              "replace_original": "格试🙂"
+            }
+            """.trimIndent()
+        )!!
+        assertEquals("格试", state.cloudCandidates.single().replace)
+        assertEquals("格试🙂", state.cloudCandidates.single().replaceTail)
+        assertEquals(3, state.candidatePanel.candidates.single().deleteChars)
+        assertEquals(3, state.deleteBefore)
+        assertEquals(4, state.replaceOriginal!!.length)
+        assertEquals(0, state.withoutTransientCommit().deleteBefore)
+        assertNull(state.withoutTransientCommit().replaceOriginal)
+    }
+
+    @Test
     fun `physical keyboard capabilities default to disabled and decode when enabled`() {
         assertFalse(KeytaoImeState().chordComposer)
         assertFalse(KeytaoImeState.fromJson("{}")!!.chordComposer)

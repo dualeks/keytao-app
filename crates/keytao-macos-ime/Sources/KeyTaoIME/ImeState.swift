@@ -9,6 +9,9 @@ struct KeyTaoPanelCandidate: Decodable {
     var text: String
     var comment: String?
     var selected: Bool
+    var replace: String? = nil
+    var deleteChars: Int? = nil
+    var replaceTail: String? = nil
 }
 
 struct KeyTaoPanelNavigation: Decodable {
@@ -64,6 +67,8 @@ struct KeyTaoImeState: Decodable {
     var selStart: Int
     var selEnd: Int
     var committed: String
+    var deleteBefore = 0
+    var replaceOriginal: String? = nil
     var asciiMode: Bool
     var englishMode: Bool
     var chordComposer: Bool
@@ -111,6 +116,8 @@ struct KeyTaoImeState: Decodable {
         case selStart
         case selEnd
         case committed
+        case deleteBefore = "delete_before"
+        case replaceOriginal = "replace_original"
         case asciiMode
         case englishMode
         case chordComposer
@@ -137,6 +144,8 @@ struct KeyTaoImeState: Decodable {
         selStart = Self.decode(container, .selStart, empty.selStart)
         selEnd = Self.decode(container, .selEnd, empty.selEnd)
         committed = Self.decode(container, .committed, empty.committed)
+        deleteBefore = Self.decode(container, .deleteBefore, 0)
+        replaceOriginal = Self.decode(container, .replaceOriginal, nil)
         asciiMode = Self.decode(container, .asciiMode, empty.asciiMode)
         englishMode = Self.decode(container, .englishMode, asciiMode)
         chordComposer = Self.decode(container, .chordComposer, empty.chordComposer)

@@ -1,6 +1,7 @@
 import CoreGraphics
 
 struct CloudCardLayout {
+    static let maximumWidth: CGFloat = 540
     static let padX: CGFloat = 10
     static let padY: CGFloat = 6
     static let itemGap: CGFloat = 6
@@ -15,8 +16,8 @@ struct CloudCardLayout {
     let tabOrigin: CGPoint?
 
     init(widths: [CGFloat], maxWidth: CGFloat, iconWidth: CGFloat, tabWidth: CGFloat,
-         tabInHeader: Bool, rowHeight: CGFloat) {
-        let cardMaxWidth = min(maxWidth, 540)
+         tabInHeader: Bool, tabBeforeFirst: Bool = false, rowHeight: CGFloat) {
+        let cardMaxWidth = min(maxWidth, Self.maximumWidth)
         let rightLimit = cardMaxWidth - Self.padX
         let innerWidth = max(0, rightLimit - Self.padX)
         let rowStride = rowHeight + Self.rowGap
@@ -32,14 +33,15 @@ struct CloudCardLayout {
         var rightEdge = headerEndX
 
         for (index, naturalWidth) in widths.enumerated() {
-            let trailingWidth = index == 0 && !tabInHeader && showsTab ? Self.candidateTabGap + tabWidth : 0
-            let width = min(naturalWidth.rounded(.up), innerWidth - trailingWidth)
-            let itemWidth = width + trailingWidth
+            let badgeWidth = index == 0 && !tabInHeader && showsTab ? Self.candidateTabGap + tabWidth : 0
+            let width = min(naturalWidth.rounded(.up), innerWidth - badgeWidth)
+            let itemWidth = width + badgeWidth
             if x + itemWidth > rightLimit {
                 row += 1
                 x = Self.padX
             }
-            frames.append(CGRect(x: x, y: -CGFloat(row) * rowStride, width: width, height: rowHeight))
+            let leadingWidth = tabBeforeFirst ? badgeWidth : 0
+            frames.append(CGRect(x: x + leadingWidth, y: -CGFloat(row) * rowStride, width: width, height: rowHeight))
             rightEdge = max(rightEdge, x + itemWidth)
             x += itemWidth + Self.itemGap
         }
@@ -56,7 +58,8 @@ struct CloudCardLayout {
             tabOrigin = CGPoint(x: headerTabX, y: top)
         } else {
             let first = self.frames[0]
-            tabOrigin = CGPoint(x: first.maxX + Self.candidateTabGap, y: first.minY)
+            let x = tabBeforeFirst ? first.minX - Self.candidateTabGap - tabWidth : first.maxX + Self.candidateTabGap
+            tabOrigin = CGPoint(x: x, y: first.minY)
         }
     }
 }

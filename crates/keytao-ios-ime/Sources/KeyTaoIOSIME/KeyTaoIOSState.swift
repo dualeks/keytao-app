@@ -25,6 +25,15 @@ public struct KeyTaoCandidate: Codable, Equatable {
     public var text: String
     public var comment: String?
     public var index: Int?
+    public var replace: String?
+    public var deleteChars: Int?
+    public var replaceTail: String?
+
+    enum CodingKeys: String, CodingKey {
+        case text, comment, index, replace
+        case deleteChars = "delete_chars"
+        case replaceTail = "replace_tail"
+    }
 
     public init(text: String, comment: String?, index: Int? = nil) {
         self.text = text
@@ -39,6 +48,9 @@ public struct KeyTaoPanelCandidate: Codable, Equatable {
     public var text: String
     public var comment: String?
     public var selected: Bool
+    public var replace: String? = nil
+    public var deleteChars: Int? = nil
+    public var replaceTail: String? = nil
 }
 
 public struct KeyTaoPanelNavigation: Codable, Equatable {
@@ -72,6 +84,8 @@ public struct KeyTaoImeState: Codable, Equatable {
     public var page: Int
     public var isLastPage: Bool
     public var committed: String
+    public var deleteBefore = 0
+    public var replaceOriginal: String? = nil
     public var selectKeys: String
     public var asciiMode: Bool
     public var switchHint: String?
@@ -107,6 +121,8 @@ public struct KeyTaoImeState: Codable, Equatable {
     public func withoutTransientCommit() -> KeyTaoImeState {
         var next = self
         next.committed = ""
+        next.deleteBefore = 0
+        next.replaceOriginal = nil
         next.accepted = false
         next.switchHint = nil
         return next
@@ -141,6 +157,8 @@ public struct KeyTaoImeState: Codable, Equatable {
         case page
         case isLastPage
         case committed
+        case deleteBefore = "delete_before"
+        case replaceOriginal = "replace_original"
         case selectKeys
         case asciiMode
         case switchHint
@@ -170,6 +188,8 @@ public struct KeyTaoImeState: Codable, Equatable {
         page = Self.field(container, .page, empty.page)
         isLastPage = Self.field(container, .isLastPage, empty.isLastPage)
         committed = Self.field(container, .committed, empty.committed)
+        deleteBefore = Self.field(container, .deleteBefore, 0)
+        replaceOriginal = Self.field(container, .replaceOriginal, nil)
         selectKeys = Self.field(container, .selectKeys, empty.selectKeys)
         asciiMode = Self.field(container, .asciiMode, empty.asciiMode)
         switchHint = Self.field(container, .switchHint, empty.switchHint)

@@ -314,6 +314,10 @@ pub struct ImeState {
     pub page: usize,
     pub is_last_page: bool,
     pub committed: Option<String>,
+    #[serde(default)]
+    pub delete_before: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace_original: Option<String>,
     pub select_keys: Option<String>,
     pub ascii_mode: bool,
     /// Label of a Rime switch changed by this key, absent in ordinary snapshots.
@@ -488,10 +492,18 @@ impl EngineCapabilities {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Candidate {
     pub text: String,
     pub comment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_chars: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace_tail: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -596,6 +608,8 @@ impl ImeState {
             page: 0,
             is_last_page: true,
             committed: None,
+            delete_before: 0,
+            replace_original: None,
             select_keys: None,
             ascii_mode: false,
             switch_hint: None,
@@ -5422,6 +5436,8 @@ mod desktop {
         let Some(ctx) = session.context() else {
             return ImeState {
                 committed,
+                delete_before: 0,
+                replace_original: None,
                 ascii_mode,
                 chord_composer,
                 schema_shortcuts,
@@ -5446,6 +5462,7 @@ mod desktop {
             .map(|c| Candidate {
                 text: c.text.to_string(),
                 comment: c.comment.map(|s: &str| s.to_string()),
+                ..Candidate::default()
             })
             .collect();
 
@@ -5464,6 +5481,8 @@ mod desktop {
             page: menu.page_no,
             is_last_page: menu.is_last_page,
             committed,
+            delete_before: 0,
+            replace_original: None,
             select_keys: menu.select_keys.map(|s: &str| s.to_string()),
             ascii_mode,
             switch_hint: None,
@@ -5507,7 +5526,11 @@ mod desktop {
                 let text = candidate_string(iterator.candidate.text);
                 let comment = candidate_optional_string(iterator.candidate.comment);
                 if !text.is_empty() {
-                    candidates.push(Candidate { text, comment });
+                    candidates.push(Candidate {
+                        text,
+                        comment,
+                        ..Candidate::default()
+                    });
                 }
                 if candidates.len() >= max_count {
                     break;
@@ -6064,10 +6087,12 @@ mod ime_runtime_tests {
             Candidate {
                 text: "first".to_owned(),
                 comment: None,
+                ..Candidate::default()
             },
             Candidate {
                 text: "second".to_owned(),
                 comment: None,
+                ..Candidate::default()
             },
         ];
         state.select_keys = select_keys.map(str::to_owned);
@@ -8131,6 +8156,8 @@ impl ImeRuntimeSession {
                 PredictionTrigger::Space => {
                     let mut state = state.clone();
                     state.committed = None;
+                    state.delete_before = 0;
+                    state.replace_original = None;
                     state.switch_hint = None;
                     context.armed = Some(state);
                 }
@@ -8546,8 +8573,10 @@ impl ImeRuntimeSession {
         } else {
             return None;
         };
-        // Android uses chips for post-commit selection and leaves typing to the editor.
-        if cfg!(target_os = "android") && key != XK_ESCAPE {
+        if cfg!(target_os = "android")
+            && key != XK_ESCAPE
+            && !(matches!(key, XK_TAB | 0x31) && state.candidates[0].replace.is_some())
+        {
             return None;
         }
         let arrow = match (key, CandidateArrowAction::from_keycode(key)) {
@@ -8582,9 +8611,7 @@ impl ImeRuntimeSession {
                 }
                 _ => return None,
             };
-            let text = state.candidates.get(index)?.text.clone();
-            state = Self::without_prediction(state);
-            state.committed = Some(text);
+            state = Self::commit_prediction(context, state, index)?;
         } else {
             return None;
         }
@@ -9279,12 +9306,36 @@ impl ImeRuntimeSession {
     fn select_prediction(&self, index: usize) -> Option<ImeState> {
         let mut pending = lock_ignore_poison(&self.pending);
         let state = pending.prediction.overlay.as_ref()?;
-        let Some(candidate) = state.candidates.get(index) else {
+        if state.candidates.get(index).is_none() {
             return Some(state.clone());
-        };
-        let text = candidate.text.clone();
-        let mut state = Self::without_prediction(pending.prediction.overlay.take()?);
-        state.committed = Some(text);
+        }
+        let state = pending.prediction.overlay.take()?;
+        Self::commit_prediction(&mut pending.prediction, state, index)
+    }
+
+    fn commit_prediction(
+        context: &mut prediction::Context,
+        mut state: ImeState,
+        index: usize,
+    ) -> Option<ImeState> {
+        if index >= state.candidates.len() {
+            return None;
+        }
+        let candidate = state.candidates.swap_remove(index);
+        let mut state = Self::without_prediction(state);
+        if let (Some(count), Some(tail), Some(commit)) = (
+            candidate.delete_chars,
+            candidate.replace_tail,
+            candidate.commit_text,
+        ) {
+            if context.remove_tail(&tail, count) {
+                state.delete_before = count;
+                state.replace_original = Some(tail);
+                state.committed = Some(commit);
+            }
+        } else {
+            state.committed = Some(candidate.text);
+        }
         Some(state)
     }
 

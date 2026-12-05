@@ -1942,6 +1942,7 @@ pub(crate) fn state_to_panel_input(state: &ImeState) -> CandidatePanelInput {
             .map(|candidate| ThemeCandidate {
                 text: candidate.text.clone(),
                 comment: candidate.comment.clone(),
+                ..ThemeCandidate::default()
             })
             .collect(),
         highlighted_candidate_index: state.highlighted_candidate_index,
@@ -2141,6 +2142,7 @@ mod tests {
         state.candidates = vec![Candidate {
             text: "候选".repeat(20),
             comment: None,
+            ..Candidate::default()
         }];
 
         let (pixels, width, _) = renderer.render(&state, 1920.0);
@@ -2174,6 +2176,7 @@ mod tests {
             .map(|_| Candidate {
                 text: "超长候选文字".repeat(20),
                 comment: None,
+                ..Candidate::default()
             })
             .collect();
         state.highlighted_candidate_index = 3;
@@ -2221,6 +2224,7 @@ mod tests {
         base.candidates = vec![Candidate {
             text: "这".to_string(),
             comment: None,
+            ..Candidate::default()
         }];
 
         let mut with_comment = base.clone();
@@ -2250,10 +2254,12 @@ mod tests {
             Candidate {
                 text: "候选文字".into(),
                 comment: Some("注释拼音 gpq".into()),
+                ..Candidate::default()
             },
             Candidate {
                 text: "候选文字".into(),
                 comment: None,
+                ..Candidate::default()
             },
         ];
         let color = |red, green, blue| RgbaColor {
@@ -2413,6 +2419,7 @@ mod tests {
         state.candidates = vec![Candidate {
             text: "这".to_string(),
             comment: Some("~a".to_string()),
+            ..Candidate::default()
         }];
 
         let (_, normal_width, normal_height) = normal.render(&state, 1920.0);

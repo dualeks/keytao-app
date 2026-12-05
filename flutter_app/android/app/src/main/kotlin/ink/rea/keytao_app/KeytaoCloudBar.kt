@@ -1,5 +1,10 @@
 package ink.rea.keytao_app
 
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StrikethroughSpan
+
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
@@ -104,6 +109,15 @@ internal class KeytaoCloudBar(context: Context) : LinearLayout(context) {
         candidates.forEachIndexed { position, candidate ->
             val selected = candidate.index == selectedIndex
             val chip = label(candidate.text).apply {
+                val wrong = candidate.replace
+                if (wrong != null) {
+                    text = SpannableStringBuilder(wrong).apply {
+                        setSpan(StrikethroughSpan(), 0, wrong.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        setSpan(ForegroundColorSpan(0xCCDD5555.toInt()), 0, wrong.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        append(" ")
+                        append(candidate.text)
+                    }
+                }
                 textSize = 20f * 0.88f * theme.candidateFontScale
                 typeface = theme.typeface
                 setTextColor(if (selected) theme.candidateSelectedForeground.toArgb() else theme.candidateForeground.toArgb())

@@ -695,6 +695,8 @@ mod tests {
                 page: 0,
                 is_last_page: true,
                 committed,
+                delete_before: 0,
+                replace_original: None,
                 select_keys: (!inner.candidates.is_empty()).then(|| "12345".into()),
                 ascii_mode: inner.ascii_mode,
                 switch_hint: None,
@@ -809,6 +811,7 @@ mod tests {
                     inner.candidates = vec![Candidate {
                         text: "甲".into(),
                         comment: None,
+                        ..Candidate::default()
                     }];
                     KeyProcessResult {
                         state: Self::snapshot(&inner, None),
@@ -825,10 +828,12 @@ mod tests {
                         Candidate {
                             text: "；".into(),
                             comment: None,
+                            ..Candidate::default()
                         },
                         Candidate {
                             text: "：".into(),
                             comment: None,
+                            ..Candidate::default()
                         },
                     ];
                     KeyProcessResult {

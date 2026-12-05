@@ -108,7 +108,8 @@ class CandidatePanel: NSPanel {
     /// Renders the panel model keytao-theme already built: labels, highlight and
     /// page availability are decided there, so every frontend shows the same
     /// candidate list.
-    func update(model: KeyTaoPanelModel, theme: ImeTheme, windowLevel: NSWindow.Level, near cursorRect: NSRect) {
+    func update(model: KeyTaoPanelModel, theme: ImeTheme, windowLevel: NSWindow.Level, near cursorRect: NSRect,
+                preferAboveAnchor: Bool = false) {
         var model = model
         let cloudStart = model.isPrediction ? 0 : model.cloudStart
         let cloudCandidates = cloudStart.map { start in
@@ -287,8 +288,10 @@ class CandidatePanel: NSPanel {
             x: anchor.minX - chromeInset - (showNative ? contentWidth - nativeWidth : 0),
             y: anchor.minY - contentHeight - margin / 2 - chromeInset
         )
-        if origin.y < visibleFrame.minY + margin {
-            origin.y = anchor.maxY + margin / 2 - chromeInset
+        let aboveY = anchor.maxY + margin / 2 - chromeInset
+        if preferAboveAnchor ? aboveY + windowSize.height <= visibleFrame.maxY - margin
+            : origin.y < visibleFrame.minY + margin {
+            origin.y = aboveY
         }
         origin.x = min(max(origin.x, visibleFrame.minX + margin), visibleFrame.maxX - windowSize.width - margin)
         origin.y = min(max(origin.y, visibleFrame.minY + margin), visibleFrame.maxY - windowSize.height - margin)
@@ -440,11 +443,18 @@ class CandidatePanel: NSPanel {
         let hintSize = cloudTabHint.intrinsicContentSize
         let hintWidth = ceil(hintSize.width) + 10
         let hintHeight = ceil(hintSize.height) + 4
+        let tabBeforeFirst = !tabInHeader && candidates.first?.replace != nil
+        if tabBeforeFirst {
+            let innerWidth = min(maxWidth, CloudCardLayout.maximumWidth) - 2 * CloudCardLayout.padX
+            let hintReservation = hintWidth + CloudCardLayout.candidateTabGap
+            active.first?.wrapCorrection(to: innerWidth - (hintReservation < innerWidth ? hintReservation : 0))
+        }
         let rowHeight = ceil(max(iconWidth, hintHeight,
                                  active.map { $0.naturalHeight(alignsFirstRow: false) }.max() ?? 0))
         let layout = CloudCardLayout(widths: active.map(\.naturalWidth), maxWidth: maxWidth,
                                      iconWidth: iconWidth, tabWidth: hintWidth,
-                                     tabInHeader: tabInHeader, rowHeight: rowHeight)
+                                     tabInHeader: tabInHeader, tabBeforeFirst: tabBeforeFirst,
+                                     rowHeight: rowHeight)
         let radius = min(theme.panel.cornerRadius, layout.rowCount == 1 ? layout.size.height / 2 : 14)
         let needsDarkGlass = theme.panel.material == .liquid && theme.ui.effectiveColorScheme == .light
             && min(ink.red, ink.green, ink.blue) >= 208
@@ -610,13 +620,39 @@ private final class CandidateOptionView: NSControl {
         self.usesNativeGlass = usesNativeGlass
         isSelectedOption = candidate.selected
         labelSize = setText(candidate.label, font: fonts.label, field: labelField, previous: labelSize)
-        textSize = setText(candidate.text, font: fonts.text, field: textField, previous: textSize)
+        let wasCorrection = replacedText != nil
+        correctionTextWidth = nil
+        textField.preferredMaxLayoutWidth = 0
+        textField.maximumNumberOfLines = 1
+        textField.lineBreakMode = .byTruncatingTail
+        replacedText = candidate.replace
+        correctedText = candidate.text
+        if replacedText != nil {
+            textField.font = fonts.text
+        } else {
+            if wasCorrection { textField.stringValue = "" }
+            textSize = setText(candidate.text, font: fonts.text, field: textField, previous: textSize)
+        }
         let comment = candidate.comment ?? ""
         commentField.isHidden = comment.isEmpty
         if !comment.isEmpty {
             commentSize = setText(comment, font: fonts.comment, field: commentField, previous: commentSize)
         }
         stacksComment = style.commentPosition == .below && !comment.isEmpty
+        applyState()
+    }
+
+    private var replacedText: String?
+    private var correctedText = ""
+    private var correctionTextWidth: CGFloat?
+
+    func wrapCorrection(to optionWidth: CGFloat) {
+        guard replacedText != nil, naturalWidth > optionWidth else { return }
+        let width = max(1, optionWidth - labelSize.width - style.inlineGap - style.paddingX * 2)
+        correctionTextWidth = width
+        textField.maximumNumberOfLines = 0
+        textField.lineBreakMode = .byCharWrapping
+        textField.preferredMaxLayoutWidth = width
         applyState()
     }
 
@@ -787,7 +823,28 @@ private final class CandidateOptionView: NSControl {
         layer?.borderWidth = showsGlassRim ? 0 : style.borderWidth
         layer?.borderColor = (isSelectedOption ? style.selectedBorderColor : style.borderColor).cgColor
         labelField.textColor = (isSelectedOption ? style.selectedLabelColor : style.labelColor).nsColor
-        textField.textColor = (pressed ? style.pressedForeground : isSelectedOption ? style.selectedForeground : style.foreground).nsColor
+        let foreground = (pressed ? style.pressedForeground : isSelectedOption ? style.selectedForeground : style.foreground).nsColor
+        textField.textColor = foreground
+        if let replacedText, let font = textField.font {
+            let diff = NSMutableAttributedString(string: replacedText, attributes: [
+                .font: font,
+                .foregroundColor: foreground.withAlphaComponent(0.60),
+                .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                .strikethroughColor: NSColor.systemRed.withAlphaComponent(0.85),
+            ])
+            diff.append(NSAttributedString(string: " " + correctedText, attributes: [
+                .font: font, .foregroundColor: foreground,
+            ]))
+            textField.attributedStringValue = diff
+            textSize = textField.intrinsicContentSize
+            if let width = correctionTextWidth {
+                textSize.width = width
+                let measured = textField.cell?.cellSize(forBounds: NSRect(
+                    x: 0, y: 0, width: width, height: .greatestFiniteMagnitude
+                )).height ?? 0
+                textSize.height = ceil(max(textSize.height, measured))
+            }
+        }
         commentField.textColor = (isSelectedOption ? style.selectedCommentColor : style.commentColor).nsColor
         needsDisplay = true
     }

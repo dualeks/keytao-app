@@ -1119,6 +1119,7 @@ mod tests {
                 state.candidates.push(Candidate {
                     text: "你".to_owned(),
                     comment: None,
+                    ..Candidate::default()
                 });
                 input
                     .apply_ime_state(state, context.signal_context(), &active)
@@ -1194,6 +1195,7 @@ mod tests {
         state.candidates = vec![Candidate {
             text: "你".to_owned(),
             comment: None,
+            ..Candidate::default()
         }];
         assert!(!key_policy::should_bypass_empty_composition(
             0x31, 0, &state
@@ -1210,6 +1212,7 @@ mod tests {
         state.candidates = vec![Candidate {
             text: "first".to_owned(),
             comment: None,
+            ..Candidate::default()
         }];
         state.highlighted_candidate_index = 9;
         assert_eq!(key_policy::highlighted_candidate_index(&state), Some(0));

@@ -616,8 +616,16 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     private func performCommand(_ command: KeyTaoKeyCommand) {
         refreshInputDocumentIfNeeded()
         refreshCloudPredictionAccess()
-        if currentState.prediction { dismissCloudPrediction() }
         defer { releaseMemoryIfNeeded() }
+        if currentState.prediction {
+            let acceptsCorrection = (command.type == KeyTaoCommandType.edit && command.value == "tab")
+                || ([KeyTaoCommandType.input, KeyTaoCommandType.directInput, KeyTaoCommandType.rimeInput].contains(command.type) && command.value == "1")
+            if acceptsCorrection, let first = currentState.cloudCandidates.first, first.replace != nil {
+                selectCloudCandidate(first)
+                return
+            }
+            dismissCloudPrediction()
+        }
         if runtimeReleased && (command.requiresInstalledSchema || command.type == KeyTaoCommandType.rimeMenu) {
             startRuntimeIfNeeded()
         }
@@ -2423,7 +2431,11 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         }
         let generation = inputContextGeneration
         let documentIdentifier = currentDocumentIdentifier()
-        if !state.committed.isEmpty {
+        if state.deleteBefore > 0, !state.committed.isEmpty {
+            if !applyInlineCorrection(state) {
+                invalidateCloudPredictionContext()
+            }
+        } else if !state.committed.isEmpty {
             guard insertHostText(state.committed) else { return }
         }
         guard inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return }
@@ -2434,6 +2446,25 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         if let hint = state.switchHint, !hint.isEmpty {
             keyboardView?.showSwitchHint(hint)
         }
+    }
+
+    private func applyInlineCorrection(_ state: KeyTaoImeState) -> Bool {
+        let proxy = textDocumentProxy
+        guard pendingHostInsert == nil, markedTextOwnership.text.isEmpty,
+              proxy.selectedText?.isEmpty != false,
+              let original = state.replaceOriginal else { return false }
+        let count = original.count
+        if let context = proxy.documentContextBeforeInput {
+            guard context.suffix(count).utf16.elementsEqual(original.utf16) else { return false }
+        } else if count != state.deleteBefore {
+            return false
+        }
+        backspaceRestoreStack.removeAll()
+        withHostTextMutation {
+            for _ in 0..<count { proxy.deleteBackward() }
+            proxy.insertText(state.committed)
+        }
+        return true
     }
 
     private func updateKeyboardState() {

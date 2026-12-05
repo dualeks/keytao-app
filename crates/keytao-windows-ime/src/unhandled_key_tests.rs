@@ -34,6 +34,7 @@ fn candidates() -> ImeState {
         candidates: vec![Candidate {
             text: "甲".into(),
             comment: None,
+            ..Candidate::default()
         }],
         prediction: false,
         cloud_start: None,

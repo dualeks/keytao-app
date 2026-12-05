@@ -19,6 +19,9 @@ data class KeytaoCandidate(
     val index: Int = 0,
     val text: String,
     val comment: String? = null,
+    val replace: String? = null,
+    val deleteChars: Int? = null,
+    val replaceTail: String? = null,
 )
 
 data class CandidateWordTarget(val packageKey: String?, val schema: String, val code: String, val word: String) {
@@ -32,6 +35,9 @@ data class KeytaoPanelCandidate(
     val text: String,
     val comment: String? = null,
     val selected: Boolean = false,
+    val replace: String? = null,
+    val deleteChars: Int? = null,
+    val replaceTail: String? = null,
 )
 
 data class KeytaoPanelNavigation(
@@ -62,6 +68,8 @@ data class KeytaoImeState(
     val page: Int = 0,
     val isLastPage: Boolean = true,
     val committed: String = "",
+    val deleteBefore: Int = 0,
+    val replaceOriginal: String? = null,
     val selectKeys: String = "",
     val asciiMode: Boolean = false,
     val chordComposer: Boolean = false,
@@ -102,7 +110,7 @@ data class KeytaoImeState(
     val isPackageSwitcher: Boolean
         get() = schemaId == ".keytao_packages"
 
-    fun withoutTransientCommit() = copy(committed = "", accepted = false, switchHint = null)
+    fun withoutTransientCommit() = copy(committed = "", deleteBefore = 0, replaceOriginal = null, accepted = false, switchHint = null)
 
     companion object {
         fun empty(asciiMode: Boolean = false) = KeytaoImeState(asciiMode = asciiMode)
@@ -124,6 +132,8 @@ data class KeytaoImeState(
                     page = root.optInt("page"),
                     isLastPage = root.optBoolean("isLastPage", true),
                     committed = root.safeString("committed"),
+                    deleteBefore = root.optInt("delete_before"),
+                    replaceOriginal = root.optionalString("replace_original"),
                     selectKeys = root.safeString("selectKeys"),
                     asciiMode = root.optBoolean("asciiMode"),
                     chordComposer = root.optBoolean("chordComposer"),
@@ -157,6 +167,9 @@ data class KeytaoImeState(
                             index = index,
                             text = candidate.safeString("text"),
                             comment = candidate.optionalString("comment"),
+                            replace = candidate.optionalString("replace"),
+                            deleteChars = candidate.optInt("delete_chars").takeIf { it > 0 },
+                            replaceTail = candidate.optionalString("replace_tail"),
                         )
                     )
                 }
@@ -177,6 +190,9 @@ data class KeytaoImeState(
                                 text = candidate.safeString("text"),
                                 comment = candidate.optionalString("comment"),
                                 selected = candidate.optBoolean("selected"),
+                                replace = candidate.optionalString("replace"),
+                                deleteChars = candidate.optInt("deleteChars").takeIf { it > 0 },
+                                replaceTail = candidate.optionalString("replaceTail"),
                             )
                         )
                     }

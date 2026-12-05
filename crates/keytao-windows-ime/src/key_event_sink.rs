@@ -3793,6 +3793,7 @@ mod tests {
         state.candidates.push(Candidate {
             text: text.to_string(),
             comment: None,
+            ..Candidate::default()
         });
         state
     }

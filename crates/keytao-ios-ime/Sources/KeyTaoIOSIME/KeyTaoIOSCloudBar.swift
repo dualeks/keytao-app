@@ -88,7 +88,16 @@ final class KeyTaoIOSCloudBar: UIView {
             for candidate in candidates {
                 let chip = UIButton(type: .system)
                 var config = UIButton.Configuration.plain()
-                config.title = candidate.text
+                if let wrong = candidate.replace {
+                    let diff = NSMutableAttributedString(string: wrong, attributes: [
+                        .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                        .foregroundColor: UIColor.systemRed.withAlphaComponent(0.75),
+                    ])
+                    diff.append(NSAttributedString(string: " " + candidate.text))
+                    config.attributedTitle = AttributedString(diff)
+                } else {
+                    config.title = candidate.text
+                }
                 config.titleLineBreakMode = .byClipping
                 config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 11, bottom: 0, trailing: 11)
                 config.cornerStyle = .capsule

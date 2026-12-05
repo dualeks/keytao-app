@@ -642,6 +642,7 @@ impl Session {
                     text: string_from_jd(option.value),
                     comment: (hint_len != 0)
                         .then(|| String::from_utf8_lossy(&option.hint[..hint_len]).into_owned()),
+                    ..Candidate::default()
                 }
             })
             .collect()
@@ -672,6 +673,8 @@ impl Session {
             page,
             is_last_page: start + self.page_size >= self.candidate_count(),
             committed,
+            delete_before: 0,
+            replace_original: None,
             select_keys: self.select_keys().map(str::to_owned),
             ascii_mode: self.ascii_mode,
             chord_composer: false,

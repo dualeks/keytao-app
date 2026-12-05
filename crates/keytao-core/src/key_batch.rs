@@ -17,6 +17,10 @@ pub fn process_keys(
                 next.state.switch_hint = previous.state.switch_hint;
             }
             if let Some(mut committed) = previous.state.committed {
+                if previous.state.delete_before > 0 {
+                    next.state.delete_before = previous.state.delete_before;
+                    next.state.replace_original = previous.state.replace_original;
+                }
                 if let Some(text) = next.state.committed.take() {
                     committed.push_str(&text);
                 }

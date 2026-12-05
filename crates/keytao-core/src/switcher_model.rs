@@ -287,6 +287,7 @@ impl Entry {
         Candidate {
             text,
             comment: None,
+            ..Candidate::default()
         }
     }
 }

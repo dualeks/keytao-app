@@ -94,6 +94,7 @@ fn parses_success_and_omits_unknown_kinds() {
         r#"{"items":[
         {"text":"甲","kind":"word"},{"text":"乙丙","kind":"phrase"},
         {"text":"丁。","kind":"sentence"},{"text":"☁","kind":"emoji"},
+        {"text":"格式","kind":"correction","replace":"格试","deleteChars":5,"commitText":"格式不太对"},
         {"text":"戊","kind":"unknown"}] }"#,
     );
 
@@ -105,19 +106,38 @@ fn parses_success_and_omits_unknown_kinds() {
         [
             PredictionItem {
                 text: "甲".into(),
-                kind: PredictionKind::Word
+                kind: PredictionKind::Word,
+                replace: None,
+                delete_chars: None,
+                commit_text: None,
             },
             PredictionItem {
                 text: "乙丙".into(),
-                kind: PredictionKind::Phrase
+                kind: PredictionKind::Phrase,
+                replace: None,
+                delete_chars: None,
+                commit_text: None,
             },
             PredictionItem {
                 text: "丁。".into(),
-                kind: PredictionKind::Sentence
+                kind: PredictionKind::Sentence,
+                replace: None,
+                delete_chars: None,
+                commit_text: None,
             },
             PredictionItem {
                 text: "☁".into(),
-                kind: PredictionKind::Emoji
+                kind: PredictionKind::Emoji,
+                replace: None,
+                delete_chars: None,
+                commit_text: None,
+            },
+            PredictionItem {
+                text: "格式".into(),
+                kind: PredictionKind::Correction,
+                replace: Some("格试".into()),
+                delete_chars: Some(5),
+                commit_text: Some("格式不太对".into()),
             },
         ]
     );

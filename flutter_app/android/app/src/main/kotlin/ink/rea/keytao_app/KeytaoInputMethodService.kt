@@ -1313,6 +1313,18 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         if (deferDeploymentKey(markPressed = false) { onKeyCommand(command) }) return
         onUserInteraction()
         if (command.type != KeyCommandTypes.BACKSPACE) discardPendingHostBackspace()
+        if (currentState.prediction && canUseCloudBar()) {
+            val acceptsCorrection = when (command.type) {
+                KeyCommandTypes.EDIT -> command.value == "tab"
+                KeyCommandTypes.INPUT, KeyCommandTypes.RIME_INPUT, KeyCommandTypes.DIRECT_INPUT -> command.value == "1"
+                else -> false
+            }
+            val first = currentState.cloudCandidates.firstOrNull()
+            if (acceptsCorrection && first?.replace != null) {
+                applyState(engine.selectCandidate(first.index))
+                return
+            }
+        }
         val inputKey = when (command.type) {
             KeyCommandTypes.INPUT, KeyCommandTypes.RIME_INPUT,
             KeyCommandTypes.BACKSPACE, KeyCommandTypes.BACKSPACE_GESTURE,
@@ -3962,6 +3974,17 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         if (text.isNotEmpty()) keyboardView?.onDirectTextCommitted()
     }
 
+    private fun prepareInlineCorrection(connection: InputConnection, state: KeytaoImeState): Boolean {
+        if (composing || state.committed.isEmpty() ||
+            selectionModeActive || !connection.getSelectedText(0).isNullOrEmpty()
+        ) return false
+        val original = state.replaceOriginal
+        val length = original?.length ?: state.deleteBefore
+        val actual = connection.getTextBeforeCursor(length, 0)?.toString()
+        if (actual != null && original != null && actual != original) return false
+        return connection.deleteSurroundingText(length, 0)
+    }
+
     private fun applyState(state: KeytaoImeState) {
         if (!inputViewShown && state.candidates.isNotEmpty()) inputCounts.record("candidates_hidden")
         if (state.hasComposition || state.committed.isNotEmpty()) discardPendingHostBackspace()
@@ -3977,29 +4000,40 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             val connection = currentInputConnection
             if (connection != null) {
                 connection.beginBatchEdit()
-                // commitText replaces the composing region, so the next composition
-                // starts where the committed text ends.
-                var regionStart = composingRegionStart
-                if (state.committed.isNotEmpty()) {
-                    backspaceRestoreStack.clear()
-                    restoreAllOnNextDirectionalRestore = false
-                    connection.commitText(state.committed, 1)
-                    rememberCommittedText(state.committed)
-                    composing = false
-                    selectionModeActive = false
-                    if (regionStart >= 0) regionStart += state.committed.length
-                }
+                try {
+                    // commitText replaces the composing region, so the next composition
+                    // starts where the committed text ends.
+                    var regionStart = composingRegionStart
+                    val correctionReady = state.deleteBefore == 0 || prepareInlineCorrection(connection, state)
+                    if (!correctionReady) engine.invalidatePredictionContext()
+                    if (correctionReady && state.committed.isNotEmpty()) {
+                        backspaceRestoreStack.clear()
+                        restoreAllOnNextDirectionalRestore = false
+                        val inserted = connection.commitText(state.committed, 1)
+                        if (state.deleteBefore > 0 && !inserted) {
+                            engine.invalidatePredictionContext()
+                        } else {
+                            rememberCommittedText(state.committed)
+                        }
+                        composing = false
+                        selectionModeActive = false
+                        if (regionStart >= 0) regionStart += state.committed.length
+                    }
 
-                if (state.preedit.isNotEmpty() && !state.isPackageSwitcher) {
-                    connection.setComposingText(state.preedit, 1)
-                    composing = true
-                    composingRegionStart = regionStart
-                    applyPreeditCaret(connection, state, regionStart)
-                } else if (composing && !state.isPackageSwitcher) {
-                    connection.commitText("", 1)
-                    composing = false
+                    if (state.preedit.isNotEmpty() && !state.isPackageSwitcher) {
+                        connection.setComposingText(state.preedit, 1)
+                        composing = true
+                        composingRegionStart = regionStart
+                        applyPreeditCaret(connection, state, regionStart)
+                    } else if (composing && !state.isPackageSwitcher) {
+                        connection.commitText("", 1)
+                        composing = false
+                    }
+                } finally {
+                    connection.endBatchEdit()
                 }
-                connection.endBatchEdit()
+            } else if (state.deleteBefore > 0) {
+                engine.invalidatePredictionContext()
             }
 
             val luaClearedInput = currentState.hasComposition && !state.hasComposition && state.committed.isEmpty()
