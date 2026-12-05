@@ -13,15 +13,15 @@
   },
   "pc": {
     "font": {
-      "size": 19,
-      "labelSize": 13,
-      "commentSize": 13
+      "size": 16,
+      "labelSize": 12,
+      "commentSize": 12
     },
     "panel": {
       "orientation": "horizontal",
-      "gap": 4,
-      "paddingX": 6,
-      "paddingY": 5,
+      "gap": 3,
+      "paddingX": 5,
+      "paddingY": 4,
       "shadow": false,
       "backgroundImage": "dune-light",
       "cornerRadius": 6
@@ -29,8 +29,8 @@
     "candidate": {
       "cornerRadius": 4,
       "borderWidth": 0,
-      "paddingX": 8,
-      "paddingY": 4,
+      "paddingX": 7,
+      "paddingY": 3,
       "separatorVisible": false
     }
   },

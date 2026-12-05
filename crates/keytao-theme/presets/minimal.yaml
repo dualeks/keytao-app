@@ -7,10 +7,10 @@ common:
   cornerRadius: 2
   font: {weight: regular}
 pc:
-  font: {size: 16, labelSize: 13, commentSize: 13}
-  panel: {orientation: horizontal, gap: 2, paddingX: 4, paddingY: 3, preeditGap: 5}
-  candidate: {commentPosition: inline, cornerRadius: 2, paddingX: 6, paddingY: 2, minHeight: 25, borderWidth: 0, labelSuffix: ""}
-  navigation: {buttonSize: 22}
+  font: {size: 14, labelSize: 11, commentSize: 11}
+  panel: {orientation: horizontal, gap: 2, paddingX: 4, paddingY: 3, preeditGap: 4}
+  candidate: {commentPosition: inline, cornerRadius: 2, paddingX: 5, paddingY: 2, minHeight: 22, borderWidth: 0, labelSuffix: ""}
+  navigation: {buttonSize: 20}
 mobile:
   keyboard:
     motion: {keyPressDuration: 75, panelTransitionDuration: 160, tabSwitchDuration: 130, popupEnterDuration: 100}

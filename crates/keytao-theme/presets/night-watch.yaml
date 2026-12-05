@@ -7,9 +7,9 @@ common:
   cornerRadius: 14
   font: {weight: semibold}
 pc:
-  font: {size: 21, labelSize: 13, commentSize: 14}
-  panel: {material: frosted, orientation: horizontal, gap: 5, paddingX: 9, paddingY: 8}
-  candidate: {commentPosition: below, cornerRadius: 8, paddingX: 9, paddingY: 5, inlineGap: 5}
+  font: {size: 18, labelSize: 12, commentSize: 12}
+  panel: {material: frosted, orientation: horizontal, gap: 4, paddingX: 8, paddingY: 7}
+  candidate: {commentPosition: below, cornerRadius: 7, paddingX: 8, paddingY: 4, inlineGap: 4}
 mobile:
   keyboard:
     motion: {keyPressDuration: 90, panelTransitionDuration: 200, tabSwitchDuration: 160, popupEnterDuration: 130}

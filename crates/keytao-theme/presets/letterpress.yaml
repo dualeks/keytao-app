@@ -7,9 +7,9 @@ common:
   cornerRadius: 3
   font: {weight: semibold}
 pc:
-  font: {size: 19, labelSize: 13, commentSize: 14}
-  panel: {orientation: vertical, gap: 1, paddingX: 6, paddingY: 6, shadow: false}
-  candidate: {cornerRadius: 2, paddingX: 8, paddingY: 4, borderWidth: 1, labelSuffix: "·"}
+  font: {size: 16, labelSize: 12, commentSize: 12}
+  panel: {orientation: vertical, gap: 1, paddingX: 5, paddingY: 5, shadow: false}
+  candidate: {cornerRadius: 2, paddingX: 7, paddingY: 3, borderWidth: 1, labelSuffix: "·"}
 mobile:
   keyboard:
     motion: {keyPressDuration: 90, panelTransitionDuration: 200, tabSwitchDuration: 160, popupEnterDuration: 130}

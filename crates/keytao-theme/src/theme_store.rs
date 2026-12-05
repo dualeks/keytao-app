@@ -2356,7 +2356,7 @@ pub(crate) mod tests {
         for scheme in [EffectiveColorScheme::Light, EffectiveColorScheme::Dark] {
             let theme = resolve_theme_source(&source, scheme);
             assert_eq!(theme.panel.corner_radius, 8.0);
-            assert_eq!(theme.candidate.corner_radius, 5.5);
+            assert_eq!(theme.candidate.corner_radius, 8.0 * 9.0 / 13.0);
             assert_eq!(
                 theme.candidate.selected_label_color,
                 crate::parse_color("#EE5500").unwrap()
