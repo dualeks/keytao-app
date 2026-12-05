@@ -170,13 +170,14 @@ final class KeyTaoInputController: IMKInputController {
         clearPendingChordReleases()
         isActive = false
         if Self.focusedController === self { Self.focusedController = nil }
+        let client = (sender as? IMKTextInput) ?? activeClient
         activeClient = nil
         resetDeploymentInput()
         // The composition belongs to the client that is going away, so it has to
         // be handed back before the session is dropped; otherwise the client
         // keeps underlined marked text nobody owns any more.
-        if hasComposition {
-            endComposition(commit: true, client: sender as? IMKTextInput)
+        if hasComposition || hasMarkedText || normalCandidateModel?.isPrediction == true {
+            endComposition(commit: true, client: client)
         }
         guard inputContextGeneration.isCurrent(generation) else { return }
         keytao_clear_prediction_context()
@@ -259,6 +260,7 @@ final class KeyTaoInputController: IMKInputController {
         if modifiers & rimeModifierSuper != 0 {
             // Command chords are reserved by the window system; librime never
             // binds them on macOS.
+            if hasMarkedText && !hasComposition { commitComposition(sender) }
             return false
         }
         guard !keytao_deployment_blocks_input() else {
@@ -275,15 +277,16 @@ final class KeyTaoInputController: IMKInputController {
             // Nothing librime can be told about this key. Handing it to the app
             // while marked text is still on screen would interleave the two, so
             // the composition is closed first.
-            if hasComposition {
+            if hasComposition || hasMarkedText || normalCandidateModel?.isPrediction == true {
                 commitComposition(sender)
             }
             return false
         }
         // The key set lives in keytao-core::key_policy, not here. The cached
-        // flag only skips the call during composition. The prediction panel
-        // doesn't own marked text and asks core which keys it should receive.
+        // flag skips the call only during real composition. Core routes
+        // prediction keys even while the placeholder owns marked text.
         if !hasComposition, keytao_key_policy_should_bypass(session, keyval, modifiers) {
+            if hasMarkedText { commitComposition(sender) }
             return false
         }
 
@@ -379,7 +382,7 @@ final class KeyTaoInputController: IMKInputController {
     // MARK: Commit / cancel
 
     override func commitComposition(_ sender: Any!) {
-        let shouldEndComposition = hasComposition || normalCandidateModel?.isPrediction == true
+        let shouldEndComposition = hasComposition || hasMarkedText || normalCandidateModel?.isPrediction == true
         let generation = invalidateInputContext()
         resetDeploymentInput()
         clearPendingChordReleases()
@@ -388,7 +391,7 @@ final class KeyTaoInputController: IMKInputController {
             hideModeIndicator()
             return
         }
-        endComposition(commit: true, client: sender as? IMKTextInput)
+        endComposition(commit: true, client: (sender as? IMKTextInput) ?? activeClient)
         guard inputContextGeneration.isCurrent(generation) else { return }
         hideCandidates()
         hideModeIndicator()
@@ -426,8 +429,8 @@ final class KeyTaoInputController: IMKInputController {
             if let state = KeyTaoImeState.consuming(keytao_session_clear_composition_json(session)) {
                 englishMode = state.englishMode
             }
-            clearMarkedText(client: client)
         }
+        if hasComposition || hasMarkedText { clearMarkedText(client: client) }
     }
 
     // MARK: State application
@@ -461,11 +464,11 @@ final class KeyTaoInputController: IMKInputController {
         // Publish ownership before the host call, so a reentrant commit/cancel
         // sees the composition being installed and can end it immediately.
         hasComposition = state.hasComposition
-        if hasComposition, !hasMarkedText {
+        if (hasComposition || state.hasPredictionCandidates), !hasMarkedText {
             // Some clients return invalid caret geometry once marked text is installed.
             invalidatePanelQueries()
             let rect = measureKeyStage(\.clientIPC) {
-                cursorRect(for: client, refreshAnchor: didCommit)
+                cursorRect(for: client, refreshAnchor: didCommit, installingMarkedText: true)
             }
             guard rect != nil, inputContextGeneration.isCurrent(generation) else { return }
         }
@@ -514,13 +517,17 @@ final class KeyTaoInputController: IMKInputController {
     }
 
     private func updateMarkedText(_ state: KeyTaoImeState, client: IMKTextInput?, theme: ImeTheme) {
-        let selectedRange = !hasMarkedText && state.hasComposition && state.preedit.isEmpty
+        let generation = inputContextGeneration.current
+        let needsInsertionRange = state.hasPredictionCandidates || (state.hasComposition && state.preedit.isEmpty)
+        let selectedRange = !hasMarkedText && needsInsertionRange
             ? measureKeyStage(\.clientIPC) { client?.selectedRange() ?? NSRange(location: NSNotFound, length: 0) }
             : NSRange(location: NSNotFound, length: 0)
+        guard inputContextGeneration.isCurrent(generation) else { return }
         let decision = KeyTaoMarkedTextPolicy.decide(
             preedit: state.preedit,
             commitPreview: state.commitPreview,
             hasComposition: state.hasComposition,
+            hasPredictionCandidates: state.hasPredictionCandidates,
             isPackageSwitcher: state.isPackageSwitcher,
             embeddedComposition: theme.ui.effectiveEmbeddedComposition,
             hideCandidatePanel: theme.ui.hideCandidatePanel,
@@ -787,11 +794,15 @@ final class KeyTaoInputController: IMKInputController {
         apply(state, to: client)
     }
 
-    private func cursorRect(for client: IMKTextInput?, refreshAnchor: Bool = false) -> NSRect? {
+    private func cursorRect(for client: IMKTextInput?, refreshAnchor: Bool = false,
+                            installingMarkedText: Bool = false) -> NSRect? {
         let queries = panelQueries(for: client)
         if let rect = queries?.caret { return rect }
         let revision = panelQueryRevision
-        let rect = inputContextGeneration.cursorRect(isComposing: hasComposition, refreshAnchor: refreshAnchor) {
+        let rect = inputContextGeneration.cursorRect(
+            isComposing: hasComposition || hasMarkedText || installingMarkedText,
+            refreshAnchor: refreshAnchor
+        ) {
             let rect = resolveCursorRect(for: client)
             // A synchronous client callback may have moved on to another composition.
             return panelQueryRevision == revision ? rect : nil
@@ -924,11 +935,13 @@ final class KeyTaoInputController: IMKInputController {
     @discardableResult
     private func updatePredictionClient(_ client: IMKTextInput?) -> Bool {
         guard activeClient !== client else { return false }
+        let previousClient = activeClient
         activeClient = client
         keytao_clear_prediction_context()
-        if normalCandidateModel?.isPrediction == true {
+        if normalCandidateModel?.isPrediction == true || (hasMarkedText && !hasComposition) {
             normalCandidateModel = nil
             hideCandidates()
+            clearMarkedText(client: previousClient)
         }
         return true
     }

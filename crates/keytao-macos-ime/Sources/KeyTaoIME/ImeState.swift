@@ -80,6 +80,10 @@ struct KeyTaoImeState: Decodable {
         !prediction && (!preedit.isEmpty || !candidatePanel.candidates.isEmpty)
     }
 
+    var hasPredictionCandidates: Bool {
+        prediction && !candidatePanel.candidates.isEmpty
+    }
+
     var isPackageSwitcher: Bool {
         schemaId == ".keytao_packages"
     }

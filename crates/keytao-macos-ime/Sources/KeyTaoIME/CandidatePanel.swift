@@ -135,7 +135,8 @@ class CandidatePanel: NSPanel {
         let showsCloud = !cloudCandidates.isEmpty
         candidateContent.alphaValue = showNative && model.cloudFocused ? 0.65 : 1
         let cloudSize = layoutCloud(cloudCandidates, start: cloudStart ?? 0,
-                                    focused: model.isPrediction || model.cloudFocused, maxWidth: maxWidth, theme: theme)
+                                    focused: model.isPrediction || model.cloudFocused, tabInHeader: showNative,
+                                    maxWidth: maxWidth, theme: theme)
         let cloudGap: CGFloat = showsCloud && showNative ? 4 : 0
         let maxHeight = min(theme.panel.maxHeight, max(1, visibleFrame.height - theme.panel.screenMargin * 2
                             - chromeInset * 2 - cloudSize.height - cloudGap))
@@ -397,7 +398,7 @@ class CandidatePanel: NSPanel {
         orderFrontRegardless()
     }
 
-    private func layoutCloud(_ candidates: [KeyTaoPanelCandidate], start: Int, focused: Bool,
+    private func layoutCloud(_ candidates: [KeyTaoPanelCandidate], start: Int, focused: Bool, tabInHeader: Bool,
                              maxWidth: CGFloat, theme: ImeTheme) -> NSSize {
         guard !candidates.isEmpty else { return .zero }
         let ink = theme.candidate.foreground
@@ -441,12 +442,9 @@ class CandidatePanel: NSPanel {
         let hintHeight = ceil(hintSize.height) + 4
         let rowHeight = ceil(max(iconWidth, hintHeight,
                                  active.map { $0.naturalHeight(alignsFirstRow: false) }.max() ?? 0))
-        let padX = CloudCardLayout.padX
-        let gap = CloudCardLayout.itemGap
-        let hintX = padX + iconWidth + gap
-        let dividerX = hintX + hintWidth + gap
         let layout = CloudCardLayout(widths: active.map(\.naturalWidth), maxWidth: maxWidth,
-                                     headerEndX: dividerX + 1, rowHeight: rowHeight)
+                                     iconWidth: iconWidth, tabWidth: hintWidth,
+                                     tabInHeader: tabInHeader, rowHeight: rowHeight)
         let radius = min(theme.panel.cornerRadius, layout.rowCount == 1 ? layout.size.height / 2 : 14)
         let needsDarkGlass = theme.panel.material == .liquid && theme.ui.effectiveColorScheme == .light
             && min(ink.red, ink.green, ink.blue) >= 208
@@ -460,7 +458,7 @@ class CandidatePanel: NSPanel {
         cloudCard.layer?.borderWidth = theme.panel.borderWidth
         let chipRadius = max(5, min(style.cornerRadius, radius - CloudCardLayout.padY))
         let rowY = layout.topRowY
-        let iconFrame = NSRect(x: padX, y: rowY + (rowHeight - iconWidth) / 2,
+        let iconFrame = NSRect(x: CloudCardLayout.padX, y: rowY + (rowHeight - iconWidth) / 2,
                                width: iconWidth, height: iconWidth)
         cloudIcon.isHidden = cloudIcon.image == nil
         cloudGlyph.isHidden = !cloudIcon.isHidden
@@ -469,14 +467,17 @@ class CandidatePanel: NSPanel {
         cloudGlyph.textColor = tint
         cloudGlyph.font = fonts.label
         cloudGlyph.frame = iconFrame
-        cloudTabKeycap.frame = NSRect(x: hintX, y: rowY + (rowHeight - hintHeight) / 2,
-                                      width: hintWidth, height: hintHeight)
+        cloudTabKeycap.isHidden = layout.tabOrigin == nil
+        if let origin = layout.tabOrigin {
+            cloudTabKeycap.frame = NSRect(x: origin.x, y: origin.y + (rowHeight - hintHeight) / 2,
+                                          width: hintWidth, height: hintHeight)
+        }
         cloudTabHint.frame = cloudTabHint.frame(forAlignmentRect: NSRect(
             x: (hintWidth - hintSize.width) / 2, y: (hintHeight - hintSize.height) / 2,
             width: hintSize.width, height: hintSize.height
         ))
         let dividerHeight = (rowHeight * 0.52).rounded()
-        cloudDivider.frame = NSRect(x: dividerX, y: rowY + (rowHeight - dividerHeight) / 2,
+        cloudDivider.frame = NSRect(x: layout.dividerX, y: rowY + (rowHeight - dividerHeight) / 2,
                                      width: 1, height: dividerHeight)
         for (option, frame) in zip(active, layout.frames) {
             option.frame = frame

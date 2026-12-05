@@ -14,20 +14,21 @@ enum KeyTaoMarkedTextPolicy {
         preedit: String,
         commitPreview: String,
         hasComposition: Bool,
+        hasPredictionCandidates: Bool = false,
         isPackageSwitcher: Bool,
         embeddedComposition: Bool,
         hideCandidatePanel: Bool,
         hadMarkedText: Bool,
         selectedRange: NSRange = NSRange(location: NSNotFound, length: 0)
     ) -> KeyTaoMarkedTextAction {
-        guard hasComposition else {
+        guard hasComposition || hasPredictionCandidates else {
             return hadMarkedText ? .clear : .none
         }
-        guard embeddedComposition else {
+        guard embeddedComposition && !hasPredictionCandidates else {
             return .placeholder(
                 replacementRange: placeholderReplacementRange(
                     hadMarkedText: hadMarkedText,
-                    candidateOnly: preedit.isEmpty,
+                    candidateOnly: hasPredictionCandidates || preedit.isEmpty,
                     selectedRange: selectedRange
                 )
             )
