@@ -1261,7 +1261,7 @@ component SkinTab
                         image "symbol:share"
                         text "导出分享串"
                       button press=onExportThemeFile(th.id) disabled=busy popovertarget=`theme-menu-${th.id}` popovertargetaction="hide"
-                        image "symbol:download"
+                        image "symbol:share"
                         text "导出为文件…"
                       if not th.builtIn
                         button press=startRenameTheme(th.id, th.name) disabled=busy popovertarget=`theme-menu-${th.id}` popovertargetaction="hide"
@@ -2219,7 +2219,7 @@ component SkinTab
                           image "symbol:share"
                           text "复制分享串"
                         button press=onExportKeyboardFile(kb.id) disabled=busy popovertarget=`kb-menu-${kb.id}` popovertargetaction="hide"
-                          image "symbol:download"
+                          image "symbol:share"
                           text "导出为文件…"
                         if not kb.builtIn
                           hr

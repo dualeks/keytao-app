@@ -1330,9 +1330,9 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           AppIcons.copy,
           _busy ? null : () => _export(copy: true),
         ),
-        _ActionChip('导出文件', AppIcons.download, _busy ? null : () => _export()),
+        _ActionChip('导出文件', AppIcons.upload, _busy ? null : () => _export()),
         _ActionChip('粘贴导入', AppIcons.clipboard, _busy ? null : _pasteImport),
-        _ActionChip('导入文件', AppIcons.upload, _busy ? null : _fileImport),
+        _ActionChip('导入文件', AppIcons.download, _busy ? null : _fileImport),
         _ActionChip('原始 JSON', AppIcons.code, _busy ? null : _openRawJsonDialog),
         if (!_isBuiltIn)
           _ActionChip('删除', AppIcons.trash, _busy ? null : _delete),
@@ -1654,7 +1654,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                                       ),
                                       _ActionChip(
                                         '导出',
-                                        AppIcons.download,
+                                        AppIcons.upload,
                                         _busy ? null : () => _export(),
                                       ),
                                       _ActionChip(
@@ -1664,7 +1664,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                                       ),
                                       _ActionChip(
                                         '导入文件',
-                                        AppIcons.upload,
+                                        AppIcons.download,
                                         _busy ? null : _fileImport,
                                       ),
                                       if (!_isBuiltIn)

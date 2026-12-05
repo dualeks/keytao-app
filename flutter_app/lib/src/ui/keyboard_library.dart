@@ -237,14 +237,14 @@ class _KeyboardLibrarySectionState extends State<KeyboardLibrarySection> {
                   ),
                   _action(
                     '导出文件',
-                    AppIcons.download,
+                    AppIcons.upload,
                     _enabled && current != null
                         ? () => _export(current.id)
                         : null,
                   ),
                   _action(
                     '导入文件',
-                    AppIcons.upload,
+                    AppIcons.download,
                     _enabled ? _openFile : null,
                   ),
                   FButton(
