@@ -5,11 +5,21 @@ use crate::{
 use futures_util::StreamExt;
 use keytao_core::runtime_log::AppOperation;
 use std::{
-    io::{Seek, Write},
-    time::Duration,
+    fs,
+    io::{self, Seek, Write},
+    path::Path,
+    time::{Duration, SystemTime},
 };
 
 pub const DOWNLOAD_CANCELLED: &str = "下载已取消";
+const STALE_SCRATCH_AGE: Duration = Duration::from_secs(10 * 60);
+const STALE_SCRATCH_DIR_PREFIXES: &[&str] = &[
+    ".tmp",
+    ".git-scheme-",
+    ".local-archive-",
+    ".repair-",
+    "local-scheme-",
+];
 
 pub(crate) fn emit_progress(core: &Core, stage: &str, percent: u32, message: &str) {
     core.emit(CoreEvent::InstallProgress(InstallProgress {
@@ -157,6 +167,98 @@ pub(crate) async fn send_get_with_retry(
         return retry.send().await;
     }
     result
+}
+
+fn is_aged_scratch(meta: &fs::Metadata, now: SystemTime) -> bool {
+    meta.modified()
+        .ok()
+        .and_then(|modified| now.duration_since(modified).ok())
+        .is_some_and(|age| age >= STALE_SCRATCH_AGE)
+}
+
+fn classify_scratch_entry(
+    name: &str,
+    meta: &fs::Metadata,
+    now: SystemTime,
+) -> Option<bool> {
+    if crate::package_fs::is_link(meta) {
+        return None;
+    }
+    if meta.is_file() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if meta.nlink() != 1 {
+                return None;
+            }
+        }
+        if name == "keytao_download.zip" || (name.starts_with(".tmp") && is_aged_scratch(meta, now))
+        {
+            return Some(false);
+        }
+        return None;
+    }
+    if meta.is_dir()
+        && STALE_SCRATCH_DIR_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        && is_aged_scratch(meta, now)
+    {
+        return Some(true);
+    }
+    None
+}
+
+fn prune_stale_download_scratch_at(cache_dir: &Path, now: SystemTime) {
+    let Ok(dir_meta) = fs::symlink_metadata(cache_dir) else {
+        return;
+    };
+    if !dir_meta.is_dir() || crate::package_fs::is_link(&dir_meta) {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return;
+    };
+    let candidates: Vec<_> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path).ok()?;
+            let is_dir = classify_scratch_entry(&name, &meta, now)?;
+            Some((name, path, is_dir))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let Ok(_lease) = crate::package_fs::file_lease(&cache_dir.join(".scratch.lease"), false) else {
+        return;
+    };
+    for (name, path, _) in candidates {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let Some(is_dir) = classify_scratch_entry(&name, &meta, now) else {
+            continue;
+        };
+        let result = if is_dir {
+            crate::package_fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        match result {
+            Ok(()) => tracing::info!(path = %path.display(), "Removed stale download scratch"),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "Cannot remove stale download scratch")
+            }
+        }
+    }
+}
+
+pub(crate) fn prune_stale_download_scratch(core: &Core) {
+    prune_stale_download_scratch_at(&core.env().cache_dir, SystemTime::now());
 }
 
 #[cfg(test)]
@@ -319,5 +421,62 @@ mod tests {
             1
         );
         server.await.unwrap();
+    }
+
+    #[test]
+    fn startup_scratch_cleanup_removes_crashed_downloads_and_keeps_app_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        fs::write(cache.join("keytao_download.zip"), b"crashed zip").unwrap();
+        fs::write(cache.join(".tmpABCDEF"), b"partial download").unwrap();
+        fs::write(cache.join("app-state.json"), b"{}").unwrap();
+        fs::write(cache.join("release_cache.json"), b"{}").unwrap();
+        let git_dir = cache.join(".git-scheme-123456");
+        let local_dir = cache.join(".local-archive-123456");
+        let repair_dir = cache.join(".repair-123456");
+        let android_dir = cache.join("local-scheme-uuid");
+        let logs_dir = cache.join("logs");
+        for subdir in [&git_dir, &local_dir, &repair_dir, &android_dir, &logs_dir] {
+            fs::create_dir_all(subdir).unwrap();
+            fs::write(subdir.join("payload"), b"data").unwrap();
+        }
+
+        // Fresh .tmp / import directories are untouched on startup, while keytao_download.zip is removed.
+        let now = SystemTime::now();
+        prune_stale_download_scratch_at(cache, now);
+        assert!(!cache.join("keytao_download.zip").exists());
+        assert!(cache.join(".tmpABCDEF").is_file());
+        for subdir in [&git_dir, &local_dir, &repair_dir, &android_dir, &logs_dir] {
+            assert!(subdir.is_dir());
+        }
+
+        // Once older than STALE_SCRATCH_AGE, crashed scratch files & directories are removed,
+        // while app-state.json, release_cache.json, and logs/ are strictly preserved.
+        let future = now + STALE_SCRATCH_AGE + Duration::from_secs(5);
+        prune_stale_download_scratch_at(cache, future);
+        assert!(!cache.join(".tmpABCDEF").exists());
+        for subdir in [&git_dir, &local_dir, &repair_dir, &android_dir] {
+            assert!(!subdir.exists(), "{}", subdir.display());
+        }
+        assert!(cache.join("app-state.json").is_file());
+        assert!(cache.join("release_cache.json").is_file());
+        assert!(logs_dir.join("payload").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn startup_scratch_cleanup_ignores_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let protected = outside.path().join("important.yaml");
+        fs::write(&protected, b"keep").unwrap();
+        let linked = dir.path().join("keytao_download.zip");
+        symlink(&protected, &linked).unwrap();
+
+        prune_stale_download_scratch_at(dir.path(), SystemTime::now() + STALE_SCRATCH_AGE);
+        assert!(fs::symlink_metadata(&linked).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&protected).unwrap(), b"keep");
     }
 }

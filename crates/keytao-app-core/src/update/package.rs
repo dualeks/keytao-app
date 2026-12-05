@@ -12,11 +12,25 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_ASSET_PAGE_BYTES: usize = 512 * 1024;
+const STALE_TEMP_AGE: Duration = Duration::from_secs(10 * 60);
+const PACKAGE_ASSET_SUFFIXES: &[&str] = &[
+    "-macos.dmg",
+    "-macos-arm64.dmg",
+    "-macos-x86_64.dmg",
+    "-windows-x64-setup.exe",
+    "-linux-x64.deb",
+    "-linux-arm64.deb",
+    "-linux-x64.rpm",
+    "-linux-arm64.rpm",
+    "-android-arm64-release.apk",
+    "-android-arm-release.apk",
+    "-android-x86_64-release.apk",
+];
 
 pub(crate) struct VerifiedPackage {
     runtime: AppRuntime,
@@ -280,7 +294,7 @@ fn persist_verified_package(
     Ok(())
 }
 
-fn macos_update_cache(cache_root: &Path) -> Result<Option<PathBuf>, String> {
+fn verified_update_cache(cache_root: &Path) -> Result<Option<PathBuf>, String> {
     let cache = cache_root.join("app-updates");
     for dir in [cache_root, cache.as_path()] {
         match fs::symlink_metadata(dir) {
@@ -292,85 +306,166 @@ fn macos_update_cache(cache_root: &Path) -> Result<Option<PathBuf>, String> {
     Ok(Some(cache))
 }
 
-fn cached_dmg_version_for_runtime(name: &str, runtime: AppRuntime) -> Option<Version> {
+fn cached_package_version_for_runtime(name: &str, runtime: AppRuntime) -> Option<Version> {
     let name = name.strip_prefix(runtime.asset_prefix())?;
-    let release = name
-        .strip_suffix("-macos.dmg")
-        .or_else(|| name.strip_suffix("-macos-arm64.dmg"))
-        .or_else(|| name.strip_suffix("-macos-x86_64.dmg"))?;
+    let release = PACKAGE_ASSET_SUFFIXES
+        .iter()
+        .find_map(|suffix| name.strip_suffix(suffix))?;
     let version = parse_version(release)?;
     (version.to_string() == release).then_some(version)
 }
 
-fn prune_macos_updates_for_runtime(
+fn is_stale_temp_entry(name: &str, meta: &fs::Metadata, now: SystemTime) -> bool {
+    name.starts_with(".tmp")
+        && meta
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= STALE_TEMP_AGE)
+}
+
+fn remove_cached_file(path: &Path) -> bool {
+    match fs::remove_file(path) {
+        Ok(()) => {
+            tracing::info!(path = %path.display(), "Removed cached app update");
+            false
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "Cannot remove cached app update");
+            true
+        }
+    }
+}
+
+fn prune_cached_updates_at(
     cache: &Path,
-    runtime: AppRuntime,
+    active_runtime: AppRuntime,
+    target_runtime: AppRuntime,
     installed: &Version,
-    pending: Option<&str>,
-) {
+    pending: Option<(AppRuntime, &str)>,
+    now: SystemTime,
+) -> bool {
     if ![cache.parent().unwrap_or(cache), cache].into_iter().all(|dir| {
         fs::symlink_metadata(dir)
             .is_ok_and(|meta| meta.is_dir() && !crate::package_fs::is_link(&meta))
     }) {
-        return;
+        return false;
     }
     let Ok(entries) = fs::read_dir(cache) else {
-        return;
+        return false;
     };
-    let candidates: Vec<_> = entries
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            let name = entry.file_name().into_string().ok()?;
-            let version = cached_dmg_version_for_runtime(&name, runtime)?;
-            let meta = fs::symlink_metadata(entry.path()).ok()?;
-            if !meta.is_file() || crate::package_fs::is_link(&meta) {
-                return None;
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                if meta.nlink() != 1 {
-                    return None;
-                }
-            }
-            Some((version, name, entry.path()))
-        })
-        .collect();
-    let pending = pending.or_else(|| {
-        candidates
-            .iter()
-            .filter(|(version, _, _)| version > installed)
-            .max_by(|a, b| a.0.cmp(&b.0))
-            .map(|(_, name, _)| name.as_str())
-    });
-    for (_, name, path) in &candidates {
-        if pending == Some(name.as_str()) {
+    let mut flutter_candidates = Vec::new();
+    let mut exact_candidates = Vec::new();
+    let mut stale_temps = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || crate::package_fs::is_link(&meta) {
             continue;
         }
-        match fs::remove_file(path) {
-            Ok(()) => tracing::info!(path = %path.display(), "Removed cached app update"),
-            Err(error) => tracing::warn!(path = %path.display(), %error, "Cannot remove cached app update"),
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if meta.nlink() != 1 {
+                continue;
+            }
+        }
+        if let Some(version) = cached_package_version_for_runtime(&name, AppRuntime::Flutter) {
+            flutter_candidates.push((version, name, path));
+        } else if let Some(version) = cached_package_version_for_runtime(&name, AppRuntime::Exact) {
+            exact_candidates.push((version, name, path));
+        } else if is_stale_temp_entry(&name, &meta, now) {
+            stale_temps.push(path);
         }
     }
-}
 
-#[cfg(test)]
-fn prune_macos_updates(cache: &Path, installed: &Version, pending: Option<&str>) {
-    prune_macos_updates_for_runtime(cache, AppRuntime::Flutter, installed, pending);
+    let mut had_retryable_error = false;
+    for (runtime, candidates) in [
+        (AppRuntime::Flutter, &flutter_candidates),
+        (AppRuntime::Exact, &exact_candidates),
+    ] {
+        let keep = pending
+            .and_then(|(pending_runtime, name)| (pending_runtime == runtime).then_some(name))
+            .or_else(|| {
+                if runtime == active_runtime {
+                    candidates
+                        .iter()
+                        .filter(|(version, _, _)| version > installed)
+                        .max_by(|a, b| a.0.cmp(&b.0))
+                        .map(|(_, name, _)| name.as_str())
+                } else if runtime == target_runtime {
+                    candidates
+                        .iter()
+                        .max_by(|a, b| a.0.cmp(&b.0))
+                        .map(|(_, name, _)| name.as_str())
+                } else {
+                    None
+                }
+            });
+        for (_, name, path) in candidates {
+            if keep == Some(name.as_str()) {
+                continue;
+            }
+            had_retryable_error |= remove_cached_file(path);
+        }
+    }
+    for path in stale_temps {
+        had_retryable_error |= remove_cached_file(&path);
+    }
+    had_retryable_error
 }
 
 pub(crate) fn prune_app_update_cache(core: &Core) {
-    if !cfg!(target_os = "macos") {
-        return;
-    }
     let Some(installed) = parse_version(&core.env().app_version) else {
         return;
     };
-    let Ok(Some(cache)) = macos_update_cache(&core.env().cache_dir) else {
+    let cache_root = core.env().cache_dir.clone();
+    let Ok(Some(cache)) = verified_update_cache(&cache_root) else {
         return;
     };
-    if let Ok(_lease) = crate::package_fs::file_lease(&cache.join(".lease"), false) {
-        prune_macos_updates_for_runtime(&cache, core.runtime(), &installed, None);
+    let active_runtime = core.runtime();
+    let target_runtime = update_runtime(core);
+    let had_retryable_error =
+        if let Ok(_lease) = crate::package_fs::file_lease(&cache.join(".lease"), false) {
+            prune_cached_updates_at(
+                &cache,
+                active_runtime,
+                target_runtime,
+                &installed,
+                None,
+                SystemTime::now(),
+            )
+        } else {
+            false
+        };
+    // On Windows, a silent setup.exe launched with /KEYTAO_RESTART can still be
+    // exiting for a few hundred milliseconds after spawning the upgraded app.
+    // Retry once shortly after startup so the just-completed installer is removed.
+    if had_retryable_error {
+        let _ = std::thread::Builder::new()
+            .name("keytao-update-prune-retry".into())
+            .spawn(move || {
+                std::thread::sleep(Duration::from_secs(4));
+                let Ok(Some(cache)) = verified_update_cache(&cache_root) else {
+                    return;
+                };
+                if let Ok(_lease) = crate::package_fs::file_lease(&cache.join(".lease"), false) {
+                    prune_cached_updates_at(
+                        &cache,
+                        active_runtime,
+                        target_runtime,
+                        &installed,
+                        None,
+                        SystemTime::now(),
+                    );
+                }
+            });
     }
 }
 
@@ -412,22 +507,11 @@ pub async fn download_app_update(core: &Core, requested: &str) -> Result<bool, S
     };
     let cache_root = &core.env().cache_dir;
     let cache = cache_root.join("app-updates");
-    if cfg!(target_os = "macos") {
-        macos_update_cache(cache_root)?;
-    }
+    verified_update_cache(cache_root)?;
     fs::create_dir_all(&cache).map_err(|error| error.to_string())?;
-    if !fs::symlink_metadata(&cache).is_ok_and(|meta| meta.is_dir()) {
-        return Err("升级包缓存目录无效".into());
-    }
-    let lease = if cfg!(target_os = "macos") {
-        macos_update_cache(cache_root)?.ok_or("升级包缓存目录无效")?;
-        Some(
-            crate::package_fs::file_lease(&cache.join(".lease"), false)
-                .map_err(|error| error.to_string())?,
-        )
-    } else {
-        None
-    };
+    verified_update_cache(cache_root)?.ok_or("升级包缓存目录无效")?;
+    let lease = crate::package_fs::file_lease(&cache.join(".lease"), false)
+        .map_err(|error| error.to_string())?;
     let path = cache.join(&filename);
     let cached = {
         let path = path.clone();
@@ -466,14 +550,20 @@ pub async fn download_app_update(core: &Core, requested: &str) -> Result<bool, S
     let cache_root = cache_root.clone();
     let installed = parse_version(&core.env().app_version);
     tokio::task::spawn_blocking(move || {
-        if lease.is_some() {
-            macos_update_cache(&cache_root)?.ok_or("升级包缓存目录无效")?;
-        }
+        let _lease = lease;
+        verified_update_cache(&cache_root)?.ok_or("升级包缓存目录无效")?;
         if let Some(temp) = temp {
             persist_verified_package(temp, &target, digest)?;
         }
-        if let (Some(_lease), Some(installed)) = (lease, installed) {
-            prune_macos_updates_for_runtime(&cache, target_runtime, &installed, Some(&filename));
+        if let Some(installed) = installed {
+            prune_cached_updates_at(
+                &cache,
+                current_runtime,
+                target_runtime,
+                &installed,
+                Some((target_runtime, &filename)),
+                SystemTime::now(),
+            );
         }
         Ok::<_, String>(())
     })
@@ -494,7 +584,8 @@ pub async fn open_app_update_package(
     restart: bool,
 ) -> Result<String, String> {
     let _operation = AppOperation::start("open_app_update_package");
-    let package = core.app_update_package.lock().await;
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut package = core.app_update_package.lock().await;
     let target_runtime = update_runtime(core);
     let version = validate_version_for_runtime(
         &core.env().app_version,
@@ -517,34 +608,44 @@ pub async fn open_app_update_package(
     if restart && !linux_can_upgrade(&core.env().app_version, requested) {
         return Err("系统包版本排序需要手动安装此升级包".into());
     }
-    let package = package
+    let verified = package
         .as_ref()
         .filter(|package| package.runtime == target_runtime && package.version == version)
         .ok_or("请先下载并校验此版本的升级包")?;
     let current_runtime = core.runtime();
-    let path = package.path.clone();
-    let digest = package.digest;
-    tokio::task::spawn_blocking(move || {
-        let _file = verified_file(&path, digest)?;
+    let path = verified.path.clone();
+    let digest = verified.digest;
+    let installed_path = tokio::task::spawn_blocking(move || {
+        let file = verified_file(&path, digest)?;
         #[cfg(windows)]
-        super::windows::open_installer(current_runtime, &path, restart)?;
+        {
+            let _keep_locked = file;
+            super::windows::open_installer(current_runtime, &path, restart)?;
+        }
         #[cfg(target_os = "linux")]
         if restart {
             let suffix = package_suffix(current_runtime)
                 .ok_or("当前 Linux 安装来源已变化，请重新检查更新")?;
-            super::linux::install_update(&path, suffix, digest, _file)?;
+            super::linux::install_update(&path, suffix, digest, file)?;
+            remove_cached_file(&path);
         }
         #[cfg(not(any(windows, target_os = "linux")))]
         {
+            let _keep_verified = file;
             let _ = current_runtime;
             if restart {
                 return Err("当前平台需要在系统安装程序中升级".into());
             }
         }
-        Ok(path.to_string_lossy().into_owned())
+        Ok::<String, String>(path.to_string_lossy().into_owned())
     })
     .await
-    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())??;
+    #[cfg(target_os = "linux")]
+    if restart {
+        *package = None;
+    }
+    Ok(installed_path)
 }
 
 #[cfg(test)]
@@ -635,48 +736,123 @@ mod tests {
     }
 
     #[test]
-    fn prunes_dmg_versions_but_keeps_pending_downloads_and_foreign_paths() {
+    fn prunes_all_platform_packages_but_keeps_pending_active_temps_and_foreign_paths() {
         let dir = tempfile::tempdir().unwrap();
         let installed = Version::parse("1.2.18-alpha.10").unwrap();
-        let [older, current, pending, newest, downloading, foreign, installer] = [
+        let [
+            older_dmg,
+            current_dmg,
+            older_win,
+            current_deb,
+            older_rpm,
+            current_apk,
+            pending_dmg,
+            newest_dmg,
+            old_exact,
+            downloading,
+            foreign_dmg,
+            foreign_exe,
+        ] = [
             "keytao-app-1.2.18-alpha.9-macos.dmg",
             "keytao-app-1.2.18-alpha.10-macos-x86_64.dmg",
+            "keytao-app-1.2.16-windows-x64-setup.exe",
+            "keytao-app-1.2.18-alpha.10-linux-x64.deb",
+            "keytao-app-1.2.17-linux-arm64.rpm",
+            "keytao-app-1.2.18-alpha.10-android-arm64-release.apk",
             "keytao-app-1.2.18-macos-arm64.dmg",
             "keytao-app-1.2.19-macos-x86_64.dmg",
+            "keytao-exact-6.0.0-alpha.1-windows-x64-setup.exe",
             ".tmp123456",
             "keytao-app-personal-macos.dmg",
-            "keytao-app-1.2.16-windows-x64-setup.exe",
+            "unrelated-setup.exe",
         ];
-        for name in [older, current, pending, newest, downloading, foreign, installer] {
+        for name in [
+            older_dmg,
+            current_dmg,
+            older_win,
+            current_deb,
+            older_rpm,
+            current_apk,
+            pending_dmg,
+            newest_dmg,
+            old_exact,
+            downloading,
+            foreign_dmg,
+            foreign_exe,
+        ] {
             fs::write(dir.path().join(name), b"test").unwrap();
         }
         let protected_dir = dir.path().join("keytao-app-1.2.17-macos.dmg");
         fs::create_dir(&protected_dir).unwrap();
         fs::write(protected_dir.join("personal.userdb"), b"dictionary").unwrap();
 
-        prune_macos_updates(dir.path(), &installed, None);
-        for removed in [older, current, pending] {
+        let now = SystemTime::now();
+        assert!(!prune_cached_updates_at(
+            dir.path(),
+            AppRuntime::Flutter,
+            AppRuntime::Flutter,
+            &installed,
+            None,
+            now,
+        ));
+        for removed in [
+            older_dmg,
+            current_dmg,
+            older_win,
+            current_deb,
+            older_rpm,
+            current_apk,
+            pending_dmg,
+            old_exact,
+        ] {
             assert!(!dir.path().join(removed).exists(), "{removed}");
         }
-        assert!(dir.path().join(newest).is_file());
+        assert!(dir.path().join(newest_dmg).is_file());
+
+        // When a specific pending installer is verified, supersede even higher cached versions.
         let universal = "keytao-app-1.2.18-macos.dmg";
-        fs::write(dir.path().join(pending), b"verified").unwrap();
+        let newer_win = "keytao-app-1.2.19-windows-x64-setup.exe";
+        fs::write(dir.path().join(pending_dmg), b"verified").unwrap();
         fs::write(dir.path().join(universal), b"test").unwrap();
-        prune_macos_updates(dir.path(), &installed, Some(pending));
-        assert!(!dir.path().join(newest).exists());
+        fs::write(dir.path().join(newer_win), b"test").unwrap();
+        assert!(!prune_cached_updates_at(
+            dir.path(),
+            AppRuntime::Flutter,
+            AppRuntime::Flutter,
+            &installed,
+            Some((AppRuntime::Flutter, pending_dmg)),
+            now,
+        ));
+        assert!(!dir.path().join(newest_dmg).exists());
         assert!(!dir.path().join(universal).exists());
-        for retained in [pending, downloading, foreign, installer] {
+        assert!(!dir.path().join(newer_win).exists());
+        for retained in [pending_dmg, downloading, foreign_dmg, foreign_exe] {
             assert!(dir.path().join(retained).is_file(), "{retained}");
         }
         assert_eq!(
             fs::read(protected_dir.join("personal.userdb")).unwrap(),
             b"dictionary"
         );
+
+        // Stale .tmp* files older than STALE_TEMP_AGE are removed, while foreign files stay.
+        let future = now + STALE_TEMP_AGE + Duration::from_secs(5);
+        assert!(!prune_cached_updates_at(
+            dir.path(),
+            AppRuntime::Flutter,
+            AppRuntime::Flutter,
+            &installed,
+            Some((AppRuntime::Flutter, pending_dmg)),
+            future,
+        ));
+        assert!(!dir.path().join(downloading).exists());
+        for retained in [pending_dmg, foreign_dmg, foreign_exe] {
+            assert!(dir.path().join(retained).is_file(), "{retained}");
+        }
     }
 
     #[cfg(unix)]
     #[test]
-    fn ignores_symlinked_dmg_and_cache_directory() {
+    fn ignores_symlinked_package_and_cache_directory() {
         use std::os::unix::fs::symlink;
 
         let dir = tempfile::tempdir().unwrap();
@@ -685,13 +861,20 @@ mod tests {
         fs::write(&protected, b"dictionary").unwrap();
         let cache = dir.path().join("app-updates");
         symlink(outside.path(), &cache).unwrap();
-        assert!(macos_update_cache(dir.path()).is_err());
+        assert!(verified_update_cache(dir.path()).is_err());
         fs::remove_file(&cache).unwrap();
         fs::create_dir(&cache).unwrap();
         let linked = cache.join("keytao-app-1.0.0-macos.dmg");
         symlink(&protected, &linked).unwrap();
 
-        prune_macos_updates(&cache, &Version::parse("2.0.0").unwrap(), None);
+        prune_cached_updates_at(
+            &cache,
+            AppRuntime::Flutter,
+            AppRuntime::Flutter,
+            &Version::parse("2.0.0").unwrap(),
+            None,
+            SystemTime::now(),
+        );
         assert!(fs::symlink_metadata(&linked).unwrap().file_type().is_symlink());
         assert_eq!(fs::read(protected).unwrap(), b"dictionary");
     }

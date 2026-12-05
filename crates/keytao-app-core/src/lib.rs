@@ -196,6 +196,7 @@ impl Core {
             }
         }
         update::prune_app_update_cache(&core);
+        download::prune_stale_download_scratch(&core);
         packages::package_logos::prune_package_logo_cache(&core);
         Ok(core)
     }

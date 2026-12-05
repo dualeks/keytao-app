@@ -191,13 +191,14 @@ Section "KeyTao" SEC_APP
   ${If} ${Errors}
     Abort "Unable to write the KeyTao installation registry entries."
   ${EndIf}
-  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
-  WriteRegDWORD HKLM "${UNINSTKEY}" "EstimatedSize" $0
   CreateShortcut "$SMPROGRAMS\KeyTao.lnk" "$INSTDIR\keytao-app.exe"
   CreateShortcut "$DESKTOP\KeyTao.lnk" "$INSTDIR\keytao-app.exe"
   ; Keep the hook in a function: its failure-path Return must not skip setup
   ; bookkeeping, matching the old Tauri installer recovery behavior.
   Call InstallIme
+  ClearErrors
+  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  WriteRegDWORD HKLM "${UNINSTKEY}" "EstimatedSize" $0
 SectionEnd
 
 Function InstallIme

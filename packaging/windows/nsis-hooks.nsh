@@ -148,6 +148,57 @@
     WriteRegStr HKLM "${KEYTAO_IME_REG_KEY}" "WindowsImeRuntimeDir" "$R7"
     WriteRegStr HKLM "${KEYTAO_IME_REG_KEY}" "WindowsImeNativeDll" "$3"
     WriteRegStr HKLM "${KEYTAO_IME_REG_KEY}" "WindowsImeX86Dll" "$R9"
+
+    ; Remove superseded versioned IME runtimes after the new runtime registers
+    ; so repeated in-place upgrades do not accumulate old *-ns*.tmp directories.
+    ; Keep RebootFlag untouched so locked DLLs in still-open apps schedule
+    ; deletion on reboot without forcing an immediate restart prompt.
+    ${GetFileName} "$R7" $R6
+    StrCpy $R5 0
+    ${If} ${RebootFlag}
+      StrCpy $R5 1
+    ${EndIf}
+    DetailPrint "Cleaning up superseded KeyTao Windows input method runtimes..."
+    ClearErrors
+    FindFirst $R0 $R1 "$PROGRAMFILES64\KeyTao\keytao-windows-ime-runtime\*"
+    ${DoWhile} $R1 != ""
+      ${If} $R1 != "."
+      ${AndIf} $R1 != ".."
+      ${AndIf} $R1 != "current"
+      ${AndIf} $R1 != "x86"
+      ${AndIf} $R1 != "arm64x"
+      ${AndIf} $R1 != $R6
+        StrCpy $R2 "$PROGRAMFILES64\KeyTao\keytao-windows-ime-runtime\$R1"
+        ${If} ${FileExists} "$R2\*.*"
+          RMDir /r /REBOOTOK "$R2"
+        ${EndIf}
+      ${EndIf}
+      ClearErrors
+      FindNext $R0 $R1
+    ${Loop}
+    ${If} $R0 != ""
+      FindClose $R0
+    ${EndIf}
+    ; Also remove unlocked temporary backup files left in $INSTDIR by earlier
+    ; in-place payload replacements when the system was not rebooted.
+    ClearErrors
+    FindFirst $R0 $R1 "$INSTDIR\*.tmp"
+    ${DoWhile} $R1 != ""
+      ${IfNot} ${FileExists} "$INSTDIR\$R1\*.*"
+        Delete "$INSTDIR\$R1"
+      ${EndIf}
+      ClearErrors
+      FindNext $R0 $R1
+    ${Loop}
+    ${If} $R0 != ""
+      FindClose $R0
+    ${EndIf}
+    ${If} $R5 == 0
+      SetRebootFlag false
+    ${Else}
+      SetRebootFlag true
+    ${EndIf}
+    ClearErrors
   ${EndIf}
 !macroend
 
