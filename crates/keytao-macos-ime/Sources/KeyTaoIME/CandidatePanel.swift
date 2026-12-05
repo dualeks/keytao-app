@@ -384,11 +384,15 @@ class CandidatePanel: NSPanel {
                              maxWidth: CGFloat, theme: ImeTheme) -> NSSize {
         guard !candidates.isEmpty else { return .zero }
         let radius = min(theme.panel.cornerRadius, 10)
+        let ink = theme.candidate.foreground
+        let needsDarkGlass = theme.panel.material == .liquid && theme.ui.effectiveColorScheme == .light
+            && min(ink.red, ink.green, ink.blue) >= 208
         cloudBackdrop.apply(theme.panel.backgroundImage, fill: theme.panel.background,
                             material: theme.panel.material, radius: radius,
-                            scheme: theme.ui.effectiveColorScheme, showsGlassRim: theme.panel.borderWidth == 0)
+                            scheme: needsDarkGlass ? .dark : theme.ui.effectiveColorScheme,
+                            showsGlassRim: theme.panel.borderWidth == 0, strongGlassTint: needsDarkGlass)
         cloudCard.layer?.cornerRadius = radius
-        cloudCard.layer?.masksToBounds = true
+        cloudCard.layer?.masksToBounds = !cloudBackdrop.usesNativeGlass
         cloudCard.layer?.borderColor = theme.panel.borderColor.cgColor
         cloudCard.layer?.borderWidth = theme.panel.borderWidth
 

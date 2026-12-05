@@ -8418,16 +8418,22 @@ impl ImeRuntimeSession {
                         XK_LEFT | XK_RIGHT | XK_UP | XK_DOWN
                             if focused || matches!(key, XK_LEFT | XK_RIGHT) =>
                         {
-                            let offset = if focused { highlighted - start } else { 0 };
                             let len = count - start;
-                            let step = if matches!(key, XK_RIGHT | XK_DOWN) {
-                                1
+                            let next_offset = if focused {
+                                let offset = highlighted - start;
+                                let step = if matches!(key, XK_RIGHT | XK_DOWN) {
+                                    1
+                                } else {
+                                    len - 1
+                                };
+                                (offset + step) % len
+                            } else if key == XK_RIGHT {
+                                0
                             } else {
                                 len - 1
                             };
                             overlay.state.cloud_focused = true;
-                            overlay.state.highlighted_candidate_index =
-                                start + (offset + step) % len;
+                            overlay.state.highlighted_candidate_index = start + next_offset;
                         }
                         XK_UP | XK_DOWN => {
                             let step = if key == XK_DOWN { 1 } else { start - 1 };
