@@ -11,7 +11,8 @@ pc:
   candidate: {cornerRadius: 8, borderWidth: 0, separatorVisible: false}
 mobile:
   keyboard:
-    key: {cornerRadius: 9, borderWidth: 1, shadowOffsetY: 0}
+    motion: {keyPressDuration: 85, panelTransitionDuration: 190, tabSwitchDuration: 150, popupEnterDuration: 120}
+    key: {cornerRadius: 9, borderWidth: 1, shadowOffsetY: 0, pressEffect: sink, pressDuration: 85}
     toolbar: {buttonCornerRadius: 8, buttonBorderWidth: 1}
   candidateBar: {cornerRadius: 8, borderWidth: 0, selectedBorderWidth: 1, inlineGap: 4}
 light:
@@ -38,7 +39,6 @@ light:
         enter: {background: "#E8F0FF", foreground: "#225CAE", borderColor: "#3B82F6", pressedBackground: "#D4E4FF"}
       keyClasses:
         accent: *lightFunction
-        accentPunctuation: {background: "#FFFFFF", foreground: "#20242A"}
       keyStates:
         shiftOn: {background: "#DBE9FF", foreground: "#2059AC", borderColor: "#3B82F6"}
       toolbar: {background: "#F7F8FA", foreground: "#344050", buttonBackground: "#FFFFFF", buttonBorderColor: "#DAE0E9", activeBackground: "#E8F0FF", activeBorderColor: "#3B82F6", selectedForeground: "#225CAE"}
@@ -67,7 +67,6 @@ dark:
         enter: {background: "#344158", foreground: "#A8C5FF", borderColor: "#7AA2F7", pressedBackground: "#43567B"}
       keyClasses:
         accent: *darkFunction
-        accentPunctuation: {background: "#2E333A", foreground: "#F0F2F5"}
       keyStates:
         shiftOn: {background: "#394C70", foreground: "#DCE8FF", borderColor: "#7AA2F7"}
       toolbar: {background: "#25292F", foreground: "#E0E5EC", buttonBackground: "#2E333A", buttonBorderColor: "#454D58", activeBackground: "#344158", activeBorderColor: "#7AA2F7", selectedForeground: "#A8C5FF"}

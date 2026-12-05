@@ -5,9 +5,13 @@ meta:
   appearance: both
 mobile:
   keyboard:
+    motion: {keyPressDuration: 105, panelTransitionDuration: 240, tabSwitchDuration: 190, popupEnterDuration: 150}
+    key: {pressEffect: glow, pressDuration: 135}
     backgroundGradientAngle: 180
     backgroundTexture: grain
     backgroundTextureScale: 2
+    keyTypes:
+      enter: {pressOverlay: sparkle}
 light:
   common: {accentColor: "#B5562F", backgroundColor: "#E9CB9C"}
   pc:
@@ -36,7 +40,6 @@ light:
         enter: {background: "#26489A", foreground: "#FFFFFF"}
       keyClasses:
         accent: {background: "#B5562F", foreground: "#FFF8EC"}
-        accentPunctuation: {background: "#F3E3C3", foreground: "#4A2E1A"}
       keyStates:
         shiftOn: {foreground: "#4A2E1A"}
       toolbar:
@@ -80,7 +83,6 @@ dark:
         enter: {background: "#3A5CB0", foreground: "#F1DEC2"}
       keyClasses:
         accent: {background: "#DC946D", foreground: "#2A1C14"}
-        accentPunctuation: {background: "#573A2D", foreground: "#F1DEC2"}
       keyStates:
         shiftOn: {foreground: "#F1DEC2"}
       toolbar:

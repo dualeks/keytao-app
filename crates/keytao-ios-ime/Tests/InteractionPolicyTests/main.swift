@@ -1147,6 +1147,58 @@ do {
     expect(index.search(query: "完全不匹配", limit: 10), [], "unmatched query returns empty")
 }
 
+// Contrast guard & unified panel typography tests
+do {
+    let white = KeyTaoRgba(red: 255, green: 255, blue: 255)
+    let black = KeyTaoRgba(red: 12, green: 14, blue: 18)
+    let softLightPill = KeyTaoRgba(red: 230, green: 234, blue: 238) // windows11 light
+    let softDarkPill = KeyTaoRgba(red: 54, green: 63, blue: 70) // windows11 dark
+    let sakuraPill = KeyTaoRgba(red: 201, green: 72, blue: 111) // sakura-plum light
+    let terminalPill = KeyTaoRgba(red: 51, green: 255, blue: 102) // terminal dark
+
+    // White foreground on pale light pill must be replaced with readable dark ink
+    let fixedOnLight = KeyTaoColorMath.readableForeground(preferred: white, over: softLightPill)
+    expect(KeyTaoColorMath.contrastRatio(fixedOnLight, softLightPill) >= 4.5, true, "white on pale light pill gets >= 4.5 contrast")
+
+    // Black foreground on dark pill must be replaced with readable light ink
+    let fixedOnDark = KeyTaoColorMath.readableForeground(preferred: black, over: softDarkPill)
+    expect(KeyTaoColorMath.contrastRatio(fixedOnDark, softDarkPill) >= 4.5, true, "dark on dark pill gets >= 4.5 contrast")
+
+    // Solid-accent themes keep their own readable ink
+    let onSakura = KeyTaoColorMath.readableForeground(preferred: white, over: sakuraPill)
+    expect(onSakura, white, "white on sakura pill stays white")
+    let onTerminal = KeyTaoColorMath.readableForeground(preferred: black, over: terminalPill)
+    expect(onTerminal, black, "black on terminal neon pill stays black")
+
+    // Readable accent skips invisible white-on-light or black-on-dark selectedLabelColor
+    let accentOnLight = KeyTaoColorMath.readableAccent(
+        candidates: [white, sakuraPill],
+        over: softLightPill,
+        fallbackForeground: black
+    )
+    expect(accentOnLight, sakuraPill, "readableAccent skips white on light and picks contrasting accent")
+    expect(KeyTaoColorMath.contrastRatio(accentOnLight, softLightPill) >= 3.0, true, "accent contrast >= 3.0 on light")
+
+    let accentOnDark = KeyTaoColorMath.readableAccent(
+        candidates: [black, terminalPill],
+        over: softDarkPill,
+        fallbackForeground: white
+    )
+    expect(accentOnDark, terminalPill, "readableAccent skips dark on dark and picks bright accent")
+
+    // Unified panel typography follows candidate scale gently and stays compact
+    let primaryDefault = KeyTaoPanelTypography.primarySize(candidateFontScale: 1.0, themeFontScale: 1.0)
+    let secondaryDefault = KeyTaoPanelTypography.secondarySize(candidateFontScale: 1.0, themeFontScale: 1.0)
+    let primarySmall = KeyTaoPanelTypography.primarySize(candidateFontScale: 0.8, themeFontScale: 1.0)
+    let primaryLarge = KeyTaoPanelTypography.primarySize(candidateFontScale: 1.4, themeFontScale: 1.0)
+    let primaryExtreme = KeyTaoPanelTypography.primarySize(candidateFontScale: 2.0, themeFontScale: 1.5)
+    expect(primaryDefault, 14.0, "default panel primary text matches settings 14pt")
+    expect(secondaryDefault, 12.0, "default panel secondary text matches settings 12pt")
+    expect(primarySmall < primaryDefault && primarySmall >= 12.5, true, "smaller candidate scale gently shrinks panel text")
+    expect(primaryLarge > primaryDefault && primaryLarge <= 16.0, true, "larger candidate scale gently grows panel text without becoming oversized")
+    expect(primaryExtreme <= 16.0, true, "extreme scale is capped at 16pt")
+}
+
 if failures.isEmpty {
     print("interaction policy tests passed (\(checks) checks)")
 } else {

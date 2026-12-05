@@ -229,9 +229,9 @@ fn source_schema(preserve_local_text: bool) -> Value {
     key["swipeHintVisible"] = json!(true);
     let mut colors = style.clone();
     colors.as_object_mut().unwrap().retain(|_, v| v == "color");
-    let mut mobile = json!({"keyboard": {"background":"color","backgroundImage":"imageId","backgroundGradient":"colorList","backgroundGradientAngle":0,"backgroundOpacity":1,"pageBackground":"color","keySurface":"keySurface","backgroundTexture":"texture","backgroundTextureColor":"color","backgroundTextureScale":1,"key":key,
+    let mut mobile = json!({"keyboard": {"background":"color","backgroundImage":"imageId","backgroundGradient":"colorList","backgroundGradientAngle":0,"backgroundOpacity":1,"pageBackground":"color","keySurface":"keySurface","backgroundTexture":"texture","backgroundTextureColor":"color","backgroundTextureScale":1,"motion":{"keyPressDuration":0,"panelTransitionDuration":0,"tabSwitchDuration":0,"popupEnterDuration":0},"key":key,
         "keyTypes":{"character":style,"function":style,"space":style,"enter":style,"backspace":style,"shift":style},
-        "keyClasses":{"accent":style,"accentPunctuation":style},"keyStates":{"selected":colors,"shiftOn":colors},
+        "keyClasses":{"accent":style},"keyStates":{"selected":colors,"shiftOn":colors},
         "toolbar":{"background":"color","foreground":"color","selectedForeground":"color",
             "buttonBackground":"color","buttonBorderColor":"color","activeBackground":"color","selectedBackground":"color","pressedBackground":"color","activeBorderColor":"color","buttonBorderWidth":0,"buttonCornerRadius":0},"floating":{"borderColor":"color","shadowColor":"color"}},
         "candidateBar":{"material":"panelMaterial","background":"color","foreground":"color","selectedForeground":"color","selectedBackground":"color","commentColor":"color","fontScale":1,"commentFontSize":12,"showComment":true,"commentPosition":"commentPosition","preeditForeground":"color","preeditBackground":"color","expandedBackground":"color",
@@ -742,7 +742,7 @@ pub(crate) fn parse_compilation_base_yaml(
             sanitize(&format!("{mobile}/{section}"));
         }
         for section in [
-            "key", "keyTypes", "keyClasses", "keyStates", "toolbar", "floating",
+            "motion", "key", "keyTypes", "keyClasses", "keyStates", "toolbar", "floating",
         ] {
             sanitize(&format!("{mobile}/keyboard/{section}"));
         }
@@ -751,7 +751,7 @@ pub(crate) fn parse_compilation_base_yaml(
                 "keyTypes",
                 &["character", "function", "space", "enter", "backspace", "shift"][..],
             ),
-            ("keyClasses", &["accent", "accentPunctuation"][..]),
+            ("keyClasses", &["accent"][..]),
             ("keyStates", &["selected", "shiftOn"][..]),
         ] {
             for section in sections {

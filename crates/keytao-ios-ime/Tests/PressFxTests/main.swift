@@ -157,7 +157,8 @@ neighbors.start(shortWave, keyIndex: 0, origin: origin, keyRect: source, keyboar
 let originalWave = neighbors.wave!
 let shortDip = originalWave.target(at: center)!
 expect(shortDip.beginTime == 11 && close(shortDip.duration, 0.18)
-       && close(shortDip.sample(at: 11.045).scale, 0.97) && close(shortDip.sample(at: 11.09).scale, 0.94),
+       && close(shortDip.sample(at: 11.045).scale, 1 - KeyTaoIOSPressFx.ease(0.5) * 0.06)
+       && close(shortDip.sample(at: 11.09).scale, 0.94),
        "a wave with D below 60 ms has no negative delay and still takes 90 ms out and back")
 expect(close(KeyTaoIOSNeighborTimelines.transform(for: shrinks + [shortDip], at: 11.09).scale, 0.88),
        "the final scale floor includes wave dips")

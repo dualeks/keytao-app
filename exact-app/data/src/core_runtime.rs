@@ -12,8 +12,8 @@ use crate::shapes::{
     KeySoundLibraryItem, KeyboardDocModel, KeyboardLibraryItem, LivePreviewResult,
     LocalImportInspectionModel, LogSnapshot, MobileKeySoundModel, OrphanFileItem,
     OrphanReportModel, PackageItem, PackageSchemaItem, PendingSyncDeletionModel, RimeSyncConfig,
-    SchemaItem, SchemaQuickItem, SchemaSwitch, SubmissionPreviewModel, SystemFontItem, ThemeItem,
-    UnifiedSchemeItem, UserWordItem, VersionsInfo,
+    SchemaItem, SchemaQuickItem, SchemaSwitch, SchemeLogoItem, SubmissionPreviewModel,
+    SystemFontItem, ThemeItem, UnifiedSchemeItem, UserWordItem, VersionsInfo,
 };
 use crate::{runtime_library, runtime_scheme, runtime_skin};
 use exact_runner::Value;
@@ -46,6 +46,7 @@ pub(crate) struct RuntimeState {
     pub pending_submission: Mutex<Option<keytao_app_core::submission::SubmissionPreview>>,
     pub pending_local_import: Mutex<Option<LocalImportInspectionModel>>,
     pub pending_words: Mutex<std::collections::HashSet<(String, String)>>,
+    pub remote_logo_failed_at: Mutex<HashMap<String, std::time::Instant>>,
 }
 
 #[derive(Clone)]
@@ -449,6 +450,7 @@ fn init_runtime() -> Result<RuntimeState, String> {
         pending_submission: Mutex::new(None),
         pending_local_import: Mutex::new(None),
         pending_words: Mutex::new(std::collections::HashSet::new()),
+        remote_logo_failed_at: Mutex::new(HashMap::new()),
     })
 }
 
@@ -565,6 +567,7 @@ pub(crate) enum Job {
     LoadLivePreview { page_size: u8 },
     LoadPackages,
     LoadUnifiedSchemes,
+    LoadRemoteSchemeLogos,
     LoadLocalImport,
     LoadCatalog,
     LoadPackageSchemas { scheme_key: String },
@@ -808,6 +811,7 @@ pub(crate) enum JobOutput {
     LivePreview(LivePreviewResult),
     Packages(Vec<PackageItem>),
     UnifiedSchemes(Vec<UnifiedSchemeItem>),
+    RemoteSchemeLogos(Vec<SchemeLogoItem>),
     LocalImport(LocalImportInspectionModel),
     Catalog(Vec<CatalogSchemeItem>),
     PackageSchemas(Vec<PackageSchemaItem>),
@@ -845,6 +849,7 @@ impl JobOutput {
             Self::LivePreview(v) => v.to_value(),
             Self::Packages(v) => v.to_value(),
             Self::UnifiedSchemes(v) => v.to_value(),
+            Self::RemoteSchemeLogos(v) => v.to_value(),
             Self::LocalImport(v) => v.to_value(),
             Self::Catalog(v) => v.to_value(),
             Self::PackageSchemas(v) => v.to_value(),
@@ -888,6 +893,9 @@ pub(crate) async fn execute(job: Job) -> Result<JobOutput, String> {
         Job::LoadPackages => Ok(JobOutput::Packages(runtime_scheme::load_packages(state))),
         Job::LoadUnifiedSchemes => Ok(JobOutput::UnifiedSchemes(
             runtime_scheme::load_unified_schemes(state).await,
+        )),
+        Job::LoadRemoteSchemeLogos => Ok(JobOutput::RemoteSchemeLogos(
+            runtime_scheme::load_remote_scheme_logos(state).await,
         )),
         Job::LoadLocalImport => Ok(JobOutput::LocalImport(runtime_scheme::load_local_import(
             state,
@@ -1572,11 +1580,17 @@ fn load_app_palette(state: &RuntimeState, dark: bool) -> AppPaletteModel {
         EffectiveColorScheme::Light
     };
     let user_theme_path = state.host.theme_path();
-    let resolved = keytao_theme::resolve_theme_from_paths_with_system_scheme(
-        keytao_theme::default_bundled_theme_path().as_deref(),
-        Some(user_theme_path.as_path()),
-        scheme,
-    );
+    let resolved = keytao_theme::theme_store::read_current_theme_source(&user_theme_path)
+        .ok()
+        .flatten()
+        .map(|source| keytao_theme::source::resolve_theme_source(&source, scheme))
+        .unwrap_or_else(|| {
+            keytao_theme::resolve_theme_from_paths_with_system_scheme(
+                keytao_theme::default_bundled_theme_path().as_deref(),
+                Some(user_theme_path.as_path()),
+                scheme,
+            )
+        });
     palette_from_skin(&resolved, dark, active_theme_name(state))
 }
 

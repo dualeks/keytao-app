@@ -2,7 +2,7 @@
 // Aligned 1:1 with Flutter's 5 top-level tabs: 输入 / 外观 / 词库 / 设置 / 关于.
 // macOS sidebar icons dynamically follow the active theme's accent color via `KeyTaoMacModule` (`data-accent`).
 
-use AccountStatsModel, ActionResult, AppPaletteModel, AppSummary, AppUpdateModel, CandidatePreviewModel, DictChainModel, DictPage, EventSnapshot, GrammarOverviewModel, ImeUiConfig, KeyboardDocModel, KeyboardLibraryItem, LivePreviewResult, LocalImportInspectionModel, LogSnapshot, MobileKeySoundModel, OrphanReportModel, PackageItem, PackageSchemaItem, PendingSyncDeletionModel, RimeSyncConfig, SchemaItem, SchemaSwitch, SubmissionPreviewModel, SystemFontItem, ThemeItem, UnifiedSchemeItem, UserWordItem, VersionsInfo, Viewport from "./shapes.contract"
+use AccountStatsModel, ActionResult, AppPaletteModel, AppSummary, AppUpdateModel, CandidatePreviewModel, DictChainModel, DictPage, EventSnapshot, GrammarOverviewModel, ImeUiConfig, KeyboardDocModel, KeyboardLibraryItem, LivePreviewResult, LocalImportInspectionModel, LogSnapshot, MobileKeySoundModel, OrphanReportModel, PackageItem, PackageSchemaItem, PendingSyncDeletionModel, RimeSyncConfig, SchemaItem, SchemaSwitch, SchemeLogoItem, SubmissionPreviewModel, SystemFontItem, ThemeItem, UnifiedSchemeItem, UserWordItem, VersionsInfo, Viewport from "./shapes.contract"
 use InputTab from "./pages/input.contract"
 use SkinTab from "./pages/skin.contract"
 use LibraryTab from "./pages/library.contract"
@@ -69,6 +69,7 @@ component KeyTaoApp
   resource livePreview = loadLivePreview(summary.candidatePageSize) when nav.tab == "input" as shape LivePreviewResult else empty()
   resource packages = loadPackages() when nav.tab == "input" or nav.tab == "library" as shape PackageItem[] else empty()
   resource unifiedSchemes = loadUnifiedSchemes() when nav.tab == "input" as shape UnifiedSchemeItem[] else empty()
+  resource remoteSchemeLogos = loadRemoteSchemeLogos() when nav.tab == "input" as shape SchemeLogoItem[] else empty()
   resource localImport = loadLocalImport() when nav.tab == "input" as shape LocalImportInspectionModel else empty()
   resource packageSchemas = loadPackageSchemas(inspectedPkgKey) when nav.tab == "input" and inspectedPkgKey != "" as shape PackageSchemaItem[] else empty()
   resource grammar = loadGrammarOverview(grammarTargetPkg, grammarTargetSchema, grammarParamModelId) when nav.tab == "input" as shape GrammarOverviewModel else empty()
@@ -108,53 +109,57 @@ component KeyTaoApp
   derive uiPalette = palette.ground != "" ? palette : (isDark ? AppPaletteModel(
     isDark=true,
     skinName="默认",
-    ground="#0f1116",
-    surface="#181b23",
-    surfaceAlt="#1f232e",
-    controlBg="#242937",
-    hairline="#2c3344",
-    hairlineStrong="#3a4358",
+    ground="#0e1117",
+    surface="#161a23",
+    surfaceAlt="#1f2430",
+    controlBg="#262c3a",
+    hairline="#30384b",
+    hairlineStrong="#424d66",
     ink="#f1f5f9",
-    muted="#94a3b8",
-    subtle="#64748b",
+    muted="#a8b3c4",
+    subtle="#8d99ae",
     accent="#38bdf8",
-    accentSoft="#38bdf82e",
-    accentBorder="#38bdf866",
+    accentProminent="#0284c7",
+    accentSoft="#38bdf833",
+    accentBorder="#38bdf880",
     accentFg="#0f172a",
     heroStart="#182738",
     heroEnd="#141821",
     success="#5eead4",
-    successBg="#134e4a88",
-    warning="#fbbf24",
-    warningBg="#78350f77",
+    successBg="#143330",
+    warning="#fcd34d",
+    warningBg="#362c1c",
     danger="#fca5a5",
-    dangerBg="#7f1d1d77",
-    codeBg="#11151d"
+    dangerProminent="#dc2626",
+    dangerBg="#381f24",
+    codeBg="#0b0e13"
   ) : AppPaletteModel(
     isDark=false,
     skinName="默认",
-    ground="#f3f5f8",
+    ground="#eff2f6",
     surface="#ffffff",
-    surfaceAlt="#f8fafc",
-    controlBg="#e8edf4",
-    hairline="#dde3ec",
-    hairlineStrong="#cbd4e1",
+    surfaceAlt="#f7f9fc",
+    controlBg="#e2e7ef",
+    hairline="#cfd6e2",
+    hairlineStrong="#aeb8c9",
     ink="#111827",
-    muted="#525c6e",
-    subtle="#6b7280",
-    accent="#2563eb",
-    accentSoft="#2563eb1a",
-    accentBorder="#2563eb55",
+    muted="#4b5563",
+    subtle="#5b6575",
+    accent="#1d4ed8",
+    accentProminent="#1d4ed8",
+    accentSoft="#1d4ed81f",
+    accentBorder="#1d4ed861",
     accentFg="#ffffff",
     heroStart="#eef4ff",
     heroEnd="#ffffff",
     success="#15803d",
-    successBg="#dcfce7",
-    warning="#b45309",
-    warningBg="#fef3c7",
+    successBg="#e3f4e9",
+    warning="#9a4607",
+    warningBg="#faeeda",
     danger="#b91c1c",
-    dangerBg="#fee2e2",
-    codeBg="#eef2f6"
+    dangerProminent="#dc2626",
+    dangerBg="#fbe6e6",
+    codeBg="#e8ecf2"
   ))
 
   mutation op as shape ActionResult queue refreshes palette, summary, schemas, switches, imeUi, livePreview, packages, unifiedSchemes, localImport, packageSchemas, grammar, themes, keyboards, keyboardDoc, preview, libPackageSchemas, accountStats, userWords, dictPage, dictChain, pendingSync, submissionPreview, rimeSync, orphans, mobileKeySounds, appUpdate, logs, feed then afterOp
@@ -197,6 +202,7 @@ component KeyTaoApp
     refresh livePreview
     refresh packages
     refresh unifiedSchemes
+    refresh remoteSchemeLogos
     refresh localImport
     refresh packageSchemas
     refresh grammar
@@ -720,7 +726,7 @@ component KeyTaoApp
                       text "检查更新"
                     button press=refreshAll buttonStyle="bordered" -exact-control-size="small" aria-label="刷新状态" testId="input-refresh"
                       image "symbol:refresh"
-                    button press=deployActive disabled=isBusy buttonStyle="bordered-prominent" accent-color=uiPalette.accent -exact-control-size="small" testId="input-deploy"
+                    button press=deployActive disabled=isBusy buttonStyle="bordered-prominent" accent-color=uiPalette.accentProminent -exact-control-size="small" testId="input-deploy"
                       image "symbol:play"
                       text (isBusy ? "部署中…" : "重新部署")
                   InputTab(
@@ -733,6 +739,7 @@ component KeyTaoApp
                     livePreview=livePreview,
                     packages=packages,
                     unifiedSchemes=unifiedSchemes,
+                    remoteSchemeLogos=remoteSchemeLogos,
                     localImport=localImport,
                     packageSchemas=packageSchemas,
                     inspectedPkgKey=inspectedPkgKey,
@@ -794,7 +801,7 @@ component KeyTaoApp
                       text (isDark ? "浅色" : "深色")
                     button press=refreshAll buttonStyle="bordered" -exact-control-size="small" aria-label="刷新皮肤与键盘" testId="skin-refresh"
                       image "symbol:refresh"
-                    button press=togglePreviewDark buttonStyle="bordered-prominent" accent-color=uiPalette.accent -exact-control-size="small" testId="skin-stage-dark-btn"
+                    button press=togglePreviewDark buttonStyle="bordered-prominent" accent-color=uiPalette.accentProminent -exact-control-size="small" testId="skin-stage-dark-btn"
                       image (previewDark ? "symbol:sparkles" : "symbol:moon")
                       text (previewDark ? "预览：深色" : "预览：浅色")
                   SkinTab(
@@ -861,7 +868,7 @@ component KeyTaoApp
                       text (isDark ? "浅色" : "深色")
                     button press=refreshAll buttonStyle="bordered" -exact-control-size="small" aria-label="刷新词库" testId="library-refresh"
                       image "symbol:refresh"
-                    button press=deployPackage(effectiveLibPkg) disabled=isBusy buttonStyle="bordered-prominent" accent-color=uiPalette.accent -exact-control-size="small" testId="library-deploy"
+                    button press=deployPackage(effectiveLibPkg) disabled=isBusy buttonStyle="bordered-prominent" accent-color=uiPalette.accentProminent -exact-control-size="small" testId="library-deploy"
                       image "symbol:play"
                       text "部署词库"
                   LibraryTab(
@@ -934,7 +941,7 @@ component KeyTaoApp
                       text (isDark ? "浅色" : "深色")
                     button press=refreshAll buttonStyle="bordered" -exact-control-size="small" aria-label="刷新设置" testId="settings-refresh"
                       image "symbol:refresh"
-                    button press=syncRimeDefault disabled=isBusy buttonStyle="bordered-prominent" accent-color=uiPalette.accent -exact-control-size="small" testId="settings-sync"
+                    button press=syncRimeDefault disabled=isBusy buttonStyle="bordered-prominent" accent-color=uiPalette.accentProminent -exact-control-size="small" testId="settings-sync"
                       image "symbol:refresh"
                       text "同步 Rime"
                   SettingsTab(

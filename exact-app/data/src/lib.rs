@@ -93,6 +93,7 @@ impl DataSource for KeyTao {
                 | "loadLivePreview"
                 | "loadPackages"
                 | "loadUnifiedSchemes"
+                | "loadRemoteSchemeLogos"
                 | "loadLocalImport"
                 | "loadCatalog"
                 | "loadPackageSchemas"
@@ -267,6 +268,7 @@ impl DataSource for KeyTao {
                 }),
                 "loadPackages" => self.enqueue(Job::LoadPackages),
                 "loadUnifiedSchemes" => self.enqueue(Job::LoadUnifiedSchemes),
+                "loadRemoteSchemeLogos" => self.enqueue(Job::LoadRemoteSchemeLogos),
                 "loadLocalImport" => self.enqueue(Job::LoadLocalImport),
                 "loadCatalog" => self.enqueue(Job::LoadCatalog),
                 "loadPackageSchemas" => self.enqueue(Job::LoadPackageSchemas {

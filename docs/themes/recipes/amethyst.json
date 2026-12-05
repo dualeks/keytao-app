@@ -42,7 +42,20 @@
       "backgroundImage": "custom-8f75a438425e92b4c4ab56b7e1de1e8bf09664f4360ecdd7670dae871809d665",
       "key": {
         "cornerRadius": 8,
-        "shadowOffsetY": 1
+        "shadowOffsetY": 1,
+        "pressEffect": "glow",
+        "pressDuration": 130
+      },
+      "motion": {
+        "keyPressDuration": 105,
+        "panelTransitionDuration": 235,
+        "tabSwitchDuration": 190,
+        "popupEnterDuration": 150
+      },
+      "keyTypes": {
+        "enter": {
+          "pressOverlay": "sparkle"
+        }
       }
     }
   },
@@ -133,14 +146,6 @@
         },
         "keyClasses": {
           "accent": {
-            "background": "#DFD0E7E8",
-            "foreground": "#3A2746",
-            "hintForeground": "#513C60",
-            "borderColor": "#A58AABBC",
-            "pressedBackground": "#77528EFA",
-            "pressedForeground": "#FFF4FF"
-          },
-          "accentPunctuation": {
             "background": "#DFD0E7E8",
             "foreground": "#3A2746",
             "hintForeground": "#513C60",
@@ -245,14 +250,6 @@
         },
         "keyClasses": {
           "accent": {
-            "background": "#463349D5",
-            "foreground": "#F9F1FF",
-            "hintForeground": "#DCD2ED",
-            "borderColor": "#987CA6C0",
-            "pressedBackground": "#DAC2EFED",
-            "pressedForeground": "#36233E"
-          },
-          "accentPunctuation": {
             "background": "#463349D5",
             "foreground": "#F9F1FF",
             "hintForeground": "#DCD2ED",

@@ -311,27 +311,6 @@
               "green": 67,
               "red": 39
             }
-          },
-          "accentPunctuation": {
-            "background": {
-              "alpha": 242,
-              "blue": 83,
-              "green": 50,
-              "red": 33
-            },
-            "borderColor": {
-              "alpha": 107,
-              "blue": 217,
-              "green": 115,
-              "red": 59
-            },
-            "borderWidth": 1.0,
-            "pressedBackground": {
-              "alpha": 242,
-              "blue": 118,
-              "green": 67,
-              "red": 39
-            }
           }
         },
         "keyStates": {
@@ -542,7 +521,11 @@
         "blue": 54,
         "green": 45,
         "red": 36
-      }
+      },
+      "hideHorizontal": false,
+      "hideHorizontalEmbedded": false,
+      "hideVertical": false,
+      "hideVerticalEmbedded": false
     },
     "panel": {
       "background": {
@@ -1213,27 +1196,6 @@
               "green": 212,
               "red": 195
             }
-          },
-          "accentPunctuation": {
-            "background": {
-              "alpha": 242,
-              "blue": 244,
-              "green": 213,
-              "red": 196
-            },
-            "borderColor": {
-              "alpha": 153,
-              "blue": 217,
-              "green": 115,
-              "red": 59
-            },
-            "borderWidth": 1.0,
-            "pressedBackground": {
-              "alpha": 242,
-              "blue": 244,
-              "green": 212,
-              "red": 195
-            }
           }
         },
         "keyStates": {
@@ -1444,7 +1406,11 @@
         "blue": 255,
         "green": 246,
         "red": 241
-      }
+      },
+      "hideHorizontal": false,
+      "hideHorizontalEmbedded": false,
+      "hideVertical": false,
+      "hideVerticalEmbedded": false
     },
     "panel": {
       "background": {
@@ -1701,27 +1667,6 @@
                 "green": 255,
                 "red": 255
               },
-              "pressedBackground": {
-                "alpha": 242,
-                "blue": 127,
-                "green": 71,
-                "red": 36
-              }
-            },
-            "accentPunctuation": {
-              "background": {
-                "alpha": 242,
-                "blue": 95,
-                "green": 55,
-                "red": 28
-              },
-              "borderColor": {
-                "alpha": 107,
-                "blue": 217,
-                "green": 115,
-                "red": 59
-              },
-              "borderWidth": 1.0,
               "pressedBackground": {
                 "alpha": 242,
                 "blue": 127,
@@ -2078,27 +2023,6 @@
                 "green": 255,
                 "red": 255
               },
-              "pressedBackground": {
-                "alpha": 242,
-                "blue": 127,
-                "green": 71,
-                "red": 36
-              }
-            },
-            "accentPunctuation": {
-              "background": {
-                "alpha": 242,
-                "blue": 95,
-                "green": 55,
-                "red": 28
-              },
-              "borderColor": {
-                "alpha": 153,
-                "blue": 217,
-                "green": 115,
-                "red": 59
-              },
-              "borderWidth": 1.0,
               "pressedBackground": {
                 "alpha": 242,
                 "blue": 127,

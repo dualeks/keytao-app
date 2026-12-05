@@ -167,7 +167,6 @@ fn resolve_mobile_theme_for_platform(
     });
     mobile["keyboard"]["keyClasses"] = json!({
         "accent": soft_key,
-        "accentPunctuation": soft_key,
     });
     if overrides.pointer("/keyboard/key/foreground").is_none() {
         mobile["keyboard"]["keyClasses"]["accent"]["foreground"] =
@@ -533,7 +532,7 @@ fn ensure_derived_mobile_contrast(
             let bg = composite_over(bg, kb_bg);
             contrast_ratio(composite_over(fg, bg), bg) >= 4.5
         };
-        for (group, name) in [("keyTypes", "function"), ("keyClasses", "accentPunctuation")] {
+        for (group, name) in [("keyTypes", "function")] {
             let source = &overrides["keyboard"][group][name];
             if source.get("background").is_some() || source.get("foreground").is_some() {
                 continue;
@@ -561,10 +560,7 @@ fn ensure_derived_mobile_contrast(
         overrides.pointer("/keyboard/key/foreground"),
         rgba_value(&mobile["keyboard"]["key"]["foreground"]),
     ) {
-        for (group, name) in [
-            ("keyTypes", "function"),
-            ("keyClasses", "accentPunctuation"),
-        ] {
+        for (group, name) in [("keyTypes", "function")] {
             let source = &overrides["keyboard"][group][name];
             let Some(average) = gradient_average(&source["backgroundGradient"]) else {
                 continue;
@@ -688,8 +684,7 @@ fn ensure_derived_mobile_contrast(
 
 /// Resolve `key -> keyTypes -> keyClasses -> keyStates` for the current mode.
 ///
-/// Function subtypes inherit `function`; shift inherits `character`. If both
-/// built-in classes match, the more specific `accentPunctuation` applies last.
+/// Function subtypes inherit `function`; shift inherits `character`.
 /// States only override colors, and `shiftOn` only applies to a shift action.
 pub fn resolve_mobile_key_style(
     mobile: &Value,
@@ -740,28 +735,14 @@ pub fn resolve_mobile_key_style_at(
         merge(&mut style, &keyboard["keyTypes"][command]);
     }
     let accent = key.style.as_deref() == Some("accent");
-    let label = if ascii_mode {
-        key.ascii_label
-            .as_deref()
-            .or(key.ascii_value.as_deref())
-            .unwrap_or(&key.label)
-    } else {
-        &key.label
-    };
-    let punctuation = ["，", "。", ",", "."]
-        .iter()
-        .any(|item| *item == label || *item == value);
     if accent {
         merge(&mut style, &keyboard["keyClasses"]["accent"]);
-    }
-    if punctuation {
-        merge(&mut style, &keyboard["keyClasses"]["accentPunctuation"]);
     }
     merge_colors(&mut style, &keyboard["keyIds"][value]);
     if selected {
         let mut state = Map::new();
         overlay_colors(&mut state, &keyboard["keyStates"]["selected"]);
-        if function || accent || punctuation {
+        if function || accent {
             if let Some(background) = keyboard["keyStates"]["selected"].get("softBackground") {
                 state.insert("background".into(), background.clone());
             }
@@ -796,6 +777,10 @@ pub(crate) fn sanitize_mobile_number(field: &str, value: f64) -> Option<f64> {
         "shadowOffsetX" | "highlightOffsetX" | "highlightOffsetY" => (-4.0, 4.0),
         "shadowBlur" | "highlightBlur" => (0.0, 8.0),
         "pressDuration" => (0.0, 200.0),
+        "keyPressDuration" => (0.0, 250.0),
+        "panelTransitionDuration" => (0.0, 500.0),
+        "tabSwitchDuration" => (0.0, 400.0),
+        "popupEnterDuration" => (0.0, 350.0),
         "backgroundTextureScale" => (0.5, 2.0),
         "fontScale" | "hintFontScale" => (0.8, 1.3),
         "commentFontSize" => (9.0, 24.0),
@@ -1043,7 +1028,7 @@ mod tests {
             rgba_value(&keyboard["background"]).unwrap(),
             parse_color("#FFFFFF").unwrap(),
         );
-        for (group, name) in [("keyTypes", "function"), ("keyClasses", "accentPunctuation")] {
+        for (group, name) in [("keyTypes", "function")] {
             let key = &keyboard[group][name];
             assert!(
                 key.get("foreground").is_none(),
@@ -1528,7 +1513,7 @@ mod tests {
         assert_eq!(fill(&mobile, letter.clone(), true, false), pinned);
         let accent = json!({"label": "a", "style": "accent"});
         assert_eq!(fill(&mobile, accent, false, false), pinned);
-        assert_eq!(fill(&mobile, json!({"label": "，"}), false, false), pinned);
+        assert_eq!(fill(&mobile, json!({"label": "，"}), false, false), key_fill);
         assert_eq!(fill(&mobile, shift.clone(), false, false), key_fill);
         assert_eq!(fill(&mobile, shift.clone(), false, true), key_fill);
 
@@ -1655,10 +1640,7 @@ mod tests {
             rgba_value(&keyboard["background"]).unwrap(),
             parse_color("#FFFFFF").unwrap(),
         );
-        for (group, name) in [
-            ("keyTypes", "function"),
-            ("keyClasses", "accentPunctuation"),
-        ] {
+        for (group, name) in [("keyTypes", "function")] {
             let layer = &keyboard[group][name];
             let bg = composite_over(rgba_value(&layer["background"]).unwrap(), keyboard_bg);
             let fg = layer
@@ -2282,13 +2264,13 @@ mod tests {
     }
 
     #[test]
-    fn selectors_layer_and_only_current_mode_punctuation_matches() {
+    fn selectors_layer_and_punctuation_follows_key_style() {
         let mobile = theme(
             false,
             json!({"keyboard":{
                 "key":{"background":"#111111", "cornerRadius":5},
                 "keyTypes":{"character":{"background":"#222222"}},
-                "keyClasses":{"accent":{"background":"#333333"},"accentPunctuation":{"background":"#444444"}},
+                "keyClasses":{"accent":{"background":"#333333"}},
                 "keyStates":{"selected":{"background":"#555555","cornerRadius":20},"shiftOn":{"background":"#666666","cornerRadius":21}}
             }}),
         );
@@ -2296,7 +2278,7 @@ mod tests {
             key(json!({"label":"，", "asciiLabel":"a", "asciiValue":"a", "style":"accent"}));
         assert_eq!(
             resolve_mobile_key_style(&mobile, &key_spec, false, false, false)["background"],
-            color(parse_color("#444444").unwrap())
+            color(parse_color("#333333").unwrap())
         );
         assert_eq!(
             resolve_mobile_key_style(&mobile, &key_spec, true, false, false)["background"],
@@ -2322,7 +2304,7 @@ mod tests {
                 assert_eq!(
                     resolve_mobile_key_style(&mobile, &super::tests::key(key), false, false, false)
                         ["background"],
-                    color(parse_color("#444444").unwrap())
+                    color(parse_color("#222222").unwrap())
                 );
             }
         }
@@ -2335,7 +2317,7 @@ mod tests {
             for (key, soft) in [
                 (json!({"label":"a"}), false),
                 (json!({"label":"a","style":"accent"}), true),
-                (json!({"label":"."}), true),
+                (json!({"label":"."}), false),
                 (json!({"label":"space","action":{"type":"space"}}), true),
             ] {
                 let selected =
@@ -2362,6 +2344,10 @@ mod tests {
             ("fontScale", 0.8, 1.3),
             ("hintFontScale", 0.8, 1.3),
             ("pressDuration", 0.0, 200.0),
+            ("keyPressDuration", 0.0, 250.0),
+            ("panelTransitionDuration", 0.0, 500.0),
+            ("tabSwitchDuration", 0.0, 400.0),
+            ("popupEnterDuration", 0.0, 350.0),
             ("highlightBlur", 0.0, 8.0),
         ] {
             assert_eq!(sanitize_mobile_number(field, -1.0), Some(low));

@@ -272,6 +272,14 @@ component SkinTab
     onUpdateThemeField(editTarget, "pc.candidate.commentPosition", `"${pos}"`, "编码注释位置")
   action setPcSepVisible(on: bool)
     onUpdateThemeField(editTarget, "pc.candidate.separatorVisible", on ? "true" : "false", "候选分隔线")
+  action setPcNavHideHorizontal(on: bool)
+    onUpdateThemeField(editTarget, "pc.navigation.hideHorizontal", on ? "true" : "false", "横排非内嵌隐藏翻页")
+  action setPcNavHideHorizontalEmbedded(on: bool)
+    onUpdateThemeField(editTarget, "pc.navigation.hideHorizontalEmbedded", on ? "true" : "false", "横排内嵌隐藏翻页")
+  action setPcNavHideVertical(on: bool)
+    onUpdateThemeField(editTarget, "pc.navigation.hideVertical", on ? "true" : "false", "竖排非内嵌隐藏翻页")
+  action setPcNavHideVerticalEmbedded(on: bool)
+    onUpdateThemeField(editTarget, "pc.navigation.hideVerticalEmbedded", on ? "true" : "false", "竖排内嵌隐藏翻页")
   action editPcSepDraft(v: string)
     pcSepDraft = v
   action applyPcSepDraft
@@ -687,6 +695,28 @@ component SkinTab
     triggerPressFxDemo()
     onUpdateThemeField(editTarget, "mobile.keyboard.key.pressDuration", `${round(ms)}`, "按压时长")
 
+  action setMotionKeyPressDuration(ms: number)
+    onUpdateThemeField(editTarget, "mobile.keyboard.motion.keyPressDuration", `${round(ms)}`, "按键过渡时长")
+
+  action setMotionPanelTransitionDuration(ms: number)
+    onUpdateThemeField(editTarget, "mobile.keyboard.motion.panelTransitionDuration", `${round(ms)}`, "面板切换时长")
+
+  action setMotionTabSwitchDuration(ms: number)
+    onUpdateThemeField(editTarget, "mobile.keyboard.motion.tabSwitchDuration", `${round(ms)}`, "标签切换时长")
+
+  action setMotionPopupEnterDuration(ms: number)
+    onUpdateThemeField(editTarget, "mobile.keyboard.motion.popupEnterDuration", `${round(ms)}`, "弹窗入场时长")
+
+  action applyMotionPreset(pressMs: number, keyMs: number, panelMs: number, tabMs: number, popupMs: number)
+    pressFxDurationOverride = round(pressMs)
+    if pressMs > 0
+      triggerPressFxDemo()
+    onUpdateThemeField(editTarget, "mobile.keyboard.key.pressDuration", `${round(pressMs)}`, "特效时长")
+    onUpdateThemeField(editTarget, "mobile.keyboard.motion.keyPressDuration", `${round(keyMs)}`, "按键过渡时长")
+    onUpdateThemeField(editTarget, "mobile.keyboard.motion.panelTransitionDuration", `${round(panelMs)}`, "面板切换时长")
+    onUpdateThemeField(editTarget, "mobile.keyboard.motion.tabSwitchDuration", `${round(tabMs)}`, "标签切换时长")
+    onUpdateThemeField(editTarget, "mobile.keyboard.motion.popupEnterDuration", `${round(popupMs)}`, "弹窗入场时长")
+
   action editKeyPressColorDraft(v: string)
     keyPressColorDraft = v
 
@@ -904,9 +934,14 @@ component SkinTab
                           testId="candidate-panel-preview"
                           if preview.panelBgImageUri != ""
                             image preview.panelBgImageUri position="absolute" inset=0 width="100%" height="100%" object-fit="cover" opacity=0.45 testId="panel-bg-img"
-                          if preview.preedit != ""
-                            text preview.preedit color=preview.preeditColor font-size=(preview.fontSize - 1) font-weight=500
-                          if preview.separatorVisible and preview.preedit != ""
+                          if preview.preedit != "" and not imeUi.embeddedComposition
+                            row align-items="center" justify-content="space-between" gap=8 width="100%"
+                              text preview.preedit color=preview.preeditColor font-size=(preview.fontSize - 1) font-weight=500
+                              if preview.vertical and not preview.editor.pcNavHideVertical
+                                row gap=4 align-items="center"
+                                  text "‹" color=preview.candLabelColor font-size=(preview.fontSize + 2)
+                                  text "›" color=preview.candLabelColor font-size=(preview.fontSize + 2)
+                          if preview.separatorVisible and preview.preedit != "" and not imeUi.embeddedComposition
                             view width="100%" height=1 background-color=preview.separatorColor opacity=0.7
                           if preview.vertical
                             column gap=preview.panelGap
@@ -928,6 +963,10 @@ component SkinTab
                                     text item.text color=(item.selected ? preview.selFg : preview.candFg) font-size=preview.fontSize font-weight=(item.selected ? 600 : 400)
                                     if item.comment != ""
                                       text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 3)
+                              if imeUi.embeddedComposition and not preview.editor.pcNavHideVerticalEmbedded
+                                row gap=4 align-items="center"
+                                  text "‹" color=preview.candLabelColor font-size=(preview.fontSize + 2)
+                                  text "›" color=preview.candLabelColor font-size=(preview.fontSize + 2)
                           else
                             row gap=preview.panelGap align-items="center" flex-wrap="wrap"
                               for item in preview.items key=item.index
@@ -946,6 +985,10 @@ component SkinTab
                                     text item.text color=(item.selected ? preview.selFg : preview.candFg) font-size=preview.fontSize font-weight=(item.selected ? 600 : 400)
                                     if item.comment != ""
                                       text item.comment color=(item.selected ? preview.selCommentColor : preview.candCommentColor) font-size=(preview.fontSize - 3)
+                              if not (imeUi.embeddedComposition ? preview.editor.pcNavHideHorizontalEmbedded : preview.editor.pcNavHideHorizontal)
+                                row gap=4 align-items="center" padding-left=4
+                                  text "‹" color=preview.candLabelColor font-size=(preview.fontSize + 2)
+                                  text "›" color=preview.candLabelColor font-size=(preview.fontSize + 2)
 
                         button press=togglePreviewModeEn
                           background-color=preview.modeBg
@@ -1153,7 +1196,7 @@ component SkinTab
                 row gap=8 align-items="center" padding="10px 14px" border-radius=12 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder
                   text "重命名主题：" font-size=12 font-weight=600 color=p.ink
                   input value=renameThemeText input=editRenameTheme submit=commitRenameTheme placeholder="输入新主题名称" aria-label="新主题名称" flex=1 min-width=0
-                  button press=commitRenameTheme disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small"
+                  button press=commitRenameTheme disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small"
                     text "保存"
                   button press=cancelRenameTheme buttonStyle="bordered" -exact-control-size="small"
                     text "取消"
@@ -1256,7 +1299,7 @@ component SkinTab
                       row align-items="center" justify-content="space-between" gap=8
                         row gap=7 align-items="center"
                           view width=16 height=16 border-radius=5 background-color=(imeUi.accentColor != "" ? imeUi.accentColor : p.accent) border-width=1 border-style="solid" border-color=p.hairlineStrong
-                          text `强调色 (${imeUi.accentColor})` font-size=12 font-weight=600 color=p.ink
+                          text `强调色 (${imeUi.accentColor != "" ? imeUi.accentColor : "跟随主题"})` font-size=12 font-weight=600 color=p.ink
                         button press=onSetAccentColor("") disabled=busy
                           background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
                           text "恢复默认" font-size=10 color=p.muted
@@ -1397,6 +1440,22 @@ component SkinTab
                           input type="checkbox" switch checked=preview.editor.pcSeparatorVisible change=setPcSepVisible aria-label="预编辑分隔线"
 
                     column gap=7 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text "翻页按钮显示（竖排非内嵌在编码右侧，内嵌在底部）" font-size=12 font-weight=600 color=p.ink
+                      view display="grid" grid-template-columns="repeat(2, minmax(0, 1fr))" gap=8
+                        row align-items="center" justify-content="space-between" padding="7px 10px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text "横排 · 非内嵌隐藏" font-size=12 font-weight=600 color=p.ink
+                          input type="checkbox" switch checked=preview.editor.pcNavHideHorizontal change=setPcNavHideHorizontal aria-label="横排非内嵌隐藏翻页"
+                        row align-items="center" justify-content="space-between" padding="7px 10px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text "横排 · 内嵌隐藏" font-size=12 font-weight=600 color=p.ink
+                          input type="checkbox" switch checked=preview.editor.pcNavHideHorizontalEmbedded change=setPcNavHideHorizontalEmbedded aria-label="横排内嵌隐藏翻页"
+                        row align-items="center" justify-content="space-between" padding="7px 10px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text "竖排 · 非内嵌隐藏" font-size=12 font-weight=600 color=p.ink
+                          input type="checkbox" switch checked=preview.editor.pcNavHideVertical change=setPcNavHideVertical aria-label="竖排非内嵌隐藏翻页"
+                        row align-items="center" justify-content="space-between" padding="7px 10px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          text "竖排 · 内嵌隐藏" font-size=12 font-weight=600 color=p.ink
+                          input type="checkbox" switch checked=preview.editor.pcNavHideVerticalEmbedded change=setPcNavHideVerticalEmbedded aria-label="竖排内嵌隐藏翻页"
+
+                    column gap=7 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
                       text "候选框材质" font-size=12 font-weight=600 color=p.ink
                       row role="radiogroup" aria-label="候选框材质" accent-color=p.accent width="100%"
                         for mat in ["flat", "frosted", "liquid"] key=mat
@@ -1421,7 +1480,7 @@ component SkinTab
                     column gap=8 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
                       row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
                         text "候选框背景图片" font-size=12 font-weight=600 color=p.ink
-                        button press=onImportThemeBackground(editTarget, "pc.panel.backgroundImage", "") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="mini" testId="upload-pc-bg-img"
+                        button press=onImportThemeBackground(editTarget, "pc.panel.backgroundImage", "") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="mini" testId="upload-pc-bg-img"
                           text "上传本地图片…"
                       row gap=6 flex-wrap="wrap"
                         button press=setBgImagePreset("") disabled=busy
@@ -1456,7 +1515,7 @@ component SkinTab
                     row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
                       text "移动端键盘背景、图片与纹理" font-size=15 font-weight=700 color=p.ink
                       row gap=6 align-items="center"
-                        button press=onImportThemeBackground(editTarget, "mobile.keyboard.backgroundImage", "") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="mini" testId="upload-mobile-bg-img"
+                        button press=onImportThemeBackground(editTarget, "mobile.keyboard.backgroundImage", "") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="mini" testId="upload-mobile-bg-img"
                           text "上传背景图…"
                         if preview.editor.mobileBgImage != ""
                           button press=clearMobileBgImage disabled=busy buttonStyle="bordered" -exact-control-size="mini"
@@ -1683,17 +1742,28 @@ component SkinTab
                           text `高光模糊 ${preview.editor.keyHighlightBlur}` font-size=11 font-weight=600 color=p.muted
                           input type="range" value=preview.editor.keyHighlightBlur min=0 max=8 step=0.5 change=setKeyHighlightBlur accent-color=p.accent aria-label="高光模糊" width="100%"
 
-                // Canvas Engine v2 Card 3: Interactive Press Effects Editor (Mobile Scope)
+                // Canvas Engine v2 Card 3: Interactive Press Effects & Motion Timings Editor (Mobile Scope)
                 column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12 testId="diy-press-fx-card"
                   row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
                     column gap=2
-                      text "按键按压特效 (Press FX)" font-size=15 font-weight=700 color=p.ink
-                      text "修改任意特效会自动在上方手机键盘实时演示，也可直接点击预览键盘任意按键或右侧按钮试看" font-size=12 color=p.muted
+                      text "键盘动效与按键特效 (Motion & Press FX)" font-size=15 font-weight=700 color=p.ink
+                      text "默认非线性缓动曲线 · 修改任意特效会在上方手机键盘实时演示，也可直接点击预览按键或右侧按钮试看" font-size=12 color=p.muted
                     row gap=8 align-items="center"
                       row padding="3px 10px" border-radius=999 background-color=p.accentSoft
-                        text `时长 ${round(effPressDuration)} ms` font-size=11 font-weight=700 color=p.accent
-                      button press=triggerPressFxDemo buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="press-fx-demo-btn"
+                        text (effPressDuration <= 0 ? "动效已关闭" : `时长 ${round(effPressDuration)} ms`) font-size=11 font-weight=700 color=p.accent
+                      button press=triggerPressFxDemo buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="press-fx-demo-btn"
                         text "试按预览动效"
+
+                  row gap=6 align-items="center" flex-wrap="wrap"
+                    text "节奏预设" font-size=11 font-weight=600 color=p.muted
+                    button press=applyMotionPreset(0, 0, 0, 0, 0) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="motion-preset-off"
+                      text "关闭 (0ms)"
+                    button press=applyMotionPreset(60, 65, 140, 115, 90) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="motion-preset-snappy"
+                      text "利落"
+                    button press=applyMotionPreset(80, 95, 220, 180, 140) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="motion-preset-default"
+                      text "默认"
+                    button press=applyMotionPreset(150, 130, 300, 240, 190) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="motion-preset-smooth"
+                      text "舒缓"
 
                   view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=10
                     column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
@@ -1736,7 +1806,7 @@ component SkinTab
 
                   view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=10
                     column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                      text `按压动画时长 (${round(effPressDuration)} ms)` font-size=12 font-weight=600 color=p.ink
+                      text (effPressDuration <= 0 ? "特效动画时长 (已关闭)" : `特效动画时长 (${round(effPressDuration)} ms)`) font-size=12 font-weight=600 color=p.ink
                       input type="range" value=effPressDuration min=0 max=200 step=5 change=setPressDuration accent-color=p.accent aria-label="按压时长" testId="press-duration-slider" width="100%"
                     column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
                       row align-items="center" justify-content="space-between" gap=8
@@ -1753,6 +1823,20 @@ component SkinTab
                         button press=applyKeyPressColorDraft disabled=busy
                           background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="4px 9px"
                           text "应用" font-size=10 font-weight=600 color=p.ink
+
+                  view display="grid" grid-template-columns=(isWide ? "repeat(4, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
+                    column gap=4 padding="8px 10px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text (preview.editor.motionKeyPressDuration <= 0 ? "按键过渡 (关闭)" : `按键过渡 ${round(preview.editor.motionKeyPressDuration)} ms`) font-size=11 font-weight=600 color=p.muted
+                      input type="range" value=preview.editor.motionKeyPressDuration min=0 max=250 step=5 change=setMotionKeyPressDuration accent-color=p.accent aria-label="按键过渡时长" testId="motion-keypress-slider" width="100%"
+                    column gap=4 padding="8px 10px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text (preview.editor.motionPanelTransitionDuration <= 0 ? "面板切换 (关闭)" : `面板切换 ${round(preview.editor.motionPanelTransitionDuration)} ms`) font-size=11 font-weight=600 color=p.muted
+                      input type="range" value=preview.editor.motionPanelTransitionDuration min=0 max=500 step=10 change=setMotionPanelTransitionDuration accent-color=p.accent aria-label="面板切换时长" testId="motion-panel-slider" width="100%"
+                    column gap=4 padding="8px 10px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text (preview.editor.motionTabSwitchDuration <= 0 ? "标签切换 (关闭)" : `标签切换 ${round(preview.editor.motionTabSwitchDuration)} ms`) font-size=11 font-weight=600 color=p.muted
+                      input type="range" value=preview.editor.motionTabSwitchDuration min=0 max=400 step=10 change=setMotionTabSwitchDuration accent-color=p.accent aria-label="标签切换时长" testId="motion-tab-slider" width="100%"
+                    column gap=4 padding="8px 10px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text (preview.editor.motionPopupEnterDuration <= 0 ? "弹窗入场 (关闭)" : `弹窗入场 ${round(preview.editor.motionPopupEnterDuration)} ms`) font-size=11 font-weight=600 color=p.muted
+                      input type="range" value=preview.editor.motionPopupEnterDuration min=0 max=350 step=10 change=setMotionPopupEnterDuration accent-color=p.accent aria-label="弹窗入场时长" testId="motion-popup-slider" width="100%"
 
                 // Canvas Engine v2 Card 4: Mobile Toolbar & Candidate Bar Color Tokens
                 column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12 testId="diy-mobile-bars-card"
@@ -1870,7 +1954,7 @@ component SkinTab
                       row gap=8 justify-content="flex-end"
                         button press=toggleKbRawJson buttonStyle="bordered" -exact-control-size="small"
                           text "取消"
-                        button press=commitKbRawJson disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="kb-raw-json-save"
+                        button press=commitKbRawJson disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="kb-raw-json-save"
                           text "保存并应用 JSON"
                   else
                     // Two-pane desktop workbench: phone-proportioned key grid (left, max 400px) + inspector / layout settings (right)
@@ -1930,10 +2014,10 @@ component SkinTab
                             button role="radio" aria-checked=(kbEditPane == "layout") press=setKbEditPane("layout") testId="kb-pane-layout"
                               text "整体布局参数"
                           if kbEditPane == "key" and keyDraftLoaded
-                            button press=commitKeyChanges disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="kb-save-key-btn"
+                            button press=commitKeyChanges disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="kb-save-key-btn"
                               text "保存按键修改"
                           else if kbEditPane == "layout"
-                            button press=saveKbLayoutMeta disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="kb-save-meta"
+                            button press=saveKbLayoutMeta disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="kb-save-meta"
                               text "保存布局参数"
 
                         if kbEditPane == "layout"
@@ -2086,7 +2170,7 @@ component SkinTab
                 row gap=8 align-items="center" padding="10px 14px" border-radius=12 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder
                   text "重命名键盘布局：" font-size=12 font-weight=600 color=p.ink
                   input value=renameKbText input=editRenameKb submit=commitRenameKb placeholder="输入新键盘名称" aria-label="新键盘名称" flex=1 min-width=0
-                  button press=commitRenameKb disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small"
+                  button press=commitRenameKb disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small"
                     text "保存"
                   button press=cancelRenameKb buttonStyle="bordered" -exact-control-size="small"
                     text "取消"
@@ -2104,7 +2188,7 @@ component SkinTab
                           row padding="2px 6px" border-radius=999 background-color=p.successBg
                             text "推荐" font-size=10 font-weight=700 color=p.success
                         if kb.active
-                          row gap=3 align-items="center" padding="2px 7px" border-radius=999 background-color=p.accent
+                          row gap=3 align-items="center" padding="2px 7px" border-radius=999 background-color=p.accent color=p.accentFg
                             image "symbol:checkmark" width=10 height=10
                             text "当前" font-size=10 font-weight=700 color=p.accentFg
                     if kb.description != ""
@@ -2113,9 +2197,9 @@ component SkinTab
                     row gap=6 align-items="center" justify-content="space-between"
                       row gap=6 align-items="center" flex-wrap="wrap"
                         if not kb.active
-                          button press=onApplyKeyboard(kb.id) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId=`apply-kb-${kb.id}`
+                          button press=onApplyKeyboard(kb.id) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId=`apply-kb-${kb.id}`
                             text "应用"
-                        button press=openKbEditor(kb.id) disabled=busy buttonStyle=(editingKbId == kb.id ? "bordered-prominent" : "bordered") accent-color=p.accent -exact-control-size="small" testId=`edit-kb-${kb.id}`
+                        button press=openKbEditor(kb.id) disabled=busy buttonStyle=(editingKbId == kb.id ? "bordered-prominent" : "bordered") accent-color=p.accentProminent -exact-control-size="small" testId=`edit-kb-${kb.id}`
                           text (editingKbId == kb.id ? "编辑中" : "编辑布局")
                       button popovertarget=`kb-menu-${kb.id}` aria-label=`${kb.name} 键盘操作` buttonStyle="bordered" -exact-control-size="small"
                         image "symbol:more"
@@ -2146,7 +2230,7 @@ component SkinTab
                   text "主题文件导入 / 导出与分享串" font-size=15 font-weight=700 color=p.ink
                   text "支持直接读写 .json / .yaml 主题文件，或粘贴 `keytao-theme:...` 分享串跨设备同步。" font-size=12 color=p.muted
                 row gap=8 align-items="center" flex-wrap="wrap"
-                  button press=onImportThemeFile("", false) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="import-theme-file"
+                  button press=onImportThemeFile("", false) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="import-theme-file"
                     text "从本地文件导入主题…"
                   if preview.editor.themeId != ""
                     button press=onExportThemeFile(preview.editor.themeId) disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="export-theme-file"
@@ -2156,7 +2240,7 @@ component SkinTab
 
               textarea value=importShareText input=editImportShare placeholder="粘贴 keytao-theme:... 或 JSON 主题配置" aria-label="主题分享串" width="100%" height=110 testId="theme-import-input"
               row gap=10 align-items="center"
-                button press=submitImportTheme(false) disabled=(busy or importShareText.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="theme-import-copy"
+                button press=submitImportTheme(false) disabled=(busy or importShareText.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="theme-import-copy"
                   text "导入为新主题"
                 button press=submitImportTheme(true) disabled=(busy or importShareText.trim() == "") buttonStyle="bordered" -exact-control-size="small" testId="theme-import-overwrite"
                   text "覆盖同名主题"
@@ -2167,7 +2251,7 @@ component SkinTab
                   text "粘贴 `keytao-kb:...` 分享串或 `.keytao-keyboard.json` 内容，直接同步移动端键盘布局。" font-size=12 color=p.muted
                 textarea value=importKbShareText input=editImportKbShare placeholder="粘贴 keytao-kb:... 或 JSON 键盘布局配置" aria-label="键盘分享串" width="100%" height=96 testId="kb-import-share-input"
                 row gap=10 align-items="center"
-                  button press=submitImportKbShare(false) disabled=(busy or importKbShareText.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="kb-import-copy"
+                  button press=submitImportKbShare(false) disabled=(busy or importKbShareText.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="kb-import-copy"
                     text "导入为新键盘"
                   button press=submitImportKbShare(true) disabled=(busy or importKbShareText.trim() == "") buttonStyle="bordered" -exact-control-size="small" testId="kb-import-overwrite"
                     text "覆盖同名键盘"

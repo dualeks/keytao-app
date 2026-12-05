@@ -12,7 +12,10 @@ pc:
   candidate: {cornerRadius: 2, paddingX: 8, paddingY: 4, borderWidth: 1, labelSuffix: "·"}
 mobile:
   keyboard:
-    key: {cornerRadius: 4, shadowOffsetY: 0}
+    motion: {keyPressDuration: 90, panelTransitionDuration: 200, tabSwitchDuration: 160, popupEnterDuration: 130}
+    key: {cornerRadius: 4, shadowOffsetY: 0, pressEffect: sink, pressDuration: 95}
+    keyTypes:
+      enter: {pressOverlay: ink}
   candidateBar: {cornerRadius: 2}
 light:
   common: {accentColor: "#3F5C85", backgroundColor: "#F4F6FA"}

@@ -17,7 +17,10 @@ pc:
     separatorVisible: true
 mobile:
   keyboard:
-    key: {cornerRadius: 4, shadowOffsetY: 0}
+    motion: {keyPressDuration: 100, panelTransitionDuration: 220, tabSwitchDuration: 175, popupEnterDuration: 140}
+    key: {cornerRadius: 4, shadowOffsetY: 0, pressEffect: sink, pressDuration: 110}
+    keyTypes:
+      enter: {pressOverlay: ink}
   candidateBar: {cornerRadius: 3, selectedBorderWidth: 0}
 light:
   common: {accentColor: "#AA363E", backgroundColor: "#F8F4F3"}

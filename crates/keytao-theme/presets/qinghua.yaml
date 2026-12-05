@@ -5,7 +5,8 @@ meta:
   appearance: both
 mobile:
   keyboard:
-    key: {cornerRadius: 8, borderWidth: 1, highlightColor: "#FFFFFF66", highlightOffsetY: -1, pressEffect: ripple, pressDuration: 160}
+    motion: {keyPressDuration: 105, panelTransitionDuration: 240, tabSwitchDuration: 190, popupEnterDuration: 150}
+    key: {cornerRadius: 8, borderWidth: 1, highlightColor: "#FFFFFF66", highlightOffsetY: -1, pressEffect: ripple, pressDuration: 145}
     keyTypes:
       enter: {pressOverlay: ink}
 light:
@@ -29,7 +30,6 @@ light:
         enter: {background: "#1F4E9C", foreground: "#FFFFFF"}
       keyClasses:
         accent: {background: "#1F4E9C", foreground: "#FFFFFF", hintForeground: "#E4ECF8"}
-        accentPunctuation: {background: "#E4ECF8", foreground: "#163A7A"}
       keyStates:
         shiftOn: {foreground: "#163A7A"}
       toolbar: {foreground: "#163A7A", activeBackground: "#E4ECF8", selectedBackground: "#1F4E9C", pressedBackground: "#163A7A", selectedForeground: "#FFFFFF"}
@@ -55,7 +55,6 @@ dark:
         enter: {background: "#3D6BB3", foreground: "#FFFFFF"}
       keyClasses:
         accent: {background: "#7EA3E0", foreground: "#0E1A33", hintForeground: "#0E1A33"}
-        accentPunctuation: {background: "#263E6C", foreground: "#DCE6F7"}
       keyStates:
         shiftOn: {foreground: "#DCE6F7"}
       toolbar: {foreground: "#DCE6F7", activeBackground: "#263E6C", selectedBackground: "#7EA3E0", pressedBackground: "#A9C2EB", selectedForeground: "#0E1A33"}

@@ -136,10 +136,12 @@ fn draw_scheme_keycaps(args: &[Value], ctx: &Context2d, frame: &Frame) -> Result
         (ag as f64 * 0.66) as u8,
         (ab as f64 * 0.66) as u8
     );
-    let accent_fg = if relative_luminance(ar, ag, ab) > 0.48 {
-        "#0f172a"
-    } else {
+    let accent_fg = if contrast_ratio(ar, ag, ab, 255, 255, 255)
+        >= contrast_ratio(ar, ag, ab, 15, 23, 42)
+    {
         "#ffffff"
+    } else {
+        "#0f172a"
     };
 
     ctx.save();
@@ -259,10 +261,12 @@ fn draw_mini_keycap(args: &[Value], ctx: &Context2d, frame: &Frame) -> Result<bo
         (ag as f64 * 0.66) as u8,
         (ab as f64 * 0.66) as u8
     );
-    let accent_fg = if relative_luminance(ar, ag, ab) > 0.48 {
-        "#0f172a"
-    } else {
+    let accent_fg = if contrast_ratio(ar, ag, ab, 255, 255, 255)
+        >= contrast_ratio(ar, ag, ab, 15, 23, 42)
+    {
         "#ffffff"
+    } else {
+        "#0f172a"
     };
     let glyph: String = raw_glyph
         .chars()
@@ -502,6 +506,13 @@ fn relative_luminance(r: u8, g: u8, b: u8) -> f64 {
     0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 }
 
+fn contrast_ratio(r1: u8, g1: u8, b1: u8, r2: u8, g2: u8, b2: u8) -> f64 {
+    let l1 = relative_luminance(r1, g1, b1);
+    let l2 = relative_luminance(r2, g2, b2);
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
 #[derive(Debug)]
 struct PressFxAnimState {
     last_seq: u64,
@@ -518,9 +529,32 @@ fn press_fx_anim_state() -> &'static Mutex<PressFxAnimState> {
     })
 }
 
+/// Emphasized non-linear ease-out cubic-bezier(0.22, 1.0, 0.36, 1.0), matching
+/// Android `KeytaoMotion.easeOut`, iOS `KeyTaoMotion.easeOut`, and Flutter `_ease`.
 fn ease_out_cubic(t: f64) -> f64 {
-    let u = (1.0 - t.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-    1.0 - u * u * u
+    let x = t.clamp(0.0, 1.0);
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    const X1: f64 = 0.22;
+    const Y1: f64 = 1.0;
+    const X2: f64 = 0.36;
+    const Y2: f64 = 1.0;
+    let mut u = x;
+    for _ in 0..6 {
+        let inv = 1.0 - u;
+        let bx = 3.0 * inv * inv * u * X1 + 3.0 * inv * u * u * X2 + u * u * u;
+        let dx = 3.0 * inv * inv * X1 + 6.0 * inv * u * (X2 - X1) + 3.0 * u * u * (1.0 - X2);
+        if dx.abs() < 1e-6 {
+            break;
+        }
+        u = (u - (bx - x) / dx).clamp(0.0, 1.0);
+    }
+    let inv = 1.0 - u;
+    (3.0 * inv * inv * u * Y1 + 3.0 * inv * u * u * Y2 + u * u * u).clamp(0.0, 1.0)
 }
 
 fn hsv_to_rgb(h_deg: f64, s: f64, v: f64) -> (u8, u8, u8) {

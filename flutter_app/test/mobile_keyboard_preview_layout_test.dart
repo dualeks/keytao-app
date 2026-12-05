@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/ui/candidate_panel_preview.dart';
+import 'package:keytao/src/ui/mobile_keyboard_preview.dart';
 import 'package:keytao/src/ui/theme.dart';
 
 import 'view_fixture.dart';
@@ -149,4 +150,55 @@ void main() {
     expect(toolbarPositions, isNotEmpty);
     expect(toolbarPositions, everyElement(0));
   }, variant: platform);
+
+  testWidgets(
+    'punctuation labels use default key background unless style is accent',
+    (tester) async {
+      configureScreen(tester);
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: BridgePlatform.android,
+          home: FScaffold(
+            childPad: false,
+            child: MobileKeyboardPreview(
+              theme: theme,
+              schemeName: '键道6',
+              layoutOverride: const {
+                'rows': [
+                  [
+                    {'label': 'a', 'value': 'a'},
+                    {'label': ',', 'value': ','},
+                    {'label': '.', 'value': '.'},
+                    {'label': '，', 'value': '，'},
+                    {'label': '。', 'value': '。'},
+                    {'label': '!', 'value': '!', 'style': 'accent'},
+                  ],
+                ],
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Color? keyColor(String label) =>
+          (tester
+                      .widget<Container>(
+                        find.byKey(ValueKey('keyboard-preview-key-$label')),
+                      )
+                      .decoration
+                  as BoxDecoration?)
+              ?.color;
+
+      final plainColor = keyColor('a');
+      final accentColor = keyColor('!');
+      expect(plainColor, isNotNull);
+      expect(accentColor, isNotNull);
+      expect(accentColor, isNot(plainColor));
+      for (final label in const [',', '.', '，', '。']) {
+        expect(keyColor(label), plainColor, reason: 'label "$label"');
+      }
+    },
+    variant: platform,
+  );
 }

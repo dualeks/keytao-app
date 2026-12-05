@@ -5,6 +5,7 @@ meta:
   appearance: both
 mobile:
   keyboard:
+    motion: {keyPressDuration: 100, panelTransitionDuration: 220, tabSwitchDuration: 180, popupEnterDuration: 140}
     background: "#E4E9F0"
     key:
       background: "#E4E9F0"
@@ -18,12 +19,14 @@ mobile:
       highlightOffsetX: -2
       highlightOffsetY: -2
       highlightBlur: 2
+      pressEffect: sink
+      pressNeighbors: shrink
+      pressDuration: 115
     keyTypes:
       function: {background: "#E4E9F0"}
       enter: {background: "#E4E9F0", foreground: "#2F5BBF", hintForeground: "#2F5BBF"}
     keyClasses:
       accent: {background: "#E4E9F0"}
-      accentPunctuation: {background: "#E4E9F0"}
 light:
   common: {backgroundColor: "#E4E9F0", accentColor: "#2F5BBF"}
 dark:
@@ -37,4 +40,3 @@ dark:
         enter: {background: "#2B3038", foreground: "#8AB0FF", hintForeground: "#8AB0FF"}
       keyClasses:
         accent: {background: "#2B3038"}
-        accentPunctuation: {background: "#2B3038"}

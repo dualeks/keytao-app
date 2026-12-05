@@ -324,10 +324,10 @@ component LibraryTab
                 if summary.accountName == ""
                   button press=onOpenExternalUrl("https://keytao.rea.ink/register") buttonStyle="bordered" -exact-control-size="small" testId="register-account-btn"
                     text "注册账号"
-                  button press=toggleAccountExpanded buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="account-expand-btn"
+                  button press=toggleAccountExpanded buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="account-expand-btn"
                     text (accountExpanded ? "收起登录 ▴" : "登录账号 ▾")
                 else
-                  button press=onSyncUserDict disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="sync-cloud-dict"
+                  button press=onSyncUserDict disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="sync-cloud-dict"
                     text "同步云词库"
                   button press=toggleAccountExpanded buttonStyle="bordered" -exact-control-size="small" testId="account-expand-btn"
                     text (accountExpanded ? "收起 ▴" : "账号与同步 ▾")
@@ -337,7 +337,7 @@ component LibraryTab
                 text `待确认词库删除（本地 ${pendingSync.localCount} / 云端 ${pendingSync.serverCount}）` font-size=12 font-weight=700 color=p.warning
                 text pendingSync.summary font-size=11 color=p.ink line-height=1.4
                 row gap=8 align-items="center"
-                  button press=onConfirmUserDictSync(true) disabled=busy buttonStyle="bordered-prominent" accent-color=p.danger -exact-control-size="mini" testId="confirm-sync-deletions"
+                  button press=onConfirmUserDictSync(true) disabled=busy buttonStyle="bordered-prominent" accent-color=p.dangerProminent -exact-control-size="mini" testId="confirm-sync-deletions"
                     text "确认执行删除同步"
                   button press=onConfirmUserDictSync(false) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="cancel-sync-deletions"
                     text "取消保留"
@@ -348,7 +348,7 @@ component LibraryTab
                   row gap=8 align-items="center" flex-wrap="wrap"
                     input value=loginName input=editLoginName placeholder="用户名 / 邮箱" aria-label="用户名" testId="login-name" flex=1 min-width=160
                     input type="password" value=loginPass input=editLoginPass submit=submitLogin placeholder="密码" aria-label="密码" testId="login-pass" flex=1 min-width=160
-                    button press=submitLogin disabled=(busy or loginName.trim() == "" or loginPass == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="login-submit"
+                    button press=submitLogin disabled=(busy or loginName.trim() == "" or loginPass == "") buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="login-submit"
                       text "登录键道账号"
                 else
                   view display="grid" grid-template-columns=(isCompact ? "repeat(2, minmax(0, 1fr))" : "repeat(4, minmax(0, 1fr))") gap=8
@@ -390,7 +390,7 @@ component LibraryTab
                           column flex=1 min-width=0 gap=1
                             text `${draft.schemaId} · ${draft.itemCount} 条词条` font-size=11 font-weight=600 color=p.ink
                             text draft.summary font-size=10 color=p.muted
-                          button press=onSubmitContributionDraft(draft.index) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="mini" testId=`submit-draft-${draft.index}`
+                          button press=onSubmitContributionDraft(draft.index) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="mini" testId=`submit-draft-${draft.index}`
                             text "提交草稿"
 
           // =========================================================
@@ -417,14 +417,14 @@ component LibraryTab
                   input value=draftWord input=editWord submit=submitAdd placeholder="输入词语" aria-label="新词语" testId="add-word-text" flex=1 min-width=140
                   input value=draftCode input=editCode submit=submitAdd placeholder="编码" aria-label="新编码" testId="add-word-code" width="8rem"
                   input value=draftWeight input=editWeight submit=submitAdd placeholder="权重（可选）" aria-label="权重" width="6rem"
-                  button press=submitAdd disabled=(busy or draftWord.trim() == "" or draftCode.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="add-word-btn"
+                  button press=submitAdd disabled=(busy or draftWord.trim() == "" or draftCode.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="add-word-btn"
                     text "添加词条"
                 text `写入方案 ${effectivePkg} 用户词表，完成后点击右上角「部署词库」生效` font-size=11 color=p.muted
               else if wordTab == "batch"
                 textarea value=batchText input=editBatch placeholder="每行一条，支持 Rime 格式（词语<Tab/空格>编码 [权重]）" aria-label="批量自造词" width="100%" height=76 testId="batch-words-input"
                 row align-items="center" justify-content="space-between" gap=8
                   text `批量写入方案 ${effectivePkg} 用户词表` font-size=11 color=p.muted
-                  button press=submitBatch disabled=(busy or batchText.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="batch-words-submit"
+                  button press=submitBatch disabled=(busy or batchText.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="batch-words-submit"
                     text "批量导入自造词"
               else
                 row width="100%" align-items="center"
@@ -465,7 +465,7 @@ component LibraryTab
                   button press=clearSelectedWords buttonStyle="bordered" -exact-control-size="small"
                     text `清空勾选 (${selectedWordCount})`
                 if summary.accountName != "" and isOfficialKeytao and userWords.length > 0
-                  button press=prepareSelectedOrAllSubmission disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="prepare-word-submission"
+                  button press=prepareSelectedOrAllSubmission disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="prepare-word-submission"
                     text (selectedWordCount > 0 ? `提交已选 (${selectedWordCount} 条)` : "提交加词平台")
 
             // Online Word Platform Submission Preview & Confirm Panel
@@ -478,7 +478,7 @@ component LibraryTab
                   row gap=8 align-items="center"
                     button press=onClearSubmissionPreview disabled=busy buttonStyle="bordered" -exact-control-size="small"
                       text "取消"
-                    button press=onConfirmWordSubmission disabled=(busy or not submissionPreview.ready) buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="confirm-word-submission"
+                    button press=onConfirmWordSubmission disabled=(busy or not submissionPreview.ready) buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="confirm-word-submission"
                       text `确认提交 (${submissionPreview.readyCount} 条)`
                 if submissionPreview.details.length > 0
                   column gap=4 padding="8px 10px" border-radius=8 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline
@@ -491,7 +491,7 @@ component LibraryTab
                 input value=editWordVal input=changeEditWord placeholder="词语" aria-label="编辑词语" width="8rem"
                 input value=editCodeVal input=changeEditCode placeholder="编码" aria-label="编辑编码" width="7rem"
                 input value=editWeightVal input=changeEditWeight placeholder="权重" aria-label="编辑权重" width="5rem"
-                button press=commitEditWord disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small"
+                button press=commitEditWord disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small"
                   text "保存"
                 button press=cancelEditWord buttonStyle="bordered" -exact-control-size="small"
                   text "取消"
@@ -631,7 +631,7 @@ component LibraryTab
 
                 row gap=8 align-items="center" flex-wrap="wrap"
                   input value=chainInsertWord input=editChainInsertWord submit=submitChainInsert placeholder=`向编码 ${chainCode} 插入新词语…` aria-label="向同码链插入新词" testId="chain-insert-input" flex=1 min-width=160
-                  button press=submitChainInsert disabled=(busy or chainInsertWord.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="chain-insert-btn"
+                  button press=submitChainInsert disabled=(busy or chainInsertWord.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="chain-insert-btn"
                     text "插入到词链"
 
             if recodeOrigWord != ""
@@ -654,7 +654,7 @@ component LibraryTab
                 row gap=8 align-items="center" flex-wrap="wrap"
                   input value=recodeNewWord input=editRecodeWord placeholder="新词语" aria-label="替换词语" flex=1 min-width=120
                   input value=recodeNewCode input=editRecodeCode placeholder="新编码" aria-label="新编码" width="9rem"
-                  button press=commitRecode disabled=(busy or recodeNewCode.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="dict-recode-save"
+                  button press=commitRecode disabled=(busy or recodeNewCode.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="dict-recode-save"
                     text "保存改码"
 
             if dictPage.rows.length == 0

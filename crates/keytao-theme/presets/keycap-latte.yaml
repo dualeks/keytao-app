@@ -6,6 +6,7 @@ meta:
 
 mobile:
   keyboard:
+    motion: {keyPressDuration: 95, panelTransitionDuration: 210, tabSwitchDuration: 170, popupEnterDuration: 135}
     key:
       cornerRadius: 6
       shadowOffsetY: 4
@@ -14,6 +15,9 @@ mobile:
       fontWeight: semibold
       highlightColor: "#FFFFFF40"
       highlightOffsetY: -1
+      pressEffect: bounce
+      pressNeighbors: avoid
+      pressDuration: 115
     keyRows:
       "0": {highlightColor: "#FFFFFF59"}
       "2": {highlightColor: "#FFFFFF29"}
@@ -55,7 +59,6 @@ light:
         enter: {background: "#C55026", foreground: "#FFFFFF", hintForeground: "#FFFFFF", pressedBackground: "#AB4320", pressedForeground: "#FFFFFF"}
       keyClasses:
         accent: {background: "#7A5C46", foreground: "#F4EBDD", hintForeground: "#F4EBDD", pressedBackground: "#644A38", pressedForeground: "#F4EBDD"}
-        accentPunctuation: {background: "#CDBBA0"}
       keyStates:
         selected: {background: "#CDBBA0", foreground: "#3A2A20", hintForeground: "#3A2A20", pressedBackground: "#C0AB8D", pressedForeground: "#3A2A20"}
         shiftOn: {background: "#CDBBA0", foreground: "#3A2A20", hintForeground: "#3A2A20", pressedBackground: "#C0AB8D", pressedForeground: "#3A2A20"}
@@ -108,7 +111,6 @@ dark:
         enter: {background: "#4FD1A5", foreground: "#0B1F18", hintForeground: "#0B1F18", pressedBackground: "#3DBA90", pressedForeground: "#0B1F18"}
       keyClasses:
         accent: {background: "#24242A", foreground: "#BDBDC6", pressedBackground: "#19191D", pressedForeground: "#BDBDC6"}
-        accentPunctuation: {background: "#494950"}
       keyStates:
         selected: {background: "#494950", foreground: "#ECECEC", hintForeground: "#BDBDC6", pressedBackground: "#2A2A31", pressedForeground: "#ECECEC"}
         shiftOn: {background: "#494950", foreground: "#4FD1A5", pressedBackground: "#2A2A31", pressedForeground: "#4FD1A5"}

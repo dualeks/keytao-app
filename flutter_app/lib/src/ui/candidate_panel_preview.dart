@@ -566,12 +566,21 @@ class CandidatePanelPreview extends StatelessWidget {
         ? _candidates.length
         : this.candidates.length;
     final visibleCount = math.min(candidateCount, sourceCount);
-    final showPrevious = editorPreview && !vertical;
+    final embedded = !showPreedit;
+    final hideNav = vertical
+        ? (embedded
+              ? navigation['hideVerticalEmbedded'] == true
+              : navigation['hideVertical'] == true)
+        : (embedded
+              ? navigation['hideHorizontalEmbedded'] == true
+              : navigation['hideHorizontal'] == true);
+    final showPrevious = !hideNav && editorPreview && !vertical;
     final showNext =
-        editorPreview ||
-        (usesSample
-            ? sourceCount > candidateCount
-            : sourceCount >= candidateCount);
+        !hideNav &&
+        (editorPreview ||
+            (usesSample
+                ? sourceCount > candidateCount
+                : sourceCount >= candidateCount));
     final previewCandidates = List.generate(visibleCount, (index) {
       final candidate = usesSample
           ? (text: _candidates[index], comment: _comments[index])
@@ -850,9 +859,12 @@ class CandidatePanelPreview extends StatelessWidget {
     }
     final showSeparators = option['separatorVisible'] == true;
     final navCount = (showPrevious ? 1 : 0) + (showNext ? 1 : 0);
+    final navInHeader = vertical && showPreedit && navCount > 0;
+    final navTotalWidth =
+        navSize * navCount + gap * math.max(0, navCount - 1);
     final separatorCount = showSeparators ? math.max(0, visibleCount - 1) : 0;
     final candidateWidth = vertical
-        ? math.max(maxOptionWidth, showNext ? navSize : 0.0)
+        ? math.max(maxOptionWidth, navInHeader ? 0.0 : navTotalWidth)
         : widths.reduce((a, b) => a + b) +
               gap * (visibleCount + navCount + separatorCount - 1) +
               separatorCount +
@@ -882,17 +894,37 @@ class CandidatePanelPreview extends StatelessWidget {
               ),
             ),
           );
+    final navHighlight = highlightPath?.startsWith('pc.navigation.') ?? false;
+    Widget navWidget(Widget child) => themePreviewOutline(child, navHighlight);
+    final navCluster = navCount == 0
+        ? null
+        : navWidget(
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (showPrevious) arrow('‹', '上一页'),
+                if (showPrevious && showNext) SizedBox(width: gap),
+                if (showNext) arrow('›', '下一页'),
+              ],
+            ),
+          );
     final items = <Widget>[
       for (var index = 0; index < candidates.length; index++) ...[
         if (index > 0) separator ?? SizedBox(width: gap, height: gap),
         candidates[index],
       ],
-      if (showPrevious) ...[SizedBox(width: gap), arrow('‹', '上一页')],
-      if (showNext) ...[SizedBox(width: gap, height: gap), arrow('›', '下一页')],
+      if (!navInHeader && navCluster != null) ...[
+        SizedBox(width: gap, height: gap),
+        navCluster,
+      ],
     ];
-    final naturalWidth = showPreedit
-        ? math.max(candidateWidth, measure(preeditText, preeditStyle).width)
-        : candidateWidth;
+    final preeditMeasuredWidth = measure(preeditText, preeditStyle).width;
+    final headerMinWidth = showPreedit
+        ? (navInHeader
+              ? preeditMeasuredWidth + gap + navTotalWidth
+              : preeditMeasuredWidth)
+        : 0.0;
+    final naturalWidth = math.max(candidateWidth, headerMinWidth);
     final candidateList = Flex(
       key: const ValueKey('candidate-preview-candidates'),
       direction: vertical ? Axis.vertical : Axis.horizontal,
@@ -979,17 +1011,46 @@ class CandidatePanelPreview extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (showPreedit) ...[
-                          themePreviewOutline(
-                            edit(
-                              'pc.font.preeditSize',
-                              previewText(
-                                preeditText,
-                                preeditStyle,
-                                semanticsLabel: '预编辑 $preeditText',
+                          if (navInHeader && navCluster != null)
+                            SizedBox(
+                              width: naturalWidth,
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Flexible(
+                                    child: themePreviewOutline(
+                                      edit(
+                                        'pc.font.preeditSize',
+                                        previewText(
+                                          preeditText,
+                                          preeditStyle,
+                                          semanticsLabel: '预编辑 $preeditText',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      highlightPath == 'pc.font.preeditSize',
+                                    ),
+                                  ),
+                                  SizedBox(width: gap),
+                                  navCluster,
+                                ],
                               ),
+                            )
+                          else
+                            themePreviewOutline(
+                              edit(
+                                'pc.font.preeditSize',
+                                previewText(
+                                  preeditText,
+                                  preeditStyle,
+                                  semanticsLabel: '预编辑 $preeditText',
+                                ),
+                              ),
+                              highlightPath == 'pc.font.preeditSize',
                             ),
-                            highlightPath == 'pc.font.preeditSize',
-                          ),
                           SizedBox(height: _metric(panel, 'preeditGap')),
                         ],
                         if (alignStackedRow)

@@ -520,11 +520,11 @@ internal class KeytaoPressNeighbors {
                 }
                 Effect.DOMINO -> {
                     val t = ((elapsed - falloffOrDelay) / (.4f * lifetime)).coerceIn(0f, 1f)
-                    if (t < .4f) t / .4f else (1f - t) / .6f
+                    if (t < .4f) pressEase(t / .4f) else 1f - pressEase((t - .4f) / .6f)
                 }
                 Effect.WAVE -> {
-                    val t = (elapsed - falloffOrDelay) / 90f
-                    minOf(t, 2f - t).coerceIn(0f, 1f)
+                    val t = ((elapsed - falloffOrDelay) / 90f).coerceIn(0f, 2f)
+                    if (t < 1f) pressEase(t) else 1f - pressEase(t - 1f)
                 }
             }
         }
@@ -830,9 +830,12 @@ internal class KeytaoPressFx(private val view: View) {
                     canvas.restoreToCount(checkpoint)
                 }
             }
-            KeytaoPressOverlay.BUBBLE -> drawBurstText(
-                canvas, burst, burst.centerX, burst.centerY - 40f * t * density, pressMix(1f, 1.4f, t),
-            )
+            KeytaoPressOverlay.BUBBLE -> {
+                val ease = pressEase(t)
+                drawBurstText(
+                    canvas, burst, burst.centerX, burst.centerY - 40f * ease * density, pressMix(1f, 1.4f, ease),
+                )
+            }
             KeytaoPressOverlay.WAVE -> {
                 fxPaint.style = Paint.Style.STROKE
                 fxPaint.strokeWidth = 3f * density
@@ -985,10 +988,7 @@ internal fun pressLifetime(duration: Float, multiplier: Float): Float = (duratio
 private fun pressProgress(elapsed: Long, duration: Float): Float =
     if (duration > 0f) (elapsed / duration).coerceIn(0f, 1f) else 1f
 
-private fun pressEase(t: Float): Float {
-    val u = 1f - t
-    return 1f - u * u * u
-}
+private fun pressEase(t: Float): Float = KeytaoMotion.easeOut(t)
 
 private fun pressBack(t: Float): Float {
     val u = t - 1f

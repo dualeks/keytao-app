@@ -100,7 +100,6 @@ pub(crate) fn material_you_source(palette_json: &str) -> Result<ThemeSource, Str
                 },
                 "keyClasses": {
                     "accent": tonal_key,
-                    "accentPunctuation": {"background": key_background, "foreground": foreground},
                 },
                 "keyStates": {"shiftOn": {
                     "background": shade("accent1_100", "accent1_700"),

@@ -143,6 +143,34 @@ pub(crate) fn package_logo_uri(
     String::new()
 }
 
+/// Encodes a scheme logo PNG/ICO file from disk to a compact `data:image/png;base64,...` URI.
+pub(crate) fn logo_file_to_data_uri(path: &Path) -> String {
+    file_to_data_uri(path, 128)
+}
+
+/// Synchronously reads an already-cached remote scheme logo PNG from
+/// `{cache_dir}/remote-scheme-logos-v1/{scheme_key}/logo.png` (if present).
+pub(crate) fn cached_remote_scheme_logo_uri(
+    core: &keytao_app_core::Core,
+    scheme_key: &str,
+) -> String {
+    let trimmed = scheme_key.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return String::new();
+    }
+    let path = core
+        .env()
+        .cache_dir
+        .join("remote-scheme-logos-v1")
+        .join(trimmed)
+        .join("logo.png");
+    file_to_data_uri(&path, 128)
+}
+
 /// Real theme background image resolved from `<root>/theme-backgrounds/<id>.png`.
 pub(crate) fn theme_background_uri(root: &Path, bg_id: &str, max_dim: u32) -> String {
     let trimmed = bg_id.trim();
@@ -155,4 +183,30 @@ pub(crate) fn theme_background_uri(root: &Path, bg_id: &str, max_dim: u32) -> St
     }
     let path = root.join("theme-backgrounds").join(format!("{trimmed}.png"));
     file_to_data_uri(&path, max_dim)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_remote_logo_reads_png_from_remote_cache_namespace() {
+        let dir = std::env::temp_dir().join(format!(
+            "keytao-exact-remote-logo-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let logo_dir = dir.join("remote-scheme-logos-v1").join("xmjd");
+        fs::create_dir_all(&logo_dir).unwrap();
+        let logo_path = logo_dir.join("logo.png");
+        fs::write(&logo_path, APP_ICON_PNG).unwrap();
+
+        let uri = file_to_data_uri(&logo_path, 128);
+        assert!(
+            uri.starts_with("data:image/png;base64,"),
+            "expected png data uri, got: {uri}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

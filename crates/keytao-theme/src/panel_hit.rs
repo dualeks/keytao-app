@@ -66,6 +66,8 @@ pub struct PanelGeometry<'a> {
     pub nav_button: f32,
     pub can_go_previous: bool,
     pub can_go_next: bool,
+    /// Optional top-right header placement `(right_x, center_y)` for vertical non-embedded mode.
+    pub header_nav: Option<(f32, f32)>,
 }
 
 /// Allocate measured row widths, including each item's own padding. The available
@@ -180,21 +182,48 @@ pub fn layout(g: &PanelGeometry) -> PanelHitAreas {
             x += width + g.gap;
         }
     }
-    if !g.vertical {
-        x += g.gap;
-    }
-    let button = |x| PanelRect {
-        x,
-        y,
-        width: g.nav_button,
-        height: g.nav_button,
-    };
-    if g.can_go_previous {
-        areas.previous_page = Some(button(x));
-        x += g.nav_button + g.gap;
-    }
-    if g.can_go_next {
-        areas.next_page = Some(button(x));
+    if let Some((right_x, center_y)) = g.header_nav {
+        let nav_count = usize::from(g.can_go_previous) + usize::from(g.can_go_next);
+        if nav_count > 0 {
+            let total_w =
+                nav_count as f32 * g.nav_button + nav_count.saturating_sub(1) as f32 * g.gap;
+            let mut nav_x = (right_x - total_w).max(g.pad_x);
+            let nav_y = center_y - g.nav_button * 0.5;
+            if g.can_go_previous {
+                areas.previous_page = Some(PanelRect {
+                    x: nav_x,
+                    y: nav_y,
+                    width: g.nav_button,
+                    height: g.nav_button,
+                });
+                nav_x += g.nav_button + g.gap;
+            }
+            if g.can_go_next {
+                areas.next_page = Some(PanelRect {
+                    x: nav_x,
+                    y: nav_y,
+                    width: g.nav_button,
+                    height: g.nav_button,
+                });
+            }
+        }
+    } else {
+        if !g.vertical {
+            x += g.gap;
+        }
+        let button = |x| PanelRect {
+            x,
+            y,
+            width: g.nav_button,
+            height: g.nav_button,
+        };
+        if g.can_go_previous {
+            areas.previous_page = Some(button(x));
+            x += g.nav_button + g.gap;
+        }
+        if g.can_go_next {
+            areas.next_page = Some(button(x));
+        }
     }
     areas
 }
@@ -349,6 +378,7 @@ mod tests {
             nav_button: 20.0 * scale,
             can_go_previous: false,
             can_go_next: next,
+            header_nav: None,
         })
     }
 
@@ -388,6 +418,7 @@ mod tests {
             nav_button: 20.0,
             can_go_previous: true,
             can_go_next: true,
+            header_nav: None,
         });
         assert_eq!(areas.click_at(20.0, 20.0), Some(PanelClick::Candidate(0)));
         assert_eq!(areas.click_at(20.0, 40.0), None); // gap 38..42
@@ -412,11 +443,34 @@ mod tests {
             nav_button: 20.0,
             can_go_previous: false,
             can_go_next: true,
+            header_nav: None,
         });
         assert_eq!(areas.click_at(20.0, 37.0), Some(PanelClick::Candidate(0)));
         assert_eq!(areas.click_at(20.0, 40.0), None);
         assert_eq!(areas.click_at(20.0, 91.0), Some(PanelClick::Candidate(1)));
         assert_eq!(areas.click_at(20.0, 96.0), Some(PanelClick::NextPage));
+    }
+
+    #[test]
+    fn vertical_header_nav_places_paging_buttons_top_right() {
+        let areas = layout(&PanelGeometry {
+            vertical: true,
+            pad_x: 10.0,
+            top: 38.0,
+            gap: 4.0,
+            option_widths: &[120.0, 120.0],
+            option_heights: None,
+            option_height: 30.0,
+            nav_button: 20.0,
+            can_go_previous: true,
+            can_go_next: true,
+            header_nav: Some((130.0, 20.0)),
+        });
+        // Total nav width = 20 + 4 + 20 = 44; right_x = 130 => prev x 86..106, next x 110..130, y 10..30.
+        assert_eq!(areas.click_at(90.0, 20.0), Some(PanelClick::PreviousPage));
+        assert_eq!(areas.click_at(115.0, 20.0), Some(PanelClick::NextPage));
+        assert_eq!(areas.click_at(108.0, 20.0), None);
+        assert_eq!(areas.click_at(20.0, 45.0), Some(PanelClick::Candidate(0)));
     }
 
     #[test]

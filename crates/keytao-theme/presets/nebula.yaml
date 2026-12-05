@@ -8,15 +8,16 @@ common:
   accentColor: "#7C3AED"
 mobile:
   keyboard:
+    motion: {keyPressDuration: 115, panelTransitionDuration: 250, tabSwitchDuration: 200, popupEnterDuration: 160}
     backgroundGradientAngle: 135
     key:
       shadowOffsetY: 0
       borderWidth: 1
       borderColor: "#FFFFFF2E"
       pressEffect: glow
-      pressDuration: 160
+      pressDuration: 150
     keyTypes:
-      enter: {backgroundGradientAngle: 135}
+      enter: {backgroundGradientAngle: 135, pressOverlay: stars}
   candidateBar:
     background: transparent
     itemBackground: transparent
@@ -51,7 +52,6 @@ light:
         enter: {background: "#7C3AED", backgroundGradient: ["#8445F0", "#5F22CF"], foreground: "#FFFFFF", hintForeground: "#FFFFFF", pressedBackground: "#6725D4", pressedForeground: "#FFFFFF"}
       keyClasses:
         accent: {background: "#E1D8FA"}
-        accentPunctuation: {background: "#E1D8FA"}
       keyStates:
         selected: {background: "#D3C3F7", foreground: "#1B2440", hintForeground: "#3A4867", pressedBackground: "#CBB8F1", pressedForeground: "#1B2440"}
         shiftOn: {background: "#D3C3F7", foreground: "#1B2440", hintForeground: "#3A4867", pressedBackground: "#CBB8F1", pressedForeground: "#1B2440"}
@@ -99,7 +99,6 @@ dark:
         enter: {background: "#8654F6", backgroundGradient: ["#7F4BF2", "#5B2FC9"], foreground: "#FFFFFF", hintForeground: "#FFFFFF", pressedBackground: "#783EEB", pressedForeground: "#FFFFFF"}
       keyClasses:
         accent: {background: "#FFFFFF12"}
-        accentPunctuation: {background: "#FFFFFF12"}
       keyStates:
         selected: {background: "#442879", foreground: "#EAF6FF"}
         shiftOn: {background: "#442879", foreground: "#EAF6FF"}

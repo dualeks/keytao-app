@@ -1,4 +1,4 @@
-use AppPaletteModel, AppSummary, EventSnapshot, GrammarOverviewModel, LivePreviewResult, LocalImportInspectionModel, PackageItem, PackageSchemaItem, SchemaItem, SchemaSwitch, UnifiedSchemeItem from "../shapes.contract"
+use AppPaletteModel, AppSummary, EventSnapshot, GrammarOverviewModel, LivePreviewResult, LocalImportInspectionModel, PackageItem, PackageSchemaItem, SchemaItem, SchemaSwitch, SchemeLogoItem, UnifiedSchemeItem from "../shapes.contract"
 
 component InputTab
   props
@@ -11,6 +11,7 @@ component InputTab
     livePreview: LivePreviewResult
     packages: PackageItem[]
     unifiedSchemes: UnifiedSchemeItem[]
+    remoteSchemeLogos: SchemeLogoItem[]
     localImport: LocalImportInspectionModel
     packageSchemas: PackageSchemaItem[]
     inspectedPkgKey: string
@@ -346,7 +347,7 @@ component InputTab
               column gap=3 flex=1 min-width=220
                 text "检测到旧版共享 Rime 目录，建议迁移至隔离方案包结构" font-size=14 font-weight=700 color=p.warning
                 text "迁移后每个方案拥有独立目录与编译缓存，支持安全切换、单独导出与清理；原有文件会自动保留备份。" font-size=12 color=p.ink
-              button press=onMigrateToIsolated disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="migrate-isolated-btn"
+              button press=onMigrateToIsolated disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="migrate-isolated-btn"
                 text "立即迁移至隔离目录"
 
           // 0) First-Run Guided Onboarding Card (when no scheme installed or not yet deployed)
@@ -358,13 +359,13 @@ component InputTab
                   text "按顺序完成以下步骤：1. 获取或离线添加输入方案 → 2. 编译并部署方案 → 3. 在系统输入法中切换到 KeyTao" font-size=12 color=p.muted
                 row gap=8 align-items="center" flex-wrap="wrap"
                   if not summary.installed
-                    button press=onDownloadScheme("keytao", downloadSource) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="guide-install-keytao"
+                    button press=onDownloadScheme("keytao", downloadSource) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="guide-install-keytao"
                       image "symbol:download"
                       text "一键下载键道6"
                     button press=onAddBundled("luna_pinyin_simp", "朙月拼音 · 简化字") disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="guide-install-luna"
                       text "离线添加朙月拼音"
                   else
-                    button press=onSwitchPackage(summary.activeScheme != "" ? summary.activeScheme : "keytao") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="guide-deploy-now"
+                    button press=onSwitchPackage(summary.activeScheme != "" ? summary.activeScheme : "keytao") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="guide-deploy-now"
                       image "symbol:play"
                       text "立即部署当前方案"
 
@@ -472,7 +473,7 @@ component InputTab
                     text "Gitee"
                   button role="radio" aria-checked=(downloadSource == "github") press=setDownloadSource("github") testId="src-github"
                     text "GitHub"
-                button popovertarget="add-scheme-menu" buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="add-scheme-trigger"
+                button popovertarget="add-scheme-menu" buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="add-scheme-trigger"
                   image "symbol:add"
                   text "添加方案"
                 column id="add-scheme-menu" popover="auto" role="menu" aria-label="添加方案"
@@ -513,7 +514,7 @@ component InputTab
                   row gap=8 align-items="center"
                     button press=cancelLocalImportGroups disabled=busy buttonStyle="bordered" -exact-control-size="small"
                       text "取消"
-                    button press=commitLocalImportGroups disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="local-import-confirm"
+                    button press=commitLocalImportGroups disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="local-import-confirm"
                       text "导入选中分组"
                 input value=localImportNameDraft input=editLocalImportName placeholder="首个分组的自定义名称（可选，留空保留原名）" aria-label="自定义方案名称" width="100%"
                 view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=8
@@ -549,7 +550,7 @@ component InputTab
                     input value=gitBranch input=editGitBranch placeholder="分支名（默认 main/master）" aria-label="分支名" flex=1 min-width=160
                   else
                     input value=gitAssetName input=editGitAsset placeholder="指定 Release 文件名（可选）" aria-label="Release 文件名" flex=1 min-width=160
-                  button press=submitGitImport disabled=(busy or gitRepoUrl.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="git-import-submit"
+                  button press=submitGitImport disabled=(busy or gitRepoUrl.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="git-import-submit"
                     text "拉取并导入"
 
             // Inline Sub-Schema Selector Panel
@@ -560,7 +561,7 @@ component InputTab
                     text `选择子方案 · ${inspectedPkgKey}` font-size=14 font-weight=700 color=p.ink
                     text "勾选需编译的子方案，保存后自动重新部署" font-size=11 color=p.muted
                   row gap=8
-                    button press=commitPackageSchemas disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="save-subschemas"
+                    button press=commitPackageSchemas disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="save-subschemas"
                       text "保存并部署"
                     button press=openSchemaConfig(inspectedPkgKey) buttonStyle="bordered" -exact-control-size="small"
                       text "收起"
@@ -589,6 +590,9 @@ component InputTab
                     if item.logoUri != ""
                       column width=36 height=36 border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline align-items="center" justify-content="center" padding=3 box-sizing="border-box"
                         image item.logoUri width=28 height=28 object-fit="contain" border-radius=6
+                    else if remoteSchemeLogos.filter(l => l.key == item.actionKey or l.key == item.key or (item.key == "xmjd-group" and l.key == "xmjd")).length > 0
+                      column width=36 height=36 border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline align-items="center" justify-content="center" padding=3 box-sizing="border-box"
+                        image (match remoteSchemeLogos.filter(l => l.key == item.actionKey or l.key == item.key or (item.key == "xmjd-group" and l.key == "xmjd")).at(0) { case some(l) => l.logoUri, case none => "" }) width=28 height=28 object-fit="contain" border-radius=6
                     else
                       canvas surface=miniKeycap(item.name.slice(0, 1), p.accent, p.isDark) width=36 height=36 border-radius=10
                     row gap=5 align-items="center" flex-wrap="wrap" justify-content="flex-end" flex=1 min-width=0
@@ -646,17 +650,17 @@ component InputTab
                       if item.installed
                         if item.hasUpdate
                           if item.kind == "addon"
-                            button press=onManageAddon(item.key, true, item.key == "wanxiang" ? wanxiangVariant : "") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId=`update-addon-${item.key}`
+                            button press=onManageAddon(item.key, true, item.key == "wanxiang" ? wanxiangVariant : "") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId=`update-addon-${item.key}`
                               text "更新"
                           else
-                            button press=onDownloadScheme(item.key == "xmjd-group" ? xmjdVariant : item.actionKey, downloadSource) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small"
+                            button press=onDownloadScheme(item.key == "xmjd-group" ? xmjdVariant : item.actionKey, downloadSource) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small"
                               text "更新"
                         if item.active
                           row gap=4 align-items="center" padding="4px 10px" border-radius=999 background-color=p.successBg border-width=1 border-style="solid" border-color=p.success
                             image "symbol:checkmark" width=11 height=11
                             text "使用中" font-size=11 font-weight=600 color=p.success
                         else if item.key != "easy_en"
-                          button press=onSwitchPackage(item.actionKey) disabled=busy buttonStyle=(item.hasUpdate ? "bordered" : "bordered-prominent") accent-color=p.accent -exact-control-size="small" testId=`switch-pkg-${item.key}`
+                          button press=onSwitchPackage(item.actionKey) disabled=busy buttonStyle=(item.hasUpdate ? "bordered" : "bordered-prominent") accent-color=p.accentProminent -exact-control-size="small" testId=`switch-pkg-${item.key}`
                             image "symbol:play"
                             text "使用"
                         else
@@ -809,7 +813,7 @@ component InputTab
                       row gap=8 align-items="center"
                         button press=resetAllParams disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="grammar-params-reset"
                           text "恢复默认"
-                        button press=commitDraftParams disabled=(busy or not paramDraftDirty) buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="grammar-params-save"
+                        button press=commitDraftParams disabled=(busy or not paramDraftDirty) buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="grammar-params-save"
                           text "保存参数并部署"
 
                     view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=10
@@ -863,10 +867,10 @@ component InputTab
                   row gap=6 align-items="center" justify-content="space-between"
                     if ((fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) == fam.variantBId ? fam.variantBInstalled : fam.variantAInstalled)
                       if fam.isReranker
-                        button press=onSetPackageReranker(effectiveGrammarPkg, effectiveGrammarSchema, fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId, grammar.activeRerankerId != (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId)) disabled=(busy or not fam.compatible) buttonStyle=(grammar.activeRerankerId == (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId) ? "bordered" : "bordered-prominent") accent-color=p.accent -exact-control-size="small"
+                        button press=onSetPackageReranker(effectiveGrammarPkg, effectiveGrammarSchema, fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId, grammar.activeRerankerId != (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId)) disabled=(busy or not fam.compatible) buttonStyle=(grammar.activeRerankerId == (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId) ? "bordered" : "bordered-prominent") accent-color=p.accentProminent -exact-control-size="small"
                           text (grammar.activeRerankerId == (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId) ? "解绑" : "绑定当前方案")
                       else
-                        button press=onSetPackageGrammarModel(effectiveGrammarPkg, effectiveGrammarSchema, (fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) disabled=(busy or not fam.compatible) buttonStyle=(grammar.activeGrammarId == (fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId)) ? "bordered" : "bordered-prominent") accent-color=p.accent -exact-control-size="small"
+                        button press=onSetPackageGrammarModel(effectiveGrammarPkg, effectiveGrammarSchema, (fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) disabled=(busy or not fam.compatible) buttonStyle=(grammar.activeGrammarId == (fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId)) ? "bordered" : "bordered-prominent") accent-color=p.accentProminent -exact-control-size="small"
                           text (grammar.activeGrammarId == (fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId)) ? "已绑定" : "绑定当前方案")
                       button popovertarget=`model-menu-${fam.familyId}` aria-label=`${fam.name} 更多操作` buttonStyle="bordered" -exact-control-size="small"
                         image "symbol:more"

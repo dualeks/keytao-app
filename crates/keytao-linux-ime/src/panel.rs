@@ -987,11 +987,31 @@ impl PanelRenderer {
         };
         let single_option_height = min_option_height.max(single_line_height + option_pad_y * 2.0);
         let nav_button = self.s(theme.navigation.button_size);
-        let preedit_height = model
-            .preedit
-            .as_ref()
-            .map(|_| preedit_size + self.s(theme.panel.preedit_gap))
-            .unwrap_or(0.0);
+        let nav_count = usize::from(model.navigation.can_go_previous)
+            + usize::from(model.navigation.can_go_next);
+        let has_preedit = model.preedit.is_some();
+        let nav_in_header =
+            model.orientation == PanelOrientation::Vertical && has_preedit && nav_count > 0;
+        let header_row_height = if has_preedit {
+            if nav_in_header {
+                preedit_size.max(nav_button)
+            } else {
+                preedit_size
+            }
+        } else {
+            0.0
+        };
+        let has_body = !model.candidates.is_empty() || (!nav_in_header && nav_count > 0);
+        let preedit_height = if has_preedit {
+            header_row_height
+                + if has_body {
+                    self.s(theme.panel.preedit_gap)
+                } else {
+                    0.0
+                }
+        } else {
+            0.0
+        };
         let (natural_widths, mut stacked): (Vec<_>, Vec<_>) = model
             .candidates
             .iter()
@@ -1064,8 +1084,6 @@ impl PanelRenderer {
             .iter()
             .copied()
             .fold(single_option_height, f32::max);
-        let nav_count = usize::from(model.navigation.can_go_previous)
-            + usize::from(model.navigation.can_go_next);
         let nav_width = if nav_count == 0 {
             0.0
         } else {
@@ -1133,6 +1151,15 @@ impl PanelRenderer {
             .as_ref()
             .map(|preedit| self.text_width(preedit, preedit_size))
             .unwrap_or(0.0);
+        let header_width = if has_preedit {
+            if nav_in_header {
+                preedit_width + panel_gap + nav_width
+            } else {
+                preedit_width
+            }
+        } else {
+            0.0
+        };
 
         let (content_width, content_height) = if model.orientation == PanelOrientation::Vertical {
             let max_option_width = option_widths.iter().copied().fold(0.0, f32::max);
@@ -1141,10 +1168,10 @@ impl PanelRenderer {
                 |heights| heights.iter().sum(),
             ) + model.candidates.len().saturating_sub(1) as f32 * panel_gap;
             (
-                max_option_width.max(nav_width),
+                max_option_width.max(if nav_in_header { 0.0 } else { nav_width }),
                 preedit_height
                     + candidate_height
-                    + if nav_count > 0 {
+                    + if !nav_in_header && nav_count > 0 {
                         panel_gap + nav_button
                     } else {
                         0.0
@@ -1162,7 +1189,7 @@ impl PanelRenderer {
         };
         let width = self
             .s(theme.panel.min_width)
-            .max(content_width.max(preedit_width) + panel_pad_left + panel_pad_right)
+            .max(content_width.max(header_width) + panel_pad_left + panel_pad_right)
             .ceil()
             .max(1.0)
             .min(max_width) as u32;
@@ -1190,12 +1217,13 @@ impl PanelRenderer {
 
         let mut y = panel_pad_top;
         if let Some(preedit) = model.preedit.as_ref() {
-            let baseline = y + preedit_size;
+            let preedit_top = y + (header_row_height - preedit_size) * 0.5;
+            let baseline = preedit_top + preedit_size;
             if theme.ui.hide_candidate_panel {
                 draw_rounded_rect(
                     &mut pm,
                     panel_pad_left,
-                    y,
+                    preedit_top,
                     self.text_width(preedit, preedit_size),
                     preedit_size,
                     0.0,
@@ -1219,6 +1247,11 @@ impl PanelRenderer {
             y += preedit_height;
         }
 
+        let header_right_x = panel_pad_left
+            + content_width
+                .max(header_width)
+                .max((self.s(theme.panel.min_width) - panel_pad_left - panel_pad_right).max(0.0))
+                .min(row_width);
         let mut areas = layout(&PanelGeometry {
             vertical: model.orientation == PanelOrientation::Vertical,
             pad_x: panel_pad_left,
@@ -1230,6 +1263,8 @@ impl PanelRenderer {
             nav_button,
             can_go_previous: model.navigation.can_go_previous,
             can_go_next: model.navigation.can_go_next,
+            header_nav: nav_in_header
+                .then_some((header_right_x, panel_pad_top + header_row_height * 0.5)),
         });
         for (index, (candidate, rect)) in model
             .candidates

@@ -56,6 +56,10 @@ const FIELDS: &[(&str, u8)] = &[
     ("pc.candidate.verticalFullWidth", DESKTOP),
     ("pc.candidate.separatorVisible", DESKTOP),
     ("pc.candidate.separatorColor", DESKTOP),
+    ("pc.navigation.hideHorizontal", DESKTOP),
+    ("pc.navigation.hideHorizontalEmbedded", DESKTOP),
+    ("pc.navigation.hideVertical", DESKTOP),
+    ("pc.navigation.hideVerticalEmbedded", DESKTOP),
     ("pc.modeHint.background", DESKTOP),
     ("pc.modeHint.foreground", DESKTOP),
     ("pc.modeHint.textOutlineColor", DESKTOP),
@@ -99,6 +103,10 @@ const FIELDS: &[(&str, u8)] = &[
     ("mobile.keyboard.key.pressNeighbors", MOBILE),
     ("mobile.keyboard.key.pressDuration", MOBILE),
     ("mobile.keyboard.key.pressEffectColor", MOBILE),
+    ("mobile.keyboard.motion.keyPressDuration", MOBILE),
+    ("mobile.keyboard.motion.panelTransitionDuration", MOBILE),
+    ("mobile.keyboard.motion.tabSwitchDuration", MOBILE),
+    ("mobile.keyboard.motion.popupEnterDuration", MOBILE),
     ("mobile.keyboard.keyTypes.function.background", MOBILE),
     ("mobile.keyboard.keyTypes.function.foreground", MOBILE),
     ("mobile.keyboard.keyTypes.function.borderColor", MOBILE),
@@ -119,10 +127,6 @@ const FIELDS: &[(&str, u8)] = &[
     ("mobile.keyboard.keyClasses.accent.foreground", MOBILE),
     ("mobile.keyboard.keyClasses.accent.borderColor", MOBILE),
     ("mobile.keyboard.keyClasses.accent.borderWidth", MOBILE),
-    ("mobile.keyboard.keyClasses.accentPunctuation.background", MOBILE),
-    ("mobile.keyboard.keyClasses.accentPunctuation.foreground", MOBILE),
-    ("mobile.keyboard.keyClasses.accentPunctuation.borderColor", MOBILE),
-    ("mobile.keyboard.keyClasses.accentPunctuation.borderWidth", MOBILE),
     ("mobile.keyboard.toolbar.background", MOBILE),
     ("mobile.keyboard.toolbar.foreground", MOBILE),
     ("mobile.keyboard.toolbar.selectedForeground", MOBILE),
@@ -376,7 +380,12 @@ mod tests {
             "backgroundOpacity" => json!(0.5),
             "commentPosition" => json!("below"),
             "shadow" | "showComment" => json!(false),
-            "verticalFullWidth" | "separatorVisible" => json!(true),
+            "verticalFullWidth"
+            | "separatorVisible"
+            | "hideHorizontal"
+            | "hideHorizontalEmbedded"
+            | "hideVertical"
+            | "hideVerticalEmbedded" => json!(true),
             "labelSuffix" => json!(":"),
             "fontScale" | "hintFontScale" => json!(1.1),
             "size" | "labelSize" | "commentSize" | "commentFontSize" | "preeditSize" | "fontSize" => {
@@ -400,6 +409,10 @@ mod tests {
             "pressOverlay" => json!("ring"),
             "pressNeighbors" => json!("shake"),
             "pressDuration" => json!(120),
+            "keyPressDuration" => json!(95),
+            "panelTransitionDuration" => json!(220),
+            "tabSwitchDuration" => json!(180),
+            "popupEnterDuration" => json!(140),
             _ => json!("#98765432"),
         }
     }

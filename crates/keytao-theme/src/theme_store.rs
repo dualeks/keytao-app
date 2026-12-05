@@ -3247,10 +3247,6 @@ pub(crate) mod tests {
                 "keyTypes.shift",
                 key_colors(json!({"label": "shift", "action": {"type": "shift"}})),
             ),
-            (
-                "keyClasses.accentPunctuation",
-                key_colors(json!({"label": "."})),
-            ),
         ];
         let mut lowest = (String::new(), f64::INFINITY);
         let named = pairs
@@ -3390,18 +3386,11 @@ pub(crate) mod tests {
             })
             .unwrap();
             let kb_bg = over(rgba(&kb["background"]), base);
-            for (name, key, spec) in [
-                (
-                    "function",
-                    &kb["keyTypes"]["function"],
-                    json!({"label": "mode", "action": {"type": "mode"}}),
-                ),
-                (
-                    "accentPunctuation",
-                    &kb["keyClasses"]["accentPunctuation"],
-                    json!({"label": "."}),
-                ),
-            ] {
+            for (name, key, spec) in [(
+                "function",
+                &kb["keyTypes"]["function"],
+                json!({"label": "mode", "action": {"type": "mode"}}),
+            )] {
                 assert!(key.get("foreground").is_none(), "{name} must inherit foreground");
                 let (bg, fg) = mobile_key_colors(&theme.mobile, kb_bg, spec);
                 let ratio = crate::contrast_ratio(bg, fg);

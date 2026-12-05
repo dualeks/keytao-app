@@ -5,8 +5,11 @@ meta:
   appearance: both
 mobile:
   keyboard:
+    motion: {keyPressDuration: 110, panelTransitionDuration: 240, tabSwitchDuration: 195, popupEnterDuration: 155}
     backgroundGradientAngle: 160
-    key: {pressEffect: ripple, pressDuration: 160}
+    key: {pressEffect: ripple, pressDuration: 145}
+    keyTypes:
+      enter: {pressOverlay: sparkle}
 light:
   common: {accentColor: "#8C3154", backgroundColor: "#FD9F8B"}
   pc:
@@ -34,7 +37,6 @@ light:
         enter: {background: "#8C3154", foreground: "#FFF3EA"}
       keyClasses:
         accent: {background: "#8C3154", foreground: "#FFF3EA"}
-        accentPunctuation: {background: "#FFE1D5", foreground: "#3A1F2B"}
       keyStates:
         shiftOn: {foreground: "#3A1F2B"}
       toolbar:
@@ -77,7 +79,6 @@ dark:
         enter: {background: "#F3A590", foreground: "#291426"}
       keyClasses:
         accent: {background: "#F3A590", foreground: "#291426"}
-        accentPunctuation: {background: "#71344C", foreground: "#FFE8DC"}
       keyStates:
         shiftOn: {foreground: "#FFE8DC"}
       toolbar:

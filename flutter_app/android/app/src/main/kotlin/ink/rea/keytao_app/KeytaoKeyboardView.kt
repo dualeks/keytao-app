@@ -3445,6 +3445,58 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         return min(desired, candidateFontHeightLimitSp() * 0.68f).coerceAtLeast(9f)
     }
 
+    private fun panelPrimaryTextSizeSp(): Float =
+        KeytaoPanelTypography.primarySizeSp(config.candidateFontScale, theme.candidateFontScale)
+
+    private fun panelSecondaryTextSizeSp(): Float =
+        KeytaoPanelTypography.secondarySizeSp(config.candidateFontScale, theme.candidateFontScale)
+
+    private fun panelSectionTextSizeSp(): Float =
+        KeytaoPanelTypography.sectionSizeSp(config.candidateFontScale, theme.candidateFontScale)
+
+    private fun panelFooterTextSizeSp(): Float =
+        KeytaoPanelTypography.footerSizeSp(config.candidateFontScale, theme.candidateFontScale)
+
+    private fun panelBadgeTextSizeSp(): Float =
+        KeytaoPanelTypography.badgeSizeSp(config.candidateFontScale, theme.candidateFontScale)
+
+    private fun KeytaoColor.toRgba(): KeytaoRgba = KeytaoRgba(red, green, blue, alpha)
+    private fun KeytaoRgba.toArgb(): Int = Color.argb(alpha, red, green, blue)
+
+    private fun effectiveBackdropRgba(): KeytaoRgba =
+        if (theme.isDark) KeytaoRgba(17, 18, 20, 255) else KeytaoRgba(255, 255, 255, 255)
+
+    private fun effectiveKeyboardBackgroundRgba(): KeytaoRgba =
+        KeytaoColorMath.compositeOver(theme.panelBackground.toRgba(), effectiveBackdropRgba())
+
+    private fun effectiveCandidateBarBackgroundRgba(): KeytaoRgba =
+        KeytaoColorMath.compositeOver(
+            theme.candidateBar.themeColor("background").toRgba(),
+            effectiveKeyboardBackgroundRgba(),
+        )
+
+    private fun effectiveExpandedBackgroundRgba(): KeytaoRgba =
+        KeytaoColorMath.compositeOver(
+            theme.candidateBar.themeColor("expandedBackground").toRgba(),
+            effectiveBackdropRgba(),
+        )
+
+    private fun readableAccentArgb(over: KeytaoRgba): Int {
+        val candidates = listOf(
+            theme.accentColor.toRgba(),
+            theme.candidateSelectedBackground.toRgba(),
+            theme.toolbar.themeColor("selectedBackground").toRgba(),
+            theme.toolbar.themeColor("activeBorderColor").toRgba(),
+            theme.selectedLabelColor.toRgba(),
+        )
+        return KeytaoColorMath.readableAccent(
+            candidates = candidates,
+            over = over,
+            fallbackForeground = theme.candidateForeground.toRgba(),
+            minRatio = 3.0,
+        ).toArgb()
+    }
+
     private fun candidateFontHeightLimitSp(): Float {
         val verticalInset = panelGapDp * 1.8f
         val inlineHeightPx = minOf(dp(38f), dp(config.candidateBarHeightDp - verticalInset))
@@ -3579,7 +3631,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun drawSettingsSectionHeader(canvas: Canvas, item: CandidateDrawItem, rect: RectF) {
         textPaint.textAlign = Paint.Align.LEFT
-        textPaint.textSize = sp(SettingsPanelLayout.sectionTextSizeSp)
+        textPaint.textSize = sp(panelSectionTextSizeSp())
         textPaint.color = theme.commentColor.toArgb()
         val label = TextUtils.ellipsize(item.label, textPaint, rect.width(), TextUtils.TruncateAt.END).toString()
         canvas.drawText(label, rect.left, rect.centerY() + textBaselineOffset(textPaint), textPaint)
@@ -3597,7 +3649,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         drawSettingsLabel(canvas, item.label, rect, controlRect.left)
         drawToolbarSurface(canvas, controlRect, pressed = false, active = false, selected = item.selected)
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = sp(SettingsPanelLayout.secondaryTextSizeSp)
+        textPaint.textSize = sp(panelSecondaryTextSizeSp())
         textPaint.color = theme.toolbar.themeColor(if (item.selected) "selectedForeground" else "foreground").toArgb()
         val state = TextUtils.ellipsize(item.text, textPaint, controlWidth, TextUtils.TruncateAt.END).toString()
         canvas.drawText(state, controlRect.centerX(), controlRect.centerY() + textBaselineOffset(textPaint), textPaint)
@@ -3630,7 +3682,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 canvas.drawRoundRect(segmentRect, radius, radius, paint)
             }
             textPaint.textAlign = Paint.Align.CENTER
-            textPaint.textSize = sp(SettingsPanelLayout.secondaryTextSizeSp)
+            textPaint.textSize = sp(panelSecondaryTextSizeSp())
             textPaint.color = theme.toolbar.themeColor(if (selected) "selectedForeground" else "foreground").toArgb()
             canvas.drawText(
                 schemeLabel(value),
@@ -3649,7 +3701,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val trackRight = rect.right
         val trackY = rect.top + dp(SettingsPanelLayout.sliderTrackCenterYDp)
         val ratio = ((value - minimum) / (maximum - minimum)).coerceIn(0f, 1f)
-        textPaint.textSize = sp(SettingsPanelLayout.secondaryTextSizeSp)
+        textPaint.textSize = sp(panelSecondaryTextSizeSp())
         val valueMaxWidth = rect.width() * (1f - SettingsPanelLayout.labelMaxWidthFraction) -
             dp(SettingsPanelLayout.controlGapDp)
         val valueText = TextUtils.ellipsize(item.text, textPaint, valueMaxWidth.coerceAtLeast(0f), TextUtils.TruncateAt.END).toString()
@@ -3658,13 +3710,13 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             rect.width() * SettingsPanelLayout.labelMaxWidthFraction,
             rect.width() - valueWidth - dp(SettingsPanelLayout.controlGapDp),
         ).coerceAtLeast(0f)
-        textPaint.textSize = sp(SettingsPanelLayout.labelTextSizeSp)
+        textPaint.textSize = sp(panelPrimaryTextSizeSp())
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.color = theme.candidateForeground.toArgb()
         val label = TextUtils.ellipsize(item.label, textPaint, labelMaxWidth, TextUtils.TruncateAt.END).toString()
         canvas.drawText(label, trackLeft, rect.top + dp(SettingsPanelLayout.sliderTextBaselineDp), textPaint)
         textPaint.textAlign = Paint.Align.RIGHT
-        textPaint.textSize = sp(SettingsPanelLayout.secondaryTextSizeSp)
+        textPaint.textSize = sp(panelSecondaryTextSizeSp())
         textPaint.color = theme.commentColor.toArgb()
         canvas.drawText(valueText, trackRight, rect.top + dp(SettingsPanelLayout.sliderTextBaselineDp), textPaint)
         val trackHeight = dp(SettingsPanelLayout.sliderTrackHeightDp)
@@ -3677,7 +3729,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             paint,
         )
         val filledRight = trackLeft + (trackRight - trackLeft) * ratio
-        paint.color = theme.selectedLabelColor.toArgb()
+        paint.color = readableAccentArgb(effectiveExpandedBackgroundRgba())
         if (filledRight > trackLeft) {
             canvas.drawRoundRect(
                 RectF(trackLeft, trackY - trackHeight / 2f, filledRight, trackY + trackHeight / 2f),
@@ -3721,7 +3773,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             if (selected) {
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = dp(SettingsPanelLayout.swatchRingWidthDp)
-                paint.color = theme.selectedLabelColor.toArgb()
+                val ringBase = color?.toRgba() ?: effectiveExpandedBackgroundRgba()
+                paint.color = KeytaoColorMath.readableForeground(
+                    preferred = theme.selectedLabelColor.toRgba(),
+                    over = ringBase,
+                    minRatio = 4.5,
+                ).toArgb()
                 canvas.drawCircle(centerX, rect.centerY(), swatchRadius - paint.strokeWidth / 2f, paint)
             }
         }
@@ -3827,7 +3884,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val previousTypeface = textPaint.typeface
         textPaint.typeface = Typeface.MONOSPACE
         textPaint.textAlign = Paint.Align.LEFT
-        textPaint.textSize = sp(SettingsPanelLayout.secondaryTextSizeSp)
+        textPaint.textSize = sp(panelSecondaryTextSizeSp())
         textPaint.color = theme.commentColor.toArgb()
         canvas.drawText(
             hex,
@@ -3846,13 +3903,13 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val pressed = pressedExpandedCandidate?.rect == rect
         drawToolbarSurface(canvas, rect, pressed = pressed, active = false, selected = accentFilled)
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = sp(SettingsPanelLayout.footerTextSizeSp)
+        textPaint.textSize = sp(panelFooterTextSizeSp())
         textPaint.color = theme.toolbar.themeColor(if (accentFilled || pressed) "selectedForeground" else "foreground").toArgb()
         canvas.drawText(label, rect.centerX(), rect.centerY() + textBaselineOffset(textPaint), textPaint)
     }
 
     private fun colorPickerChipRects(rect: RectF): Pair<RectF, RectF> {
-        textPaint.textSize = sp(SettingsPanelLayout.footerTextSizeSp)
+        textPaint.textSize = sp(panelFooterTextSizeSp())
         val padding = dp(SettingsPanelLayout.footerHorizontalPaddingDp) * 2f
         val cancelWidth = textPaint.measureText("取消") + padding
         val confirmWidth = textPaint.measureText("确定") + padding
@@ -3883,7 +3940,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun drawSettingsLabel(canvas: Canvas, label: String, rect: RectF, controlLeft: Float) {
         textPaint.textAlign = Paint.Align.LEFT
-        textPaint.textSize = sp(SettingsPanelLayout.labelTextSizeSp)
+        textPaint.textSize = sp(panelPrimaryTextSizeSp())
         textPaint.color = theme.candidateForeground.toArgb()
         val maxWidth = min(
             rect.width() * SettingsPanelLayout.labelMaxWidthFraction,
@@ -3896,7 +3953,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private fun drawSettingsFooterChip(canvas: Canvas, item: CandidateDrawItem, rect: RectF, pressed: Boolean) {
         drawToolbarSurface(canvas, rect, pressed = pressed, active = false, selected = false)
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = sp(SettingsPanelLayout.footerTextSizeSp)
+        textPaint.textSize = sp(panelFooterTextSizeSp())
         textPaint.color = theme.toolbar.themeColor(if (pressed) "selectedForeground" else "foreground").toArgb()
         val maxWidth = (rect.width() - dp(SettingsPanelLayout.footerHorizontalPaddingDp) * 2f).coerceAtLeast(0f)
         val label = TextUtils.ellipsize(item.label, textPaint, maxWidth, TextUtils.TruncateAt.END).toString()
@@ -3957,13 +4014,13 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     }
 
     private fun settingsFooterChipWidth(item: CandidateDrawItem): Float {
-        textPaint.textSize = sp(SettingsPanelLayout.footerTextSizeSp)
+        textPaint.textSize = sp(panelFooterTextSizeSp())
         return textPaint.measureText(item.label) + dp(SettingsPanelLayout.footerHorizontalPaddingDp) * 2f
     }
 
     private fun drawRimeEmptyState(canvas: Canvas, item: CandidateDrawItem, rect: RectF) {
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = sp(candidateLabelSizeSp())
+        textPaint.textSize = sp(panelSecondaryTextSizeSp())
         textPaint.color = theme.commentColor.toArgb()
         val label = TextUtils.ellipsize(item.label, textPaint, rect.width(), TextUtils.TruncateAt.MIDDLE).toString()
         canvas.drawText(label, rect.centerX(), rect.centerY() + textBaselineOffset(textPaint), textPaint)
@@ -3972,7 +4029,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private fun drawRimeSectionHeader(canvas: Canvas, item: CandidateDrawItem, rect: RectF) {
         val labelX = rect.left + dp(4f)
         textPaint.textAlign = Paint.Align.LEFT
-        textPaint.textSize = sp(candidateLabelSizeSp())
+        textPaint.textSize = sp(panelSectionTextSizeSp())
         textPaint.color = theme.commentColor.toArgb()
         canvas.drawText(item.label, labelX, rect.centerY() + textBaselineOffset(textPaint), textPaint)
         val lineLeft = labelX + textPaint.measureText(item.label) + dp(10f)
@@ -4017,13 +4074,13 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             paint.color = (badgeInk and 0x00FFFFFF) or (0x24 shl 24)
             canvas.drawRoundRect(badgeRect, dp(5f), dp(5f), paint)
             textPaint.textAlign = Paint.Align.CENTER
-            textPaint.textSize = sp(10f)
+            textPaint.textSize = sp(panelBadgeTextSizeSp())
             textPaint.color = badgeInk
             canvas.drawText(badgeText, badgeRect.centerX(), badgeRect.centerY() + textBaselineOffset(textPaint), textPaint)
         }
         val maxWidth = (textRight - textLeft).coerceAtLeast(0f)
         textPaint.textAlign = Paint.Align.LEFT
-        textPaint.textSize = sp(candidateTextSizeSp())
+        textPaint.textSize = sp(panelPrimaryTextSizeSp())
         textPaint.color = if (item.selected) theme.candidateSelectedForeground.toArgb() else theme.candidateForeground.toArgb()
         val name = TextUtils.ellipsize(item.label, textPaint, maxWidth, TextUtils.TruncateAt.END).toString()
         canvas.drawText(name, textLeft, rect.centerY() + textBaselineOffset(textPaint), textPaint)
@@ -4041,11 +4098,11 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val textLeft = rect.left + dp(10f)
         val maxWidth = (statusRect.left - dp(8f) - textLeft).coerceAtLeast(0f)
         textPaint.textAlign = Paint.Align.LEFT
-        textPaint.textSize = sp(candidateLabelSizeSp())
+        textPaint.textSize = sp(panelPrimaryTextSizeSp())
         textPaint.color = if (item.selected) theme.candidateSelectedForeground.toArgb() else theme.candidateForeground.toArgb()
         val label = TextUtils.ellipsize(item.label, textPaint, maxWidth, TextUtils.TruncateAt.END).toString()
         canvas.drawText(label, textLeft, rect.centerY() - dp(7f) + textBaselineOffset(textPaint), textPaint)
-        textPaint.textSize = sp(candidateSecondarySizeSp())
+        textPaint.textSize = sp(panelSecondaryTextSizeSp())
         textPaint.color = if (item.selected) theme.selectedCommentColor.toArgb() else theme.commentColor.toArgb()
         val stateLabel = TextUtils.ellipsize(item.text, textPaint, maxWidth, TextUtils.TruncateAt.END).toString()
         canvas.drawText(stateLabel, textLeft, rect.centerY() + dp(9f) + textBaselineOffset(textPaint), textPaint)
@@ -4054,7 +4111,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         paint.color = if (item.selected) theme.candidateSelectedForeground.toArgb() else theme.candidateBorderColor.toArgb()
         canvas.drawRoundRect(statusRect, statusHeight / 2f, statusHeight / 2f, paint)
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = sp(10f)
+        textPaint.textSize = sp(panelBadgeTextSizeSp())
         textPaint.color = if (item.selected) theme.candidateSelectedBackground.toArgb() else theme.commentColor.toArgb()
         canvas.drawText(
             item.statusLabel ?: if (item.selected) "ON" else "OFF",
@@ -4091,12 +4148,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         var textX = rect.left + padding
         textPaint.textAlign = Paint.Align.LEFT
         if (item.label.isNotBlank()) {
-            textPaint.textSize = sp(candidateLabelSizeSp())
+            textPaint.textSize = sp(panelSecondaryTextSizeSp())
             textPaint.color = if (item.selected) theme.selectedLabelColor.toArgb() else theme.labelColor.toArgb()
             canvas.drawText(item.label, textX, centerY + textBaselineOffset(textPaint), textPaint)
             textX += textPaint.measureText(item.label) + inlineGap
         }
-        textPaint.textSize = sp(candidateTextSizeSp())
+        textPaint.textSize = sp(panelPrimaryTextSizeSp())
         textPaint.color = if (item.selected) theme.candidateSelectedForeground.toArgb() else theme.candidateForeground.toArgb()
         val maxWidth = (deleteLeft - padding - textX).coerceAtLeast(0f)
         val preview = TextUtils.ellipsize(item.text, textPaint, maxWidth, TextUtils.TruncateAt.END).toString()
@@ -4126,8 +4183,8 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             paint.color = theme.candidateBorderColor.toArgb()
             canvas.drawRoundRect(thumbnailRect, dp(5f), dp(5f), paint)
             textPaint.textAlign = Paint.Align.CENTER
-            textPaint.textSize = sp(14f)
-            textPaint.color = theme.commentColor.toArgb()
+            textPaint.textSize = sp(panelSecondaryTextSizeSp())
+            textPaint.color = if (item.selected) theme.selectedCommentColor.toArgb() else theme.commentColor.toArgb()
             val kind = when {
                 entry.mime?.startsWith("image/") == true -> "IMG"
                 entry.mime?.startsWith("video/") == true -> "VID"
@@ -4136,7 +4193,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             canvas.drawText(kind, thumbnailRect.centerX(), thumbnailRect.centerY() + textBaselineOffset(textPaint), textPaint)
         }
         textPaint.textAlign = Paint.Align.LEFT
-        textPaint.textSize = sp(candidateTextSizeSp())
+        textPaint.textSize = sp(panelPrimaryTextSizeSp())
         textPaint.color = if (item.selected) theme.candidateSelectedForeground.toArgb() else theme.candidateForeground.toArgb()
         val textX = thumbnailRect.right + inset
         val maxWidth = (rect.right - dp(config.clipboardDeleteHitWidthDp + 64f) - inset - textX).coerceAtLeast(0f)
@@ -4154,10 +4211,10 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         paint.color = theme.candidateBorderColor.toArgb()
         canvas.drawLine(deleteLeft, rect.top + dp(7f), deleteLeft, rect.bottom - dp(7f), paint)
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = sp(12f)
-        textPaint.color = theme.commentColor.toArgb()
+        textPaint.textSize = sp(panelSecondaryTextSizeSp())
+        textPaint.color = if (item.selected) theme.selectedCommentColor.toArgb() else theme.commentColor.toArgb()
         canvas.drawText("删除", deleteLeft + deleteWidth / 2f, centerY + textBaselineOffset(textPaint), textPaint)
-        textPaint.textSize = sp(12f)
+        textPaint.textSize = sp(panelSecondaryTextSizeSp())
         canvas.drawText(
             clipboardPinLabel(item.clipboardKey.orEmpty(), item.style == PanelItemStyle.MEDIA),
             deleteLeft - dp(32f), centerY + textBaselineOffset(textPaint), textPaint,
@@ -4369,7 +4426,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
         if (expandedCandidatesLoading || clipboardItemsLoading || (rimePanelOpen && (rimeOptionsLoading || rimeProgress != null))) {
             paint.style = Paint.Style.FILL
-            paint.color = theme.selectedLabelColor.toArgb()
+            paint.color = readableAccentArgb(effectiveCandidateBarBackgroundRgba())
             val indicatorWidth = dp(44f)
             val indicatorLeft = (width - indicatorWidth) / 2f
             canvas.drawRoundRect(
@@ -4562,7 +4619,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             paint.alpha = 255
         } else {
             paint.style = Paint.Style.FILL
-            paint.color = theme.selectedLabelColor.toArgb()
+            paint.color = theme.candidateSelectedBackground.toArgb()
             canvas.drawOval(rect, paint)
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.textSize = sp(commentSizeSp)
@@ -4672,36 +4729,88 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         canvas.drawLine(0f, dividerY, width.toFloat(), dividerY, paint)
 
         // Subtle recessed track behind the tab group so it reads as a true Tab Bar rather than keys.
+        val effectiveKbBg = effectiveKeyboardBackgroundRgba()
+        val keyBgRgba = theme.keyBackground.toRgba()
+        val trackFillRgba = keyBgRgba.copy(alpha = (keyBgRgba.alpha * 0.34f).roundToInt().coerceIn(0, 255))
+        val effectiveTrackBg = KeytaoColorMath.compositeOver(trackFillRgba, effectiveKbBg)
+
+        val toolbarSelBgRaw = theme.toolbar.themeColor("selectedBackground").toRgba()
+        val toolbarSelFgRaw = theme.toolbar.themeColor("selectedForeground").toRgba()
+        val toolbarFgRaw = theme.toolbar.themeColor("foreground").toRgba()
+        val toolbarBtnBgRaw = theme.toolbar.themeColor("buttonBackground").toRgba()
+        val toolbarPrsBgRaw = theme.toolbar.themeColor("pressedBackground").toRgba()
+        val toolbarActiveBorderRaw = theme.toolbar.themeColor("activeBorderColor").toRgba()
+        val keyFgRaw = theme.keyForeground.toRgba()
+
+        val primaryPill = toolbarSelBgRaw.copy(alpha = max(toolbarSelBgRaw.alpha, 218))
+        val primaryPillEff = KeytaoColorMath.compositeOver(primaryPill, effectiveTrackBg)
+        val candidatePillRaw = theme.candidateSelectedBackground.toRgba()
+        val candidatePill = candidatePillRaw.copy(alpha = max(candidatePillRaw.alpha, 218))
+        val candidatePillEff = KeytaoColorMath.compositeOver(candidatePill, effectiveTrackBg)
+        val (activePillRgba, effectivePillBg) = if (
+            KeytaoColorMath.contrastRatio(primaryPillEff, effectiveTrackBg) < 1.18 &&
+            KeytaoColorMath.contrastRatio(candidatePillEff, effectiveTrackBg) >
+                KeytaoColorMath.contrastRatio(primaryPillEff, effectiveTrackBg)
+        ) {
+            candidatePill to candidatePillEff
+        } else {
+            primaryPill to primaryPillEff
+        }
+
+        val activeTextRgba = KeytaoColorMath.readableForeground(
+            preferred = toolbarSelFgRaw,
+            over = effectivePillBg,
+            fallbacks = listOf(theme.candidateSelectedForeground.toRgba(), toolbarFgRaw, keyFgRaw),
+            minRatio = 4.5,
+        )
+        val indicatorBarRgba = KeytaoColorMath.readableAccent(
+            candidates = listOf(theme.accentColor.toRgba(), toolbarActiveBorderRaw, activeTextRgba),
+            over = effectivePillBg,
+            fallbackForeground = activeTextRgba,
+            minRatio = 3.0,
+        )
+
         if (tabItems.isNotEmpty()) {
             val firstRect = tabItems.first().second.rect
             val lastRect = tabItems.last().second.rect
             val trackRect = RectF(firstRect.left - dp(2f), firstRect.top + dp(2f), lastRect.right + dp(2f), lastRect.bottom - dp(2f))
             val trackRadius = dp(10f)
-            val keyBg = theme.keyBackground.toArgb()
             paint.style = Paint.Style.FILL
-            paint.color = Color.argb((Color.alpha(keyBg) * 0.32f).roundToInt(), Color.red(keyBg), Color.green(keyBg), Color.blue(keyBg))
+            paint.color = trackFillRgba.toArgb()
             canvas.drawRoundRect(trackRect, trackRadius, trackRadius, paint)
 
-            // Gliding active tab indicator pill + crisp bottom accent bar.
+            // Gliding active tab indicator pill + crisp contrasting bottom accent bar.
             val activeItem = tabItems.firstOrNull { isActiveKey(actionForMode(it.second.spec)) }?.second
             val indicatorRect = computeTabIndicatorRect(activeItem?.rect)
             if (indicatorRect != null) {
-                val accent = theme.selectedLabelColor.toArgb()
                 val pillRect = RectF(
                     indicatorRect.left + dp(1.5f),
                     indicatorRect.top + dp(3.5f),
                     indicatorRect.right - dp(1.5f),
                     indicatorRect.bottom - dp(3.5f),
                 )
+                val pillRadius = dp(8.5f)
                 paint.style = Paint.Style.FILL
-                paint.color = Color.argb(40, Color.red(accent), Color.green(accent), Color.blue(accent))
-                canvas.drawRoundRect(pillRect, dp(8f), dp(8f), paint)
+                paint.color = activePillRgba.toArgb()
+                canvas.drawRoundRect(pillRect, pillRadius, pillRadius, paint)
 
-                val barWidth = (indicatorRect.width() * 0.52f).coerceIn(dp(12f), dp(28f))
-                val barHeight = dp(2.5f)
-                val barLeft = indicatorRect.centerX() - barWidth / 2f
-                val barBottom = indicatorRect.bottom - dp(2f)
-                paint.color = accent
+                val borderCandidate = KeytaoColorMath.compositeOver(toolbarActiveBorderRaw, effectiveTrackBg)
+                val pillBorderArgb = if (KeytaoColorMath.contrastRatio(borderCandidate, effectiveTrackBg) >= 1.35) {
+                    toolbarActiveBorderRaw.toArgb()
+                } else {
+                    activeTextRgba.copy(alpha = 62).toArgb()
+                }
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = max(1f, dp(0.85f))
+                paint.color = pillBorderArgb
+                canvas.drawRoundRect(pillRect, pillRadius, pillRadius, paint)
+
+                val barWidth = (pillRect.width() * 0.44f).coerceIn(dp(12f), max(dp(12f), pillRect.width() - dp(10f)))
+                val barHeight = dp(2.2f)
+                val barLeft = pillRect.centerX() - barWidth / 2f
+                val barBottom = pillRect.bottom - dp(1f)
+                paint.style = Paint.Style.FILL
+                paint.color = indicatorBarRgba.copy(alpha = 235).toArgb()
                 canvas.drawRoundRect(
                     RectF(barLeft, barBottom - barHeight, barLeft + barWidth, barBottom),
                     barHeight / 2f,
@@ -4711,29 +4820,49 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             }
         }
 
-        // Draw clean borderless tab items.
-        val accentColor = theme.selectedLabelColor.toArgb()
-        val fgColor = theme.keyForeground.toArgb()
-        val mutedColor = Color.argb(
-            (Color.alpha(fgColor) * 0.72f).roundToInt(),
-            Color.red(fgColor),
-            Color.green(fgColor),
-            Color.blue(fgColor),
+        // Draw clean borderless tab items with guaranteed WCAG contrast.
+        val activeColor = activeTextRgba.toArgb()
+        val inactiveBaseRgba = KeytaoColorMath.readableForeground(
+            preferred = toolbarFgRaw,
+            over = effectiveTrackBg,
+            fallbacks = listOf(keyFgRaw, theme.candidateForeground.toRgba()),
+            minRatio = 4.5,
         )
+        val inactiveSoftRgba = inactiveBaseRgba.copy(alpha = (inactiveBaseRgba.alpha * 0.76f).roundToInt().coerceIn(0, 255))
+        val mutedColor = if (
+            KeytaoColorMath.contrastRatio(
+                KeytaoColorMath.compositeOver(inactiveSoftRgba, effectiveTrackBg),
+                effectiveTrackBg,
+            ) >= 4.5
+        ) {
+            inactiveSoftRgba.toArgb()
+        } else {
+            inactiveBaseRgba.toArgb()
+        }
         for ((index, keyRect) in tabItems) {
             val rect = keyRect.rect
             val active = isActiveKey(actionForMode(keyRect.spec))
             val pressed = activeKeyTouches.values.any { it.keyIndex == index }
+            var tabTextColor = if (active) activeColor else mutedColor
             if (pressed && !active) {
-                val pressedBg = theme.keyPressedBackground.toArgb()
+                val pressFillRgba = toolbarPrsBgRaw.copy(
+                    alpha = max((toolbarPrsBgRaw.alpha * 0.65f).roundToInt(), 140).coerceIn(0, 255),
+                )
                 paint.style = Paint.Style.FILL
-                paint.color = Color.argb((Color.alpha(pressedBg) * 0.45f).roundToInt(), Color.red(pressedBg), Color.green(pressedBg), Color.blue(pressedBg))
+                paint.color = pressFillRgba.toArgb()
                 canvas.drawRoundRect(
                     RectF(rect.left + dp(1.5f), rect.top + dp(3.5f), rect.right - dp(1.5f), rect.bottom - dp(3.5f)),
-                    dp(8f),
-                    dp(8f),
+                    dp(8.5f),
+                    dp(8.5f),
                     paint,
                 )
+                val effectivePressedBg = KeytaoColorMath.compositeOver(pressFillRgba, effectiveTrackBg)
+                tabTextColor = KeytaoColorMath.readableForeground(
+                    preferred = toolbarSelFgRaw,
+                    over = effectivePressedBg,
+                    fallbacks = listOf(toolbarFgRaw, keyFgRaw),
+                    minRatio = 4.5,
+                ).toArgb()
             }
             val label = displayLabel(keyRect.spec)
             textPaint.typeface = if (active) Typeface.create(theme.key.typeface, Typeface.BOLD) else theme.key.typeface
@@ -4745,7 +4874,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 size -= dp(0.75f)
                 textPaint.textSize = size
             }
-            textPaint.color = if (active) accentColor else mutedColor
+            textPaint.color = tabTextColor
             canvas.drawText(label, rect.centerX(), rect.centerY() + textBaselineOffset(textPaint) - dp(0.5f), textPaint)
         }
         textPaint.typeface = theme.key.typeface
@@ -4755,17 +4884,22 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             val rect = keyRect.rect
             val pressed = activeKeyTouches.values.any { it.keyIndex == index }
             val btnRect = RectF(rect.left + dp(2f), rect.top + dp(3f), rect.right - dp(2f), rect.bottom - dp(3f))
-            val bgSource = if (pressed) theme.keyPressedBackground.toArgb() else theme.keyBackground.toArgb()
+            val btnBgRgba = when {
+                pressed -> toolbarPrsBgRaw.copy(alpha = max(toolbarPrsBgRaw.alpha, 210))
+                toolbarBtnBgRaw.alpha >= 80 -> toolbarBtnBgRaw
+                else -> keyBgRgba.copy(alpha = max((keyBgRgba.alpha * 0.45f).roundToInt(), 96).coerceIn(0, 255))
+            }
             paint.style = Paint.Style.FILL
-            paint.color = Color.argb(
-                (Color.alpha(bgSource) * if (pressed) 0.78f else 0.36f).roundToInt(),
-                Color.red(bgSource),
-                Color.green(bgSource),
-                Color.blue(bgSource),
-            )
+            paint.color = btnBgRgba.toArgb()
             canvas.drawRoundRect(btnRect, dp(10f), dp(10f), paint)
 
-            val iconColor = if (pressed) accentColor else fgColor
+            val effectiveBtnBg = KeytaoColorMath.compositeOver(btnBgRgba, effectiveKbBg)
+            val iconColor = KeytaoColorMath.readableForeground(
+                preferred = if (pressed) toolbarSelFgRaw else toolbarFgRaw,
+                over = effectiveBtnBg,
+                fallbacks = listOf(toolbarFgRaw, keyFgRaw),
+                minRatio = 4.5,
+            ).toArgb()
             val command = actionForMode(keyRect.spec)
             if (command.type == KeyCommandTypes.KEYBOARD_MODE && command.value == "back") {
                 drawCompactBackChevron(canvas, btnRect, iconColor)
@@ -4780,14 +4914,15 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val from = tabIndicatorFromRect
         val to = tabIndicatorToRect
         if (from == null || to == null || tabIndicatorStartMs == 0L) return target
+        val durationMs = theme.motionTabSwitchMs
         val elapsed = SystemClock.uptimeMillis() - tabIndicatorStartMs
-        if (elapsed >= KeytaoMotion.TAB_SWITCH_MS) {
+        if (durationMs <= 0L || elapsed >= durationMs) {
             tabIndicatorStartMs = 0L
             tabIndicatorFromRect = null
             tabIndicatorToRect = null
             return target
         }
-        val t = (elapsed.toFloat() / KeytaoMotion.TAB_SWITCH_MS).coerceIn(0f, 1f)
+        val t = (elapsed.toFloat() / durationMs).coerceIn(0f, 1f)
         val p = KeytaoMotion.easeOut(t)
         postInvalidateOnAnimation()
         return RectF(
@@ -5405,14 +5540,15 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         val target = if (pressed) 1f else 0f
         val current = keyPressProgressByIndex[keyIndex] ?: (1f - target)
         keyPressAnimatorsByIndex.remove(keyIndex)?.cancel()
-        if (!systemKeyAnimationsEnabled() || abs(current - target) < 0.001f) {
+        val keyPressMs = theme.motionKeyPressMs
+        if (!systemKeyAnimationsEnabled() || keyPressMs <= 0L || abs(current - target) < 0.001f) {
             if (target == 0f) keyPressProgressByIndex.remove(keyIndex)
             else keyPressProgressByIndex[keyIndex] = target
             invalidateKeyFeedbackRect(keyRect)
             return
         }
         ValueAnimator.ofFloat(current, target).apply {
-            duration = KeytaoMotion.KEY_PRESS_MS
+            duration = keyPressMs
             interpolator = motionInterpolator
             addUpdateListener { animator ->
                 keyPressProgressByIndex[keyIndex] = animator.animatedValue as Float
@@ -5549,8 +5685,9 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun drawAlternatePanel(canvas: Canvas, panel: AlternatePanel) {
         val elapsed = (SystemClock.uptimeMillis() - panel.openedAtMs).coerceAtLeast(0L)
-        val rawT = if (systemKeyAnimationsEnabled()) {
-            (elapsed.toFloat() / KeytaoMotion.POPUP_ENTER_MS).coerceIn(0f, 1f)
+        val popupMs = theme.motionPopupEnterMs
+        val rawT = if (systemKeyAnimationsEnabled() && popupMs > 0L) {
+            (elapsed.toFloat() / popupMs).coerceIn(0f, 1f)
         } else 1f
         val p = KeytaoMotion.easeOut(rawT)
         if (rawT < 1f) postInvalidateOnAnimation()
@@ -7231,12 +7368,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private fun contentTransitionProgress(): Float {
         if (contentTransitionStartMs == 0L) return 1f
         val durationMs = if (contentTransitionMode == ContentTransitionMode.TAB_BODY) {
-            KeytaoMotion.TAB_SWITCH_MS
+            theme.motionTabSwitchMs
         } else {
-            KeytaoMotion.PANEL_TRANSITION_MS
+            theme.motionPanelTransitionMs
         }
         val elapsed = SystemClock.uptimeMillis() - contentTransitionStartMs
-        if (elapsed >= durationMs) {
+        if (durationMs <= 0L || elapsed >= durationMs) {
             contentTransitionStartMs = 0L
             contentTransitionMode = ContentTransitionMode.PANEL
             val duration = elapsed.toDouble()
@@ -8188,7 +8325,6 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     ): KeytaoKeyStyle = theme.keyStyle(
         command.type,
         key.style == "accent",
-        isSoftAccentPunctuationKey(key),
         isActiveKey(command),
         isShiftKeyHighlighted(),
         group,
@@ -8280,10 +8416,6 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun keyForegroundColor(style: KeytaoKeyStyle, pressProgress: Float): Int {
         return (if (pressProgress > 0f) style.pressedForeground else style.foreground).toArgb()
-    }
-
-    private fun isSoftAccentPunctuationKey(key: KeySpec): Boolean {
-        return labelForMode(key) in softAccentPunctuation || valueForMode(key) in softAccentPunctuation
     }
 
     private fun isToolbarPressed(item: ToolbarRect): Boolean {
@@ -8601,7 +8733,6 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         private const val recentEmojiPreferenceKey = "recent_emoji"
         private const val emojiRecentLayer = "symbols_emoji_face"
         private const val maxRecentEmojiCount = 32
-        private val softAccentPunctuation = setOf("，", "。", ",", ".")
         private val accentPresets = listOf("#3B73D9", "#0F9F8F", "#D87A32", "#8B5CF6")
         /** Sentinel occupying the last 主题色 swatch: opens the custom colour picker instead of applying a colour. */
         private const val CUSTOM_SWATCH = "custom"

@@ -101,7 +101,30 @@ class _PressFx {
 
 double _progress(double time, double lifetime) => (time / lifetime).clamp(0, 1);
 double _mix(double a, double b, double t) => a + (b - a) * t;
-double _ease(double t) => 1 - (1 - t) * (1 - t) * (1 - t);
+// Emphasized non-linear ease-out cubic-bezier(0.22, 1.0, 0.36, 1.0), matching
+// Android KeytaoMotion.easeOut and iOS KeyTaoMotion.easeOut.
+double _ease(double t) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  const x1 = 0.22;
+  const y1 = 1.0;
+  const x2 = 0.36;
+  const y2 = 1.0;
+  var u = t;
+  for (var i = 0; i < 6; i++) {
+    final inv = 1 - u;
+    final bx = 3 * inv * inv * u * x1 + 3 * inv * u * u * x2 + u * u * u;
+    final dx =
+        3 * inv * inv * x1 + 6 * inv * u * (x2 - x1) + 3 * u * u * (1 - x2);
+    if (dx.abs() < 1e-6) break;
+    u = (u - (bx - t) / dx).clamp(0.0, 1.0);
+  }
+  final inv = 1 - u;
+  return (3 * inv * inv * u * y1 + 3 * inv * u * u * y2 + u * u * u).clamp(
+    0.0,
+    1.0,
+  );
+}
 double _back(double t) => 1 + (2.70158 * (t - 1) + 1.70158) * (t - 1) * (t - 1);
 
 double _keyframes(List<double> values, double t) {

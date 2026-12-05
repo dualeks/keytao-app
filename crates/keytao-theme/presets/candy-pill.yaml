@@ -5,6 +5,7 @@ meta:
   appearance: both
 mobile:
   keyboard:
+    motion: {keyPressDuration: 110, panelTransitionDuration: 240, tabSwitchDuration: 195, popupEnterDuration: 155}
     backgroundGradientAngle: 90
     backgroundTexture: dots
     key:
@@ -16,8 +17,9 @@ mobile:
       fontWeight: semibold
       highlightColor: "#FFFFFFB3"
       highlightOffsetY: -1
-      pressEffect: scale
-      pressDuration: 160
+      pressEffect: bounce
+      pressNeighbors: avoid
+      pressDuration: 150
     keyTypes:
       enter: {pressOverlay: confetti}
 light:

@@ -42,6 +42,7 @@ shape AppPaletteModel
   muted: string
   subtle: string
   accent: string
+  accentProminent: string
   accentSoft: string
   accentBorder: string
   accentFg: string
@@ -52,6 +53,7 @@ shape AppPaletteModel
   warning: string
   warningBg: string
   danger: string
+  dangerProminent: string
   dangerBg: string
   codeBg: string
 
@@ -541,6 +543,10 @@ shape ThemeEditorModel
   pressNeighbors: string
   pressDuration: number
   pressEffectColor: string
+  motionKeyPressDuration: number
+  motionPanelTransitionDuration: number
+  motionTabSwitchDuration: number
+  motionPopupEnterDuration: number
   mobileBgImage: string
   fontWeight: string
   pcBorderColor: string
@@ -552,6 +558,10 @@ shape ThemeEditorModel
   pcCommentPosition: string
   pcSeparatorVisible: bool
   pcSeparatorColor: string
+  pcNavHideHorizontal: bool
+  pcNavHideHorizontalEmbedded: bool
+  pcNavHideVertical: bool
+  pcNavHideVerticalEmbedded: bool
   pcCandBg: string
   pcCandFg: string
   pcSelBg: string
@@ -602,6 +612,10 @@ shape CandidatePreviewModel
   items: CandidatePreviewRow[]
   keyboard: KeyboardPreviewModel
   editor: ThemeEditorModel
+
+shape SchemeLogoItem
+  key: string
+  logoUri: string
 
 shape ContributionDraftItem
   index: number

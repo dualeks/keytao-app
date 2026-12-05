@@ -295,7 +295,7 @@ component SettingsTab
                   column flex=1 min-width=180 gap=2
                     text `我的自定义音频库 (${mobileKeySounds.library.length})` font-size=12 font-weight=600 color=p.ink
                     text "统一上传 .wav / .mp3 / .m4a / .caf / .ogg（≤ 2 MB），上传后下方任意按键可直接从列表选用" font-size=11 color=p.muted
-                  button press=onUploadKeySoundToLibrary("") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="upload-key-sound-library"
+                  button press=onUploadKeySoundToLibrary("") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="upload-key-sound-library"
                     text "上传音频"
 
                 if mobileKeySounds.library.length > 0
@@ -349,7 +349,7 @@ component SettingsTab
                 row gap=6 align-items="center"
                   button press=onOpenDirectory("rime_sync", activeSyncDir) buttonStyle="bordered" -exact-control-size="mini" testId="rime-open-sync-dir"
                     text "打开目录"
-                  button press=submitSyncNow disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="mini" testId="rime-sync-now"
+                  button press=submitSyncNow disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="mini" testId="rime-sync-now"
                     text "立即同步"
 
               column gap=6 padding="10px 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
@@ -405,7 +405,7 @@ component SettingsTab
                       if selectedOrphanList.length > 0 or includeKeptBackups
                         button press=clearSelectedOrphans buttonStyle="bordered" -exact-control-size="mini"
                           text "清空"
-                        button press=submitTrashSelected disabled=busy buttonStyle="bordered-prominent" accent-color=p.danger -exact-control-size="mini" testId="trash-selected-orphans"
+                        button press=submitTrashSelected disabled=busy buttonStyle="bordered-prominent" accent-color=p.dangerProminent -exact-control-size="mini" testId="trash-selected-orphans"
                           text `清理所选 (${selectedOrphanList.length + (includeKeptBackups ? orphans.keptBackups.length : 0)})`
                   scroll max-height=180 overflow-y="auto"
                     column gap=5 padding="6px 8px" border-radius=8 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline

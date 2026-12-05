@@ -106,22 +106,22 @@ component AboutTab
                 row gap=6 align-items="center" flex-wrap="wrap"
                   if appUpdate.hasUpdate and (appUpdate.requiresUninstall or appUpdate.installMode == "uninstall_required")
                     if appUpdate.releaseUrl != ""
-                      button press=onOpenReleaseUrl(appUpdate.releaseUrl) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="open-release-manual"
+                      button press=onOpenReleaseUrl(appUpdate.releaseUrl) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="open-release-manual"
                         image "symbol:download"
                         text "手动下载"
                   else if appUpdate.hasUpdate and appUpdate.latestVersion != "" and (appUpdate.installMode == "package" or appUpdate.installMode == "restart")
                     if appUpdate.downloaded
-                      button press=onOpenAppUpdate(appUpdate.latestVersion, appUpdate.installMode == "restart") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="open-app-update"
+                      button press=onOpenAppUpdate(appUpdate.latestVersion, appUpdate.installMode == "restart") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="open-app-update"
                         text (appUpdate.installMode == "restart" ? "重启安装" : "打开安装包")
                     else
-                      button press=onDownloadAppUpdate(appUpdate.latestVersion) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="download-app-update"
+                      button press=onDownloadAppUpdate(appUpdate.latestVersion) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="download-app-update"
                         image "symbol:download"
                         text "下载更新"
                   else if appUpdate.hasUpdate and appUpdate.releaseUrl != ""
-                    button press=onOpenReleaseUrl(appUpdate.releaseUrl) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="open-release-link"
+                    button press=onOpenReleaseUrl(appUpdate.releaseUrl) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="open-release-link"
                       image "symbol:download"
                       text "前往下载"
-                  button press=onCheckAppUpdate disabled=busy buttonStyle=(appUpdate.hasUpdate ? "bordered" : "bordered-prominent") accent-color=p.accent -exact-control-size="small" testId="check-app-update"
+                  button press=onCheckAppUpdate disabled=busy buttonStyle=(appUpdate.hasUpdate ? "bordered" : "bordered-prominent") accent-color=p.accentProminent -exact-control-size="small" testId="check-app-update"
                     image "symbol:refresh"
                     text "检查更新"
 
@@ -250,7 +250,7 @@ component AboutTab
                       row gap=8 align-items="center" justify-content="flex-end"
                         button press=cancelUninstall disabled=busy buttonStyle="bordered" -exact-control-size="small"
                           text "取消"
-                        button press=confirmUninstall disabled=busy buttonStyle="bordered-prominent" accent-color=p.danger -exact-control-size="small" testId="about-uninstall-confirm"
+                        button press=confirmUninstall disabled=busy buttonStyle="bordered-prominent" accent-color=p.dangerProminent -exact-control-size="small" testId="about-uninstall-confirm"
                           image "symbol:delete"
                           text (clearUserDataOnUninstall ? "彻底卸载并清空资料" : "确认卸载（保留资料）")
                 else

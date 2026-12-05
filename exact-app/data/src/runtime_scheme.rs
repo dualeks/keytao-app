@@ -5,11 +5,13 @@ use crate::core_runtime::{
     format_bytes, open_directory_in_os, pick_file_dialog, pick_folder_dialog, save_file_dialog,
     RuntimeState,
 };
-use crate::images::package_logo_uri;
+use crate::images::{
+    cached_remote_scheme_logo_uri, logo_file_to_data_uri, package_logo_uri,
+};
 use crate::shapes::{
     ActionResult, AddonItem, CatalogSchemeItem, CloudPackageItem, GrammarFamilyItem,
     GrammarModelItem, GrammarOverviewModel, GrammarParamItem, LocalImportGroupItem,
-    LocalImportInspectionModel, PackageItem, PackageSchemaItem, UnifiedSchemeItem,
+    LocalImportInspectionModel, PackageItem, PackageSchemaItem, SchemeLogoItem, UnifiedSchemeItem,
 };
 use keytao_app_core::grammar_models::{
     self, OCTAGRAM_HANS_ID, OCTAGRAM_HANT_ID, RERANKER_25M_ID, RERANKER_ID, WANXIANG_HANS_ID,
@@ -489,6 +491,161 @@ pub(crate) fn load_addons(state: &RuntimeState) -> Vec<AddonItem> {
     out
 }
 
+fn resolve_scheme_logo_uri(
+    core: &keytao_app_core::Core,
+    pkg: Option<&PackageItem>,
+    scheme_key: &str,
+) -> String {
+    if let Some(uri) = pkg.map(|p| p.logo_uri.as_str()).filter(|s| !s.is_empty()) {
+        return uri.to_string();
+    }
+    cached_remote_scheme_logo_uri(core, scheme_key)
+}
+
+const REMOTE_LOGO_FAILURE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+pub(crate) async fn load_remote_scheme_logos(state: &RuntimeState) -> Vec<SchemeLogoItem> {
+    let installed_pkgs = load_packages(state);
+    let mut installed_by_key: HashMap<String, PackageItem> = HashMap::new();
+    for pkg in installed_pkgs {
+        let norm = pkg
+            .key
+            .strip_prefix("builtin/")
+            .unwrap_or(&pkg.key)
+            .to_string();
+        installed_by_key.insert(norm, pkg);
+    }
+
+    let mut targets: Vec<(String, String)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut push_target = |key: &str, repo_url: String| {
+        let norm = key.strip_prefix("builtin/").unwrap_or(key).trim();
+        if norm.is_empty() || repo_url.trim().is_empty() || !seen.insert(norm.to_string()) {
+            return;
+        }
+        // Skip schemes that already have a verified local package logo.
+        if installed_by_key
+            .get(norm)
+            .is_some_and(|p| !p.logo_uri.is_empty())
+        {
+            return;
+        }
+        targets.push((norm.to_string(), repo_url));
+    };
+
+    for key in [
+        "keytao",
+        "xmjd",
+        "txjx",
+        "keydo",
+        "snow_jiandao",
+        "easy_en",
+        "wanxiang",
+        "rime_ice",
+        "rime_mint",
+        "rime_frost",
+        "triple_pinyin_lssp",
+    ] {
+        push_target(key, scheme_repo_url(key));
+    }
+    for def in CATALOG_DEFS {
+        if def.key != "xmjd-feiding" && !def.repo_url.is_empty() {
+            push_target(def.key, def.repo_url.to_string());
+        }
+    }
+    for (norm_key, pkg) in &installed_by_key {
+        if pkg.logo_uri.is_empty() && !pkg.repo_url.is_empty() {
+            push_target(norm_key, pkg.repo_url.clone());
+        }
+    }
+
+    let now = std::time::Instant::now();
+    let cooldowns = state
+        .remote_logo_failed_at
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+
+    let mut out: Vec<SchemeLogoItem> = Vec::new();
+    let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+    let mut set = tokio::task::JoinSet::new();
+
+    for (key, repo_url) in targets {
+        if cooldowns
+            .get(&key)
+            .is_some_and(|failed_at| now.saturating_duration_since(*failed_at) < REMOTE_LOGO_FAILURE_COOLDOWN)
+        {
+            let cached = cached_remote_scheme_logo_uri(&state.core, &key);
+            if !cached.is_empty() {
+                out.push(SchemeLogoItem {
+                    key,
+                    logo_uri: cached,
+                });
+            }
+            continue;
+        }
+
+        let core = state.core.clone();
+        let sem = semaphore.clone();
+        set.spawn(async move {
+            let _permit = sem.acquire_owned().await.ok();
+            let fetched = tokio::time::timeout(
+                std::time::Duration::from_secs(12),
+                keytao_app_core::packages::package_logos::remote_scheme_logo(
+                    &core,
+                    &key,
+                    &repo_url,
+                    None,
+                ),
+            )
+            .await;
+            match fetched {
+                Ok(Ok(Some(path))) => {
+                    let uri = logo_file_to_data_uri(std::path::Path::new(&path));
+                    (key, true, uri)
+                }
+                Ok(Ok(None)) => (key, true, String::new()),
+                Ok(Err(_)) | Err(_) => {
+                    let fallback = cached_remote_scheme_logo_uri(&core, &key);
+                    (key, false, fallback)
+                }
+            }
+        });
+    }
+
+    let mut succeeded_keys: Vec<String> = Vec::new();
+    let mut failed_keys: Vec<String> = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok((key, ok, uri)) = joined {
+            if ok {
+                succeeded_keys.push(key.clone());
+            } else {
+                failed_keys.push(key.clone());
+            }
+            if !uri.is_empty() {
+                out.push(SchemeLogoItem { key, logo_uri: uri });
+            }
+        }
+    }
+
+    if !succeeded_keys.is_empty() || !failed_keys.is_empty() {
+        let mut guard = state
+            .remote_logo_failed_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let done_at = std::time::Instant::now();
+        for k in succeeded_keys {
+            guard.remove(&k);
+        }
+        for k in failed_keys {
+            guard.insert(k, done_at);
+        }
+    }
+
+    out.sort_by(|a, b| a.key.cmp(&b.key));
+    out
+}
+
 pub(crate) async fn load_unified_schemes(state: &RuntimeState) -> Vec<UnifiedSchemeItem> {
     let installed_pkgs = load_packages(state);
     let addons = load_addons(state);
@@ -566,7 +723,7 @@ pub(crate) async fn load_unified_schemes(state: &RuntimeState) -> Vec<UnifiedSch
                 latest_version: pkg.map(|p| p.latest_version.clone()).unwrap_or_default(),
                 has_update: pkg.is_some_and(|p| p.has_update),
                 engine: pkg.map(|p| p.engine.clone()).unwrap_or_else(|| "rime".into()),
-                logo_uri: pkg.map(|p| p.logo_uri.clone()).unwrap_or_default(),
+                logo_uri: resolve_scheme_logo_uri(&state.core, pkg, action_key),
                 cache_size_label: pkg.map(|p| p.cache_size_label.clone()).unwrap_or_default(),
                 repo_url: scheme_repo_url("xmjd"),
                 bundled_id: String::new(),
@@ -602,7 +759,7 @@ pub(crate) async fn load_unified_schemes(state: &RuntimeState) -> Vec<UnifiedSch
             latest_version: pkg.map(|p| p.latest_version.clone()).unwrap_or_default(),
             has_update: pkg.is_some_and(|p| p.has_update),
             engine: pkg.map(|p| p.engine.clone()).unwrap_or_else(|| "rime".into()),
-            logo_uri: pkg.map(|p| p.logo_uri.clone()).unwrap_or_default(),
+            logo_uri: resolve_scheme_logo_uri(&state.core, pkg, key),
             cache_size_label: pkg.map(|p| p.cache_size_label.clone()).unwrap_or_default(),
             repo_url: scheme_repo_url(key),
             bundled_id: String::new(),
@@ -656,7 +813,7 @@ pub(crate) async fn load_unified_schemes(state: &RuntimeState) -> Vec<UnifiedSch
                     .get(&addon.id)
                     .is_some_and(|v| v == &addon.latest_version),
             engine: pkg.map(|p| p.engine.clone()).unwrap_or_else(|| "rime".into()),
-            logo_uri: pkg.map(|p| p.logo_uri.clone()).unwrap_or_default(),
+            logo_uri: resolve_scheme_logo_uri(&state.core, pkg, &addon.id),
             cache_size_label: pkg.map(|p| p.cache_size_label.clone()).unwrap_or_default(),
             repo_url: addon.repo_url,
             bundled_id: String::new(),
@@ -707,7 +864,7 @@ pub(crate) async fn load_unified_schemes(state: &RuntimeState) -> Vec<UnifiedSch
             latest_version: pkg.map(|p| p.latest_version.clone()).unwrap_or_default(),
             has_update: pkg.is_some_and(|p| p.has_update),
             engine: pkg.map(|p| p.engine.clone()).unwrap_or_else(|| "rime".into()),
-            logo_uri: pkg.map(|p| p.logo_uri.clone()).unwrap_or_default(),
+            logo_uri: resolve_scheme_logo_uri(&state.core, pkg, &cat.key),
             cache_size_label: pkg.map(|p| p.cache_size_label.clone()).unwrap_or_default(),
             repo_url: cat.repo_url,
             bundled_id: cat.bundled_id,
@@ -795,7 +952,7 @@ pub(crate) async fn load_unified_schemes(state: &RuntimeState) -> Vec<UnifiedSch
             latest_version: String::new(),
             has_update: false,
             engine: "rime".into(),
-            logo_uri: String::new(),
+            logo_uri: cached_remote_scheme_logo_uri(&state.core, norm),
             cache_size_label: String::new(),
             repo_url: String::new(),
             bundled_id: String::new(),

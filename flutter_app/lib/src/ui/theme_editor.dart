@@ -245,7 +245,6 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     'keyTypes.space': '空格',
     'keyTypes.enter': '回车',
     'keyClasses.accent': '强调键',
-    'keyClasses.accentPunctuation': '标点键',
   };
 
   Map<String, dynamic>? _snapshot;
@@ -258,6 +257,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
   String? _hoveredField;
   String? _activeField;
   String? _openingGroup;
+  bool _previewEmbedded = false;
   ImeUiSettingsDto? _settings;
   bool _storageReady = false;
   bool _loading = false;
@@ -539,7 +539,34 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
   }
 
   bool _isPressFxField(String path) =>
-      path.startsWith('mobile.keyboard.key.press');
+      path.startsWith('mobile.keyboard.key.press') ||
+      path.startsWith('mobile.keyboard.motion.');
+
+  Future<void> _applyMotionPreset(
+    double pressDuration,
+    double keyPressDuration,
+    double panelTransitionDuration,
+    double tabSwitchDuration,
+    double popupEnterDuration,
+  ) async {
+    if (!_enabled) return;
+    await _save('mobile.keyboard.key.pressDuration', pressDuration);
+    if (!mounted) return;
+    await _save('mobile.keyboard.motion.keyPressDuration', keyPressDuration);
+    if (!mounted) return;
+    await _save(
+      'mobile.keyboard.motion.panelTransitionDuration',
+      panelTransitionDuration,
+    );
+    if (!mounted) return;
+    await _save('mobile.keyboard.motion.tabSwitchDuration', tabSwitchDuration);
+    if (!mounted) return;
+    await _save(
+      'mobile.keyboard.motion.popupEnterDuration',
+      popupEnterDuration,
+    );
+    if (mounted && pressDuration > 0) _triggerPressFxDemo();
+  }
 
   String _fieldCategory(String path) {
     if (_isPressFxField(path)) return 'mobile.keyboard.key.press';
@@ -554,7 +581,6 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
       'mobile.keyboard.keyTypes.shift.',
       'mobile.keyboard.keyTypes.function.',
       'mobile.keyboard.keyClasses.accent.',
-      'mobile.keyboard.keyClasses.accentPunctuation.',
       'mobile.keyboard.keyStates.shiftOn.',
       'mobile.keyboard.toolbar.',
       'mobile.candidateBar.',
@@ -856,6 +882,8 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     bool colorAlpha = false,
     num fallback = 0,
     bool enabled = true,
+    String? unit,
+    bool zeroMeansOff = false,
   }) {
     final pending = _pendingValue(path, _queuedPreview);
     final color = colorAlpha ? (pending as String? ?? _colorValue(path)) : null;
@@ -871,8 +899,15 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
 
     double number(double fraction) =>
         min + (fraction * divisions).round() / divisions * (max - min);
-    String display(double value) =>
-        '${value == value.roundToDouble() ? value.toInt() : value.toStringAsFixed(1)}${scale ? '%' : ''}';
+    String display(double value) {
+      if (zeroMeansOff && value <= 0) return '关闭';
+      final numText = value == value.roundToDouble()
+          ? '${value.toInt()}'
+          : value.toStringAsFixed(1);
+      if (scale) return '$numText%';
+      if (unit != null) return '$numText $unit';
+      return numText;
+    }
     final slider = StatefulBuilder(
       builder: (context, setLocalState) => Row(
         spacing: 8,
@@ -900,7 +935,9 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           FTooltip(
             tipBuilder: (_, _) => Text('$label ${display(value)}'),
             child: SizedBox(
-              width: compact ? 20 : 40,
+              width: compact
+                  ? 24
+                  : (unit != null || zeroMeansOff ? 52 : 40),
               child: Text(
                 display(value),
                 textAlign: TextAlign.right,
@@ -1662,12 +1699,30 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
         UiColorSchemeDto.dark: '深色',
       },
       _enabled
-          ? (value) => ThemeReveal.run(
-              context,
-              () => _perform(
-                () => _controller.setThemeEditorColorScheme(value),
-              ),
-            )
+          ? (value) {
+              final nextTarget = switch (value) {
+                UiColorSchemeDto.light => 'light',
+                UiColorSchemeDto.dark => 'dark',
+                UiColorSchemeDto.auto => null,
+              };
+              if (nextTarget != null &&
+                  !_disabledTargets.contains(nextTarget) &&
+                  _target != nextTarget) {
+                setState(() {
+                  _cancelPreview();
+                  _target = nextTarget;
+                  _draft = null;
+                });
+              }
+              unawaited(
+                ThemeReveal.run(
+                  context,
+                  () => _perform(
+                    () => _controller.setThemeEditorColorScheme(value),
+                  ),
+                ),
+              );
+            }
           : null,
     );
     final colorSchemeReset = _reset(
@@ -1926,6 +1981,17 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
                   (_value('mobile.keyboard.backgroundImage') as String? ?? '')
                       .isEmpty,
             ),
+            if ((_value('mobile.keyboard.backgroundImage') as String? ?? '')
+                .isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(left: 10, right: 10, bottom: 4),
+                child: Text(
+                  '已设置键盘背景图片，移除背景图片后可调整渐变色。',
+                  style: context.theme.typography.body.xs.copyWith(
+                    color: AppPalette.of(context).muted,
+                  ),
+                ),
+              ),
             _choice('键盘纹理', 'mobile.keyboard.backgroundTexture', const {
               'none': '无',
               'grain': '颗粒',
@@ -1933,7 +1999,8 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
               'grid': '方格',
               'scanlines': '横纹',
             }),
-            if (_value('mobile.keyboard.backgroundTexture') != null) ...[
+            if ((_value('mobile.keyboard.backgroundTexture') as String?)
+                case final texture? when texture != 'none') ...[
               _color(
                 '纹理颜色',
                 'mobile.keyboard.backgroundTextureColor',
@@ -2073,6 +2140,39 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           ]),
           _text('序号后缀', 'pc.candidate.labelSuffix'),
         ]),
+        _group('pc.navigation', '翻页按钮', [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '竖排关闭内嵌时显示在编码右侧，开启内嵌时显示在底部',
+                    style: context.theme.typography.body.xs.copyWith(
+                      color: AppPalette.of(context).muted,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 132,
+                  child: _select<bool>(
+                    '翻页预览模式',
+                    _previewEmbedded,
+                    const {false: '非内嵌', true: '内嵌'},
+                    (value) => setState(() => _previewEmbedded = value),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _compactRows([
+            _toggle('横排（非内嵌）隐藏', 'pc.navigation.hideHorizontal'),
+            _toggle('横排（内嵌）隐藏', 'pc.navigation.hideHorizontalEmbedded'),
+            _toggle('竖排（非内嵌）隐藏', 'pc.navigation.hideVertical'),
+            _toggle('竖排（内嵌）隐藏', 'pc.navigation.hideVerticalEmbedded'),
+          ]),
+        ]),
         _group('pc.modeHint', '模式提示', [
           _colors(const {
             'pc.modeHint.background': '背景',
@@ -2141,13 +2241,13 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
             ),
           ]),
         ]),
-        _group('mobile.keyEffects', '按键特效', [
+        _group('mobile.keyEffects', '动效与按键特效', [
           Row(
             spacing: 8,
             children: [
               Expanded(
                 child: Text(
-                  '点击上方预览键盘任意按键，或点右侧按钮实时试看动效',
+                  '默认采用非线性缓动曲线，点击上方预览键盘任意按键或点右侧试看动效',
                   style: context.theme.typography.body.xs.copyWith(
                     color: AppPalette.of(context).muted,
                   ),
@@ -2160,6 +2260,41 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
                 onPress: _canPreview ? _triggerPressFxDemo : null,
               ),
             ],
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '节奏预设',
+                  style: context.theme.typography.body.xs.copyWith(
+                    color: AppPalette.of(context).muted,
+                  ),
+                ),
+                for (final preset in const [
+                  ('关闭', 0.0, 0.0, 0.0, 0.0, 0.0),
+                  ('利落', 60.0, 65.0, 140.0, 115.0, 90.0),
+                  ('默认', 80.0, 95.0, 220.0, 180.0, 140.0),
+                  ('舒缓', 150.0, 130.0, 300.0, 240.0, 190.0),
+                ])
+                  FButton(
+                    variant: FButtonVariant.outline,
+                    onPress: _enabled
+                        ? () => _applyMotionPreset(
+                            preset.$2,
+                            preset.$3,
+                            preset.$4,
+                            preset.$5,
+                            preset.$6,
+                          )
+                        : null,
+                    child: Text(preset.$1),
+                  ),
+              ],
+            ),
           ),
           _choice('键帽特效', 'mobile.keyboard.key.pressEffect', const {
             'sink': '下沉',
@@ -2194,14 +2329,56 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
             'shake': '晃动',
           }),
           _slider(
-            '按压时长',
+            '特效时长',
             'mobile.keyboard.key.pressDuration',
             0,
             200,
             40,
             fallback: 80,
+            unit: 'ms',
+            zeroMeansOff: true,
           ),
           _colors(const {'mobile.keyboard.key.pressEffectColor': '特效色'}),
+          _slider(
+            '按键过渡',
+            'mobile.keyboard.motion.keyPressDuration',
+            0,
+            250,
+            50,
+            fallback: 95,
+            unit: 'ms',
+            zeroMeansOff: true,
+          ),
+          _slider(
+            '面板切换',
+            'mobile.keyboard.motion.panelTransitionDuration',
+            0,
+            500,
+            50,
+            fallback: 220,
+            unit: 'ms',
+            zeroMeansOff: true,
+          ),
+          _slider(
+            '标签切换',
+            'mobile.keyboard.motion.tabSwitchDuration',
+            0,
+            400,
+            40,
+            fallback: 180,
+            unit: 'ms',
+            zeroMeansOff: true,
+          ),
+          _slider(
+            '弹窗入场',
+            'mobile.keyboard.motion.popupEnterDuration',
+            0,
+            350,
+            35,
+            fallback: 140,
+            unit: 'ms',
+            zeroMeansOff: true,
+          ),
         ]),
         _group('mobile.candidateBar', '候选栏', [
           _choice(
@@ -2327,7 +2504,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
                   onEditField: _focusPreviewField,
                   theme: _resolved,
                   fontCatalog: _fonts,
-                  showPreedit: true,
+                  showPreedit: !_previewEmbedded,
                   preedit: _controller.candidatePreviewPreedit,
                   candidateCount: 3,
                   candidates: _controller.candidatePreviewCandidates,
@@ -2380,13 +2557,45 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
                             bottom: BorderSide(color: palette.hairline),
                           ),
                         ),
-                        child: Text(
-                          '实时预览',
-                          style: context.theme.typography.body.xs.copyWith(
-                            color: palette.muted,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.3,
-                          ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '实时预览',
+                                style: context.theme.typography.body.xs
+                                    .copyWith(
+                                      color: palette.muted,
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing: 0.3,
+                                    ),
+                              ),
+                            ),
+                            if (mobile)
+                              FTappable(
+                                onPress: _canPreview
+                                    ? _triggerPressFxDemo
+                                    : null,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: 4,
+                                  children: [
+                                    Icon(
+                                      AppIcons.playerPlay,
+                                      size: 12,
+                                      color: ChromeAccent.of(context),
+                                    ),
+                                    Text(
+                                      '试按',
+                                      style: context.theme.typography.body.xs
+                                          .copyWith(
+                                            color: ChromeAccent.of(context),
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                       Expanded(
