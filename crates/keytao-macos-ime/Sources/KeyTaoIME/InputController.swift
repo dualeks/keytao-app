@@ -445,23 +445,28 @@ final class KeyTaoInputController: IMKInputController {
         if didCommit {
             invalidatePanelQueries()
             inputContextGeneration.prepareForCommit(hasComposition: state.hasComposition)
-            if hasMarkedText {
+            if state.deleteBefore > 0 {
                 guard inputContextGeneration.perform(generation, {
-                    clearMarkedText(client: client, preserveCursorRect: true)
-                }) else { return }
-            }
-            guard inputContextGeneration.perform(generation, {
-                defer { invalidatePanelQueries() }
-                measureKeyStage(\.clientIPC) {
-                    if state.deleteBefore > 0 {
+                    defer { invalidatePanelQueries() }
+                    measureKeyStage(\.clientIPC) {
                         if !applyCorrection(state, to: client, generation: generation) {
                             keytao_clear_prediction_context()
                         }
-                    } else {
+                    }
+                }) else { return }
+            } else {
+                if hasMarkedText {
+                    guard inputContextGeneration.perform(generation, {
+                        clearMarkedText(client: client, preserveCursorRect: true)
+                    }) else { return }
+                }
+                guard inputContextGeneration.perform(generation, {
+                    defer { invalidatePanelQueries() }
+                    measureKeyStage(\.clientIPC) {
                         client?.insertText(state.committed, replacementRange: NSRange(location: NSNotFound, length: 0))
                     }
-                }
-            }) else { return }
+                }) else { return }
+            }
         }
 
         // Publish ownership before the host call, so a reentrant commit/cancel
@@ -649,24 +654,80 @@ final class KeyTaoInputController: IMKInputController {
 
     private func applyCorrection(_ state: KeyTaoImeState, to client: IMKTextInput?, generation: UInt64) -> Bool {
         guard let client else { return false }
-        let selection = client.selectedRange()
         let length = state.replaceOriginal?.utf16.count ?? state.deleteBefore
-        if let range = InlineCorrection.range(before: selection, length: length) {
-            let actual = client.attributedSubstring(from: range)?.string
-            guard InlineCorrection.matches(actual: actual, expected: state.replaceOriginal),
-                  inputContextGeneration.isCurrent(generation) else { return false }
-            client.insertText(state.committed, replacementRange: range)
-            return true
+        let marked = hasMarkedText ? client.markedRange() : NSRange(location: NSNotFound, length: 0)
+
+        // Primary path: while our zero-width placeholder marked text is active,
+        // replace both the preceding erroneous tail and the marked range in one
+        // atomic `insertText` call to avoid Chromium/Electron async races.
+        if hasMarkedText, let atomic = InlineCorrection.atomicRange(before: marked, length: length) {
+            var lastActualLength = -1
+            let resolved = InlineCorrection.resolveReplacement(
+                verifyRange: atomic.verify,
+                replaceRange: atomic.replace,
+                expected: state.replaceOriginal
+            ) { range in
+                let text = client.attributedSubstring(from: range)?.string
+                lastActualLength = text?.utf16.count ?? -1
+                return text
+            }
+            guard inputContextGeneration.isCurrent(generation) else { return false }
+            if let replaceRange = resolved {
+                hasComposition = false
+                lastPreeditCursor = 0
+                hasMarkedText = false
+                invalidatePanelQueries()
+                client.insertText(state.committed, replacementRange: replaceRange)
+                return true
+            }
+            NSLog("KeyTao: atomic inline correction mismatch marked=%@ reqLen=%ld actualLen=%ld",
+                  NSStringFromRange(marked), length, lastActualLength)
         }
-        guard selection.location == NSNotFound, selection.length == 0,
-              state.deleteBefore <= 16,
-              state.replaceOriginal.map({ $0.count == state.deleteBefore }) ?? true,
+
+        // Clear any remaining placeholder marked text before querying selection.
+        if hasMarkedText {
+            clearMarkedText(client: client, preserveCursorRect: true)
+            guard inputContextGeneration.isCurrent(generation) else { return false }
+        }
+
+        let selection = client.selectedRange()
+        if let range = InlineCorrection.range(before: selection, length: length) {
+            var lastActualLength = -1
+            let resolved = InlineCorrection.resolveReplacement(
+                verifyRange: range,
+                replaceRange: range,
+                expected: state.replaceOriginal
+            ) { probe in
+                let text = client.attributedSubstring(from: probe)?.string
+                lastActualLength = text?.utf16.count ?? -1
+                return text
+            }
+            guard inputContextGeneration.isCurrent(generation) else { return false }
+            if let replaceRange = resolved {
+                client.insertText(state.committed, replacementRange: replaceRange)
+                return true
+            }
+            NSLog("KeyTao: selection inline correction mismatch sel=%@ reqLen=%ld actualLen=%ld",
+                  NSStringFromRange(selection), length, lastActualLength)
+            return false
+        }
+
+        let canFallback = selection.length == 0
+            && (selection.location == NSNotFound || selection.location < length)
+            && state.deleteBefore <= 16
+            && (state.replaceOriginal.map({ $0.count == state.deleteBefore }) ?? true)
+        let postAccess = CGPreflightPostEventAccess()
+        guard canFallback,
               let host = NSWorkspace.shared.frontmostApplication,
               let bundle = host.bundleIdentifier, bundle == client.bundleIdentifier(),
-              CGPreflightPostEventAccess(),
+              postAccess,
               let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: false),
-              inputContextGeneration.isCurrent(generation) else { return false }
+              inputContextGeneration.isCurrent(generation) else {
+            NSLog("KeyTao: inline correction skipped marked=%@ sel=%@ reqLen=%ld postAccess=%d",
+                  NSStringFromRange(marked), NSStringFromRange(selection), length, postAccess ? 1 : 0)
+            return false
+        }
         for _ in 0..<state.deleteBefore {
             down.postToPid(host.processIdentifier)
             up.postToPid(host.processIdentifier)

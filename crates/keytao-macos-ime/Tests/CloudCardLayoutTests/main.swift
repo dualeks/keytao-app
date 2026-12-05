@@ -69,6 +69,26 @@ precondition(InlineCorrection.range(before: NSRange(location: NSNotFound, length
 precondition(InlineCorrection.range(before: NSRange(location: 8, length: 1), length: 4) == nil)
 precondition(InlineCorrection.range(before: NSRange(location: 3, length: 0), length: 4) == nil)
 precondition(InlineCorrection.matches(actual: nil, expected: tail))
+precondition(InlineCorrection.matches(actual: "", expected: tail))
+precondition(InlineCorrection.matches(actual: "\u{200B}", expected: tail))
 precondition(InlineCorrection.matches(actual: tail, expected: tail))
+precondition(InlineCorrection.matches(actual: tail + "\u{200B}", expected: tail))
 precondition(!InlineCorrection.matches(actual: "格式🙂", expected: tail))
+
+let atomic = InlineCorrection.atomicRange(before: NSRange(location: 8, length: 1), length: tail.utf16.count)
+precondition(atomic?.verify == NSRange(location: 4, length: 4))
+precondition(atomic?.replace == NSRange(location: 4, length: 5))
+precondition(InlineCorrection.atomicRange(before: NSRange(location: NSNotFound, length: 0), length: 4) == nil)
+precondition(InlineCorrection.atomicRange(before: NSRange(location: 3, length: 1), length: 4) == nil)
+
+let shifted = InlineCorrection.resolveReplacement(
+    verifyRange: NSRange(location: 5, length: 4),
+    replaceRange: NSRange(location: 5, length: 4),
+    expected: tail
+) { range in
+    if range == NSRange(location: 5, length: 4) { return "试🙂\u{200B}" }
+    if range == NSRange(location: 4, length: 4) { return tail }
+    return nil
+}
+precondition(shifted == NSRange(location: 4, length: 5))
 print("Inline correction range tests passed")
