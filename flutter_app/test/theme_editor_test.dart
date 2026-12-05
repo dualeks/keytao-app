@@ -11,6 +11,7 @@ import 'package:keytao/src/ui/mobile_keyboard_preview.dart';
 import 'package:keytao/src/ui/app_icons.dart';
 import 'package:keytao/src/ui/theme.dart';
 import 'package:keytao/src/ui/theme_editor.dart';
+import 'package:keytao/src/ui/theme_library.dart';
 
 import 'view_fixture.dart';
 
@@ -848,6 +849,85 @@ void main() {
         controller.writes,
         contains(('mobile.keyboard.key.pressEffect', 'glow')),
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'desktop theme editor dialog collapses theme library by default and avoids red row border on hover',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(960, 720);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final controller = ViewController(BridgePlatform.windows);
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: BridgePlatform.windows,
+          home: FScaffold(
+            child: Builder(
+              builder: (context) => FButton(
+                onPress: () =>
+                    showThemeEditorDialog(context, controller: controller),
+                child: const Text('打开编辑'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开编辑'));
+      await tester.pumpAndSettle();
+
+      // Theme library starts collapsed so editing controls get generous vertical room.
+      expect(find.byKey(const ValueKey('theme-library-toggle')), findsOneWidget);
+      expect(find.byType(ThemeLibrarySection), findsNothing);
+      expect(find.text('Fixture'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('theme-editor-desktop-toolbar')),
+        findsOneWidget,
+      );
+      final scrollView = find.byType(SingleChildScrollView).first;
+      expect(tester.getSize(scrollView).height, greaterThanOrEqualTo(360));
+
+      // Hovering a control row highlights the preview without drawing a raw red border on the row.
+      final bgField = find.byKey(
+        const ValueKey(('theme-control', 'pc.panel.background')),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(bgField));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<CandidatePanelPreview>(find.byType(CandidatePanelPreview))
+            .highlightPath,
+        'pc.panel.background',
+      );
+      final rowDecorations = tester
+          .widgetList<AnimatedContainer>(
+            find.descendant(
+              of: bgField,
+              matching: find.byType(AnimatedContainer),
+            ),
+          )
+          .map((w) => w.decoration)
+          .whereType<BoxDecoration>();
+      for (final decoration in rowDecorations) {
+        final border = decoration.border;
+        if (border is Border) {
+          expect(border.top.color, isNot(const Color(0xFFE02020)));
+        }
+      }
+      await mouse.removePointer();
+      await tester.pumpAndSettle();
+
+      // Expanding the library strip mounts ThemeLibrarySection cleanly.
+      await tester.tap(find.byKey(const ValueKey('theme-library-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ThemeLibrarySection), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('theme-library-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ThemeLibrarySection), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
