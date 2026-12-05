@@ -857,44 +857,19 @@ component SkinTab
               else if notice != ""
                 text notice font-size=12 font-family="monospace" color=p.ink overflow-wrap="anywhere" testId="skin-notice" flex=1 min-width=0
 
-          // SHOWSTOPPER: Unified Desktop Candidate Panel + Real Mobile Keyboard Skin Studio Card
-          column padding=16 border-radius=18 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
-            box-shadow=(p.isDark ? "0 10px 30px #00000044" : "0 8px 24px #0f172a10") gap=14
+          // Unified Desktop Candidate Panel + Real Mobile Keyboard Skin Studio Card
+          column padding=14 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
 
             row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
               row role="radiogroup" aria-label="皮肤预览模式" accent-color=p.accent -exact-control-size="small"
                 button role="radio" aria-checked=(stageMode == "both") press=setStageMode("both") testId="stage-mode-both"
-                  text "双端统一预览"
+                  text "双端预览"
                 button role="radio" aria-checked=(stageMode == "desktop") press=setStageMode("desktop") testId="stage-mode-desktop"
                   text "桌面候选框"
                 button role="radio" aria-checked=(stageMode == "keyboard") press=setStageMode("keyboard") testId="stage-mode-keyboard"
-                  text "手机键盘皮肤"
+                  text "手机键盘"
 
               row gap=8 align-items="center" flex-wrap="wrap"
-                if preview.keyboard.kbTextureLabel != ""
-                  row padding="4px 10px" border-radius=999 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder
-                    text `纹理：${preview.keyboard.kbTextureLabel}` font-size=11 font-weight=600 color=p.accent
-                if preview.keyboard.hasHighlightLayer
-                  row padding="4px 10px" border-radius=999 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder
-                    text "双层高光" font-size=11 font-weight=600 color=p.accent
-                if preview.keyboard.hasKeyGradients
-                  row padding="4px 10px" border-radius=999 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder
-                    text "渐变键帽" font-size=11 font-weight=600 color=p.accent
-                if preview.keyboard.pressEffectLabel != ""
-                  row padding="4px 10px" border-radius=999 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder
-                    text `按压：${preview.keyboard.pressEffectLabel}` font-size=11 font-weight=600 color=p.accent
-                if preview.keyboard.pressOverlayLabel != ""
-                  row padding="4px 10px" border-radius=999 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder
-                    text `叠加：${preview.keyboard.pressOverlayLabel}` font-size=11 font-weight=600 color=p.accent
-                if preview.keyboard.pressNeighborsLabel != ""
-                  row padding="4px 10px" border-radius=999 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder
-                    text `邻键：${preview.keyboard.pressNeighborsLabel}` font-size=11 font-weight=600 color=p.accent
-                if preview.panelMaterial != "flat"
-                  row padding="4px 10px" border-radius=999 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder
-                    text (preview.panelMaterial == "liquid" ? "液态玻璃" : "磨砂玻璃") font-size=11 font-weight=600 color=p.accent
-                if pressedKey != ""
-                  button press=clearPressedPreview padding="4px 10px" border-radius=999 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder
-                    text (pressedOverlay != "" and pressedOverlay != "none" ? `试打：${pressedKey} · ${pressedOverlay} ×` : `试打：${pressedKey} ×`) font-size=11 font-weight=600 color=p.accent
                 button press=toggleQuickDeck buttonStyle="bordered" -exact-control-size="small" testId="toggle-quick-deck"
                   text (quickDeckOpen ? "收起快捷参数" : "快捷参数") color=p.ink
                 button press=toggleStageCollapsed buttonStyle="bordered" -exact-control-size="small" testId="toggle-stage-preview"
@@ -1052,6 +1027,34 @@ component SkinTab
                         row padding="3px 10px" border-radius=8 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder
                           text `该键手势：${pressedSwipeInfo}` font-size=10 font-family="monospace" color=p.accent
 
+            // Quiet active theme feature strip (keeps top toolbar single-line and uncluttered!)
+            if not stageCollapsed and (preview.panelMaterial != "flat" or preview.keyboard.kbTextureLabel != "" or preview.keyboard.hasHighlightLayer or preview.keyboard.hasKeyGradients or preview.keyboard.pressEffectLabel != "" or pressedKey != "")
+              row gap=6 align-items="center" flex-wrap="wrap"
+                if preview.panelMaterial != "flat"
+                  row padding="2px 8px" border-radius=6 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                    text (preview.panelMaterial == "liquid" ? "液态玻璃" : "磨砂玻璃") font-size=10 font-weight=600 color=p.muted
+                if preview.keyboard.kbTextureLabel != ""
+                  row padding="2px 8px" border-radius=6 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                    text `纹理：${preview.keyboard.kbTextureLabel}` font-size=10 font-weight=600 color=p.muted
+                if preview.keyboard.hasHighlightLayer
+                  row padding="2px 8px" border-radius=6 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                    text "双层高光" font-size=10 font-weight=600 color=p.muted
+                if preview.keyboard.hasKeyGradients
+                  row padding="2px 8px" border-radius=6 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                    text "渐变键帽" font-size=10 font-weight=600 color=p.muted
+                if preview.keyboard.pressEffectLabel != ""
+                  row padding="2px 8px" border-radius=6 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                    text `按压：${preview.keyboard.pressEffectLabel}` font-size=10 font-weight=600 color=p.muted
+                if preview.keyboard.pressOverlayLabel != ""
+                  row padding="2px 8px" border-radius=6 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                    text `叠加：${preview.keyboard.pressOverlayLabel}` font-size=10 font-weight=600 color=p.muted
+                if preview.keyboard.pressNeighborsLabel != ""
+                  row padding="2px 8px" border-radius=6 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                    text `邻键：${preview.keyboard.pressNeighborsLabel}` font-size=10 font-weight=600 color=p.muted
+                if pressedKey != ""
+                  button press=clearPressedPreview padding="2px 8px" border-radius=6 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder
+                    text (pressedOverlay != "" and pressedOverlay != "none" ? `试打：${pressedKey} · ${pressedOverlay} ×` : `试打：${pressedKey} ×`) font-size=10 font-weight=600 color=p.accent
+
             // Candidate Panel Behavior & Display Deck (shown in gallery by default; collapsed in DIY/keyboards/share for vertical room!)
             if quickDeckOpen
               view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=12 testId="skin-quick-deck"
@@ -1121,15 +1124,15 @@ component SkinTab
 
           // SUB-TAB 1: THEME GALLERY (with 13 DIY designer presets + 4 new presets + hide/restore!)
           if subTab == "gallery"
-            column gap=14
-              row align-items="center" justify-content="space-between" gap=12 flex-wrap="wrap"
+            column gap=12
+              row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
                 column gap=2
-                  text `皮肤卡片画廊 (${shownThemes.length})` font-size=16 font-weight=700 color=p.ink
-                  text "内置新拟态 / 星云 / 奶咖键帽 / 糖果胶囊 / 墨水屏等 14 款设计师皮肤，支持渐变键帽、背景纹理与按压特效" font-size=12 color=p.muted
+                  text `皮肤库 (${shownThemes.length})` font-size=15 font-weight=700 color=p.ink
+                  text "支持纯色、图片与 DIY 皮肤，点选卡片即时切换" font-size=11 color=p.muted
                 row gap=8 align-items="center" flex-wrap="wrap"
                   if hiddenCount > 0
                     button press=onRestoreAllHiddenPresets disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="restore-hidden-presets"
-                      text `恢复隐藏预设 (${hiddenCount})`
+                      text `恢复隐藏 (${hiddenCount})`
                   row role="radiogroup" aria-label="皮肤分类" accent-color=p.accent -exact-control-size="small"
                     button role="radio" aria-checked=(category == "all") press=setCategory("all") testId="cat-all"
                       text `全部 ${themes.length}`
@@ -1148,15 +1151,14 @@ component SkinTab
                     background-color=p.accent border-radius=8 padding="5px 12px"
                     text "保存" font-size=12 font-weight=600 color=p.accentFg
                   button press=cancelRenameTheme
-                    background-color=p.controlBg border-radius=8 padding="5px 10px"
+                    background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="5px 10px"
                     text "取消" font-size=12 color=p.muted
 
-              view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : (isCompact ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))")) gap=14
+              view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : (isCompact ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))")) gap=12
                 for th in shownThemes key=th.id
-                  column padding=10 gap=9 border-radius=15 testId=`theme-${th.id}` opacity=(th.hidden ? 0.58 : 1)
+                  column padding=10 gap=8 border-radius=13 testId=`theme-${th.id}` opacity=(th.hidden ? 0.58 : 1)
                     background-color=(th.active ? p.accentSoft : p.surface)
-                    border-width=(th.active ? 2 : 1) border-style="solid" border-color=(th.active ? p.accent : p.hairline)
-                    box-shadow=(th.active ? (p.isDark ? "0 8px 22px #00000048" : "0 6px 18px #0f172a14") : (p.isDark ? "0 2px 10px #0000002e" : "0 2px 8px #0f172a08"))
+                    border-width=1 border-style="solid" border-color=(th.active ? p.accent : p.hairline)
 
                     button press=applyThemeCard(th.id) disabled=busy width="100%" padding=0 border-radius=10 overflow="hidden"
                       column width="100%" padding="10px 10px 8px 10px" gap=7 border-radius=10 box-sizing="border-box" position="relative" overflow="hidden"
@@ -1181,7 +1183,7 @@ component SkinTab
                         row gap=5 align-items="center" flex-wrap="wrap"
                           text th.name font-size=13 font-weight=700 color=p.ink
                           if th.textureLabel != ""
-                            row padding="1px 6px" border-radius=5 background-color=p.controlBg
+                            row padding="1px 6px" border-radius=5 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
                               text th.textureLabel font-size=9 font-weight=600 color=p.muted
                           if th.pressEffect != ""
                             row padding="1px 6px" border-radius=5 background-color=p.accentSoft
@@ -1193,30 +1195,34 @@ component SkinTab
                           if th.hidden
                             text "已隐藏" font-size=10 color=p.warning
                       if th.active
-                        row padding="3px 8px" border-radius=999 background-color=p.accent
-                          text "当前" font-size=10 font-weight=700 color=p.accentFg
+                        row gap=5 align-items="center"
+                          button press=setSubTab("diy")
+                            background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder border-radius=999 padding="3px 8px"
+                            text "定制" font-size=10 font-weight=600 color=p.accent
+                          row padding="3px 8px" border-radius=999 background-color=p.accent
+                            text "当前" font-size=10 font-weight=700 color=p.accentFg
                       else
                         button press=applyThemeCard(th.id) disabled=busy
-                          background-color=p.controlBg border-radius=999 padding="3px 9px"
+                          background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline border-radius=999 padding="3px 9px"
                           text "应用" font-size=10 font-weight=600 color=p.ink
 
                     row gap=5 flex-wrap="wrap" padding="0 2px"
                       button press=onDuplicateTheme(th.id) disabled=busy testId=`dup-theme-${th.id}`
-                        background-color=p.controlBg border-radius=7 padding="3px 8px"
+                        background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
                         text "复制" font-size=10 color=p.muted
                       button press=onExportTheme(th.id) disabled=busy testId=`exp-theme-${th.id}`
-                        background-color=p.controlBg border-radius=7 padding="3px 8px"
+                        background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
                         text "导出" font-size=10 color=p.muted
                       if th.builtIn and not th.active
                         button press=onToggleHiddenPreset(th.id, not th.hidden) disabled=busy testId=`hide-theme-${th.id}`
-                          background-color=p.controlBg border-radius=7 padding="3px 8px"
+                          background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
                           text (th.hidden ? "恢复显示" : "隐藏") font-size=10 color=p.muted
                       if not th.builtIn
                         button press=startRenameTheme(th.id, th.name) disabled=busy
-                          background-color=p.controlBg border-radius=7 padding="3px 8px"
+                          background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
                           text "重命名" font-size=10 color=p.muted
                         button press=onDeleteTheme(th.id) disabled=busy
-                          background-color=p.dangerBg border-radius=7 padding="3px 8px"
+                          background-color=p.dangerBg border-width=1 border-style="solid" border-color=p.danger border-radius=7 padding="3px 8px"
                           text "删除" font-size=10 font-weight=600 color=p.danger
 
           // SUB-TAB 2: THEME DIY EDITOR (PC 候选框 + 移动端键盘 Full Parity!)
@@ -2080,19 +2086,16 @@ component SkinTab
                 row gap=8 align-items="center" padding="10px 14px" border-radius=12 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder
                   text "重命名键盘布局：" font-size=12 font-weight=600 color=p.ink
                   input value=renameKbText input=editRenameKb submit=commitRenameKb placeholder="输入新键盘名称" aria-label="新键盘名称" flex=1 min-width=0
-                  button press=commitRenameKb disabled=busy
-                    background-color=p.accent border-radius=8 padding="5px 12px"
-                    text "保存" font-size=12 font-weight=600 color=p.accentFg
-                  button press=cancelRenameKb
-                    background-color=p.controlBg border-radius=8 padding="5px 10px"
-                    text "取消" font-size=12 color=p.muted
+                  button press=commitRenameKb disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small"
+                    text "保存"
+                  button press=cancelRenameKb buttonStyle="bordered" -exact-control-size="small"
+                    text "取消"
 
-              view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : (isCompact ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))")) gap=14
+              view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : (isCompact ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))")) gap=12
                 for kb in keyboards key=kb.id
-                  column padding=15 border-radius=15 gap=10 testId=`kb-card-${kb.id}`
+                  column padding=14 border-radius=14 gap=10 testId=`kb-card-${kb.id}`
                     background-color=(kb.active ? p.accentSoft : p.surface)
                     border-width=(kb.active ? 2 : 1) border-style="solid" border-color=(kb.active ? p.accent : p.hairline)
-                    box-shadow=(p.isDark ? "0 3px 12px #00000030" : "0 2px 8px #0f172a08")
                     row align-items="center" justify-content="space-between" gap=6
                       text kb.name font-size=14 font-weight=700 color=p.ink flex=1 min-width=0
                       row gap=5 align-items="center"
@@ -2115,26 +2118,26 @@ component SkinTab
                     row gap=6 flex-wrap="wrap"
                       if not kb.active
                         button press=onApplyKeyboard(kb.id) disabled=busy testId=`apply-kb-${kb.id}`
-                          background-color=p.accent border-radius=8 padding="4px 11px"
+                          background-color=p.accent border-width=1 border-style="solid" border-color=p.accent border-radius=8 padding="4px 10px"
                           text "应用布局" font-size=11 font-weight=600 color=p.accentFg
                       button press=openKbEditor(kb.id) disabled=busy testId=`edit-kb-${kb.id}`
-                        background-color=(editingKbId == kb.id ? p.accent : p.accentSoft) border-radius=8 padding="4px 10px"
+                        background-color=(editingKbId == kb.id ? p.accent : p.accentSoft) border-width=1 border-style="solid" border-color=(editingKbId == kb.id ? p.accent : p.accentBorder) border-radius=8 padding="4px 10px"
                         text (editingKbId == kb.id ? "编辑中" : "编辑布局") font-size=11 font-weight=600 color=(editingKbId == kb.id ? p.accentFg : p.accent)
                       button press=onDuplicateKeyboard(kb.id) disabled=busy
-                        background-color=p.controlBg border-radius=8 padding="4px 9px"
+                        background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 9px"
                         text "复制" font-size=11 color=p.ink
                       button press=onExportKeyboard(kb.id) disabled=busy
-                        background-color=p.controlBg border-radius=8 padding="4px 9px"
+                        background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 9px"
                         text "分享串" font-size=11 color=p.ink
                       button press=onExportKeyboardFile(kb.id) disabled=busy
-                        background-color=p.controlBg border-radius=8 padding="4px 9px"
+                        background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 9px"
                         text "导出" font-size=11 color=p.ink
                       if not kb.builtIn
                         button press=startRenameKb(kb.id, kb.name) disabled=busy
-                          background-color=p.controlBg border-radius=8 padding="4px 9px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 9px"
                           text "重命名" font-size=11 color=p.ink
                         button press=onDeleteKeyboard(kb.id) disabled=busy
-                          background-color=p.dangerBg border-radius=8 padding="4px 9px"
+                          background-color=p.dangerBg border-width=1 border-style="solid" border-color=p.danger border-radius=8 padding="4px 9px"
                           text "删除" font-size=11 font-weight=600 color=p.danger
 
           // SUB-TAB 4: THEME & KEYBOARD FILE + SHARE IMPORT / EXPORT

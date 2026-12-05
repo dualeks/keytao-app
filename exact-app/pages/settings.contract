@@ -147,10 +147,9 @@ component SettingsTab
                   text notice color=p.ink font-size=13 font-weight=500 testId="settings-notice"
 
           // Row 1: System IME & Algorithm Engine + English & Switch Key Settings
-          view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=16
+          view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=14
             // Card 1: System IME & Algorithm Engine
-            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
-              box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=14
+            column padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
               row align-items="center" justify-content="space-between"
                 text (summary.imeStatusTitle != "" ? summary.imeStatusTitle : "系统输入法与引擎") font-size=15 font-weight=700 color=p.ink
                 row gap=6 align-items="center" padding="3px 10px" border-radius=999 background-color=(summary.imeStatusInstalled ? p.successBg : p.warningBg)
@@ -189,17 +188,16 @@ component SettingsTab
                   text "打开"
 
             // Card 2: English Mode, Switch Key & Interface Preferences
-            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
-              box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=14
+            column padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
               row align-items="center" justify-content="space-between"
                 text "中英文策略与界面偏好" font-size=15 font-weight=700 color=p.ink
                 if summary.englishSwitchKey != ""
-                  row padding="3px 9px" border-radius=999 background-color=p.controlBg
+                  row padding="2px 9px" border-radius=999 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
                     text `中英键：${summary.englishSwitchKey}` font-size=11 font-weight=600 color=p.muted
 
-              column gap=6
+              column gap=7 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
                 row align-items="center" justify-content="space-between"
-                  text "英文模式" font-size=12 font-weight=600 color=p.muted
+                  text "英文模式" font-size=12 font-weight=600 color=p.ink
                   if not summary.easyEnReady
                     text "需在方案库安装 Easy English" font-size=11 color=p.warning
                 row role="radiogroup" aria-label="英文模式" accent-color=p.accent width="100%"
@@ -208,8 +206,8 @@ component SettingsTab
                   button role="radio" aria-checked=(summary.easyEnReady and summary.englishMode == "schema") press=onSetEnglishMode("schema") disabled=(busy or not summary.easyEnReady) testId="eng-schema"
                     text "Easy English"
 
-              column gap=6
-                text "切换中英键" font-size=12 font-weight=600 color=p.muted
+              column gap=7 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                text "切换中英键" font-size=12 font-weight=600 color=p.ink
                 select value=(summary.englishSwitchKey != "" ? summary.englishSwitchKey : "schema") change=onSetEnglishSwitchKey aria-label="切换中英键" testId="english-switch-key-select" width="100%"
                   option (summary.englishSwitchSchemaSummary != "" ? `跟随方案 (${summary.englishSwitchSchemaSummary})` : "跟随方案") value="schema"
                   option "左右 Shift" value="Shift"
@@ -244,8 +242,7 @@ component SettingsTab
 
           // Mobile Keyboard Keypress Sound Effects (mobile-only; hidden on desktop)
           if isMobile
-            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
-              box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=14 testId="mobile-key-sound-card"
+            column padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12 testId="mobile-key-sound-card"
               row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
                 column flex=1 min-width=200 gap=2
                   row gap=8 align-items="center" flex-wrap="wrap"
@@ -341,10 +338,9 @@ component SettingsTab
                           option `自定义：${item.name}` value=item.filename
 
           // Row 3: Rime User Data Sync + Isolated Package Health & Orphan Cleanup
-          view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=16
+          view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=14
             // Left: Rime User Data Sync Card
-            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
-              box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=12
+            column padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
               row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
                 text "Rime 用户数据同步" font-size=14 font-weight=700 color=p.ink
                 row gap=6 align-items="center"
@@ -353,15 +349,15 @@ component SettingsTab
                   button press=submitSyncNow disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="rime-sync-now"
                     text "立即同步"
 
-              column gap=5
-                text "同步文件夹名称 (installation_id)" font-size=11 font-weight=600 color=p.muted
+              column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                text "设备标识 (installation_id)" font-size=12 font-weight=600 color=p.ink
                 row gap=8 align-items="center"
                   input value=activeSyncId input=editSyncId placeholder="设备标识 ID" aria-label="Rime 安装 ID" testId="rime-sync-id" flex=1 min-width=0
                   button press=onNewRimeId disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="rime-new-id"
                     text "随机重置"
 
-              column gap=5
-                text "同步目录路径 (sync_dir)" font-size=11 font-weight=600 color=p.muted
+              column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                text "同步目录 (sync_dir)" font-size=12 font-weight=600 color=p.ink
                 row gap=6 align-items="center"
                   input value=activeSyncDir input=editSyncDir placeholder="留空使用默认 sync 目录" aria-label="Rime 同步目录" testId="rime-sync-dir" flex=1 min-width=0
                   button press=onPickRimeSyncDir disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="rime-pick-sync-dir"
@@ -375,8 +371,7 @@ component SettingsTab
                   text "保存同步设置"
 
             // Right: Package Isolation & Selective Orphan / Backup Management Card
-            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
-              box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=12
+            column padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
               row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
                 text "方案隔离与残留清理" font-size=14 font-weight=700 color=p.ink
                 row gap=6 align-items="center"

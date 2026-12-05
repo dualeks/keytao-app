@@ -708,19 +708,19 @@ component KeyTaoApp
               column navigationKey=`${e.id}` navigationScroll=`content-${t.name}` position="absolute" inset=0
                 display="flex" flex-direction="column" background-color=uiPalette.ground
                 if e.name == "input"
-                  header display="flex" flex-direction="row" align-items="center" gap=10 padding="12px 24px"
+                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="10px 24px" background-color=uiPalette.surface border-bottom-width=1 border-bottom-style="solid" border-bottom-color=uiPalette.hairline
                     column flex=1 min-width=0 gap=1
-                      text "输入与方案库" role="heading" aria-level=1 font-size=20 font-weight=700 color=uiPalette.ink
-                      text `${summary.activeSchemeName != "" ? summary.activeSchemeName : "键道输入法"} · 皮肤 ${uiPalette.skinName} · 引擎 ${summary.inputEngine}` font-size=12 color=uiPalette.muted
-                    button press=toggleAppDark buttonStyle="glass" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="input-theme-toggle"
+                      text "输入" role="heading" aria-level=1 font-size=18 font-weight=700 color=uiPalette.ink
+                      text `${summary.activeSchemeName != "" ? summary.activeSchemeName : "键道输入法"} · ${summary.inputEngine}` font-size=11 color=uiPalette.muted
+                    button press=toggleAppDark buttonStyle="bordered" -exact-control-size="small" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="input-theme-toggle"
                       image (isDark ? "symbol:sparkles" : "symbol:moon")
                       text (isDark ? "浅色" : "深色")
-                    button press=checkUpdates disabled=isBusy buttonStyle="glass" testId="input-check-updates"
+                    button press=checkUpdates disabled=isBusy buttonStyle="bordered" -exact-control-size="small" testId="input-check-updates"
                       image "symbol:download"
-                      text "检查方案更新"
-                    button press=refreshAll buttonStyle="glass" aria-label="刷新状态" testId="input-refresh"
+                      text "检查更新"
+                    button press=refreshAll buttonStyle="bordered" -exact-control-size="small" aria-label="刷新状态" testId="input-refresh"
                       image "symbol:refresh"
-                    button press=deployActive disabled=isBusy buttonStyle="prominent-glass" accent-color=uiPalette.accent testId="input-deploy"
+                    button press=deployActive disabled=isBusy buttonStyle="bordered-prominent" accent-color=uiPalette.accent -exact-control-size="small" testId="input-deploy"
                       image "symbol:play"
                       text (isBusy ? "部署中…" : "重新部署")
                   InputTab(
@@ -785,18 +785,18 @@ component KeyTaoApp
                     onResetGrammarParams=resetGrammarParams
                   )
                 else if e.name == "skin"
-                  header display="flex" flex-direction="row" align-items="center" gap=10 padding="12px 24px"
+                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="10px 24px" background-color=uiPalette.surface border-bottom-width=1 border-bottom-style="solid" border-bottom-color=uiPalette.hairline
                     column flex=1 min-width=0 gap=1
-                      text "外观、DIY 与键盘布局" role="heading" aria-level=1 font-size=20 font-weight=700 color=uiPalette.ink
-                      text `当前皮肤：${uiPalette.skinName} · 键盘：${preview.keyboard.layoutName}` font-size=12 color=uiPalette.muted
-                    button press=toggleAppDark buttonStyle="glass" aria-label=(isDark ? "切换应用浅色模式" : "切换应用深色模式") testId="skin-theme-toggle"
+                      text "外观" role="heading" aria-level=1 font-size=18 font-weight=700 color=uiPalette.ink
+                      text `${uiPalette.skinName} · ${preview.keyboard.layoutName}` font-size=11 color=uiPalette.muted
+                    button press=toggleAppDark buttonStyle="bordered" -exact-control-size="small" aria-label=(isDark ? "切换应用浅色模式" : "切换应用深色模式") testId="skin-theme-toggle"
                       image (isDark ? "symbol:sparkles" : "symbol:moon")
                       text (isDark ? "浅色" : "深色")
-                    button press=refreshAll buttonStyle="glass" aria-label="刷新皮肤与键盘" testId="skin-refresh"
+                    button press=refreshAll buttonStyle="bordered" -exact-control-size="small" aria-label="刷新皮肤与键盘" testId="skin-refresh"
                       image "symbol:refresh"
-                    button press=togglePreviewDark buttonStyle="prominent-glass" accent-color=uiPalette.accent testId="skin-stage-dark-btn"
+                    button press=togglePreviewDark buttonStyle="bordered-prominent" accent-color=uiPalette.accent -exact-control-size="small" testId="skin-stage-dark-btn"
                       image (previewDark ? "symbol:sparkles" : "symbol:moon")
-                      text (previewDark ? "舞台：深色" : "舞台：浅色")
+                      text (previewDark ? "预览：深色" : "预览：浅色")
                   SkinTab(
                     p=uiPalette,
                     isWide=isWide,
@@ -852,16 +852,16 @@ component KeyTaoApp
                     onOpenDirectory=openDirectory
                   )
                 else if e.name == "library"
-                  header display="flex" flex-direction="row" align-items="center" gap=10 padding="12px 24px"
+                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="10px 24px" background-color=uiPalette.surface border-bottom-width=1 border-bottom-style="solid" border-bottom-color=uiPalette.hairline
                     column flex=1 min-width=0 gap=1
-                      text "词库、自造词与账号" role="heading" aria-level=1 font-size=20 font-weight=700 color=uiPalette.ink
-                      text `自造词 ${userWords.length} 条 · 共 ${dictPage.total} 行 · ${effectiveLibPkg}` font-size=12 color=uiPalette.muted
-                    button press=toggleAppDark buttonStyle="glass" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="library-theme-toggle"
+                      text "词库" role="heading" aria-level=1 font-size=18 font-weight=700 color=uiPalette.ink
+                      text `自造词 ${userWords.length} 条 · 词库 ${dictPage.total} 行 · ${effectiveLibPkg}` font-size=11 color=uiPalette.muted
+                    button press=toggleAppDark buttonStyle="bordered" -exact-control-size="small" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="library-theme-toggle"
                       image (isDark ? "symbol:sparkles" : "symbol:moon")
                       text (isDark ? "浅色" : "深色")
-                    button press=refreshAll buttonStyle="glass" aria-label="刷新词库" testId="library-refresh"
+                    button press=refreshAll buttonStyle="bordered" -exact-control-size="small" aria-label="刷新词库" testId="library-refresh"
                       image "symbol:refresh"
-                    button press=deployPackage(effectiveLibPkg) disabled=isBusy buttonStyle="prominent-glass" accent-color=uiPalette.accent testId="library-deploy"
+                    button press=deployPackage(effectiveLibPkg) disabled=isBusy buttonStyle="bordered-prominent" accent-color=uiPalette.accent -exact-control-size="small" testId="library-deploy"
                       image "symbol:play"
                       text "部署词库"
                   LibraryTab(
@@ -925,16 +925,16 @@ component KeyTaoApp
                     onEditDictChain=editDictChain
                   )
                 else if e.name == "settings"
-                  header display="flex" flex-direction="row" align-items="center" gap=10 padding="12px 24px"
+                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="10px 24px" background-color=uiPalette.surface border-bottom-width=1 border-bottom-style="solid" border-bottom-color=uiPalette.hairline
                     column flex=1 min-width=0 gap=1
-                      text ((summary.platform == "android" or summary.platform == "ios") ? "引擎、音效与系统设置" : "引擎与系统设置") role="heading" aria-level=1 font-size=20 font-weight=700 color=uiPalette.ink
-                      text ((summary.platform == "android" or summary.platform == "ios") ? `引擎 ${summary.inputEngine} · 按键音效 ${mobileKeySounds.profile}` : `引擎 ${summary.inputEngine}`) font-size=12 color=uiPalette.muted
-                    button press=toggleAppDark buttonStyle="glass" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="settings-theme-toggle"
+                      text "设置" role="heading" aria-level=1 font-size=18 font-weight=700 color=uiPalette.ink
+                      text ((summary.platform == "android" or summary.platform == "ios") ? `引擎 ${summary.inputEngine} · 按键音效 ${mobileKeySounds.profile}` : `引擎 ${summary.inputEngine}`) font-size=11 color=uiPalette.muted
+                    button press=toggleAppDark buttonStyle="bordered" -exact-control-size="small" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="settings-theme-toggle"
                       image (isDark ? "symbol:sparkles" : "symbol:moon")
                       text (isDark ? "浅色" : "深色")
-                    button press=refreshAll buttonStyle="glass" aria-label="刷新设置" testId="settings-refresh"
+                    button press=refreshAll buttonStyle="bordered" -exact-control-size="small" aria-label="刷新设置" testId="settings-refresh"
                       image "symbol:refresh"
-                    button press=syncRimeDefault disabled=isBusy buttonStyle="prominent-glass" accent-color=uiPalette.accent testId="settings-sync"
+                    button press=syncRimeDefault disabled=isBusy buttonStyle="bordered-prominent" accent-color=uiPalette.accent -exact-control-size="small" testId="settings-sync"
                       image "symbol:refresh"
                       text "同步 Rime"
                   SettingsTab(
@@ -970,16 +970,16 @@ component KeyTaoApp
                     onOpenDirectory=openDirectory
                   )
                 else
-                  header display="flex" flex-direction="row" align-items="center" gap=10 padding="12px 24px"
+                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="10px 24px" background-color=uiPalette.surface border-bottom-width=1 border-bottom-style="solid" border-bottom-color=uiPalette.hairline
                     column flex=1 min-width=0 gap=1
-                      text "关于、双轴更新与日志" role="heading" aria-level=1 font-size=20 font-weight=700 color=uiPalette.ink
-                      text `KeyTao Alpha v${summary.appVersion} · Pure Rust + Exact Native Host` font-size=12 color=uiPalette.muted
-                    button press=toggleAppDark buttonStyle="glass" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="about-theme-toggle"
+                      text "关于" role="heading" aria-level=1 font-size=18 font-weight=700 color=uiPalette.ink
+                      text `KeyTao v${summary.appVersion}` font-size=11 color=uiPalette.muted
+                    button press=toggleAppDark buttonStyle="bordered" -exact-control-size="small" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="about-theme-toggle"
                       image (isDark ? "symbol:sparkles" : "symbol:moon")
                       text (isDark ? "浅色" : "深色")
-                    button press=refreshAll buttonStyle="glass" aria-label="刷新日志与版本" testId="about-refresh"
+                    button press=refreshAll buttonStyle="bordered" -exact-control-size="small" aria-label="刷新日志与版本" testId="about-refresh"
                       image "symbol:refresh"
-                    button press=clearLogs disabled=isBusy buttonStyle="glass" destructive=true testId="about-clear-logs"
+                    button press=clearLogs disabled=isBusy buttonStyle="bordered" destructive=true -exact-control-size="small" testId="about-clear-logs"
                       image "symbol:delete"
                       text "清空日志"
                   AboutTab(
@@ -1010,8 +1010,8 @@ component KeyTaoApp
 
         // Global Operation Log History Overlay Panel (toggled from Sidebar Footer)
         if showHistoryDrawer
-          column position="absolute" right=18 bottom=18 width=380 max-height=340 border-radius=16 backgroundMaterial="glass" -exact-glass-tint=(isDark ? "#0f172ae6" : "#ffffffea")
-            border-width=1 border-style="solid" border-color=uiPalette.accentBorder box-shadow="0 14px 36px #00000044" padding=14 gap=10 testId="global-history-drawer"
+          column position="absolute" right=18 bottom=18 width="24rem" max-height=340 border-radius=14 background-color=uiPalette.surface
+            border-width=1 border-style="solid" border-color=uiPalette.hairlineStrong box-shadow=(isDark ? "0 12px 32px #00000055" : "0 10px 28px #0f172a18") padding=14 gap=10 testId="global-history-drawer"
             row align-items="center" justify-content="space-between" gap=8
               text `操作日志记录 (${feed.history.length})` font-size=13 font-weight=700 color=uiPalette.ink
               row gap=6 align-items="center"
@@ -1058,14 +1058,14 @@ component KeyTaoApp
                 background-color=(showHistoryDrawer ? uiPalette.accent : uiPalette.surface)
                 border-width=1 border-style="solid" border-color=(showHistoryDrawer ? uiPalette.accent : uiPalette.hairline) testId="sidebar-history-btn"
                 text (feed.history.length > 0 ? `记录 ${feed.history.length}` : "记录") font-size=10 font-weight=600 color=(showHistoryDrawer ? uiPalette.accentFg : uiPalette.muted)
-            column padding="10px 11px" border-radius=12 backgroundMaterial="glass" -exact-glass-tint=(isDark ? "#0f172a66" : "#ffffffa6") gap=5
+            column padding="9px 10px" border-radius=11 background-color=uiPalette.surface border-width=1 border-style="solid" border-color=uiPalette.hairline gap=4
               row align-items="center" gap=8
                 if summary.activeLogoUri != ""
-                  image summary.activeLogoUri width=26 height=26 border-radius=7 object-fit="contain"
+                  image summary.activeLogoUri width=24 height=24 border-radius=6 object-fit="contain"
                 else
-                  view width=24 height=24 border-radius=7 background-color=uiPalette.accent
+                  view width=22 height=22 border-radius=6 background-color=uiPalette.accent
                 column flex=1 min-width=0 gap=1
-                  text (summary.activeSchemeName != "" ? summary.activeSchemeName : "未安装方案") font-size=12 font-weight=700 color=uiPalette.ink white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+                  text (summary.activeSchemeName != "" ? summary.activeSchemeName : "未安装方案") font-size=12 font-weight=600 color=uiPalette.ink white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
                   row align-items="center" gap=5
                     view width=6 height=6 border-radius=3 background-color=(summary.deployed ? uiPalette.success : uiPalette.warning)
-                    text `皮肤：${uiPalette.skinName}` font-size=11 color=uiPalette.muted white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+                    text `皮肤 · ${uiPalette.skinName}` font-size=11 color=uiPalette.muted white-space="nowrap" overflow="hidden" text-overflow="ellipsis"

@@ -61,7 +61,8 @@ component LibraryTab
     onInspectDictChain: action
     onEditDictChain: action
 
-  // Login draft
+  // Login draft & collapsible account bar
+  state accountExpanded = false
   state loginName = ""
   state loginPass = ""
 
@@ -106,6 +107,9 @@ component LibraryTab
   derive isOfficialKeytao = effectivePkg == "keytao" or effectivePkg == "builtin/keytao"
   derive selectedWordIds = selectedWordIdsCsv == "" ? [] : selectedWordIdsCsv.split(",").filter(s => s != "")
   derive selectedWordCount = userWords.filter(w => not w.removed and selectedWordIds.includes(`${round(w.id)}`)).length
+
+  action toggleAccountExpanded
+    accountExpanded = not accountExpanded
 
   action editLoginName(v: string)
     loginName = v
@@ -283,8 +287,8 @@ component LibraryTab
 
           // Target Package & Sub-Schema Selector Strip (Browse/Edit ANY installed package, not just active!)
           if packages.length > 0
-            row gap=12 align-items="center" flex-wrap="wrap" padding="12px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline testId="library-target-picker"
-              text "操作目标方案：" font-size=12 font-weight=700 color=p.ink
+            row gap=10 align-items="center" flex-wrap="wrap" padding="10px 14px" border-radius=12 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline testId="library-target-picker"
+              text "目标方案" font-size=12 font-weight=700 color=p.ink
               select value=effectivePkg change=onSelectTargetPkg aria-label="选择目标方案包" testId="library-pkg-select" flex=1 min-width=180
                 for pkg in packages key=pkg.key
                   option (pkg.active ? `${pkg.name}（当前）` : pkg.name) value=pkg.key
@@ -293,154 +297,163 @@ component LibraryTab
                   for sc in targetSchemas key=sc.id
                     option `${sc.name} (${sc.id})` value=sc.id
 
-          // Top 2-Column Bento Cards: Cloud Account & Sync + Add User Words
-          view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=16
-            // Card 1: Cloud Account, Stats, Profile Sync & Contribution
-            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
-              box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=12 testId="account-card"
-              row gap=12 align-items="center"
-                column width=44 height=44 border-radius=22 align-items="center" justify-content="center"
+          // Collapsible Cloud Account & Sync Bar
+          column padding="12px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12 testId="account-card"
+            row gap=12 align-items="center" flex-wrap="wrap"
+              row gap=10 align-items="center" flex=1 min-width=200
+                column width=34 height=34 border-radius=17 align-items="center" justify-content="center"
                   background-image=`linear-gradient(135deg, ${p.accent} 0%, ${p.accentBorder} 100%)`
-                  text (summary.accountName != "" ? summary.accountName.slice(0, 1).toUpperCase() : "K") font-size=18 font-weight=700 color=p.accentFg
-                column flex=1 min-width=0 gap=3
+                  text (summary.accountName != "" ? summary.accountName.slice(0, 1).toUpperCase() : "K") font-size=14 font-weight=700 color=p.accentFg
+                column flex=1 min-width=0 gap=2
                   row gap=8 align-items="center" flex-wrap="wrap"
-                    text (summary.accountName != "" ? summary.accountName : "键道词库平台账号") font-size=15 font-weight=700 color=p.ink
+                    text (summary.accountName != "" ? summary.accountName : "键道词库平台账号") font-size=14 font-weight=700 color=p.ink
                     if summary.accountName != ""
                       row gap=5 align-items="center" padding="2px 8px" border-radius=999 background-color=p.successBg
                         view width=6 height=6 border-radius=3 background-color=p.success
                         text "已登录" font-size=10 font-weight=600 color=p.success
-                  text (summary.accountName != "" ? (summary.accountRole != "" ? `角色：${summary.accountRole} · ${accountStats.syncSummary}` : accountStats.syncSummary) : "登录后可同步个人云词库、云端方案配置并参与加词共建") font-size=11 color=p.muted
-
-              if summary.accountName == ""
-                column gap=8
-                  row gap=8 align-items="center"
-                    input value=loginName input=editLoginName placeholder="用户名 / 邮箱" aria-label="用户名" testId="login-name" flex=1 min-width=0
-                    input type="password" value=loginPass input=editLoginPass submit=submitLogin placeholder="密码" aria-label="密码" testId="login-pass" flex=1 min-width=0
-                  row gap=8 align-items="center"
-                    button press=submitLogin disabled=(busy or loginName.trim() == "" or loginPass == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="login-submit"
-                      text "登录键道账号"
-                    button press=onOpenExternalUrl("https://keytao.rea.ink/register") buttonStyle="bordered" -exact-control-size="small" testId="register-account-btn"
-                      text "注册账号"
-              else
-                view display="grid" grid-template-columns="repeat(4, minmax(0, 1fr))" gap=6
-                  column padding="7px 6px" border-radius=10 background-color=p.surfaceAlt align-items="center" gap=1
-                    text `${accountStats.batchesCount}` font-size=14 font-weight=700 color=p.accent
-                    text "提交批次" font-size=10 color=p.muted
-                  column padding="7px 6px" border-radius=10 background-color=p.surfaceAlt align-items="center" gap=1
-                    text `${accountStats.pullRequestsCount}` font-size=14 font-weight=700 color=p.ink
-                    text "修改提议" font-size=10 color=p.muted
-                  column padding="7px 6px" border-radius=10 background-color=p.surfaceAlt align-items="center" gap=1
-                    text `${accountStats.submittedBatches}` font-size=14 font-weight=700 color=p.warning
-                    text "待审核" font-size=10 color=p.muted
-                  column padding="7px 6px" border-radius=10 background-color=p.surfaceAlt align-items="center" gap=1
-                    text `${accountStats.publishedBatches}` font-size=14 font-weight=700 color=p.success
-                    text "已发布" font-size=10 color=p.muted
-
-                row align-items="center" justify-content="space-between" padding="7px 10px" border-radius=10 background-color=p.surfaceAlt
-                  text "跟随账号自动同步方案配置" font-size=12 font-weight=600 color=p.ink
-                  input type="checkbox" switch checked=summary.followAccountSync change=onSetFollowAccountSync aria-label="跟随账号自动同步" testId="toggle-follow-sync"
-
-                row align-items="center" justify-content="space-between" padding="7px 10px" border-radius=10 background-color=p.surfaceAlt
-                  text "词库共建（自动生成加词草稿）" font-size=12 font-weight=600 color=p.ink
-                  input type="checkbox" switch checked=summary.contributionEnabled change=onSetContribution aria-label="词库共建开关" testId="toggle-contribution"
-
-                row gap=6 flex-wrap="wrap"
+                    if summary.accountName != "" and accountStats.contributionDrafts.length > 0
+                      row padding="2px 7px" border-radius=999 background-color=p.accentSoft
+                        text `${accountStats.contributionDrafts.length} 条草稿` font-size=10 font-weight=600 color=p.accent
+                  text (summary.accountName != "" ? (summary.accountRole != "" ? `${summary.accountRole} · ${accountStats.syncSummary}` : accountStats.syncSummary) : "登录后可同步云词库、方案配置并参与加词共建") font-size=11 color=p.muted
+              row gap=8 align-items="center" flex-wrap="wrap"
+                if summary.accountName == ""
+                  button press=onOpenExternalUrl("https://keytao.rea.ink/register") buttonStyle="bordered" -exact-control-size="small" testId="register-account-btn"
+                    text "注册账号"
+                  button press=toggleAccountExpanded buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="account-expand-btn"
+                    text (accountExpanded ? "收起登录 ▴" : "登录账号 ▾")
+                else
                   button press=onSyncUserDict disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="sync-cloud-dict"
                     text "同步云词库"
-                  button press=onUploadSchemeProfile disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="upload-profile"
-                    text "上传配置"
-                  button press=onFetchApplySchemeProfile disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="fetch-profile"
-                    text "拉取云配置"
-                  button press=onAccountLogout disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="small" testId="account-logout"
-                    text "退出登录"
+                  button press=toggleAccountExpanded buttonStyle="bordered" -exact-control-size="small" testId="account-expand-btn"
+                    text (accountExpanded ? "收起 ▴" : "账号与同步 ▾")
 
-                if accountStats.contributionDrafts.length > 0
-                  column gap=7 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.accentBorder testId="contribution-drafts-card"
-                    text `词库共建待提交草稿 (${accountStats.contributionDrafts.length})` font-size=12 font-weight=700 color=p.ink
-                    for draft in accountStats.contributionDrafts key=`cd-${draft.index}`
-                      row gap=8 align-items="center" justify-content="space-between" padding="6px 8px" border-radius=8 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
-                        column flex=1 min-width=0 gap=1
-                          text `${draft.schemaId} · ${draft.itemCount} 条词条` font-size=11 font-weight=600 color=p.ink
-                          text draft.summary font-size=10 color=p.muted
-                        button press=onSubmitContributionDraft(draft.index) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="mini" testId=`submit-draft-${draft.index}`
-                          text "提交草稿"
+            if summary.accountName != "" and pendingSync.pending
+              column gap=8 padding="10px 12px" border-radius=12 background-color=p.warningBg border-width=1 border-style="solid" border-color=p.warning testId="pending-sync-deletions-card"
+                text `待确认词库删除（本地 ${pendingSync.localCount} / 云端 ${pendingSync.serverCount}）` font-size=12 font-weight=700 color=p.warning
+                text pendingSync.summary font-size=11 color=p.ink line-height=1.4
+                row gap=8 align-items="center"
+                  button press=onConfirmUserDictSync(true) disabled=busy buttonStyle="bordered-prominent" accent-color=p.danger -exact-control-size="mini" testId="confirm-sync-deletions"
+                    text "确认执行删除同步"
+                  button press=onConfirmUserDictSync(false) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="cancel-sync-deletions"
+                    text "取消保留"
 
-                if pendingSync.pending
-                  column gap=8 padding="10px 12px" border-radius=12 background-color=p.warningBg border-width=1 border-style="solid" border-color=p.warning testId="pending-sync-deletions-card"
-                    text `待确认词库删除（本地 ${pendingSync.localCount} / 云端 ${pendingSync.serverCount}）` font-size=12 font-weight=700 color=p.warning
-                    text pendingSync.summary font-size=11 color=p.ink line-height=1.4
-                    row gap=8 align-items="center"
-                      button press=onConfirmUserDictSync(true) disabled=busy buttonStyle="bordered-prominent" accent-color=p.danger -exact-control-size="mini" testId="confirm-sync-deletions"
-                        text "确认执行删除同步"
-                      button press=onConfirmUserDictSync(false) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="cancel-sync-deletions"
-                        text "取消保留"
+            if accountExpanded
+              column gap=10 padding-top=10 border-top-width=1 border-top-style="solid" border-top-color=p.hairline
+                if summary.accountName == ""
+                  row gap=8 align-items="center" flex-wrap="wrap"
+                    input value=loginName input=editLoginName placeholder="用户名 / 邮箱" aria-label="用户名" testId="login-name" flex=1 min-width=160
+                    input type="password" value=loginPass input=editLoginPass submit=submitLogin placeholder="密码" aria-label="密码" testId="login-pass" flex=1 min-width=160
+                    button press=submitLogin disabled=(busy or loginName.trim() == "" or loginPass == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="login-submit"
+                      text "登录键道账号"
+                else
+                  view display="grid" grid-template-columns=(isCompact ? "repeat(2, minmax(0, 1fr))" : "repeat(4, minmax(0, 1fr))") gap=8
+                    column padding="8px 10px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline align-items="center" gap=1
+                      text `${accountStats.batchesCount}` font-size=14 font-weight=700 color=p.accent
+                      text "提交批次" font-size=10 color=p.muted
+                    column padding="8px 10px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline align-items="center" gap=1
+                      text `${accountStats.pullRequestsCount}` font-size=14 font-weight=700 color=p.ink
+                      text "修改提议" font-size=10 color=p.muted
+                    column padding="8px 10px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline align-items="center" gap=1
+                      text `${accountStats.submittedBatches}` font-size=14 font-weight=700 color=p.warning
+                      text "待审核" font-size=10 color=p.muted
+                    column padding="8px 10px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline align-items="center" gap=1
+                      text `${accountStats.publishedBatches}` font-size=14 font-weight=700 color=p.success
+                      text "已发布" font-size=10 color=p.muted
 
-            // Card 2: Add User Words (Single / Batch / Stock Search)
-            column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
-              box-shadow=(p.isDark ? "0 4px 16px #00000038" : "0 2px 10px #0f172a0a") gap=11
-              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
-                text "添加与检索自造词" font-size=14 font-weight=700 color=p.ink
-                row role="radiogroup" aria-label="自造词模式" accent-color=p.accent -exact-control-size="small"
-                  button role="radio" aria-checked=(wordTab == "single") press=setWordTab("single") testId="word-tab-single"
-                    text "单条"
-                  button role="radio" aria-checked=(wordTab == "batch") press=setWordTab("batch") testId="word-tab-batch"
-                    text "批量"
-                  button role="radio" aria-checked=(wordTab == "stock") press=setWordTab("stock") testId="word-tab-stock"
-                    text "原厂查词"
+                  view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=8
+                    row align-items="center" justify-content="space-between" padding="8px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text "跟随账号自动同步方案配置" font-size=12 font-weight=600 color=p.ink
+                      input type="checkbox" switch checked=summary.followAccountSync change=onSetFollowAccountSync aria-label="跟随账号自动同步" testId="toggle-follow-sync"
 
-              if wordTab == "single"
-                column gap=8
-                  row gap=8 align-items="center"
-                    input value=draftWord input=editWord submit=submitAdd placeholder="输入词语" aria-label="新词语" testId="add-word-text" flex=1 min-width=0
-                    input value=draftCode input=editCode submit=submitAdd placeholder="编码" aria-label="新编码" testId="add-word-code" width="7.5rem"
-                    input value=draftWeight input=editWeight submit=submitAdd placeholder="权重" aria-label="权重" width="4.8rem"
-                  row gap=8 align-items="center" justify-content="space-between"
-                    text `写入方案 ${effectivePkg} 用户词表，点击右上角「部署词库」生效` font-size=11 color=p.muted flex=1
-                    button press=submitAdd disabled=(busy or draftWord.trim() == "" or draftCode.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="add-word-btn"
-                      text "添加词条"
-              else if wordTab == "batch"
-                column gap=8
-                  textarea value=batchText input=editBatch placeholder="每行一条，支持 Rime 格式（词语<Tab/空格>编码 [权重]）" aria-label="批量自造词" width="100%" height=76 testId="batch-words-input"
-                  row align-items="center" justify-content="flex-end"
-                    button press=submitBatch disabled=(busy or batchText.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="batch-words-submit"
-                      text "批量导入自造词"
-              else
-                column gap=8
-                  row width="100%" align-items="center"
-                    input type="search" value=stockQuery input=onSearchStock placeholder="在原厂词库中检索词语或编码…" aria-label="检索原厂词库" testId="stock-search" flex=1 min-width=0
-                  if stockWords.length > 0
-                    row gap=6 flex-wrap="wrap"
-                      for sw in stockWords.slice(0, 12) key=`stk-${sw.word}-${sw.code}`
-                        row gap=5 align-items="center" padding="4px 8px" border-radius=8 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=(sw.removed ? p.warning : p.hairline)
-                          text sw.word font-size=12 font-weight=600 color=(sw.removed ? p.muted : p.ink)
-                          text sw.code font-size=11 font-family="monospace" color=p.accent
-                          if sw.removed
-                            button press=onSetUserWordRemoved(effectivePkg, sw.word, sw.code, false) disabled=busy
-                              background-color=p.successBg border-radius=5 padding="1px 6px"
-                              text "恢复" font-size=10 font-weight=600 color=p.success
-                          else
-                            button press=onSetUserWordRemoved(effectivePkg, sw.word, sw.code, true) disabled=busy
-                              background-color=p.dangerBg border-radius=5 padding="1px 6px"
-                              text "屏蔽" font-size=10 font-weight=600 color=p.danger
-                  else
-                    text (stockQuery.trim() == "" ? "输入关键词即可实时查询原厂词库编码" : "原厂词库中未匹配到该词条") font-size=11 color=p.muted
+                    row align-items="center" justify-content="space-between" padding="8px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                      text "词库共建（自动生成加词草稿）" font-size=12 font-weight=600 color=p.ink
+                      input type="checkbox" switch checked=summary.contributionEnabled change=onSetContribution aria-label="词库共建开关" testId="toggle-contribution"
 
-          // Personal User Words Section (Filterable & Paginated — zero silent truncation!)
-          column gap=12
-            row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
-              column gap=2
-                text `个人自造词 (${filteredWords.length} / ${userWords.length} 条)` font-size=15 font-weight=700 color=p.ink
-                text "支持按词/码检索与分页浏览 · 点击「改」行内编辑 · 点击「原厂比对」排查重码冲突" font-size=12 color=p.muted
+                  row gap=8 align-items="center" flex-wrap="wrap"
+                    button press=onUploadSchemeProfile disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="upload-profile"
+                      text "上传配置"
+                    button press=onFetchApplySchemeProfile disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="fetch-profile"
+                      text "拉取云配置"
+                    button press=onAccountLogout disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="small" testId="account-logout"
+                      text "退出登录"
+
+                  if accountStats.contributionDrafts.length > 0
+                    column gap=7 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.accentBorder testId="contribution-drafts-card"
+                      text `词库共建待提交草稿 (${accountStats.contributionDrafts.length})` font-size=12 font-weight=700 color=p.ink
+                      for draft in accountStats.contributionDrafts key=`cd-${draft.index}`
+                        row gap=8 align-items="center" justify-content="space-between" padding="6px 8px" border-radius=8 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
+                          column flex=1 min-width=0 gap=1
+                            text `${draft.schemaId} · ${draft.itemCount} 条词条` font-size=11 font-weight=600 color=p.ink
+                            text draft.summary font-size=10 color=p.muted
+                          button press=onSubmitContributionDraft(draft.index) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="mini" testId=`submit-draft-${draft.index}`
+                            text "提交草稿"
+
+          // =========================================================
+          // PERSONAL USER WORDS CARD (Add/Batch/Stock + Filterable List)
+          // =========================================================
+          column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=14
+            row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
               row gap=8 align-items="center" flex-wrap="wrap"
-                input type="search" value=wordFilter input=editWordFilter placeholder="筛选自造词…" aria-label="筛选自造词" width="11rem" testId="user-word-filter"
+                text "个人自造词" font-size=15 font-weight=700 color=p.ink
+                row padding="2px 8px" border-radius=999 background-color=p.accentSoft
+                  text `${filteredWords.length} / ${userWords.length}` font-size=11 font-weight=700 color=p.accent
+              row role="radiogroup" aria-label="自造词模式" accent-color=p.accent -exact-control-size="small"
+                button role="radio" aria-checked=(wordTab == "single") press=setWordTab("single") testId="word-tab-single"
+                  text "单条添加"
+                button role="radio" aria-checked=(wordTab == "batch") press=setWordTab("batch") testId="word-tab-batch"
+                  text "批量导入"
+                button role="radio" aria-checked=(wordTab == "stock") press=setWordTab("stock") testId="word-tab-stock"
+                  text "原厂查词"
+
+            // Embedded Add / Batch / Stock Search Well
+            column padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=8
+              if wordTab == "single"
+                row gap=8 align-items="center" flex-wrap="wrap"
+                  input value=draftWord input=editWord submit=submitAdd placeholder="输入词语" aria-label="新词语" testId="add-word-text" flex=1 min-width=140
+                  input value=draftCode input=editCode submit=submitAdd placeholder="编码" aria-label="新编码" testId="add-word-code" width="8rem"
+                  input value=draftWeight input=editWeight submit=submitAdd placeholder="权重（可选）" aria-label="权重" width="6rem"
+                  button press=submitAdd disabled=(busy or draftWord.trim() == "" or draftCode.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="add-word-btn"
+                    text "添加词条"
+                text `写入方案 ${effectivePkg} 用户词表，完成后点击右上角「部署词库」生效` font-size=11 color=p.muted
+              else if wordTab == "batch"
+                textarea value=batchText input=editBatch placeholder="每行一条，支持 Rime 格式（词语<Tab/空格>编码 [权重]）" aria-label="批量自造词" width="100%" height=76 testId="batch-words-input"
+                row align-items="center" justify-content="space-between" gap=8
+                  text `批量写入方案 ${effectivePkg} 用户词表` font-size=11 color=p.muted
+                  button press=submitBatch disabled=(busy or batchText.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="batch-words-submit"
+                    text "批量导入自造词"
+              else
+                row width="100%" align-items="center"
+                  input type="search" value=stockQuery input=onSearchStock placeholder="在原厂词库中检索词语或编码…" aria-label="检索原厂词库" testId="stock-search" flex=1 min-width=0
+                if stockWords.length > 0
+                  row gap=6 flex-wrap="wrap"
+                    for sw in stockWords.slice(0, 12) key=`stk-${sw.word}-${sw.code}`
+                      row gap=5 align-items="center" padding="4px 8px" border-radius=8 background-color=p.surface border-width=1 border-style="solid" border-color=(sw.removed ? p.warning : p.hairline)
+                        text sw.word font-size=12 font-weight=600 color=(sw.removed ? p.muted : p.ink)
+                        text sw.code font-size=11 font-family="monospace" color=p.accent
+                        if sw.removed
+                          button press=onSetUserWordRemoved(effectivePkg, sw.word, sw.code, false) disabled=busy
+                            background-color=p.successBg border-width=1 border-style="solid" border-color=p.success border-radius=5 padding="1px 6px"
+                            text "恢复" font-size=10 font-weight=600 color=p.success
+                        else
+                          button press=onSetUserWordRemoved(effectivePkg, sw.word, sw.code, true) disabled=busy
+                            background-color=p.dangerBg border-width=1 border-style="solid" border-color=p.danger border-radius=5 padding="1px 6px"
+                            text "屏蔽" font-size=10 font-weight=600 color=p.danger
+                else
+                  text (stockQuery.trim() == "" ? "输入关键词即可实时查询原厂词库编码" : "原厂词库中未匹配到该词条") font-size=11 color=p.muted
+
+            // Filter & Maintenance Toolbar
+            row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+              row gap=8 align-items="center" flex-wrap="wrap" flex=1 min-width=200
+                input type="search" value=wordFilter input=editWordFilter placeholder="筛选自造词或编码…" aria-label="筛选自造词" width="12rem" testId="user-word-filter"
                 if conflictCount > 0
                   button press=toggleWordConflictOnly testId="user-word-conflict-only"
-                    background-color=(wordConflictOnly ? p.warning : p.controlBg) border-radius=8 padding="5px 9px"
+                    background-color=(wordConflictOnly ? p.warning : p.controlBg) border-width=1 border-style="solid" border-color=(wordConflictOnly ? p.warning : p.hairline) border-radius=8 padding="5px 9px"
                     text `仅看冲突 (${conflictCount})` font-size=11 font-weight=600 color=(wordConflictOnly ? "#ffffff" : p.ink)
                 if removedCount > 0
                   button press=toggleWordShowRemoved testId="user-word-show-removed"
-                    background-color=(wordShowRemoved ? p.accentSoft : p.controlBg) border-radius=8 padding="5px 9px"
+                    background-color=(wordShowRemoved ? p.accentSoft : p.controlBg) border-width=1 border-style="solid" border-color=(wordShowRemoved ? p.accentBorder : p.hairline) border-radius=8 padding="5px 9px"
                     text `含已屏蔽 (${removedCount})` font-size=11 font-weight=600 color=(wordShowRemoved ? p.accent : p.muted)
+              row gap=8 align-items="center" flex-wrap="wrap"
                 button press=onCompareWords(effectivePkg) disabled=(busy or userWords.length == 0) buttonStyle="bordered" -exact-control-size="small" testId="compare-user-words"
                   text "与原厂词库比对"
                 if selectedWordCount > 0
@@ -452,61 +465,58 @@ component LibraryTab
 
             // Online Word Platform Submission Preview & Confirm Panel
             if submissionPreview.summary != ""
-              column gap=8 padding="13px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=(submissionPreview.conflictCount > 0 ? p.warning : p.accentBorder) testId="submission-preview-card"
+              column gap=8 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=(submissionPreview.conflictCount > 0 ? p.warning : p.accentBorder) testId="submission-preview-card"
                 row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
                   column gap=2 flex=1 min-width=180
-                    text "键道加词平台提交预览" font-size=14 font-weight=700 color=p.ink
-                    text submissionPreview.summary font-size=12 color=p.muted
+                    text "键道加词平台提交预览" font-size=13 font-weight=700 color=p.ink
+                    text submissionPreview.summary font-size=11 color=p.muted
                   row gap=8 align-items="center"
                     button press=onClearSubmissionPreview disabled=busy buttonStyle="bordered" -exact-control-size="small"
                       text "取消"
                     button press=onConfirmWordSubmission disabled=(busy or not submissionPreview.ready) buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="confirm-word-submission"
                       text `确认提交 (${submissionPreview.readyCount} 条)`
                 if submissionPreview.details.length > 0
-                  column gap=4 padding="8px 10px" border-radius=10 background-color=p.codeBg
+                  column gap=4 padding="8px 10px" border-radius=8 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline
                     for line, idx in submissionPreview.details key=`sub-${idx}`
                       text line font-size=11 font-family="monospace" color=p.ink
 
             if editOrigWord != ""
-              row gap=8 align-items="center" flex-wrap="wrap" padding="11px 14px" border-radius=13 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder testId="edit-word-bar"
+              row gap=8 align-items="center" flex-wrap="wrap" padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.accentBorder testId="edit-word-bar"
                 text `编辑「${editOrigWord}」:` font-size=12 font-weight=700 color=p.ink
                 input value=editWordVal input=changeEditWord placeholder="词语" aria-label="编辑词语" width="8rem"
                 input value=editCodeVal input=changeEditCode placeholder="编码" aria-label="编辑编码" width="7rem"
                 input value=editWeightVal input=changeEditWeight placeholder="权重" aria-label="编辑权重" width="5rem"
-                button press=commitEditWord disabled=busy
-                  background-color=p.accent border-radius=8 padding="5px 12px"
-                  text "保存" font-size=12 font-weight=600 color=p.accentFg
-                button press=cancelEditWord
-                  background-color=p.controlBg border-radius=8 padding="5px 10px"
-                  text "取消" font-size=12 color=p.muted
+                button press=commitEditWord disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small"
+                  text "保存"
+                button press=cancelEditWord buttonStyle="bordered" -exact-control-size="small"
+                  text "取消"
 
             if filteredWords.length == 0
-              column padding=22 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline align-items="center" gap=4
-                text (userWords.length == 0 ? "当前方案暂无自造词" : "没有匹配筛选条件的自造词") font-size=14 font-weight=600 color=p.ink
-                text "可在上方单条添加或批量粘贴导入，写入后点击部署即可生效。" font-size=12 color=p.muted
+              column padding=20 border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline align-items="center" gap=4
+                text (userWords.length == 0 ? "当前方案暂无自造词" : "没有匹配筛选条件的自造词") font-size=13 font-weight=600 color=p.ink
+                text "可在上方单条添加或批量导入，写入后点击右上角部署生效。" font-size=11 color=p.muted
             else
               view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : (isCompact ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))")) gap=10
                 for w in pagedWords key=`${w.id}-${w.word}-${w.code}-${w.removed}`
-                  column gap=6 padding="11px 13px" border-radius=13 background-color=(w.removed ? p.surfaceAlt : p.surface) opacity=(w.removed ? 0.78 : 1)
+                  column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt opacity=(w.removed ? 0.72 : 1)
                     border-width=1 border-style="solid" border-color=(w.removed ? p.warning : (w.compareStatus == "code_taken" or w.compareStatus == "word_has_code" ? p.warning : p.hairline))
-                    box-shadow=(p.isDark ? "0 2px 10px #0000002e" : "0 2px 8px #0f172a08")
                     contextmenu=aimWord(w.id, w.word, w.code) contextPopover="word-menu" testId=`user-word-${w.id}`
-                    row align-items="center" gap=8
+                    row align-items="center" gap=6
                       if summary.accountName != "" and isOfficialKeytao and not w.removed
                         input type="checkbox" checked=(selectedWordIds.includes(`${round(w.id)}`)) change=toggleSelectWord(w.id) aria-label=`勾选 ${w.word}`
                       text w.word font-size=14 font-weight=600 color=(w.removed ? p.muted : p.ink) flex=1 min-width=0
-                      row padding="2px 8px" border-radius=7 background-color=p.codeBg
+                      row padding="2px 7px" border-radius=6 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline
                         text w.code font-size=12 font-family="monospace" color=p.accent font-weight=600
                       if w.removed
                         button press=onSetUserWordRemoved(effectivePkg, w.word, w.code, false) disabled=busy
-                          background-color=p.successBg border-radius=6 padding="2px 7px"
+                          background-color=p.successBg border-width=1 border-style="solid" border-color=p.success border-radius=6 padding="2px 7px"
                           text "恢复" font-size=10 font-weight=600 color=p.success
                       else
                         button press=beginEditWord(w.id, w.word, w.code, w.weight) disabled=busy
-                          background-color=p.controlBg border-radius=6 padding="2px 7px"
+                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="2px 7px"
                           text "改" font-size=10 font-weight=600 color=p.ink
                         button press=onDeleteWord(effectivePkg, w.id, w.word, w.code) disabled=busy
-                          background-color=p.dangerBg border-radius=6 padding="2px 7px"
+                          background-color=p.dangerBg border-width=1 border-style="solid" border-color=p.danger border-radius=6 padding="2px 7px"
                           text "删" font-size=10 font-weight=600 color=p.danger
                     if w.compareNote != "" or w.weight != ""
                       row gap=6 align-items="center" flex-wrap="wrap"
@@ -525,16 +535,15 @@ component LibraryTab
           // =========================================================
           // RIME DICTIONARY EDITOR (Exact Row Counts + Full Filters + Recode/Restore!)
           // =========================================================
-          column padding=18 border-radius=18 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
-            box-shadow=(p.isDark ? "0 4px 18px #00000038" : "0 2px 12px #0f172a0a") gap=14 testId="dict-editor-card"
+          column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=14 testId="dict-editor-card"
 
             row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
-              column gap=3
+              column gap=2
                 row gap=8 align-items="center" flex-wrap="wrap"
-                  text "Rime 词库浏览与改码编辑" font-size=15 font-weight=700 color=p.ink
-                  row padding="2px 9px" border-radius=999 background-color=p.accentSoft
+                  text "Rime 词库浏览与改码" font-size=15 font-weight=700 color=p.ink
+                  row padding="2px 8px" border-radius=999 background-color=p.accentSoft
                     text `共 ${dictPage.total} 行` font-size=11 font-weight=700 color=p.accent testId="dict-total-rows"
-                text `目标：${effectivePkg} / ${effectiveSchema} · 第 ${dictPage.startRow}–${dictPage.endRow} 行 · 第 ${currentPageNum} / ${dictPage.totalPages} 页` font-size=12 color=p.muted testId="dict-row-range"
+                text `${effectivePkg} / ${effectiveSchema} · 第 ${dictPage.startRow}–${dictPage.endRow} 行 · 第 ${currentPageNum} / ${dictPage.totalPages} 页` font-size=11 color=p.muted testId="dict-row-range"
               row gap=8 align-items="center"
                 button press=prevPage disabled=(dictOffset == 0) buttonStyle="bordered" -exact-control-size="small" testId="dict-prev"
                   text "上一页"
@@ -542,36 +551,36 @@ component LibraryTab
                   text "下一页"
 
             row width="100%" align-items="center" gap=8 flex-wrap="wrap"
-              input type="search" value=dictQuery input=onDictQuery placeholder="按词语或编码即时检索目标方案词库…" aria-label="检索词库" testId="dict-search" flex=1 min-width=200
+              input type="search" value=dictQuery input=onDictQuery placeholder="按词语或编码即时检索…" aria-label="检索词库" testId="dict-search" flex=1 min-width=190
               if dictPage.tables.length > 0
                 select value=dictTable change=onDictTable aria-label="按词表筛选" testId="dict-table-select"
                   option `全部词表 (${dictPage.tables.length})` value=""
                   for tb in dictPage.tables key=tb
                     option tb value=tb
               button press=onDictToggleExact testId="dict-filter-exact"
-                background-color=(dictExactCode ? p.accent : p.controlBg) border-radius=8 padding="6px 10px"
+                background-color=(dictExactCode ? p.accent : p.controlBg) border-width=1 border-style="solid" border-color=(dictExactCode ? p.accent : p.hairline) border-radius=8 padding="5px 9px"
                 text "精确编码" font-size=11 font-weight=600 color=(dictExactCode ? p.accentFg : p.ink)
               button press=onDictToggleModified testId="dict-filter-modified"
-                background-color=(dictModifiedOnly ? p.accent : p.controlBg) border-radius=8 padding="6px 10px"
+                background-color=(dictModifiedOnly ? p.accent : p.controlBg) border-width=1 border-style="solid" border-color=(dictModifiedOnly ? p.accent : p.hairline) border-radius=8 padding="5px 9px"
                 text "仅看已改" font-size=11 font-weight=600 color=(dictModifiedOnly ? p.accentFg : p.ink)
               button press=onDictToggleHomographs testId="dict-filter-homographs"
-                background-color=(dictHomographsOnly ? p.accent : p.controlBg) border-radius=8 padding="6px 10px"
+                background-color=(dictHomographsOnly ? p.accent : p.controlBg) border-width=1 border-style="solid" border-color=(dictHomographsOnly ? p.accent : p.hairline) border-radius=8 padding="5px 9px"
                 text "仅看重码" font-size=11 font-weight=600 color=(dictHomographsOnly ? p.accentFg : p.ink)
               row gap=6 align-items="center"
-                input value=chainLookupDraft input=editChainLookup submit=submitChainLookup placeholder="输入编码编辑同码链…" aria-label="输入编码打开同码链" width="10rem" testId="dict-chain-input"
+                input value=chainLookupDraft input=editChainLookup submit=submitChainLookup placeholder="编码查同码链…" aria-label="输入编码打开同码链" width="9rem" testId="dict-chain-input"
                 button press=submitChainLookup disabled=(busy or chainLookupDraft.trim() == "") buttonStyle="bordered" -exact-control-size="small" testId="dict-chain-open"
                   text "同码链"
 
             // Full Same-Code Chain Editor (Reorder ↑↓ / Pin / Hide / Insert / Recode / Restore + Clickable Candidate Codes)
             if chainCode != ""
-              column gap=10 padding="14px 16px" border-radius=14 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.accentBorder testId="dict-chain-panel"
+              column gap=10 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.accentBorder testId="dict-chain-panel"
                 row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
                   column gap=2
                     row gap=8 align-items="center"
-                      text `同码词链编辑器 · 编码「${chainCode}」` font-size=14 font-weight=700 color=p.ink
+                      text `同码词链 · 编码「${chainCode}」` font-size=13 font-weight=700 color=p.ink
                       row padding="2px 8px" border-radius=999 background-color=p.accentSoft
                         text `${dictChain.entries.length} 条重码` font-size=11 font-weight=700 color=p.accent
-                    text "可调序（上移/下移/置顶）、隐藏词条、插入新词或还原原厂顺序；完成后点击右上角「部署词库」生效" font-size=11 color=p.muted
+                    text "支持调序、隐藏、插入新词或还原原厂顺序，完成后点击右上角部署生效" font-size=11 color=p.muted
                   row gap=6 align-items="center"
                     button press=onEditDictChain(effectivePkg, effectiveSchema, chainCode, "restore", "", "", "") disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="chain-restore-btn"
                       text "还原原厂链"
@@ -583,7 +592,7 @@ component LibraryTab
                 else
                   column gap=6
                     for ent, eIdx in dictChain.entries key=`ch-${ent.word}-${eIdx}`
-                      row align-items="center" gap=8 padding="8px 11px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=(ent.overridden ? p.warning : p.hairline)
+                      row align-items="center" gap=8 padding="7px 10px" border-radius=10 background-color=p.surface border-width=1 border-style="solid" border-color=(ent.overridden ? p.warning : p.hairline)
                         row padding="2px 7px" border-radius=6 background-color=(eIdx == 0 ? p.accent : p.controlBg)
                           text `#${round(ent.rank)}` font-size=10 font-weight=700 color=(eIdx == 0 ? p.accentFg : p.muted)
                         text ent.word font-size=14 font-weight=600 color=p.ink flex=1 min-width=0
@@ -593,19 +602,19 @@ component LibraryTab
                           row padding="1px 6px" border-radius=5 background-color=p.warningBg
                             text "已改" font-size=10 font-weight=600 color=p.warning
                         button press=onEditDictChain(effectivePkg, effectiveSchema, chainCode, "pin", ent.word, "", "") disabled=(busy or eIdx == 0)
-                          background-color=p.controlBg border-radius=6 padding="2px 7px"
+                          background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="2px 7px"
                           text "置顶" font-size=10 font-weight=600 color=p.ink
                         button press=onEditDictChain(effectivePkg, effectiveSchema, chainCode, "move_up", ent.word, "", "") disabled=(busy or eIdx == 0)
-                          background-color=p.controlBg border-radius=6 padding="2px 7px"
+                          background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="2px 7px"
                           text "↑" font-size=10 font-weight=700 color=p.ink
                         button press=onEditDictChain(effectivePkg, effectiveSchema, chainCode, "move_down", ent.word, "", "") disabled=(busy or eIdx + 1 >= dictChain.entries.length)
-                          background-color=p.controlBg border-radius=6 padding="2px 7px"
+                          background-color=p.controlBg border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="2px 7px"
                           text "↓" font-size=10 font-weight=700 color=p.ink
                         button press=beginRecode(ent.word, chainCode) disabled=busy
-                          background-color=p.accentSoft border-radius=6 padding="2px 7px"
+                          background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder border-radius=6 padding="2px 7px"
                           text "改码" font-size=10 font-weight=600 color=p.accent
                         button press=onEditDictChain(effectivePkg, effectiveSchema, chainCode, "hide", ent.word, "", "") disabled=busy
-                          background-color=p.dangerBg border-radius=6 padding="2px 7px"
+                          background-color=p.dangerBg border-width=1 border-style="solid" border-color=p.danger border-radius=6 padding="2px 7px"
                           text "隐藏" font-size=10 font-weight=600 color=p.danger
 
                 row gap=8 align-items="center" flex-wrap="wrap"
@@ -614,19 +623,18 @@ component LibraryTab
                     text "插入到词链"
 
             if recodeOrigWord != ""
-              column gap=8 padding="12px 14px" border-radius=12 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder testId="dict-recode-panel"
+              column gap=8 padding="12px 14px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.accentBorder testId="dict-recode-panel"
                 row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
                   text `词条改码：「${recodeOrigWord}」（原编码 ${recodeOrigCode}）` font-size=13 font-weight=700 color=p.ink
                   row gap=6
                     button press=commitRestore disabled=busy testId="dict-restore-btn"
-                      background-color=p.warningBg border-radius=8 padding="4px 10px"
+                      background-color=p.warningBg border-width=1 border-style="solid" border-color=p.warning border-radius=7 padding="3px 9px"
                       text "恢复原厂" font-size=11 font-weight=600 color=p.warning
-                    button press=cancelRecode
-                      background-color=p.controlBg border-radius=8 padding="4px 9px"
-                      text "取消" font-size=11 color=p.muted
+                    button press=cancelRecode buttonStyle="bordered" -exact-control-size="mini"
+                      text "取消"
                 if dictChain.candidateCodes.length > 0
                   row gap=6 align-items="center" flex-wrap="wrap"
-                    text "推荐编码（点击填充）：" font-size=11 color=p.muted
+                    text "推荐编码：" font-size=11 color=p.muted
                     for cc in dictChain.candidateCodes key=`cc-${cc}`
                       button press=pickCandidateCodeChip(cc)
                         background-color=(recodeNewCode == cc ? p.accent : p.surface) border-width=1 border-style="solid" border-color=p.accentBorder border-radius=6 padding="2px 8px"
@@ -634,31 +642,30 @@ component LibraryTab
                 row gap=8 align-items="center" flex-wrap="wrap"
                   input value=recodeNewWord input=editRecodeWord placeholder="新词语" aria-label="替换词语" flex=1 min-width=120
                   input value=recodeNewCode input=editRecodeCode placeholder="新编码" aria-label="新编码" width="9rem"
-                  button press=commitRecode disabled=(busy or recodeNewCode.trim() == "") testId="dict-recode-save"
-                    background-color=p.accent border-radius=8 padding="6px 14px"
-                    text "保存改码" font-size=12 font-weight=600 color=p.accentFg
+                  button press=commitRecode disabled=(busy or recodeNewCode.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="dict-recode-save"
+                    text "保存改码"
 
             if dictPage.rows.length == 0
-              column padding=22 align-items="center"
+              column padding=20 align-items="center"
                 text "未匹配到词条" font-size=13 color=p.muted
             else
               view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=10
                 for rowItem, rIdx in dictPage.rows key=`${rowItem.table}-${rowItem.code}-${rowItem.word}-${rIdx}`
-                  row align-items="center" gap=8 padding="9px 12px" border-radius=11 background-color=p.surfaceAlt
+                  row align-items="center" gap=8 padding="8px 12px" border-radius=10 background-color=p.surfaceAlt
                     border-width=1 border-style="solid" border-color=(rowItem.overridden ? p.warning : p.hairline)
                     text `${dictOffset + rIdx + 1}` font-size=10 font-family="monospace" color=p.subtle width=34
                     text rowItem.word font-size=14 font-weight=600 color=p.ink flex=1 min-width=0
-                    row padding="2px 8px" border-radius=6 background-color=p.codeBg
+                    row padding="2px 7px" border-radius=6 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline
                       text rowItem.code font-size=12 font-family="monospace" color=p.ink
                     if rowItem.overridden
-                      row padding="2px 6px" border-radius=6 background-color=p.warningBg
+                      row padding="1px 6px" border-radius=5 background-color=p.warningBg
                         text "已改" font-size=10 font-weight=600 color=p.warning
                     text rowItem.table font-size=10 color=p.muted
                     button press=openChain(rowItem.code, rowItem.word) disabled=busy
-                      background-color=p.controlBg border-radius=6 padding="2px 7px"
+                      background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="2px 7px"
                       text "词链" font-size=10 font-weight=600 color=p.ink
                     button press=beginRecode(rowItem.word, rowItem.code) disabled=busy
-                      background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="2px 7px"
+                      background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder border-radius=6 padding="2px 7px"
                       text "改码" font-size=10 font-weight=600 color=p.accent
 
       column id="word-menu" popover="auto" role="menu"

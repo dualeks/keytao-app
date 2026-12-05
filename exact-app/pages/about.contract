@@ -68,22 +68,19 @@ component AboutTab
                 text notice font-size=13 color=p.ink testId="about-notice" flex=1 min-width=0
 
           // Brand Hero Card with REAL Official KeyTao Logo PNG
-          row padding=20 border-radius=18 border-width=1 border-style="solid" border-color=p.accentBorder
-            background-image=`linear-gradient(135deg, ${p.heroStart} 0%, ${p.heroEnd} 100%)`
-            box-shadow=(p.isDark ? "0 10px 28px #00000044" : "0 8px 24px #0f172a10")
-            gap=16 align-items="center" flex-wrap="wrap"
+          row padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=14 align-items="center" flex-wrap="wrap"
             if versions.appLogoUri != ""
-              image versions.appLogoUri width=64 height=64 border-radius=16 object-fit="contain" testId="about-app-logo"
+              image versions.appLogoUri width=52 height=52 border-radius=13 object-fit="contain" testId="about-app-logo"
             else
-              canvas surface=miniKeycap("键", p.accent, p.isDark) width=60 height=60 border-radius=14
-            column flex=1 min-width=200 gap=5
-              row gap=10 align-items="center" flex-wrap="wrap"
-                text "KeyTao Alpha" font-size=22 font-weight=700 color=p.ink
-                row padding="3px 10px" border-radius=999 background-color=p.accent
-                  text "Exact 原生版" font-size=11 font-weight=700 color=p.accentFg
-                row padding="3px 10px" border-radius=999 background-color=p.controlBg
+              canvas surface=miniKeycap("键", p.accent, p.isDark) width=52 height=52 border-radius=12
+            column flex=1 min-width=200 gap=4
+              row gap=8 align-items="center" flex-wrap="wrap"
+                text "KeyTao" font-size=19 font-weight=700 color=p.ink
+                row padding="2px 9px" border-radius=999 background-color=p.accentSoft border-width=1 border-style="solid" border-color=p.accentBorder
+                  text "Exact" font-size=11 font-weight=700 color=p.accent
+                row padding="2px 9px" border-radius=999 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
                   text `v${versions.appVersion}` font-size=11 font-weight=600 color=p.ink testId="version-app"
-              text `用户数据目录：${versions.dataDir}` font-size=12 font-family="monospace" color=p.muted overflow-wrap="anywhere"
+              text `数据目录：${versions.dataDir}` font-size=11 font-family="monospace" color=p.muted overflow-wrap="anywhere"
 
           // Dual-Axis App Update Channels Card (Flutter / Exact × Stable / Alpha)
           column padding=18 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=14 testId="app-update-card"
@@ -156,87 +153,82 @@ component AboutTab
                   button role="radio" aria-checked=appUpdate.includesPrereleases press=onSetPrereleases(true) disabled=busy testId="update-channel-alpha"
                     text "测试版 (Alpha)"
 
-          // Component Version Metric Cards Grid (3x2)
-          column gap=12
-            text "运行环境与组件版本" font-size=15 font-weight=700 color=p.ink
-            view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=12
-              column padding="14px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=4
+          // Component Version Metric Card (Unified Framed 3x2 Matrix)
+          column padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=10
+            text "运行环境与组件版本" font-size=14 font-weight=700 color=p.ink
+            view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
+              column padding="10px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=2
                 text "librime 引擎" font-size=11 font-weight=600 color=p.muted
-                text versions.librimeVersion font-size=16 font-weight=700 color=p.ink
-              column padding="14px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=4
+                text versions.librimeVersion font-size=14 font-weight=700 color=p.ink
+              column padding="10px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=2
                 text "librime-lua" font-size=11 font-weight=600 color=p.muted
-                text versions.librimeLuaVersion font-size=16 font-weight=700 color=p.ink
-              column padding="14px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=4
+                text versions.librimeLuaVersion font-size=14 font-weight=700 color=p.ink
+              column padding="10px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=2
                 text "OpenCC 繁简转换" font-size=11 font-weight=600 color=p.muted
-                text versions.openccVersion font-size=16 font-weight=700 color=p.ink
-              column padding="14px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=4
+                text versions.openccVersion font-size=14 font-weight=700 color=p.ink
+              column padding="10px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=2
                 text "ime-jd (libjd)" font-size=11 font-weight=600 color=p.muted
-                text versions.libjdVersion font-size=16 font-weight=700 color=p.ink
-              column padding="14px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=4
-                text "UI 跨平台底座" font-size=11 font-weight=600 color=p.muted
-                text "Exact + Rust" font-size=16 font-weight=700 color=p.accent
-              column padding="14px 16px" border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=4
-                text "当前联动皮肤" font-size=11 font-weight=600 color=p.muted
-                text p.skinName font-size=16 font-weight=700 color=p.accent
+                text versions.libjdVersion font-size=14 font-weight=700 color=p.ink
+              column padding="10px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=2
+                text "UI 底座" font-size=11 font-weight=600 color=p.muted
+                text "Exact + Rust" font-size=14 font-weight=700 color=p.accent
+              column padding="10px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=2
+                text "当前皮肤" font-size=11 font-weight=600 color=p.muted
+                text p.skinName font-size=14 font-weight=700 color=p.accent
 
-          // Runtime Log Settings + 4-Tab Multi-Source Debug Console
-          column gap=12
-            column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
-              row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
-                column gap=2
-                  text "运行日志设置与诊断通道" font-size=15 font-weight=700 color=p.ink
-                  text `日志文件 ${logs.fileCount} 个 · 占用 ${logs.totalSizeLabel}${logs.logDir != "" ? ` · ${logs.logDir}` : ""}` font-size=11 color=p.muted overflow-wrap="anywhere"
-                row gap=10 align-items="center" flex-wrap="wrap"
-                  button press=onOpenDirectory("logs", "") buttonStyle="bordered" -exact-control-size="small" testId="about-open-log-dir"
-                    text "打开日志目录"
-                  if logs.logDir != ""
-                    button press=onCopyText(logs.logDir) buttonStyle="bordered" -exact-control-size="small" testId="about-copy-log-dir"
-                      text "复制路径"
-                  row gap=6 align-items="center"
-                    text "开启日志" font-size=12 font-weight=600 color=p.ink
-                    input type="checkbox" switch checked=logs.enabled change=toggleLogEnabled aria-label="开启运行日志" testId="toggle-log-enabled"
-                  row role="radiogroup" aria-label="日志级别" accent-color=p.accent -exact-control-size="small"
-                    button role="radio" aria-checked=(logs.level != "verbose") press=pickLogLevel("info") disabled=busy testId="log-lvl-info"
-                      text "info"
-                    button role="radio" aria-checked=(logs.level == "verbose") press=pickLogLevel("verbose") disabled=busy testId="log-lvl-verbose"
-                      text "verbose"
-
-              if logs.fileEntries.length > 0
-                row gap=6 flex-wrap="wrap"
-                  for fe in logs.fileEntries key=fe
-                    row padding="2px 8px" border-radius=6 background-color=p.codeBg
-                      text fe font-size=10 font-family="monospace" color=p.muted
-
-              row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
-                row role="radiogroup" aria-label="日志诊断通道" accent-color=p.accent -exact-control-size="small"
-                  for src in ["runtime", "ime", "app", "macos_ime"] key=src
-                    button role="radio" aria-checked=(logSource == src) press=onSetLogSource(src) testId=`log-src-${src}`
-                      text (src == "runtime" ? "结构化运行日志" : (src == "ime" ? "IME 日志" : (src == "app" ? "App 日志" : "macOS IME")))
-
-                row role="radiogroup" aria-label="显示日志行数" accent-color=p.accent -exact-control-size="small"
-                  for cnt in [80, 200, 500] key=`cnt-${cnt}`
-                    button role="radio" aria-checked=(logMaxLines == cnt) press=onSetLogMaxLines(cnt) testId=`log-lines-${cnt}`
-                      text `${cnt} 行`
-
-            column border-radius=16 overflow="hidden" background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairlineStrong
-              box-shadow=(p.isDark ? "0 8px 24px #00000048" : "0 6px 20px #0f172a12")
-              row padding="10px 14px" gap=8 align-items="center" background-color=p.surface border-bottom-width=1 border-bottom-style="solid" border-bottom-color=p.hairline
+          // Runtime Log Settings + Bounded Scrollable Debug Console
+          column padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
+            row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
+              column gap=2
+                text "运行日志与诊断" font-size=14 font-weight=700 color=p.ink
+                text `日志文件 ${logs.fileCount} 个 · 占用 ${logs.totalSizeLabel}${logs.logDir != "" ? ` · ${logs.logDir}` : ""}` font-size=11 color=p.muted overflow-wrap="anywhere"
+              row gap=8 align-items="center" flex-wrap="wrap"
+                button press=onOpenDirectory("logs", "") buttonStyle="bordered" -exact-control-size="small" testId="about-open-log-dir"
+                  text "打开目录"
+                if logs.logDir != ""
+                  button press=onCopyText(logs.logDir) buttonStyle="bordered" -exact-control-size="small" testId="about-copy-log-dir"
+                    text "复制路径"
                 row gap=6 align-items="center"
-                  view width=9 height=9 border-radius=5 background-color=p.danger
-                  view width=9 height=9 border-radius=5 background-color=p.warning
-                  view width=9 height=9 border-radius=5 background-color=p.success
-                text `${logSource == "runtime" ? "结构化运行日志" : (logSource == "ime" ? "IME 引擎日志" : (logSource == "app" ? "App 运行日志" : "macOS IMKit 日志"))} · 显示 ${logs.lineCount} 行 · 级别 ${logs.level}` font-size=12 font-weight=600 color=p.ink flex=1
-                if logs.truncated
-                  text "已截断旧记录" font-size=11 color=p.warning
+                  text "开启日志" font-size=12 font-weight=600 color=p.ink
+                  input type="checkbox" switch checked=logs.enabled change=toggleLogEnabled aria-label="开启运行日志" testId="toggle-log-enabled"
+                row role="radiogroup" aria-label="日志级别" accent-color=p.accent -exact-control-size="small"
+                  button role="radio" aria-checked=(logs.level != "verbose") press=pickLogLevel("info") disabled=busy testId="log-lvl-info"
+                    text "info"
+                  button role="radio" aria-checked=(logs.level == "verbose") press=pickLogLevel("verbose") disabled=busy testId="log-lvl-verbose"
+                    text "verbose"
 
-              column padding="12px 14px" gap=6
-                if logs.lines.length == 0
-                  text "当前通道暂无日志输出" font-size=12 font-family="monospace" color=p.muted
-                else
-                  for line, idx in logs.lines key=`log-${idx}`
-                    row gap=8 padding="7px 10px" border-radius=8 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline overflow="hidden" align-items="flex-start"
-                      text `${idx + 1}` font-size=10 font-family="monospace" color=p.subtle width=28
-                      text line font-size=11 font-family="monospace" color=p.ink line-height=1.45 overflow-wrap="anywhere" flex=1 min-width=0
+            if logs.fileEntries.length > 0
+              row gap=6 flex-wrap="wrap"
+                for fe in logs.fileEntries key=fe
+                  row padding="2px 8px" border-radius=6 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                    text fe font-size=10 font-family="monospace" color=p.muted
+
+            row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+              row role="radiogroup" aria-label="日志诊断通道" accent-color=p.accent -exact-control-size="small"
+                for src in ["runtime", "ime", "app", "macos_ime"] key=src
+                  button role="radio" aria-checked=(logSource == src) press=onSetLogSource(src) testId=`log-src-${src}`
+                    text (src == "runtime" ? "结构化运行日志" : (src == "ime" ? "IME 日志" : (src == "app" ? "App 日志" : "macOS IME")))
+
+              row role="radiogroup" aria-label="显示日志行数" accent-color=p.accent -exact-control-size="small"
+                for cnt in [80, 200, 500] key=`cnt-${cnt}`
+                  button role="radio" aria-checked=(logMaxLines == cnt) press=onSetLogMaxLines(cnt) testId=`log-lines-${cnt}`
+                    text `${cnt} 行`
+
+            column border-radius=11 overflow="hidden" background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline
+              row padding="8px 12px" gap=8 align-items="center" background-color=p.surfaceAlt border-bottom-width=1 border-bottom-style="solid" border-bottom-color=p.hairline
+                text `${logSource == "runtime" ? "结构化运行日志" : (logSource == "ime" ? "IME 引擎日志" : (logSource == "app" ? "App 运行日志" : "macOS IMKit 日志"))} · ${logs.lineCount} 行 · ${logs.level}` font-size=11 font-weight=600 color=p.muted flex=1
+                if logs.truncated
+                  text "已截断旧记录" font-size=10 color=p.warning
+
+              scroll max-height=260 overflow-y="auto"
+                column padding="8px 10px" gap=2
+                  if logs.lines.length == 0
+                    text "当前通道暂无日志输出" font-size=12 font-family="monospace" color=p.muted padding="6px 4px"
+                  else
+                    for line, idx in logs.lines key=`log-${idx}`
+                      row gap=8 padding="3px 4px" align-items="flex-start"
+                        text `${idx + 1}` font-size=10 font-family="monospace" color=p.subtle width=28
+                        text line font-size=11 font-family="monospace" color=p.ink line-height=1.4 overflow-wrap="anywhere" flex=1 min-width=0
 
           // Project Links, Open Source Licenses & Built-in macOS Uninstaller
           view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=16
