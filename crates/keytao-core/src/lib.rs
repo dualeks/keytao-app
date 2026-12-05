@@ -6594,6 +6594,7 @@ struct PendingRuntimeInput {
 struct PredictionCommits {
     composing: Option<(u64, prediction::ComposingOverlay)>,
     skip_composing_request: bool,
+    navigated_native_candidates: bool,
     bytes: usize,
     raw: Vec<std::ops::Range<usize>>,
     edited_at: Option<usize>,
@@ -8033,16 +8034,39 @@ impl ImeRuntimeSession {
         action: impl FnOnce(&mut PredictionCommits) -> T,
         state: impl FnOnce(&T) -> Option<&ImeState>,
     ) -> T {
-        let (generation, overlapping, composing) = {
+        self.observe_input(None, action, state)
+    }
+
+    fn observe_input<T>(
+        &self,
+        key_presses: Option<usize>,
+        action: impl FnOnce(&mut PredictionCommits) -> T,
+        state: impl FnOnce(&T) -> Option<&ImeState>,
+    ) -> T {
+        let (generation, overlapping, composing, navigated_native_candidates) = {
             let mut pending = lock_ignore_poison(&self.pending);
             let context = &mut pending.prediction;
+            let now = Instant::now();
+            for _ in 0..key_presses.unwrap_or(0).min(4) {
+                context.record_input(now);
+            }
+            // Releases can arrive in a separate batch after native candidate navigation.
+            let navigated_native_candidates =
+                std::mem::take(&mut context.navigated_native_candidates) && key_presses == Some(0);
+            self.prediction.cancel_queued(&self.pending);
             context.active_entries += 1;
             let composing = context.composing.take();
-            (context.advance(), context.active_entries > 1, composing)
+            (
+                context.advance(),
+                context.active_entries > 1,
+                composing,
+                navigated_native_candidates,
+            )
         };
         let _entry = PredictionEntry(&self.pending);
         let mut commits = PredictionCommits {
             composing: composing.map(|overlay| (generation, overlay)),
+            navigated_native_candidates,
             ..PredictionCommits::default()
         };
         let result = action(&mut commits);
@@ -8070,12 +8094,16 @@ impl ImeRuntimeSession {
             context.armed = None;
         }
         let space = commits.space;
+        let navigated = commits.navigated_native_candidates;
         let has_provider = self.prediction.has_provider();
         let recorded = has_provider
             && state
                 .committed
                 .as_deref()
                 .is_some_and(|text| commits.record(context, text));
+        if recorded && key_presses.unwrap_or(0) == 0 {
+            context.record_input(Instant::now());
+        }
         // An earlier entry may reach the engine after this entry's snapshot.
         if overlapping {
             context.armed = None;
@@ -8085,8 +8113,9 @@ impl ImeRuntimeSession {
             && state.can_request_composing()
         {
             let generation = context.generation;
+            context.navigated_native_candidates = navigated;
             drop(pending);
-            self.request_composing_prediction(generation);
+            self.request_composing_prediction(generation, navigated);
         } else if idle && space {
             self.prediction.request(&self.pending, context, state, 0);
         } else if idle && recorded {
@@ -8096,7 +8125,7 @@ impl ImeRuntimeSession {
                         &self.pending,
                         context,
                         state,
-                        context.settings.delay_ms,
+                        context.delay_ms(prediction::RequestKind::PostCommit),
                     );
                 }
                 PredictionTrigger::Space => {
@@ -8110,7 +8139,7 @@ impl ImeRuntimeSession {
         result
     }
 
-    fn request_composing_prediction(&self, generation: u64) {
+    fn request_composing_prediction(&self, generation: u64, navigated: bool) {
         if PROCESS_RIME.using_libjd() {
             return;
         }
@@ -8123,7 +8152,11 @@ impl ImeRuntimeSession {
                 if !state.can_request_composing() {
                     return None;
                 }
-                let snapshot = state.composing_snapshot(engine.raw_input()?)?;
+                let input = engine.raw_input()?;
+                if !navigated && input.chars().count() < 2 {
+                    return None;
+                }
+                let snapshot = state.composing_snapshot(input)?;
                 Some((state, snapshot))
             })
             .flatten();
@@ -8131,8 +8164,13 @@ impl ImeRuntimeSession {
             let pending = lock_ignore_poison(&self.pending);
             let context = &pending.prediction;
             if context.generation == generation {
+                let kind = if navigated {
+                    prediction::RequestKind::CandidateNavigation
+                } else {
+                    prediction::RequestKind::Composing
+                };
                 self.prediction
-                    .request_composing(&self.pending, context, state, snapshot);
+                    .request_composing(&self.pending, context, state, snapshot, kind);
             }
         }
     }
@@ -8176,6 +8214,11 @@ impl ImeRuntimeSession {
             return false;
         }
         let pressed = mods & RIME_RELEASE_MASK == 0;
+        if pressed {
+            self.prediction.cancel_queued(&self.pending);
+            context.record_input(Instant::now());
+            context.navigated_native_candidates = false;
+        }
         if pressed && Self::is_prediction_edit_key(sym) {
             context.clear();
         } else {
@@ -8280,7 +8323,12 @@ impl ImeRuntimeSession {
 
     /// Process one client batch under a single runtime/session access.
     pub fn process_keys_result(&self, keys: &[(u32, u32)]) -> Option<KeyProcessResult> {
-        self.observe(
+        let key_presses = keys
+            .iter()
+            .filter(|(_, mask)| mask & RIME_RELEASE_MASK == 0)
+            .count();
+        self.observe_input(
+            (!keys.is_empty()).then_some(key_presses),
             |commits| {
                 if keys.is_empty() {
                     None
@@ -8364,6 +8412,7 @@ impl ImeRuntimeSession {
         let release = mask == RIME_RELEASE_MASK;
         if !release {
             commits.skip_composing_request = false;
+            commits.navigated_native_candidates = false;
         }
         let (generation, mut overlay) = commits.composing.take()?;
         let start = overlay.state.cloud_start?;
@@ -8435,7 +8484,10 @@ impl ImeRuntimeSession {
                             let step = if key == XK_LEFT { start - 1 } else { 1 };
                             let index = (state.highlighted_candidate_index + step) % start;
                             drop(pending);
+                            let previous = state.highlighted_candidate_index;
                             state = engine.highlight_candidate_on_page(index);
+                            commits.navigated_native_candidates =
+                                state.highlighted_candidate_index != previous;
                             mode.switch_key.apply_to_state(&mut state);
                             return Some(state);
                         }
@@ -8798,9 +8850,27 @@ impl ImeRuntimeSession {
         }
         self.with_engine_access_mode(!caps, caps, true, |engine, _, mode, ime_host, input| {
             key_batch::process_keys(keys, |keycode, mask| {
+                use key_policy::{CandidateArrowAction, XK_DOWN, XK_LEFT, XK_RIGHT};
+                let navigation = mask & !RIME_MOD_LOCK == 0
+                    && (matches!(keycode, XK_LEFT | XK_RIGHT | XK_DOWN)
+                        || matches!(
+                            CandidateArrowAction::from_keycode(keycode),
+                            Some(
+                                CandidateArrowAction::PreviousCandidate
+                                    | CandidateArrowAction::NextCandidate
+                            )
+                        ));
+                let previous = navigation.then(|| engine.state());
                 let mut raw = None;
                 let result =
                     self.process_native_key(engine, mode, ime_host, input, keycode, mask, &mut raw);
+                if mask & RIME_RELEASE_MASK == 0 {
+                    commits.navigated_native_candidates = previous.is_some_and(|state| {
+                        state.page == result.state.page
+                            && state.highlighted_candidate_index
+                                != result.state.highlighted_candidate_index
+                    });
+                }
                 commits.step(&result.state, raw);
                 if !result.accepted
                     && result.state.preedit.is_empty()

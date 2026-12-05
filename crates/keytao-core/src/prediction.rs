@@ -57,7 +57,7 @@ impl Default for PredictionSettings {
             enabled: false,
             composing: true,
             trigger: PredictionTrigger::Auto,
-            delay_ms: 250,
+            delay_ms: 350,
             digit_select: false,
             context_chars: 24,
         }
@@ -71,7 +71,7 @@ impl Default for PredictionSettings {
     target_os = "android",
     target_os = "ios"
 ))]
-pub(crate) use runtime::{ComposingOverlay, Context, PredictionRuntime};
+pub(crate) use runtime::{ComposingOverlay, Context, PredictionRuntime, RequestKind};
 
 #[cfg(any(
     target_os = "linux",
@@ -98,6 +98,27 @@ mod runtime {
     const HISTORY_CHARS: usize = 64;
     const MAX_ITEMS: usize = 8;
     const MAX_COMPOSING_ITEMS: usize = 3;
+
+    pub(crate) enum RequestKind {
+        PostCommit,
+        Composing,
+        CandidateNavigation,
+    }
+
+    fn effective_delay_ms(base_delay_ms: u32, kind: RequestKind, fast_typing: bool) -> u32 {
+        if base_delay_ms < 50 {
+            return base_delay_ms;
+        }
+        match kind {
+            RequestKind::PostCommit if fast_typing => base_delay_ms.max(550),
+            RequestKind::PostCommit => base_delay_ms,
+            RequestKind::Composing if fast_typing => {
+                base_delay_ms.saturating_add(250).clamp(650, 2000)
+            }
+            RequestKind::Composing => base_delay_ms.saturating_add(100).min(2000),
+            RequestKind::CandidateNavigation => base_delay_ms.min(250),
+        }
+    }
 
     impl ImeState {
         pub(crate) fn can_request_composing(&self) -> bool {
@@ -155,7 +176,9 @@ mod runtime {
         pub(crate) armed: Option<ImeState>,
         pub(crate) overlay: Option<ImeState>,
         pub(crate) composing: Option<ComposingOverlay>,
+        pub(crate) navigated_native_candidates: bool,
         history: VecDeque<char>,
+        recent_input: VecDeque<Instant>,
     }
 
     pub(crate) struct ComposingOverlay {
@@ -189,8 +212,31 @@ mod runtime {
         pub(crate) fn clear(&mut self) {
             self.advance();
             self.history.clear();
+            self.recent_input.clear();
+            self.navigated_native_candidates = false;
             self.armed = None;
             self.overlay = None;
+        }
+
+        pub(crate) fn record_input(&mut self, now: Instant) {
+            if self.recent_input.len() == 4 {
+                self.recent_input.pop_front();
+            }
+            self.recent_input.push_back(now);
+        }
+
+        fn is_fast_typing(&self, now: Instant) -> bool {
+            self.recent_input.iter().rev().nth(2).is_some_and(|third| {
+                now.saturating_duration_since(*third) <= Duration::from_millis(650)
+            })
+        }
+
+        pub(crate) fn delay_ms(&self, kind: RequestKind) -> u32 {
+            effective_delay_ms(
+                self.settings.delay_ms,
+                kind,
+                self.is_fast_typing(Instant::now()),
+            )
         }
 
         pub(crate) fn record(&mut self, text: &str) {
@@ -237,6 +283,16 @@ mod runtime {
             lock_ignore_poison(&self.worker.input).provider.is_some()
         }
 
+        pub(crate) fn cancel_queued(&self, pending: &Arc<Mutex<PendingRuntimeInput>>) {
+            let mut input = lock_ignore_poison(&self.worker.input);
+            if input.request.as_ref().is_some_and(|request| {
+                request.pending.ptr_eq(&Arc::downgrade(pending))
+            }) {
+                input.request = None;
+                self.worker.ready.notify_one();
+            }
+        }
+
         pub(crate) fn request(
             &self,
             pending: &Arc<Mutex<PendingRuntimeInput>>,
@@ -274,11 +330,12 @@ mod runtime {
             context: &Context,
             state: ImeState,
             snapshot: ComposingSnapshot,
+            kind: RequestKind,
         ) {
             self.enqueue(
                 pending,
                 context,
-                context.settings.delay_ms,
+                context.delay_ms(kind),
                 Target::Composing(state, snapshot),
             );
         }
@@ -470,6 +527,45 @@ mod runtime {
             text: item.text,
             comment: None,
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn prediction_delay_adapts_to_request_kind_and_cadence() {
+        use RequestKind::*;
+        assert_eq!(effective_delay_ms(350, PostCommit, false), 350);
+        assert_eq!(effective_delay_ms(350, PostCommit, true), 550);
+        assert_eq!(effective_delay_ms(900, PostCommit, true), 900);
+        assert_eq!(effective_delay_ms(350, Composing, false), 450);
+        assert_eq!(effective_delay_ms(350, Composing, true), 650);
+        assert_eq!(effective_delay_ms(700, Composing, true), 950);
+        assert_eq!(effective_delay_ms(1900, Composing, false), 2000);
+        assert_eq!(effective_delay_ms(1900, Composing, true), 2000);
+        assert_eq!(effective_delay_ms(350, CandidateNavigation, true), 250);
+        assert_eq!(effective_delay_ms(150, CandidateNavigation, false), 150);
+        assert_eq!(effective_delay_ms(0, PostCommit, true), 0);
+        assert_eq!(effective_delay_ms(20, Composing, true), 20);
+        assert_eq!(effective_delay_ms(20, CandidateNavigation, true), 20);
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn prediction_cadence_counts_three_recent_events_and_resets() {
+        let mut context = Context::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        context.record_input(at(0));
+        context.record_input(at(300));
+        assert!(!context.is_fast_typing(at(300)));
+        context.record_input(at(650));
+        assert!(context.is_fast_typing(at(650)));
+        assert!(!context.is_fast_typing(at(651)));
+        context.record_input(at(700));
+        context.record_input(at(800));
+        assert_eq!(context.recent_input.len(), 4);
+        assert!(context.is_fast_typing(at(800)));
+        context.clear();
+        assert!(!context.is_fast_typing(at(800)));
     }
 
     #[cfg(test)]

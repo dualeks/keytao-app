@@ -534,6 +534,7 @@ fn composing_prediction_publishes_while_engine_is_held_and_checks_live_state() {
                 input: input.to_owned(),
                 candidates: vec![smoke_fixture::WORDS[0].to_owned()],
             },
+            prediction::RequestKind::Composing,
         );
     };
     let next_reply = || received.recv_timeout(Duration::from_secs(5)).unwrap();

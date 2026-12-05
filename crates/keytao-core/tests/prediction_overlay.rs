@@ -497,6 +497,72 @@ fn raw_input_and_enter_fallback_never_reach_prediction_history() {
 }
 
 #[test]
+fn one_character_requires_native_candidate_navigation() {
+    let fixture = Fixture::with_files(Some(COMPOSING), |dir| {
+        let path = dir.join(format!("{}.dict.yaml", smoke_fixture::SCHEMA_ID));
+        let mut dictionary = std::fs::read_to_string(&path).unwrap();
+        dictionary.push_str("一\ta\n二\ta\n");
+        std::fs::write(path, dictionary).unwrap();
+    });
+    let first = fixture.key(b'a'.into()).state;
+    assert_eq!(first.preedit, "a");
+    assert_eq!(first.candidates.len(), 2);
+    fixture.expect_no_request();
+
+    let down = fixture.key(XK_DOWN).state;
+    assert_eq!(down.highlighted_candidate_index, 1);
+    fixture
+        .session
+        .process_key_result(XK_DOWN, RIME_RELEASE_MASK)
+        .unwrap();
+    let request = fixture.expect_request(
+        "",
+        Some(ComposingSnapshot {
+            input: "a".into(),
+            candidates: vec!["二".into(), "一".into()],
+        }),
+    );
+    request.reply.send(Vec::new()).unwrap();
+
+    assert_eq!(fixture.key(b'a'.into()).state.preedit, "aa");
+    let request = fixture.composing_request("", &smoke_fixture::WORDS[..5]);
+    request.reply.send(Vec::new()).unwrap();
+}
+
+#[test]
+fn rapid_typing_stretches_composing_delay_and_cancels_intermediate_requests() {
+    let fixture = Fixture::new(Some(COMPOSING), false);
+    fixture.type_code();
+    fixture.key(XK_BACK_SPACE);
+    fixture.expect_no_request();
+
+    let typed_at = Instant::now();
+    fixture.key(b'a'.into());
+    fixture.expect_no_request();
+    let request = fixture.composing_request("", &smoke_fixture::WORDS[..5]);
+    assert!(request.called_at.duration_since(typed_at) >= Duration::from_millis(650));
+    request.reply.send(Vec::new()).unwrap();
+}
+
+#[test]
+fn rapid_commits_wait_for_a_pause_and_a_new_prefix_cancels_the_timer() {
+    let fixture = Fixture::new(Some(r#"{"enabled":true,"composing":true}"#), false);
+    fixture.commit_word(0);
+    fixture.key(b'a'.into());
+    assert!(matches!(
+        fixture.requests.recv_timeout(Duration::from_millis(650)),
+        Err(RecvTimeoutError::Timeout)
+    ));
+    fixture.key(b'a'.into());
+    fixture.session.select_candidate_on_page(1).unwrap();
+    let committed_at = Instant::now();
+    fixture.commit_word(0);
+    let request = fixture.request("甲乙甲");
+    assert!(request.called_at.duration_since(committed_at) >= Duration::from_millis(550));
+    request.reply.send(Vec::new()).unwrap();
+}
+
+#[test]
 fn composing_prediction_delays_raw_snapshot_and_appends_distinct_cloud_candidates() {
     let fixture = Fixture::with_files(Some(COMPOSING), |dir| {
         edit_schema(dir, |text| {
@@ -511,7 +577,7 @@ fn composing_prediction_delays_raw_snapshot_and_appends_distinct_cloud_candidate
     assert_eq!(native.preedit, "組字");
     assert_eq!(native.cloud_start, None);
     let request = fixture.composing_request("", &smoke_fixture::WORDS[..5]);
-    assert!(request.called_at.duration_since(typed_at) >= Duration::from_millis(150));
+    assert!(request.called_at.duration_since(typed_at) >= Duration::from_millis(250));
 
     let state = fixture.publish_state(
         request,
