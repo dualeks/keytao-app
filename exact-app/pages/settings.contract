@@ -39,6 +39,7 @@ component SettingsTab
   state customSwitchKeyDraft = ""
   state selectedOrphanPaths = ""
   state includeKeptBackups = false
+  state showOrphanDetails = false
 
   derive activeSyncId = syncDraftEdited ? syncIdDraft : rimeSync.installationId
   derive activeSyncDir = syncDraftEdited ? syncDirDraft : (rimeSync.syncDir != "" ? rimeSync.syncDir : rimeSync.defaultSyncDir)
@@ -69,6 +70,9 @@ component SettingsTab
   action clearSelectedOrphans
     selectedOrphanPaths = ""
     includeKeptBackups = false
+
+  action toggleOrphanDetails
+    showOrphanDetails = not showOrphanDetails
 
   action submitTrashSelected
     onTrashSelectedOrphans(selectedOrphanPaths, includeKeptBackups)
@@ -146,31 +150,31 @@ component SettingsTab
                 else if notice != ""
                   text notice color=p.ink font-size=13 font-weight=500 testId="settings-notice"
 
-          // Row 1: System IME & Algorithm Engine + English & Switch Key Settings
+          // Row 1: Flutter-Style Hairline Grid Cards (System IME & Engine | English & Interface)
           view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=14
-            // Card 1: System IME & Algorithm Engine
-            column padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
-              row align-items="center" justify-content="space-between"
-                text (summary.imeStatusTitle != "" ? summary.imeStatusTitle : "系统输入法与引擎") font-size=15 font-weight=700 color=p.ink
-                row gap=6 align-items="center" padding="3px 10px" border-radius=999 background-color=(summary.imeStatusInstalled ? p.successBg : p.warningBg)
+            // Card 1: System IME & Algorithm Engine (Hairline-separated Section Rows)
+            column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=0
+              row align-items="center" justify-content="space-between" padding-bottom=10
+                text (summary.imeStatusTitle != "" ? summary.imeStatusTitle : "系统输入法与引擎") font-size=13 font-weight=600 color=p.muted
+                row gap=6 align-items="center" padding="2px 9px" border-radius=999 background-color=(summary.imeStatusInstalled ? p.successBg : p.warningBg)
                   view width=6 height=6 border-radius=3 background-color=(summary.imeStatusInstalled ? p.success : p.warning)
-                  text (summary.imeStatusInstalled ? "系统输入法就绪" : "未就绪") font-size=11 font-weight=600 color=(summary.imeStatusInstalled ? p.success : p.warning)
+                  text (summary.imeStatusInstalled ? "已就绪" : "未就绪") font-size=11 font-weight=600 color=(summary.imeStatusInstalled ? p.success : p.warning)
 
-              column padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=4
-                text "系统输入法组件状态" font-size=12 font-weight=600 color=p.ink
+              column padding="10px 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline gap=3
+                text "系统输入法状态" font-size=13 font-weight=500 color=p.ink
                 text (summary.imeStatusMessage != "" ? summary.imeStatusMessage : summary.macosImeMessage) font-size=12 color=p.muted
                 if summary.imeStatusDetail != ""
                   text summary.imeStatusDetail font-size=10 font-family="monospace" color=p.subtle overflow-wrap="anywhere"
 
-              row align-items="center" justify-content="space-between" padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+              row align-items="center" justify-content="space-between" gap=10 padding="10px 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
                 column flex=1 min-width=0 gap=2
-                  text "启用算法引擎" font-size=13 font-weight=600 color=p.ink
-                  text `当前运行引擎：${summary.inputEngine}` font-size=11 color=p.muted
+                  text "启用算法引擎" font-size=13 font-weight=500 color=p.ink
+                  text `当前引擎：${summary.inputEngine}` font-size=11 color=p.muted
                 input type="checkbox" switch checked=summary.engineEnabled change=onToggleEngine aria-label="启用算法引擎" testId="toggle-engine"
 
-              column gap=8 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+              column gap=8 padding="10px 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
                 row align-items="center" justify-content="space-between"
-                  text "输入引擎底座" font-size=12 font-weight=600 color=p.ink
+                  text "输入引擎底座" font-size=13 font-weight=500 color=p.ink
                   text (summary.libjdAvailable ? `ime-jd ${summary.libjdVersion != "" ? summary.libjdVersion : "就绪"}` : "仅 Rime") font-size=11 color=p.muted
                 row role="radiogroup" aria-label="输入引擎底座" accent-color=p.accent width="100%"
                   button role="radio" aria-checked=(summary.inputEngine != "libjd_engine") press=onSetInputEngine("rime") disabled=busy testId="engine-rime"
@@ -181,33 +185,32 @@ component SettingsTab
                   button press=onImportLibjd(summary.activeScheme) disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="convert-libjd"
                     text `转换当前方案 (${summary.activeSchemeName}) 为 ime-jd 词库`
 
-              row align-items="center" gap=8 padding="8px 12px" border-radius=10 background-color=p.codeBg overflow="hidden"
-                text "数据目录" font-size=11 font-weight=600 color=p.muted
-                text summary.userRoot font-size=11 font-family="monospace" color=p.ink flex=1 min-width=0 overflow-wrap="anywhere"
+              row align-items="center" gap=8 padding="10px 0 0 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline overflow="hidden"
+                text "数据目录" font-size=13 color=p.ink
+                text summary.userRoot font-size=11 font-family="monospace" color=p.muted flex=1 min-width=0 overflow-wrap="anywhere" text-align="right"
                 button press=onOpenDirectory("user_root", "") buttonStyle="bordered" -exact-control-size="mini" testId="settings-open-user-root"
                   text "打开"
 
-            // Card 2: English Mode, Switch Key & Interface Preferences
-            column padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
-              row align-items="center" justify-content="space-between"
-                text "中英文策略与界面偏好" font-size=15 font-weight=700 color=p.ink
+            // Card 2: English Mode, Switch Key & Interface Preferences (Hairline-separated Section Rows)
+            column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=0
+              row align-items="center" justify-content="space-between" padding-bottom=10
+                text "中英文与界面偏好" font-size=13 font-weight=600 color=p.muted
                 if summary.englishSwitchKey != ""
-                  row padding="2px 9px" border-radius=999 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                    text `中英键：${summary.englishSwitchKey}` font-size=11 font-weight=600 color=p.muted
+                  text `中英键：${summary.englishSwitchKey}` font-size=11 color=p.muted
 
-              column gap=7 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+              column gap=7 padding="10px 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
                 row align-items="center" justify-content="space-between"
-                  text "英文模式" font-size=12 font-weight=600 color=p.ink
+                  text "英文模式" font-size=13 font-weight=500 color=p.ink
                   if not summary.easyEnReady
-                    text "需在方案库安装 Easy English" font-size=11 color=p.warning
+                    text "需先安装 Easy English" font-size=11 color=p.warning
                 row role="radiogroup" aria-label="英文模式" accent-color=p.accent width="100%"
                   button role="radio" aria-checked=(not summary.easyEnReady or summary.englishMode != "schema") press=onSetEnglishMode("ascii") disabled=busy testId="eng-ascii"
                     text "ASCII 直出"
                   button role="radio" aria-checked=(summary.easyEnReady and summary.englishMode == "schema") press=onSetEnglishMode("schema") disabled=(busy or not summary.easyEnReady) testId="eng-schema"
                     text "Easy English"
 
-              column gap=7 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                text "切换中英键" font-size=12 font-weight=600 color=p.ink
+              column gap=7 padding="10px 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
+                text "切换中英键" font-size=13 font-weight=500 color=p.ink
                 select value=(summary.englishSwitchKey != "" ? summary.englishSwitchKey : "schema") change=onSetEnglishSwitchKey aria-label="切换中英键" testId="english-switch-key-select" width="100%"
                   option (summary.englishSwitchSchemaSummary != "" ? `跟随方案 (${summary.englishSwitchSchemaSummary})` : "跟随方案") value="schema"
                   option "左右 Shift" value="Shift"
@@ -226,18 +229,18 @@ component SettingsTab
                   button press=applyCustomSwitchKey disabled=(busy or customSwitchKeyDraft.trim() == "") buttonStyle="bordered" -exact-control-size="small" testId="custom-switch-key-apply"
                     text "应用"
 
-              row align-items="center" justify-content="space-between" padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+              row align-items="center" justify-content="space-between" gap=10 padding="10px 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
                 column flex=1 min-width=0 gap=2
-                  text "减少动态效果" font-size=13 font-weight=600 color=p.ink
-                  text "降低切换动画强度，减少视觉干扰" font-size=11 color=p.muted
+                  text "减少动画" font-size=13 font-weight=500 color=p.ink
+                  text "降低界面切换动效强度" font-size=11 color=p.muted
                 input type="checkbox" switch checked=summary.reduceMotion change=onSetReduceMotion aria-label="减少动态效果" testId="toggle-reduce-motion"
 
               // Tray Mode Indicator is Windows-only (hidden on macOS to match Flutter)
               if not isMac
-                row align-items="center" justify-content="space-between" padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                row align-items="center" justify-content="space-between" gap=10 padding="10px 0 0 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
                   column flex=1 min-width=0 gap=2
-                    text "状态栏中英指示器" font-size=13 font-weight=600 color=p.ink
-                    text "切换中英文时在屏幕光标附近浮动提示" font-size=11 color=p.muted
+                    text "托盘显示中英状态" font-size=13 font-weight=500 color=p.ink
+                    text "切换中英文时在系统托盘或光标旁指示" font-size=11 color=p.muted
                   input type="checkbox" switch checked=imeUi.showTrayModeIndicator change=onSetShowTray aria-label="状态栏中英指示器" testId="toggle-tray-indicator"
 
           // Mobile Keyboard Keypress Sound Effects (mobile-only; hidden on desktop)
@@ -337,27 +340,27 @@ component SettingsTab
                         for item in mobileKeySounds.library key=item.filename
                           option `自定义：${item.name}` value=item.filename
 
-          // Row 3: Rime User Data Sync + Isolated Package Health & Orphan Cleanup
+          // Row 3: Rime User Data Sync + Isolated Package Health & Orphan Cleanup (Hairline Cards)
           view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=14
             // Left: Rime User Data Sync Card
-            column padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
-              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
-                text "Rime 用户数据同步" font-size=14 font-weight=700 color=p.ink
+            column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=0
+              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap" padding-bottom=10
+                text "Rime 用户数据同步" font-size=13 font-weight=600 color=p.muted
                 row gap=6 align-items="center"
-                  button press=onOpenDirectory("rime_sync", activeSyncDir) buttonStyle="bordered" -exact-control-size="small" testId="rime-open-sync-dir"
+                  button press=onOpenDirectory("rime_sync", activeSyncDir) buttonStyle="bordered" -exact-control-size="mini" testId="rime-open-sync-dir"
                     text "打开目录"
-                  button press=submitSyncNow disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="rime-sync-now"
+                  button press=submitSyncNow disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="mini" testId="rime-sync-now"
                     text "立即同步"
 
-              column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                text "设备标识 (installation_id)" font-size=12 font-weight=600 color=p.ink
-                row gap=8 align-items="center"
+              column gap=6 padding="10px 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
+                text "设备标识 (installation_id)" font-size=12 font-weight=500 color=p.ink
+                row gap=6 align-items="center"
                   input value=activeSyncId input=editSyncId placeholder="设备标识 ID" aria-label="Rime 安装 ID" testId="rime-sync-id" flex=1 min-width=0
                   button press=onNewRimeId disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="rime-new-id"
-                    text "随机重置"
+                    text "随机"
 
-              column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                text "同步目录 (sync_dir)" font-size=12 font-weight=600 color=p.ink
+              column gap=6 padding="10px 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
+                text "同步目录 (sync_dir)" font-size=12 font-weight=500 color=p.ink
                 row gap=6 align-items="center"
                   input value=activeSyncDir input=editSyncDir placeholder="留空使用默认 sync 目录" aria-label="Rime 同步目录" testId="rime-sync-dir" flex=1 min-width=0
                   button press=onPickRimeSyncDir disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="rime-pick-sync-dir"
@@ -365,54 +368,57 @@ component SettingsTab
                   button press=resetSyncDirDefault disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="rime-sync-dir-reset"
                     text "默认"
 
-              row gap=8 align-items="center" justify-content="space-between" flex-wrap="wrap"
+              row gap=8 align-items="center" justify-content="space-between" flex-wrap="wrap" padding="10px 0 0 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
                 text (rimeSync.lastSyncError != "" ? `上次错误：${rimeSync.lastSyncError}` : rimeSync.lastSyncAtLabel) font-size=11 color=(rimeSync.lastSyncError != "" ? p.danger : p.muted) flex=1 min-width=0
                 button press=submitSaveSync disabled=(busy or not syncDraftEdited) buttonStyle="bordered" -exact-control-size="small" testId="rime-sync-save"
-                  text "保存同步设置"
+                  text "保存设置"
 
             // Right: Package Isolation & Selective Orphan / Backup Management Card
-            column padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
-              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
-                text "方案隔离与残留清理" font-size=14 font-weight=700 color=p.ink
+            column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=0
+              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap" padding-bottom=10
+                text "方案隔离与残留清理" font-size=13 font-weight=600 color=p.muted
                 row gap=6 align-items="center"
                   button press=onOpenDirectory("migrations", "") buttonStyle="bordered" -exact-control-size="mini" testId="open-migrations-dir"
                     text "备份目录"
-                  row gap=6 align-items="center" padding="3px 9px" border-radius=999 background-color=(summary.migrationPending ? p.warningBg : p.successBg)
-                    text (summary.migrationPending ? "待隔离迁移" : "隔离目录正常") font-size=11 font-weight=600 color=(summary.migrationPending ? p.warning : p.success)
+                  row gap=5 align-items="center" padding="2px 8px" border-radius=999 background-color=(summary.migrationPending ? p.warningBg : p.successBg)
+                    text (summary.migrationPending ? "待迁移" : "正常") font-size=10 font-weight=600 color=(summary.migrationPending ? p.warning : p.success)
 
-              row gap=10 align-items="center" padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline flex-wrap="wrap"
-                column flex=1 min-width=160 gap=2
-                  text `已扫描残留与备份：${orphans.count} 项` font-size=13 font-weight=600 color=p.ink testId="orphan-count"
-                  text (orphans.count > 0 ? `孤立文件 ${orphans.files.length} · 保留备份 ${orphans.keptBackups.length} · 迁移目录 ${orphans.migrationDirs.length}（${orphans.totalSizeLabel}）` : "当前用户目录干净，无多余残留文件") font-size=11 color=p.muted
+              row gap=10 align-items="center" padding="10px 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline flex-wrap="wrap"
+                column flex=1 min-width=150 gap=2
+                  text `残留与备份：${orphans.count} 项` font-size=13 font-weight=500 color=p.ink testId="orphan-count"
+                  text (orphans.count > 0 ? `孤立 ${orphans.files.length} · 备份 ${orphans.keptBackups.length} · 迁移 ${orphans.migrationDirs.length}（${orphans.totalSizeLabel}）` : "目录干净，无残留文件") font-size=11 color=p.muted
                 if orphans.count > 0
                   row gap=6 align-items="center" flex-wrap="wrap"
-                    if selectedOrphanList.length > 0 or includeKeptBackups
-                      button press=submitTrashSelected disabled=busy buttonStyle="bordered-prominent" accent-color=p.danger -exact-control-size="small" testId="trash-selected-orphans"
-                        text `清理所选 (${selectedOrphanList.length + (includeKeptBackups ? orphans.keptBackups.length : 0)})`
-                    button press=onTrashOrphans disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="small" testId="trash-orphans"
+                    button press=toggleOrphanDetails buttonStyle="bordered" -exact-control-size="mini" testId="toggle-orphan-details"
+                      text (showOrphanDetails ? "收起清单 ▴" : "选择清理 ▾")
+                    button press=onTrashOrphans disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="mini" testId="trash-orphans"
                       image "symbol:delete"
                       text "全部清理"
 
-              if orphans.files.length > 0 or orphans.migrationDirs.length > 0 or orphans.keptBackups.length > 0
-                column gap=6 padding="8px 10px" border-radius=10 background-color=p.codeBg overflow="hidden"
-                  row align-items="center" justify-content="space-between" gap=8
-                    text "勾选需要移入废纸篓的项目：" font-size=11 font-weight=600 color=p.muted
+              if showOrphanDetails and (orphans.files.length > 0 or orphans.migrationDirs.length > 0 or orphans.keptBackups.length > 0)
+                column gap=6 padding="10px 0 0 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
+                  row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                    text "勾选移入废纸篓：" font-size=11 font-weight=600 color=p.muted
                     row gap=6
                       button press=selectAllOrphans buttonStyle="bordered" -exact-control-size="mini"
                         text "全选"
                       if selectedOrphanList.length > 0 or includeKeptBackups
                         button press=clearSelectedOrphans buttonStyle="bordered" -exact-control-size="mini"
-                          text "清空选择"
-                  for f in orphans.files.slice(0, 12) key=f.path
-                    row gap=8 align-items="center"
-                      input type="checkbox" checked=selectedOrphanList.includes(f.path) change=toggleOrphanPath(f.path) aria-label=f.path
-                      text f.path font-size=11 font-family="monospace" color=p.ink flex=1 min-width=0 overflow-wrap="anywhere"
-                      text f.sizeLabel font-size=10 color=p.muted
-                  for d in orphans.migrationDirs key=d.path
-                    row gap=8 align-items="center"
-                      input type="checkbox" checked=selectedOrphanList.includes(d.path) change=toggleOrphanPath(d.path) aria-label=d.path
-                      text `[迁移备份] ${d.path}` font-size=11 font-family="monospace" color=p.accent flex=1 min-width=0 overflow-wrap="anywhere"
-                  if orphans.keptBackups.length > 0
-                    row gap=8 align-items="center" padding-top=4
-                      input type="checkbox" checked=includeKeptBackups change=toggleIncludeKeptBackups aria-label="包含保留备份文件"
-                      text `包含 ${orphans.keptBackups.length} 个历史保留备份（如 .keytao-rime-user-*.lua）` font-size=11 color=p.warning flex=1 min-width=0
+                          text "清空"
+                        button press=submitTrashSelected disabled=busy buttonStyle="bordered-prominent" accent-color=p.danger -exact-control-size="mini" testId="trash-selected-orphans"
+                          text `清理所选 (${selectedOrphanList.length + (includeKeptBackups ? orphans.keptBackups.length : 0)})`
+                  scroll max-height=180 overflow-y="auto"
+                    column gap=5 padding="6px 8px" border-radius=8 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline
+                      for f in orphans.files.slice(0, 12) key=f.path
+                        row gap=8 align-items="center"
+                          input type="checkbox" checked=selectedOrphanList.includes(f.path) change=toggleOrphanPath(f.path) aria-label=f.path
+                          text f.path font-size=11 font-family="monospace" color=p.ink flex=1 min-width=0 overflow-wrap="anywhere"
+                          text f.sizeLabel font-size=10 color=p.muted
+                      for d in orphans.migrationDirs key=d.path
+                        row gap=8 align-items="center"
+                          input type="checkbox" checked=selectedOrphanList.includes(d.path) change=toggleOrphanPath(d.path) aria-label=d.path
+                          text `[迁移备份] ${d.path}` font-size=11 font-family="monospace" color=p.accent flex=1 min-width=0 overflow-wrap="anywhere"
+                      if orphans.keptBackups.length > 0
+                        row gap=8 align-items="center" padding-top=4
+                          input type="checkbox" checked=includeKeptBackups change=toggleIncludeKeptBackups aria-label="包含保留备份文件"
+                          text `包含 ${orphans.keptBackups.length} 个历史保留备份（如 .keytao-rime-user-*.lua）` font-size=11 color=p.warning flex=1 min-width=0

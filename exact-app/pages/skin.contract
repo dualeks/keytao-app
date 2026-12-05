@@ -1122,108 +1122,108 @@ component SkinTab
             button role="radio" aria-checked=(subTab == "share") press=setSubTab("share") testId="skin-sub-share"
               text "导入 / 导出分享"
 
-          // SUB-TAB 1: THEME GALLERY (with 13 DIY designer presets + 4 new presets + hide/restore!)
+          // SUB-TAB 1: FLUTTER-STYLE COMPACT THEME GALLERY (Light+Dark Swatches + Tap-to-Apply + Native ⋯ Menu)
           if subTab == "gallery"
             column gap=12
               row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
-                column gap=2
-                  text `皮肤库 (${shownThemes.length})` font-size=15 font-weight=700 color=p.ink
-                  text "支持纯色、图片与 DIY 皮肤，点选卡片即时切换" font-size=11 color=p.muted
+                row gap=8 align-items="center"
+                  text "主题库" font-size=16 font-weight=700 color=p.ink
+                  row padding="2px 8px" border-radius=999 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                    text `${shownThemes.length} 套` font-size=11 font-weight=600 color=p.muted
                 row gap=8 align-items="center" flex-wrap="wrap"
                   if hiddenCount > 0
                     button press=onRestoreAllHiddenPresets disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="restore-hidden-presets"
                       text `恢复隐藏 (${hiddenCount})`
-                  row role="radiogroup" aria-label="皮肤分类" accent-color=p.accent -exact-control-size="small"
-                    button role="radio" aria-checked=(category == "all") press=setCategory("all") testId="cat-all"
-                      text `全部 ${themes.length}`
-                    button role="radio" aria-checked=(category == "solid") press=setCategory("solid") testId="cat-solid"
-                      text `纯色 ${solidCount}`
-                    button role="radio" aria-checked=(category == "image") press=setCategory("image") testId="cat-image"
-                      text `图片 ${imageCount}`
-                    button role="radio" aria-checked=(category == "diy") press=setCategory("diy") testId="cat-diy"
-                      text `DIY ${diyCount}`
+                  button press=setSubTab("diy") buttonStyle="bordered" -exact-control-size="small"
+                    image "symbol:pencil"
+                    text "编辑当前主题"
+
+              // Flutter-Style Full-Width Segmented Category Bar
+              row role="radiogroup" aria-label="皮肤分类" accent-color=p.accent width="100%"
+                button role="radio" aria-checked=(category == "all") press=setCategory("all") testId="cat-all"
+                  text `全部 ${themes.length}`
+                button role="radio" aria-checked=(category == "solid") press=setCategory("solid") testId="cat-solid"
+                  text `纯色 ${solidCount}`
+                button role="radio" aria-checked=(category == "image") press=setCategory("image") testId="cat-image"
+                  text `图片 ${imageCount}`
+                button role="radio" aria-checked=(category == "diy") press=setCategory("diy") testId="cat-diy"
+                  text `DIY ${diyCount}`
 
               if renameThemeId != ""
                 row gap=8 align-items="center" padding="10px 14px" border-radius=12 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder
                   text "重命名主题：" font-size=12 font-weight=600 color=p.ink
                   input value=renameThemeText input=editRenameTheme submit=commitRenameTheme placeholder="输入新主题名称" aria-label="新主题名称" flex=1 min-width=0
-                  button press=commitRenameTheme disabled=busy
-                    background-color=p.accent border-radius=8 padding="5px 12px"
-                    text "保存" font-size=12 font-weight=600 color=p.accentFg
-                  button press=cancelRenameTheme
-                    background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="5px 10px"
-                    text "取消" font-size=12 color=p.muted
+                  button press=commitRenameTheme disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small"
+                    text "保存"
+                  button press=cancelRenameTheme buttonStyle="bordered" -exact-control-size="small"
+                    text "取消"
 
-              view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : (isCompact ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))")) gap=12
+              // Compact Flutter-Style 4-Column Swatch Cards (Tap to apply + ⋯ native menu!)
+              view display="grid" grid-template-columns=(isWide ? "repeat(4, minmax(0, 1fr))" : (isCompact ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))")) gap=8
                 for th in shownThemes key=th.id
-                  column padding=10 gap=8 border-radius=13 testId=`theme-${th.id}` opacity=(th.hidden ? 0.58 : 1)
+                  row padding="7px 7px 7px 8px" gap=6 align-items="center" border-radius=10 testId=`theme-${th.id}` opacity=(th.hidden ? 0.56 : 1)
                     background-color=(th.active ? p.accentSoft : p.surface)
                     border-width=1 border-style="solid" border-color=(th.active ? p.accent : p.hairline)
 
-                    button press=applyThemeCard(th.id) disabled=busy width="100%" padding=0 border-radius=10 overflow="hidden"
-                      column width="100%" padding="10px 10px 8px 10px" gap=7 border-radius=10 box-sizing="border-box" position="relative" overflow="hidden"
-                        background-color=(previewDark ? th.darkBg : th.lightBg)
-                        background-image=(previewDark ? th.darkGradient : th.lightGradient)
-                        border-width=1 border-style="solid" border-color=(previewDark ? "#ffffff1a" : "#0f172a14")
-                        if th.bgImageUri != ""
-                          image th.bgImageUri position="absolute" inset=0 width="100%" height="100%" object-fit="cover" opacity=0.58 testId=`theme-bg-${th.id}`
-                        row gap=5 align-items="center"
-                          row padding="2px 7px" border-radius=5 background-color=(previewDark ? th.darkAccent : th.lightAccent)
-                            text "1 键道" font-size=10 font-weight=700 color="#ffffff"
-                          text "2 键盘" font-size=10 font-weight=500 color=(previewDark ? th.darkFg : th.lightFg)
-                          text "3 简便" font-size=10 color=(previewDark ? th.darkFg : th.lightFg) opacity=0.72
+                    // Left Tappable Swatch + Name Body (Tap card directly to apply, exact Flutter behavior!)
+                    button press=applyThemeCard(th.id) disabled=busy flex=1 min-width=0 padding=0 background-color="transparent"
+                      column width="100%" gap=5 align-items="stretch"
+                        // Dual Light + Dark Mini Preview Swatches (matching Flutter [● 字] [● 字]!)
                         row gap=4 width="100%"
-                          for ch in ["Q", "W", "E", "R", "↵"] key=ch
-                            row flex=1 height=17 border-radius=4 align-items="center" justify-content="center"
-                              background-color=(ch == "↵" ? (previewDark ? th.darkAccent : th.lightAccent) : (previewDark ? "#ffffff24" : "#0f172a14"))
-                              text ch font-size=9 font-weight=600 color=(ch == "↵" ? "#ffffff" : (previewDark ? th.darkFg : th.lightFg))
+                          row flex=1 height=20 border-radius=5 align-items="center" justify-content="center" gap=4 position="relative" overflow="hidden"
+                            background-color=th.lightBg background-image=th.lightGradient border-width=1 border-style="solid" border-color=p.hairline
+                            if th.bgImageUri != ""
+                              image th.bgImageUri position="absolute" inset=0 width="100%" height="100%" object-fit="cover" opacity=0.52 testId=`theme-bg-${th.id}`
+                            view width=6 height=6 border-radius=3 background-color=th.lightAccent
+                            text "字" font-size=10 font-weight=600 color=th.lightFg
+                          row flex=1 height=20 border-radius=5 align-items="center" justify-content="center" gap=4 position="relative" overflow="hidden"
+                            background-color=th.darkBg background-image=th.darkGradient border-width=1 border-style="solid" border-color=p.hairline
+                            view width=6 height=6 border-radius=3 background-color=th.darkAccent
+                            text "字" font-size=10 font-weight=600 color=th.darkFg
 
-                    row align-items="center" justify-content="space-between" gap=6 padding="0 2px"
-                      column flex=1 min-width=0 gap=2 align-items="flex-start"
-                        row gap=5 align-items="center" flex-wrap="wrap"
-                          text th.name font-size=13 font-weight=700 color=p.ink
-                          if th.textureLabel != ""
-                            row padding="1px 6px" border-radius=5 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                              text th.textureLabel font-size=9 font-weight=600 color=p.muted
-                          if th.pressEffect != ""
-                            row padding="1px 6px" border-radius=5 background-color=p.accentSoft
-                              text th.pressEffect font-size=9 font-weight=600 color=p.accent
-                        row gap=5 align-items="center"
-                          text (th.category == "solid" ? "纯色" : (th.category == "image" ? "图片" : "DIY")) font-size=10 font-weight=600 color=p.muted
-                          view width=10 height=10 border-radius=5 background-color=th.lightAccent border-width=1 border-style="solid" border-color=p.hairline
-                          view width=10 height=10 border-radius=5 background-color=th.darkAccent border-width=1 border-style="solid" border-color=p.hairline
+                        // Name + Checkmark / Subtle Metadata
+                        row gap=4 align-items="center" width="100%"
+                          text th.name font-size=12 font-weight=(th.active ? 700 : 500) color=p.ink flex=1 min-width=0
                           if th.hidden
-                            text "已隐藏" font-size=10 color=p.warning
-                      if th.active
-                        row gap=5 align-items="center"
-                          button press=setSubTab("diy")
-                            background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder border-radius=999 padding="3px 8px"
-                            text "定制" font-size=10 font-weight=600 color=p.accent
-                          row padding="3px 8px" border-radius=999 background-color=p.accent
-                            text "当前" font-size=10 font-weight=700 color=p.accentFg
-                      else
-                        button press=applyThemeCard(th.id) disabled=busy
-                          background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline border-radius=999 padding="3px 9px"
-                          text "应用" font-size=10 font-weight=600 color=p.ink
+                            text "隐" font-size=9 font-weight=600 color=p.warning
+                          if th.active
+                            image "symbol:checkmark" width=12 height=12
 
-                    row gap=5 flex-wrap="wrap" padding="0 2px"
-                      button press=onDuplicateTheme(th.id) disabled=busy testId=`dup-theme-${th.id}`
-                        background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
-                        text "复制" font-size=10 color=p.muted
-                      button press=onExportTheme(th.id) disabled=busy testId=`exp-theme-${th.id}`
-                        background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
-                        text "导出" font-size=10 color=p.muted
-                      if th.builtIn and not th.active
-                        button press=onToggleHiddenPreset(th.id, not th.hidden) disabled=busy testId=`hide-theme-${th.id}`
-                          background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
-                          text (th.hidden ? "恢复显示" : "隐藏") font-size=10 color=p.muted
+                    // Right Native ⋯ More Menu Button (exact mirror of Flutter ThemeLibrarySection._card!)
+                    button popovertarget=`theme-menu-${th.id}` aria-label=`${th.name} 主题操作` buttonStyle="bordered" -exact-control-size="mini"
+                      image "symbol:more"
+
+                    column id=`theme-menu-${th.id}` popover="auto" role="menu" aria-label=th.name
+                      if not th.active
+                        button press=applyThemeCard(th.id) disabled=busy popovertarget=`theme-menu-${th.id}` popovertargetaction="hide"
+                          image "symbol:checkmark"
+                          text "应用此主题"
+                      else
+                        button press=setSubTab("diy") popovertarget=`theme-menu-${th.id}` popovertargetaction="hide"
+                          image "symbol:pencil"
+                          text "定制当前主题 (DIY)"
+                      hr
+                      button press=onDuplicateTheme(th.id) disabled=busy popovertarget=`theme-menu-${th.id}` popovertargetaction="hide" testId=`dup-theme-${th.id}`
+                        image "symbol:copy"
+                        text "复制为 DIY 副本"
+                      button press=onExportTheme(th.id) disabled=busy popovertarget=`theme-menu-${th.id}` popovertargetaction="hide" testId=`exp-theme-${th.id}`
+                        image "symbol:share"
+                        text "导出分享串"
+                      button press=onExportThemeFile(th.id) disabled=busy popovertarget=`theme-menu-${th.id}` popovertargetaction="hide"
+                        image "symbol:download"
+                        text "导出为文件…"
                       if not th.builtIn
-                        button press=startRenameTheme(th.id, th.name) disabled=busy
-                          background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline border-radius=7 padding="3px 8px"
-                          text "重命名" font-size=10 color=p.muted
-                        button press=onDeleteTheme(th.id) disabled=busy
-                          background-color=p.dangerBg border-width=1 border-style="solid" border-color=p.danger border-radius=7 padding="3px 8px"
-                          text "删除" font-size=10 font-weight=600 color=p.danger
+                        button press=startRenameTheme(th.id, th.name) disabled=busy popovertarget=`theme-menu-${th.id}` popovertargetaction="hide"
+                          image "symbol:pencil"
+                          text "重命名…"
+                      hr
+                      if th.builtIn and not th.active
+                        button press=onToggleHiddenPreset(th.id, not th.hidden) disabled=busy popovertarget=`theme-menu-${th.id}` popovertargetaction="hide" testId=`hide-theme-${th.id}`
+                          text (th.hidden ? "恢复显示" : "移出主题库")
+                      if not th.builtIn
+                        button press=onDeleteTheme(th.id) disabled=busy destructive=true popovertarget=`theme-menu-${th.id}` popovertargetaction="hide"
+                          image "symbol:delete"
+                          text "删除主题"
 
           // SUB-TAB 2: THEME DIY EDITOR (PC 候选框 + 移动端键盘 Full Parity!)
           else if subTab == "diy"
@@ -2091,54 +2091,52 @@ component SkinTab
                   button press=cancelRenameKb buttonStyle="bordered" -exact-control-size="small"
                     text "取消"
 
-              view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : (isCompact ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))")) gap=12
+              // Flutter-Style Compact 3-Column Keyboard Cards (Primary CTA + Native ⋯ Menu!)
+              view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : (isCompact ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))")) gap=10
                 for kb in keyboards key=kb.id
-                  column padding=14 border-radius=14 gap=10 testId=`kb-card-${kb.id}`
+                  column padding=13 border-radius=14 gap=8 testId=`kb-card-${kb.id}`
                     background-color=(kb.active ? p.accentSoft : p.surface)
-                    border-width=(kb.active ? 2 : 1) border-style="solid" border-color=(kb.active ? p.accent : p.hairline)
+                    border-width=1 border-style="solid" border-color=(kb.active ? p.accent : p.hairline)
                     row align-items="center" justify-content="space-between" gap=6
                       text kb.name font-size=14 font-weight=700 color=p.ink flex=1 min-width=0
                       row gap=5 align-items="center"
                         if kb.recommended
-                          row padding="2px 7px" border-radius=999 background-color=p.successBg
+                          row padding="2px 6px" border-radius=999 background-color=p.successBg
                             text "推荐" font-size=10 font-weight=700 color=p.success
                         if kb.active
-                          row padding="2px 8px" border-radius=999 background-color=p.accent
+                          row gap=3 align-items="center" padding="2px 7px" border-radius=999 background-color=p.accent
+                            image "symbol:checkmark" width=10 height=10
                             text "当前" font-size=10 font-weight=700 color=p.accentFg
                     if kb.description != ""
-                      text kb.description font-size=11 color=p.muted line-height=1.45 flex=1
-                    row gap=6 align-items="center" flex-wrap="wrap"
-                      row padding="2px 7px" border-radius=6 background-color=p.controlBg
-                        text `${kb.rowCount} 行按键` font-size=10 color=p.muted
-                      if kb.hasMnemonics
-                        row padding="2px 7px" border-radius=6 background-color=p.accentSoft
-                          text "含键道助记" font-size=10 font-weight=600 color=p.accent
-                      row padding="2px 7px" border-radius=6 background-color=p.controlBg
-                        text (kb.builtIn ? "内置" : "自定义") font-size=10 color=p.muted
-                    row gap=6 flex-wrap="wrap"
-                      if not kb.active
-                        button press=onApplyKeyboard(kb.id) disabled=busy testId=`apply-kb-${kb.id}`
-                          background-color=p.accent border-width=1 border-style="solid" border-color=p.accent border-radius=8 padding="4px 10px"
-                          text "应用布局" font-size=11 font-weight=600 color=p.accentFg
-                      button press=openKbEditor(kb.id) disabled=busy testId=`edit-kb-${kb.id}`
-                        background-color=(editingKbId == kb.id ? p.accent : p.accentSoft) border-width=1 border-style="solid" border-color=(editingKbId == kb.id ? p.accent : p.accentBorder) border-radius=8 padding="4px 10px"
-                        text (editingKbId == kb.id ? "编辑中" : "编辑布局") font-size=11 font-weight=600 color=(editingKbId == kb.id ? p.accentFg : p.accent)
-                      button press=onDuplicateKeyboard(kb.id) disabled=busy
-                        background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 9px"
-                        text "复制" font-size=11 color=p.ink
-                      button press=onExportKeyboard(kb.id) disabled=busy
-                        background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 9px"
-                        text "分享串" font-size=11 color=p.ink
-                      button press=onExportKeyboardFile(kb.id) disabled=busy
-                        background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 9px"
-                        text "导出" font-size=11 color=p.ink
-                      if not kb.builtIn
-                        button press=startRenameKb(kb.id, kb.name) disabled=busy
-                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=8 padding="4px 9px"
-                          text "重命名" font-size=11 color=p.ink
-                        button press=onDeleteKeyboard(kb.id) disabled=busy
-                          background-color=p.dangerBg border-width=1 border-style="solid" border-color=p.danger border-radius=8 padding="4px 9px"
-                          text "删除" font-size=11 font-weight=600 color=p.danger
+                      text kb.description font-size=11 color=p.muted line-height=1.4 flex=1
+                    text `${kb.rowCount} 行按键 · ${kb.builtIn ? "内置" : "自定义"}${kb.hasMnemonics ? " · 含助记" : ""}` font-size=11 color=p.muted
+                    row gap=6 align-items="center" justify-content="space-between"
+                      row gap=6 align-items="center" flex-wrap="wrap"
+                        if not kb.active
+                          button press=onApplyKeyboard(kb.id) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId=`apply-kb-${kb.id}`
+                            text "应用"
+                        button press=openKbEditor(kb.id) disabled=busy buttonStyle=(editingKbId == kb.id ? "bordered-prominent" : "bordered") accent-color=p.accent -exact-control-size="small" testId=`edit-kb-${kb.id}`
+                          text (editingKbId == kb.id ? "编辑中" : "编辑布局")
+                      button popovertarget=`kb-menu-${kb.id}` aria-label=`${kb.name} 键盘操作` buttonStyle="bordered" -exact-control-size="small"
+                        image "symbol:more"
+                      column id=`kb-menu-${kb.id}` popover="auto" role="menu" aria-label=kb.name
+                        button press=onDuplicateKeyboard(kb.id) disabled=busy popovertarget=`kb-menu-${kb.id}` popovertargetaction="hide"
+                          image "symbol:copy"
+                          text "复制布局"
+                        button press=onExportKeyboard(kb.id) disabled=busy popovertarget=`kb-menu-${kb.id}` popovertargetaction="hide"
+                          image "symbol:share"
+                          text "复制分享串"
+                        button press=onExportKeyboardFile(kb.id) disabled=busy popovertarget=`kb-menu-${kb.id}` popovertargetaction="hide"
+                          image "symbol:download"
+                          text "导出为文件…"
+                        if not kb.builtIn
+                          hr
+                          button press=startRenameKb(kb.id, kb.name) disabled=busy popovertarget=`kb-menu-${kb.id}` popovertargetaction="hide"
+                            image "symbol:pencil"
+                            text "重命名…"
+                          button press=onDeleteKeyboard(kb.id) disabled=busy destructive=true popovertarget=`kb-menu-${kb.id}` popovertargetaction="hide"
+                            image "symbol:delete"
+                            text "删除键盘布局"
 
           // SUB-TAB 4: THEME & KEYBOARD FILE + SHARE IMPORT / EXPORT
           else

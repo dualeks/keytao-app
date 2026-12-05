@@ -708,9 +708,9 @@ component KeyTaoApp
               column navigationKey=`${e.id}` navigationScroll=`content-${t.name}` position="absolute" inset=0
                 display="flex" flex-direction="column" background-color=uiPalette.ground
                 if e.name == "input"
-                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="10px 24px" background-color=uiPalette.surface border-bottom-width=1 border-bottom-style="solid" border-bottom-color=uiPalette.hairline
+                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="12px 24px 8px 24px" background-color=uiPalette.ground
                     column flex=1 min-width=0 gap=1
-                      text "输入" role="heading" aria-level=1 font-size=18 font-weight=700 color=uiPalette.ink
+                      text "输入工作台" role="heading" aria-level=1 font-size=22 font-weight=700 color=uiPalette.ink
                       text `${summary.activeSchemeName != "" ? summary.activeSchemeName : "键道输入法"} · ${summary.inputEngine}` font-size=11 color=uiPalette.muted
                     button press=toggleAppDark buttonStyle="bordered" -exact-control-size="small" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="input-theme-toggle"
                       image (isDark ? "symbol:sparkles" : "symbol:moon")
@@ -785,9 +785,9 @@ component KeyTaoApp
                     onResetGrammarParams=resetGrammarParams
                   )
                 else if e.name == "skin"
-                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="10px 24px" background-color=uiPalette.surface border-bottom-width=1 border-bottom-style="solid" border-bottom-color=uiPalette.hairline
+                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="12px 24px 8px 24px" background-color=uiPalette.ground
                     column flex=1 min-width=0 gap=1
-                      text "外观" role="heading" aria-level=1 font-size=18 font-weight=700 color=uiPalette.ink
+                      text "皮肤与键盘" role="heading" aria-level=1 font-size=22 font-weight=700 color=uiPalette.ink
                       text `${uiPalette.skinName} · ${preview.keyboard.layoutName}` font-size=11 color=uiPalette.muted
                     button press=toggleAppDark buttonStyle="bordered" -exact-control-size="small" aria-label=(isDark ? "切换应用浅色模式" : "切换应用深色模式") testId="skin-theme-toggle"
                       image (isDark ? "symbol:sparkles" : "symbol:moon")
@@ -852,9 +852,9 @@ component KeyTaoApp
                     onOpenDirectory=openDirectory
                   )
                 else if e.name == "library"
-                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="10px 24px" background-color=uiPalette.surface border-bottom-width=1 border-bottom-style="solid" border-bottom-color=uiPalette.hairline
+                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="12px 24px 8px 24px" background-color=uiPalette.ground
                     column flex=1 min-width=0 gap=1
-                      text "词库" role="heading" aria-level=1 font-size=18 font-weight=700 color=uiPalette.ink
+                      text "词库" role="heading" aria-level=1 font-size=22 font-weight=700 color=uiPalette.ink
                       text `自造词 ${userWords.length} 条 · 词库 ${dictPage.total} 行 · ${effectiveLibPkg}` font-size=11 color=uiPalette.muted
                     button press=toggleAppDark buttonStyle="bordered" -exact-control-size="small" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="library-theme-toggle"
                       image (isDark ? "symbol:sparkles" : "symbol:moon")
@@ -925,9 +925,9 @@ component KeyTaoApp
                     onEditDictChain=editDictChain
                   )
                 else if e.name == "settings"
-                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="10px 24px" background-color=uiPalette.surface border-bottom-width=1 border-bottom-style="solid" border-bottom-color=uiPalette.hairline
+                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="12px 24px 8px 24px" background-color=uiPalette.ground
                     column flex=1 min-width=0 gap=1
-                      text "设置" role="heading" aria-level=1 font-size=18 font-weight=700 color=uiPalette.ink
+                      text "设置" role="heading" aria-level=1 font-size=22 font-weight=700 color=uiPalette.ink
                       text ((summary.platform == "android" or summary.platform == "ios") ? `引擎 ${summary.inputEngine} · 按键音效 ${mobileKeySounds.profile}` : `引擎 ${summary.inputEngine}`) font-size=11 color=uiPalette.muted
                     button press=toggleAppDark buttonStyle="bordered" -exact-control-size="small" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="settings-theme-toggle"
                       image (isDark ? "symbol:sparkles" : "symbol:moon")
@@ -970,10 +970,10 @@ component KeyTaoApp
                     onOpenDirectory=openDirectory
                   )
                 else
-                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="10px 24px" background-color=uiPalette.surface border-bottom-width=1 border-bottom-style="solid" border-bottom-color=uiPalette.hairline
+                  header display="flex" flex-direction="row" align-items="center" gap=8 padding="12px 24px 8px 24px" background-color=uiPalette.ground
                     column flex=1 min-width=0 gap=1
-                      text "关于" role="heading" aria-level=1 font-size=18 font-weight=700 color=uiPalette.ink
-                      text `KeyTao v${summary.appVersion}` font-size=11 color=uiPalette.muted
+                      text "关于 KeyTao" role="heading" aria-level=1 font-size=22 font-weight=700 color=uiPalette.ink
+                      text `v${summary.appVersion}` font-size=11 color=uiPalette.muted
                     button press=toggleAppDark buttonStyle="bordered" -exact-control-size="small" aria-label=(isDark ? "切换浅色模式" : "切换深色模式") testId="about-theme-toggle"
                       image (isDark ? "symbol:sparkles" : "symbol:moon")
                       text (isDark ? "浅色" : "深色")

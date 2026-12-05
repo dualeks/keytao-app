@@ -61,8 +61,9 @@ component LibraryTab
     onInspectDictChain: action
     onEditDictChain: action
 
-  // Login draft & collapsible account bar
+  // Login draft & collapsible account / user-word shelf state
   state accountExpanded = false
+  state showAllWords = false
   state loginName = ""
   state loginPass = ""
 
@@ -102,6 +103,7 @@ component LibraryTab
   derive removedCount = userWords.filter(w => w.removed).length
   derive filteredWords = userWords.filter(w => (wordShowRemoved or not w.removed) and (not wordConflictOnly or w.compareStatus == "code_taken" or w.compareStatus == "word_has_code") and (wordFilter.trim() == "" or w.word.includes(wordFilter.trim()) or w.code.includes(wordFilter.trim())))
   derive pagedWords = filteredWords.slice(wordOffset, wordOffset + 60)
+  derive shownWords = (showAllWords or wordFilter.trim() != "" or wordOffset > 0 or pagedWords.length <= 12) ? pagedWords : pagedWords.slice(0, 12)
   derive wordPageNum = floor(wordOffset / 60) + 1
   derive wordTotalPages = filteredWords.length == 0 ? 1 : floor((filteredWords.length + 59) / 60)
   derive isOfficialKeytao = effectivePkg == "keytao" or effectivePkg == "builtin/keytao"
@@ -110,6 +112,9 @@ component LibraryTab
 
   action toggleAccountExpanded
     accountExpanded = not accountExpanded
+
+  action toggleShowAllWords
+    showAllWords = not showAllWords
 
   action editLoginName(v: string)
     loginName = v
@@ -492,39 +497,46 @@ component LibraryTab
                   text "取消"
 
             if filteredWords.length == 0
-              column padding=20 border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline align-items="center" gap=4
+              column padding=18 border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline align-items="center" gap=4
                 text (userWords.length == 0 ? "当前方案暂无自造词" : "没有匹配筛选条件的自造词") font-size=13 font-weight=600 color=p.ink
                 text "可在上方单条添加或批量导入，写入后点击右上角部署生效。" font-size=11 color=p.muted
             else
-              view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : (isCompact ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))")) gap=10
-                for w in pagedWords key=`${w.id}-${w.word}-${w.code}-${w.removed}`
-                  column gap=6 padding="10px 12px" border-radius=12 background-color=p.surfaceAlt opacity=(w.removed ? 0.72 : 1)
+              view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : (isCompact ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))")) gap=8
+                for w in shownWords key=`${w.id}-${w.word}-${w.code}-${w.removed}`
+                  column gap=4 padding="8px 10px" border-radius=10 background-color=(w.removed ? p.surfaceAlt : p.surface) opacity=(w.removed ? 0.72 : 1)
                     border-width=1 border-style="solid" border-color=(w.removed ? p.warning : (w.compareStatus == "code_taken" or w.compareStatus == "word_has_code" ? p.warning : p.hairline))
                     contextmenu=aimWord(w.id, w.word, w.code) contextPopover="word-menu" testId=`user-word-${w.id}`
                     row align-items="center" gap=6
                       if summary.accountName != "" and isOfficialKeytao and not w.removed
                         input type="checkbox" checked=(selectedWordIds.includes(`${round(w.id)}`)) change=toggleSelectWord(w.id) aria-label=`勾选 ${w.word}`
-                      text w.word font-size=14 font-weight=600 color=(w.removed ? p.muted : p.ink) flex=1 min-width=0
-                      row padding="2px 7px" border-radius=6 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline
-                        text w.code font-size=12 font-family="monospace" color=p.accent font-weight=600
-                      if w.removed
-                        button press=onSetUserWordRemoved(effectivePkg, w.word, w.code, false) disabled=busy
-                          background-color=p.successBg border-width=1 border-style="solid" border-color=p.success border-radius=6 padding="2px 7px"
-                          text "恢复" font-size=10 font-weight=600 color=p.success
-                      else
-                        button press=beginEditWord(w.id, w.word, w.code, w.weight) disabled=busy
-                          background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="2px 7px"
-                          text "改" font-size=10 font-weight=600 color=p.ink
-                        button press=onDeleteWord(effectivePkg, w.id, w.word, w.code) disabled=busy
-                          background-color=p.dangerBg border-width=1 border-style="solid" border-color=p.danger border-radius=6 padding="2px 7px"
-                          text "删" font-size=10 font-weight=600 color=p.danger
+                      text w.word font-size=13 font-weight=600 color=(w.removed ? p.muted : p.ink) flex=1 min-width=0
+                      row padding="1px 6px" border-radius=5 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline
+                        text w.code font-size=11 font-family="monospace" color=p.accent font-weight=600
+                      button popovertarget=`uword-menu-${round(w.id)}` aria-label=`${w.word} 操作` buttonStyle="bordered" -exact-control-size="mini"
+                        image "symbol:more"
+                      column id=`uword-menu-${round(w.id)}` popover="auto" role="menu" aria-label=w.word
+                        if w.removed
+                          button press=onSetUserWordRemoved(effectivePkg, w.word, w.code, false) disabled=busy popovertarget=`uword-menu-${round(w.id)}` popovertargetaction="hide"
+                            text "恢复词条"
+                        else
+                          button press=beginEditWord(w.id, w.word, w.code, w.weight) disabled=busy popovertarget=`uword-menu-${round(w.id)}` popovertargetaction="hide"
+                            image "symbol:pencil"
+                            text "编辑词语 / 编码"
+                          hr
+                          button press=onDeleteWord(effectivePkg, w.id, w.word, w.code) disabled=busy destructive=true popovertarget=`uword-menu-${round(w.id)}` popovertargetaction="hide"
+                            image "symbol:delete"
+                            text "删除自造词"
                     if w.compareNote != "" or w.weight != ""
                       row gap=6 align-items="center" flex-wrap="wrap"
                         if w.weight != ""
                           text `权重 ${w.weight}` font-size=10 color=p.muted
                         if w.compareNote != ""
                           text w.compareNote font-size=10 font-weight=600 color=(w.compareStatus == "pending" ? p.accent : (w.compareStatus == "code_taken" or w.compareStatus == "word_has_code" ? p.warning : p.success))
-              if wordTotalPages > 1
+              if pagedWords.length > 12 and wordFilter.trim() == "" and wordOffset == 0
+                row align-items="center" justify-content="center" padding-top=4
+                  button press=toggleShowAllWords buttonStyle="bordered" -exact-control-size="small" testId="toggle-all-user-words"
+                    text (showAllWords ? "收起自造词列表 ▴" : `展开其余 ${pagedWords.length - 12} 条自造词 ▾`)
+              if wordTotalPages > 1 and (showAllWords or wordOffset > 0 or wordFilter.trim() != "")
                 row align-items="center" justify-content="flex-end" gap=8
                   text `第 ${wordPageNum} / ${wordTotalPages} 页` font-size=12 color=p.muted
                   button press=prevWordPage disabled=(wordOffset == 0) buttonStyle="bordered" -exact-control-size="mini"
@@ -649,24 +661,21 @@ component LibraryTab
               column padding=20 align-items="center"
                 text "未匹配到词条" font-size=13 color=p.muted
             else
-              view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=10
+              view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") column-gap=18 row-gap=0
                 for rowItem, rIdx in dictPage.rows key=`${rowItem.table}-${rowItem.code}-${rowItem.word}-${rIdx}`
-                  row align-items="center" gap=8 padding="8px 12px" border-radius=10 background-color=p.surfaceAlt
-                    border-width=1 border-style="solid" border-color=(rowItem.overridden ? p.warning : p.hairline)
-                    text `${dictOffset + rIdx + 1}` font-size=10 font-family="monospace" color=p.subtle width=34
-                    text rowItem.word font-size=14 font-weight=600 color=p.ink flex=1 min-width=0
-                    row padding="2px 7px" border-radius=6 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline
-                      text rowItem.code font-size=12 font-family="monospace" color=p.ink
+                  row align-items="center" gap=8 padding="8px 2px" border-top-width=1 border-top-style="solid" border-top-color=(rowItem.overridden ? p.warning : p.hairline)
+                    text `${dictOffset + rIdx + 1}` font-size=10 font-family="monospace" color=p.subtle width=30
+                    text rowItem.word font-size=13 font-weight=600 color=p.ink flex=1 min-width=0
+                    row padding="1px 7px" border-radius=5 background-color=p.codeBg border-width=1 border-style="solid" border-color=p.hairline
+                      text rowItem.code font-size=11 font-family="monospace" color=p.ink
                     if rowItem.overridden
-                      row padding="1px 6px" border-radius=5 background-color=p.warningBg
+                      row padding="1px 5px" border-radius=5 background-color=p.warningBg
                         text "已改" font-size=10 font-weight=600 color=p.warning
                     text rowItem.table font-size=10 color=p.muted
-                    button press=openChain(rowItem.code, rowItem.word) disabled=busy
-                      background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline border-radius=6 padding="2px 7px"
-                      text "词链" font-size=10 font-weight=600 color=p.ink
-                    button press=beginRecode(rowItem.word, rowItem.code) disabled=busy
-                      background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder border-radius=6 padding="2px 7px"
-                      text "改码" font-size=10 font-weight=600 color=p.accent
+                    button press=openChain(rowItem.code, rowItem.word) disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                      text "词链"
+                    button press=beginRecode(rowItem.word, rowItem.code) disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                      text "改码"
 
       column id="word-menu" popover="auto" role="menu"
         button press=deleteAimed destructive=true popovertarget="word-menu" popovertargetaction="hide" testId="word-menu-delete"

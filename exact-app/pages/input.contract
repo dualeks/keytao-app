@@ -62,10 +62,10 @@ component InputTab
     onSaveGrammarParamsBatch: action
     onResetGrammarParams: action
 
-  // Trial input & workspace organization
+  // Trial input & Flutter-aligned shelf/collapsible state
   state trialText = ""
-  state inputSection = "schemes"
-  state expandedSchemeKey = ""
+  state showAllSchemes = false
+  state showGrammarBinding = false
 
   // Unified Scheme Library filters & inline variant state
   state viewMode = "all"
@@ -112,15 +112,20 @@ component InputTab
 
   derive installedCount = unifiedSchemes.filter(s => s.installed).length
   derive visibleSchemes = unifiedSchemes.filter(s => (viewMode == "all" or s.recommended or s.installed) and (schemeTag == "all" or (schemeTag == "mine" ? (s.installed or s.inCloud) : s.tag == schemeTag)))
+  derive displayedSchemes = (showAllSchemes or visibleSchemes.length <= 6) ? visibleSchemes : visibleSchemes.slice(0, 6)
   derive effectiveGrammarPkg = grammarTargetPkg != "" ? grammarTargetPkg : grammar.targetPackage
   derive effectiveGrammarSchema = grammarTargetSchema != "" ? grammarTargetSchema : grammar.targetSchema
   derive currentQuickSchemaKey = `${summary.activeScheme}::${summary.currentSchemaId}`
 
-  action setInputSection(sec: string)
-    inputSection = sec
+  action toggleShowAllSchemes
+    showAllSchemes = not showAllSchemes
 
-  action toggleSchemeMore(key: string)
-    expandedSchemeKey = expandedSchemeKey == key ? "" : key
+  action toggleGrammarBinding
+    showGrammarBinding = not showGrammarBinding
+
+  action openModelParams(modelId: string)
+    showGrammarBinding = true
+    onSelectGrammarParamModel(modelId)
 
   action pickQuickSchema(combined: string)
     let parts = combined.split("::")
@@ -380,373 +385,386 @@ component InputTab
                     text "启用系统输入法" font-size=12 font-weight=700 color=p.ink
                     text (summary.imeStatusInstalled ? "系统组件已就绪，可直接在下方试打" : "在系统输入源设置中添加 KeyTao") font-size=11 color=p.muted
 
-          // 1) Clean Compact Active Scheme Hero + Quick Switcher + Trial Input
-          column padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
-            row gap=14 align-items="center" flex-wrap="wrap"
-              if summary.activeLogoUri != ""
-                column width=54 height=54 border-radius=13 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                  align-items="center" justify-content="center" padding=6 box-sizing="border-box"
-                  image summary.activeLogoUri width=40 height=40 object-fit="contain" border-radius=9 testId="active-scheme-logo"
-              else
-                canvas surface=schemeKeycaps(summary.activeSchemeName, p.accent, p.isDark) width=68 height=54 border-radius=12
-              column flex=1 min-width=180 gap=4
-                row gap=8 align-items="center" flex-wrap="wrap"
-                  text (summary.activeSchemeName != "" ? summary.activeSchemeName : "未安装输入方案") font-size=18 font-weight=700 color=p.ink testId="active-scheme-name"
-                  row gap=5 align-items="center" padding="2px 9px" border-radius=999 background-color=(summary.deployed ? p.successBg : p.warningBg)
+          // 1) Flutter-Style 2-Column Workbench Cards: Current Scheme Hero + Trial Input
+          view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=14
+            // Left: Current Scheme Hero Card (accent-bordered subtle gradient surface)
+            column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder gap=12 testId="workbench-current-card"
+              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                row gap=6 align-items="center"
+                  text "当前方案" font-size=12 font-weight=600 color=p.muted
+                  if summary.libjdAvailable
+                    row role="radiogroup" aria-label="快捷切换引擎" accent-color=p.accent -exact-control-size="mini"
+                      button role="radio" aria-checked=(summary.inputEngine != "libjd_engine") press=onSetInputEngine("rime") disabled=busy testId="hero-engine-rime"
+                        text "Rime"
+                      button role="radio" aria-checked=(summary.inputEngine == "libjd_engine") press=onSetInputEngine("libjd_engine") disabled=busy testId="hero-engine-libjd"
+                        text "ime-jd"
+                  else
+                    text `· ${summary.inputEngine != "" ? summary.inputEngine : "Rime"}` font-size=12 font-weight=600 color=p.muted
+                row gap=6 align-items="center"
+                  row gap=5 align-items="center" padding="2px 8px" border-radius=999 background-color=(summary.deployed ? p.successBg : p.warningBg)
                     view width=6 height=6 border-radius=3 background-color=(summary.deployed ? p.success : p.warning)
                     text (summary.deployed ? "已部署" : "待部署") font-size=11 font-weight=600 color=(summary.deployed ? p.success : p.warning)
                   if summary.activeSchemeVersion != ""
-                    row padding="2px 8px" border-radius=999 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                      text `v${summary.activeSchemeVersion}` font-size=11 font-weight=600 color=p.muted
-                text (summary.currentSchemaName != "" ? `子方案：${summary.currentSchemaName} (${summary.currentSchemaId}) · 引擎 ${summary.inputEngine}` : `方案包：${summary.activeScheme}`) font-size=12 color=p.muted
-                if summary.deployWarning != ""
-                  text summary.deployWarning font-size=11 color=p.warning
+                    text `v${summary.activeSchemeVersion}` font-size=11 font-family="monospace" color=p.muted
+
+              row gap=12 align-items="center"
+                if summary.activeLogoUri != ""
+                  column width=44 height=44 border-radius=11 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline align-items="center" justify-content="center" padding=4 box-sizing="border-box"
+                    image summary.activeLogoUri width=34 height=34 object-fit="contain" border-radius=8 testId="active-scheme-logo"
+                else
+                  canvas surface=schemeKeycaps(summary.activeSchemeName, p.accent, p.isDark) width=58 height=44 border-radius=10
+                column flex=1 min-width=0 gap=4
+                  text (summary.activeSchemeName != "" ? summary.activeSchemeName : "未安装输入方案") font-size=22 font-weight=700 color=p.ink testId="active-scheme-name"
+                  if summary.allInstalledSchemas.length > 1
+                    select value=currentQuickSchemaKey change=pickQuickSchema aria-label="跨方案快速切换子方案" testId="quick-schema-select" width="100%"
+                      for qs in summary.allInstalledSchemas key=`${qs.packageKey}::${qs.schemaId}`
+                        option `${qs.packageName}${qs.schemaName != "" and qs.schemaName != qs.packageName ? ` · ${qs.schemaName}` : ""}` value=`${qs.packageKey}::${qs.schemaId}`
+                  else if schemas.length > 0
+                    select value=summary.currentSchemaId change=onSelectSchema aria-label="当前子方案" testId="schema-select" width="100%"
+                      for s in schemas key=s.id
+                        option `${s.name} (${s.id})` value=s.id
+                  else
+                    text (summary.currentSchemaName != "" ? `子方案：${summary.currentSchemaName}` : `方案包：${summary.activeScheme}`) font-size=12 color=p.muted
+
+              if summary.deployWarning != ""
+                text summary.deployWarning font-size=11 color=p.warning
+
               row gap=8 align-items="center" flex-wrap="wrap"
-                if summary.libjdAvailable
-                  row role="radiogroup" aria-label="快捷切换引擎" accent-color=p.accent -exact-control-size="mini"
-                    button role="radio" aria-checked=(summary.inputEngine != "libjd_engine") press=onSetInputEngine("rime") disabled=busy testId="hero-engine-rime"
-                      text "Rime"
-                    button role="radio" aria-checked=(summary.inputEngine == "libjd_engine") press=onSetInputEngine("libjd_engine") disabled=busy testId="hero-engine-libjd"
-                      text "ime-jd"
                 if summary.activeScheme != ""
                   button press=onOpenSchemeDir(summary.activeScheme) buttonStyle="bordered" -exact-control-size="small" testId="hero-open-scheme-dir"
-                    text "方案目录"
+                    text "打开目录"
                 button press=onGoSkin buttonStyle="bordered" -exact-control-size="small" testId="hero-go-skin"
                   image "symbol:sparkles"
                   text `皮肤：${p.skinName}` color=p.ink
 
-            // Cross-package quick schema switcher + Trial Input inside clean bordered well
-            column gap=8 padding="10px 12px" border-radius=11 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-              row gap=10 align-items="center" flex-wrap="wrap"
-                if summary.allInstalledSchemas.length > 1
-                  row gap=8 align-items="center" flex=1 min-width=220
-                    text "快速切换" font-size=12 font-weight=600 color=p.muted
-                    select value=currentQuickSchemaKey change=pickQuickSchema aria-label="跨方案快速切换子方案" testId="quick-schema-select" flex=1 min-width=0
-                      for qs in summary.allInstalledSchemas key=`${qs.packageKey}::${qs.schemaId}`
-                        option `${qs.packageName}${qs.schemaName != "" and qs.schemaName != qs.packageName ? ` · ${qs.schemaName}` : ""}` value=`${qs.packageKey}::${qs.schemaId}`
-                else if schemas.length > 0
-                  row gap=8 align-items="center" flex=1 min-width=200
-                    text "当前子方案" font-size=12 font-weight=600 color=p.muted
-                    select value=summary.currentSchemaId change=onSelectSchema aria-label="当前子方案" testId="schema-select" flex=1 min-width=0
-                      for s in schemas key=s.id
-                        option `${s.name} (${s.id})` value=s.id
-                row gap=8 align-items="center" flex=2 min-width=240
-                  input value=trialText input=editTrial placeholder="切到 KeyTao 输入法可在此试打测试…" aria-label="试打输入框" testId="workbench-trial-input" flex=1 min-width=0
-                  button press=onRefreshLivePreview disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="refresh-live-preview"
-                    image "symbol:refresh"
-                    text "候选采样"
-
-              if livePreview.ok and livePreview.candidates.length > 0
-                row gap=6 align-items="center" flex-wrap="wrap" padding="7px 10px" border-radius=9 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline
-                  row padding="2px 8px" border-radius=6 background-color=p.accentSoft
-                    text `${livePreview.preedit} · ${livePreview.pageSize} 候选` font-size=11 font-weight=700 color=p.accent
-                  for cand, idx in livePreview.candidates key=`live-${idx}`
-                    row padding="2px 8px" border-radius=6 background-color=(idx == 0 ? p.accent : p.surfaceAlt) border-width=1 border-style="solid" border-color=(idx == 0 ? p.accent : p.hairline)
-                      text `${idx + 1}. ${cand}` font-size=12 font-weight=(idx == 0 ? 600 : 400) color=(idx == 0 ? p.accentFg : p.ink)
-
-          // 2) Active Schema Switches (Compact Framed Section Card)
-          if switches.length > 0
-            column padding=14 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=10
+            // Right: Trial Input & Live Candidate Preview Card
+            column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=10 testId="workbench-trial-card"
               row align-items="center" justify-content="space-between" gap=8
-                text `当前方案开关 (${switches.length})` font-size=14 font-weight=700 color=p.ink
-                text "实时写入当前子方案配置" font-size=11 color=p.muted
-              view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=8
-                for sw in switches key=`${sw.schemaId}-${sw.name}`
-                  if sw.isChoice
-                    column gap=6 padding="10px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                      text sw.label font-size=12 font-weight=600 color=p.ink
-                      row role="radiogroup" aria-label=sw.label accent-color=p.accent -exact-control-size="mini" width="100%"
-                        for optLabel, optIdx in sw.options key=`${sw.name}-${optIdx}`
-                          button role="radio" aria-checked=(round(sw.value) == optIdx) press=onSetSwitchOption(sw.schemaId, sw.name, optIdx) disabled=busy testId=`switch-${sw.name}-${optIdx}`
-                            text optLabel
-                  else
-                    row align-items="center" gap=10 padding="10px 12px" border-radius=10
-                      background-color=(sw.enabled ? p.accentSoft : p.surfaceAlt)
-                      border-width=1 border-style="solid" border-color=(sw.enabled ? p.accentBorder : p.hairline)
-                      column flex=1 min-width=0 gap=2
-                        text sw.label font-size=12 font-weight=600 color=p.ink
-                        text (sw.enabled ? sw.onLabel : sw.offLabel) font-size=11 color=(sw.enabled ? p.accent : p.muted)
-                      input type="checkbox" switch checked=sw.enabled change=onToggleSwitch(sw.schemaId, sw.name) aria-label=sw.label testId=`switch-${sw.name}`
+                text "输入试打" font-size=12 font-weight=600 color=p.muted
+                button press=onRefreshLivePreview disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId="refresh-live-preview"
+                  image "symbol:refresh"
+                  text "候选采样"
+              input value=trialText input=editTrial placeholder="切换到 KeyTao 输入法后在此试打测试…" aria-label="试打输入框" testId="workbench-trial-input" width="100%"
+              if livePreview.ok and livePreview.candidates.length > 0
+                column gap=6 padding="9px 11px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                  row gap=6 align-items="center" justify-content="space-between"
+                    text `编码：${livePreview.preedit}` font-size=11 font-weight=700 color=p.accent
+                    text `${livePreview.pageSize} 候选` font-size=10 color=p.muted
+                  row gap=6 align-items="center" flex-wrap="wrap"
+                    for cand, idx in livePreview.candidates key=`live-${idx}`
+                      row padding="2px 8px" border-radius=6 background-color=(idx == 0 ? p.accent : p.surface) border-width=1 border-style="solid" border-color=(idx == 0 ? p.accent : p.hairline)
+                        text `${idx + 1}. ${cand}` font-size=12 font-weight=(idx == 0 ? 600 : 400) color=(idx == 0 ? p.accentFg : p.ink)
+              else
+                row padding="10px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline align-items="center" justify-content="space-between"
+                  text "点击右上角「候选采样」可实时验证当前方案出词" font-size=11 color=p.muted
 
-          // Workspace Section Switcher: 方案库 | 语法与重排
-          row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
-            row role="radiogroup" aria-label="输入页分区" accent-color=p.accent
-              button role="radio" aria-checked=(inputSection == "schemes") press=setInputSection("schemes") testId="input-sec-schemes"
-                text `方案库 (${installedCount}/${unifiedSchemes.length})`
-              button role="radio" aria-checked=(inputSection == "grammar") press=setInputSection("grammar") testId="input-sec-grammar"
-                text "语法模型与重排"
-            if inputSection == "schemes"
+          // 2) FLUTTER-STYLE SCHEME LIBRARY SHELF (Compact 3-Col Shelf Cards + Native ⋯ Menus + 2-Row Collapse)
+          column gap=10 testId="unified-scheme-library"
+            // Shelf Header Toolbar: Title on left, Source + [+ 添加方案] popover + Expand toggle on right
+            row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
+              row gap=8 align-items="center"
+                text "方案库" font-size=19 font-weight=700 color=p.ink
+                row padding="2px 8px" border-radius=999 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
+                  text `已装 ${installedCount} / ${unifiedSchemes.length}` font-size=11 font-weight=600 color=p.muted
               row gap=8 align-items="center" flex-wrap="wrap"
-                row role="radiogroup" aria-label="下载源" accent-color=p.accent -exact-control-size="small"
+                row role="radiogroup" aria-label="下载源" accent-color=p.accent -exact-control-size="mini"
                   button role="radio" aria-checked=(downloadSource == "gitee") press=setDownloadSource("gitee") testId="src-gitee"
                     text "Gitee"
                   button role="radio" aria-checked=(downloadSource == "github") press=setDownloadSource("github") testId="src-github"
                     text "GitHub"
-                button press=onInspectLocalScheme("", false) disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="import-local-zip"
-                  text "+ 导入 ZIP/7z"
-                button press=onInspectLocalScheme("", true) disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="import-local-folder"
-                  text "+ 本地文件夹"
-                button press=toggleGitDrawer buttonStyle="bordered" -exact-control-size="small" testId="toggle-git-import"
-                  text (showGitDrawer ? "收起 Git 导入" : "+ Git 导入")
+                button popovertarget="add-scheme-menu" buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="add-scheme-trigger"
+                  image "symbol:add"
+                  text "添加方案"
+                column id="add-scheme-menu" popover="auto" role="menu" aria-label="添加方案"
+                  button press=onInspectLocalScheme("", false) disabled=busy popovertarget="add-scheme-menu" popovertargetaction="hide" testId="import-local-zip"
+                    image "symbol:package"
+                    text "导入 ZIP / 7z 压缩包"
+                  button press=onInspectLocalScheme("", true) disabled=busy popovertarget="add-scheme-menu" popovertargetaction="hide" testId="import-local-folder"
+                    image "symbol:open-app"
+                    text "导入本地 Rime 文件夹"
+                  hr
+                  button press=toggleGitDrawer popovertarget="add-scheme-menu" popovertargetaction="hide" testId="toggle-git-import"
+                    image "symbol:link"
+                    text (showGitDrawer ? "收起 Git 导入表单" : "从 Git 仓库添加…")
+                if visibleSchemes.length > 6
+                  button press=toggleShowAllSchemes buttonStyle="bordered" -exact-control-size="small" testId="toggle-all-schemes"
+                    text (showAllSchemes ? "收起为两行 ▴" : `展开全部 (${visibleSchemes.length}) ▾`)
 
-          // 3) UNIFIED SCHEME LIBRARY (Official + Local/Git + All 6 Addons + Cloud + Recommended + Bundled!)
-          if inputSection == "schemes"
-            column gap=12 testId="unified-scheme-library"
-              // View Mode (全部/推荐) + Unified Category Filter Tags
-              row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
-                row role="radiogroup" aria-label="展示范围" accent-color=p.accent -exact-control-size="small"
-                  button role="radio" aria-checked=(viewMode == "all") press=setViewMode("all") testId="view-all"
-                    text "全部方案"
-                  button role="radio" aria-checked=(viewMode == "recommended") press=setViewMode("recommended") testId="view-rec"
-                    text "精选推荐"
+            // Filter Bar: 全部/推荐 + Category Tags
+            row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+              row role="radiogroup" aria-label="展示范围" accent-color=p.accent -exact-control-size="small"
+                button role="radio" aria-checked=(viewMode == "all") press=setViewMode("all") testId="view-all"
+                  text "全部"
+                button role="radio" aria-checked=(viewMode == "recommended") press=setViewMode("recommended") testId="view-rec"
+                  text "推荐"
 
-                row role="radiogroup" aria-label="方案分类筛选" accent-color=p.accent -exact-control-size="small"
-                  for tag in ["all", "mine", "jiandao", "pinyin", "wubi", "flypy", "builtin"] key=tag
-                    button role="radio" aria-checked=(schemeTag == tag) press=setSchemeTag(tag) testId=`tag-${tag}`
-                      text (tag == "all" ? "全部" : (tag == "mine" ? "我的" : (tag == "jiandao" ? "键道" : (tag == "pinyin" ? "拼音" : (tag == "wubi" ? "五笔" : (tag == "flypy" ? "小鹤" : "内置"))))))
+              row role="radiogroup" aria-label="方案分类筛选" accent-color=p.accent -exact-control-size="small"
+                for tag in ["all", "mine", "jiandao", "pinyin", "wubi", "flypy", "builtin"] key=tag
+                  button role="radio" aria-checked=(schemeTag == tag) press=setSchemeTag(tag) testId=`tag-${tag}`
+                    text (tag == "all" ? "全部" : (tag == "mine" ? "我的" : (tag == "jiandao" ? "键道" : (tag == "pinyin" ? "拼音" : (tag == "wubi" ? "五笔" : (tag == "flypy" ? "小鹤" : "内置"))))))
 
-              // Multi-Group Local Import Interactive Picker (appears when archive/folder contains 2+ scheme groups)
-              if localImport.ready and localImport.groups.length > 0
-                column padding=16 border-radius=16 background-color=p.surface border-width=2 border-style="solid" border-color=p.accent gap=12 testId="local-import-picker"
-                  row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
-                    column gap=2 flex=1 min-width=200
-                      text `选择要导入的本地方案分组 (${localImport.groups.length} 组)` font-size=14 font-weight=700 color=p.ink
-                      text localImport.sourcePath font-size=11 font-family="monospace" color=p.muted overflow-wrap="anywhere"
-                    row gap=8 align-items="center"
-                      button press=cancelLocalImportGroups disabled=busy buttonStyle="bordered" -exact-control-size="small"
-                        text "取消"
-                      button press=commitLocalImportGroups disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="local-import-confirm"
-                        text "导入选中分组"
-                  input value=localImportNameDraft input=editLocalImportName placeholder="首个分组的自定义名称（可选，留空保留原名）" aria-label="自定义方案名称" width="100%"
-                  view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=8
-                    for grp in localImport.groups key=`lig-${grp.index}`
-                      row align-items="center" gap=8 padding="9px 12px" border-radius=10
-                        background-color=((localImportSourceLoaded == localImport.sourcePath ? localImportSelectedCsv.split(",").includes(`${round(grp.index)}`) : true) ? p.accentSoft : p.surfaceAlt)
-                        border-width=1 border-style="solid" border-color=((localImportSourceLoaded == localImport.sourcePath ? localImportSelectedCsv.split(",").includes(`${round(grp.index)}`) : true) ? p.accentBorder : p.hairline)
-                        input type="checkbox" checked=(localImportSourceLoaded == localImport.sourcePath ? localImportSelectedCsv.split(",").includes(`${round(grp.index)}`) : true) change=toggleLocalImportGroup(grp.index) aria-label=grp.displayName
-                        column flex=1 min-width=0 gap=2
-                          row gap=6 align-items="center"
-                            text grp.displayName font-size=13 font-weight=600 color=p.ink
-                            text `${grp.schemaCount} 个子方案` font-size=10 color=p.accent
-                          text grp.schemaNamesSummary font-size=11 color=p.muted
+            // Multi-Group Local Import Interactive Picker
+            if localImport.ready and localImport.groups.length > 0
+              column padding=14 border-radius=14 background-color=p.surface border-width=2 border-style="solid" border-color=p.accent gap=10 testId="local-import-picker"
+                row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
+                  column gap=2 flex=1 min-width=200
+                    text `选择要导入的本地方案分组 (${localImport.groups.length} 组)` font-size=14 font-weight=700 color=p.ink
+                    text localImport.sourcePath font-size=11 font-family="monospace" color=p.muted overflow-wrap="anywhere"
+                  row gap=8 align-items="center"
+                    button press=cancelLocalImportGroups disabled=busy buttonStyle="bordered" -exact-control-size="small"
+                      text "取消"
+                    button press=commitLocalImportGroups disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="local-import-confirm"
+                      text "导入选中分组"
+                input value=localImportNameDraft input=editLocalImportName placeholder="首个分组的自定义名称（可选，留空保留原名）" aria-label="自定义方案名称" width="100%"
+                view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=8
+                  for grp in localImport.groups key=`lig-${grp.index}`
+                    row align-items="center" gap=8 padding="9px 12px" border-radius=10
+                      background-color=((localImportSourceLoaded == localImport.sourcePath ? localImportSelectedCsv.split(",").includes(`${round(grp.index)}`) : true) ? p.accentSoft : p.surfaceAlt)
+                      border-width=1 border-style="solid" border-color=((localImportSourceLoaded == localImport.sourcePath ? localImportSelectedCsv.split(",").includes(`${round(grp.index)}`) : true) ? p.accentBorder : p.hairline)
+                      input type="checkbox" checked=(localImportSourceLoaded == localImport.sourcePath ? localImportSelectedCsv.split(",").includes(`${round(grp.index)}`) : true) change=toggleLocalImportGroup(grp.index) aria-label=grp.displayName
+                      column flex=1 min-width=0 gap=2
+                        row gap=6 align-items="center"
+                          text grp.displayName font-size=13 font-weight=600 color=p.ink
+                          text `${grp.schemaCount} 个子方案` font-size=10 color=p.accent
+                        text grp.schemaNamesSummary font-size=11 color=p.muted
 
-              // Optional Git Scheme Import Drawer
-              if showGitDrawer
-                column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder gap=10 testId="git-import-card"
-                  row align-items="center" justify-content="space-between"
-                    text "从 Git 仓库导入自定义 Rime 方案" font-size=14 font-weight=700 color=p.ink
-                    row role="radiogroup" aria-label="Git 拉取模式" accent-color=p.accent -exact-control-size="small"
+            // Optional Git Scheme Import Drawer
+            if showGitDrawer
+              column padding=14 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder gap=10 testId="git-import-card"
+                row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                  text "从 Git 仓库导入 Rime 方案" font-size=14 font-weight=700 color=p.ink
+                  row gap=8 align-items="center"
+                    row role="radiogroup" aria-label="Git 拉取模式" accent-color=p.accent -exact-control-size="mini"
                       button role="radio" aria-checked=(gitMode == "release") press=setGitMode("release")
                         text "Release 压缩包"
                       button role="radio" aria-checked=(gitMode == "archive") press=setGitMode("archive")
                         text "源码分支"
-                  row gap=8 align-items="center" flex-wrap="wrap"
-                    input value=gitRepoUrl input=editGitRepo placeholder="GitHub / Gitee 仓库地址，如 https://github.com/user/rime-repo" aria-label="仓库地址" testId="git-repo-input" flex=2 min-width=240
-                    input value=gitDisplayName input=editGitName placeholder="方案显示名称（可选）" aria-label="显示名称" flex=1 min-width=140
-                  row gap=8 align-items="center" flex-wrap="wrap"
-                    if gitMode == "archive"
-                      input value=gitBranch input=editGitBranch placeholder="分支名（默认 main/master）" aria-label="分支名" flex=1 min-width=160
-                    else
-                      input value=gitAssetName input=editGitAsset placeholder="指定 Release 文件名（可选）" aria-label="Release 文件名" flex=1 min-width=160
-                    button press=submitGitImport disabled=(busy or gitRepoUrl.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="git-import-submit"
-                      text "拉取并导入"
-
-              // Inline Sub-Schema Selector Panel (Works for Official, Local, Git AND Addon packages!)
-              if inspectedPkgKey != ""
-                column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder gap=12 testId="subschema-panel"
-                  row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
-                    column gap=2
-                      text `配置方案包「${inspectedPkgKey}」启用的子方案` font-size=14 font-weight=700 color=p.ink
-                      text "勾选要编译进入当前方案包的子方案，保存后自动重新部署生效" font-size=11 color=p.muted
-                    row gap=8
-                      button press=commitPackageSchemas disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="save-subschemas"
-                        text "保存并部署子方案"
-                      button press=openSchemaConfig(inspectedPkgKey) buttonStyle="bordered" -exact-control-size="small"
-                        text "收起"
-                  if packageSchemas.length == 0
-                    text "正在扫描方案包内的子方案…" font-size=12 color=p.muted
+                    button press=toggleGitDrawer buttonStyle="bordered" -exact-control-size="mini"
+                      text "收起"
+                row gap=8 align-items="center" flex-wrap="wrap"
+                  input value=gitRepoUrl input=editGitRepo placeholder="GitHub / Gitee 仓库地址，如 https://github.com/user/rime-repo" aria-label="仓库地址" testId="git-repo-input" flex=2 min-width=240
+                  input value=gitDisplayName input=editGitName placeholder="显示名称（可选）" aria-label="显示名称" flex=1 min-width=130
+                row gap=8 align-items="center" flex-wrap="wrap"
+                  if gitMode == "archive"
+                    input value=gitBranch input=editGitBranch placeholder="分支名（默认 main/master）" aria-label="分支名" flex=1 min-width=160
                   else
-                    view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
-                      for ps in packageSchemas key=ps.id
-                        row align-items="center" gap=8 padding="9px 11px" border-radius=10
-                          background-color=((draftSchemasPkg == inspectedPkgKey ? draftSchemasCsv.split(",").includes(ps.id) : ps.selected) ? p.accentSoft : p.surfaceAlt)
-                          border-width=1 border-style="solid" border-color=((draftSchemasPkg == inspectedPkgKey ? draftSchemasCsv.split(",").includes(ps.id) : ps.selected) ? p.accentBorder : p.hairline)
-                          input type="checkbox" checked=(draftSchemasPkg == inspectedPkgKey ? draftSchemasCsv.split(",").includes(ps.id) : ps.selected) change=toggleDraftSchema(ps.id) aria-label=ps.name
-                          column flex=1 min-width=0 gap=1
-                            text ps.name font-size=12 font-weight=600 color=p.ink
-                            text ps.id font-size=10 font-family="monospace" color=p.muted
+                    input value=gitAssetName input=editGitAsset placeholder="指定 Release 文件名（可选）" aria-label="Release 文件名" flex=1 min-width=160
+                  button press=submitGitImport disabled=(busy or gitRepoUrl.trim() == "") buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="git-import-submit"
+                    text "拉取并导入"
 
-              // Unified Scheme Cards Grid
-              view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=14
-                for item in visibleSchemes key=item.key
-                  column padding=14 border-radius=14 gap=10 testId=`scheme-card-${item.key}`
-                    background-color=(item.active ? p.accentSoft : p.surface)
-                    border-width=1 border-style="solid" border-color=(item.active ? p.accent : p.hairline)
+            // Inline Sub-Schema Selector Panel
+            if inspectedPkgKey != ""
+              column padding=14 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder gap=10 testId="subschema-panel"
+                row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
+                  column gap=2
+                    text `选择子方案 · ${inspectedPkgKey}` font-size=14 font-weight=700 color=p.ink
+                    text "勾选需编译的子方案，保存后自动重新部署" font-size=11 color=p.muted
+                  row gap=8
+                    button press=commitPackageSchemas disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="save-subschemas"
+                      text "保存并部署"
+                    button press=openSchemaConfig(inspectedPkgKey) buttonStyle="bordered" -exact-control-size="small"
+                      text "收起"
+                if packageSchemas.length == 0
+                  text "正在扫描方案包内的子方案…" font-size=12 color=p.muted
+                else
+                  view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") gap=8
+                    for ps in packageSchemas key=ps.id
+                      row align-items="center" gap=8 padding="8px 10px" border-radius=10
+                        background-color=((draftSchemasPkg == inspectedPkgKey ? draftSchemasCsv.split(",").includes(ps.id) : ps.selected) ? p.accentSoft : p.surfaceAlt)
+                        border-width=1 border-style="solid" border-color=((draftSchemasPkg == inspectedPkgKey ? draftSchemasCsv.split(",").includes(ps.id) : ps.selected) ? p.accentBorder : p.hairline)
+                        input type="checkbox" checked=(draftSchemasPkg == inspectedPkgKey ? draftSchemasCsv.split(",").includes(ps.id) : ps.selected) change=toggleDraftSchema(ps.id) aria-label=ps.name
+                        column flex=1 min-width=0 gap=1
+                          text ps.name font-size=12 font-weight=600 color=p.ink
+                          text ps.id font-size=10 font-family="monospace" color=p.muted
 
-                    row gap=12 align-items="center"
-                      if item.logoUri != ""
-                        column width=42 height=42 border-radius=11 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline align-items="center" justify-content="center" padding=4 box-sizing="border-box"
-                          image item.logoUri width=32 height=32 object-fit="contain" border-radius=7
-                      else
-                        canvas surface=miniKeycap(item.name.slice(0, 1), p.accent, p.isDark) width=42 height=42 border-radius=10
-                      column flex=1 min-width=0 gap=3
-                        row gap=6 align-items="center" flex-wrap="wrap"
-                          text item.name font-size=14 font-weight=700 color=p.ink
-                          row padding="2px 7px" border-radius=6 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                            text item.tagLabel font-size=10 font-weight=600 color=p.muted
-                          if item.active
-                            row padding="2px 8px" border-radius=999 background-color=p.accent
-                              text "当前" font-size=10 font-weight=700 color=p.accentFg
-                          else if item.installed
-                            row padding="2px 8px" border-radius=999 background-color=p.successBg
-                              text "已装" font-size=10 font-weight=600 color=p.success
-                          if item.inCloud
-                            row padding="2px 8px" border-radius=999 background-color=p.accentSoft
-                              text (item.cloudSizeLabel != "" ? `云端 ${item.cloudSizeLabel}` : "云端") font-size=10 font-weight=600 color=p.accent
-                          if item.hasUpdate
-                            row padding="2px 8px" border-radius=999 background-color=p.warningBg
-                              text `新 ${item.latestVersion}` font-size=10 font-weight=700 color=p.warning
-                        text item.description font-size=11 color=p.muted line-height=1.4
+            // Flutter-Style Compact 3-Column Shelf Cards (_ShelfCard: Stamp + Meta / Title / Primary CTA + ⋯ Native Menu)
+            view display="grid" grid-template-columns=(isWide ? "repeat(3, minmax(0, 1fr))" : (isCompact ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))")) gap=10
+              for item in displayedSchemes key=item.key
+                column padding=13 border-radius=16 gap=9 testId=`scheme-card-${item.key}`
+                  background-color=(item.active ? p.accentSoft : p.surface)
+                  border-width=1 border-style="solid" border-color=(item.active ? p.accent : p.hairline)
 
-                    // In-card variant pickers for StarCat Jiandao (顶功 / 非顶) & Wanxiang Pinyin (12 variants)!
+                  // Top Row: 36x36 Stamp on left, Source + Version metadata on right
+                  row gap=8 align-items="center" justify-content="space-between"
+                    if item.logoUri != ""
+                      column width=36 height=36 border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline align-items="center" justify-content="center" padding=3 box-sizing="border-box"
+                        image item.logoUri width=28 height=28 object-fit="contain" border-radius=6
+                    else
+                      canvas surface=miniKeycap(item.name.slice(0, 1), p.accent, p.isDark) width=36 height=36 border-radius=10
+                    row gap=5 align-items="center" flex-wrap="wrap" justify-content="flex-end" flex=1 min-width=0
+                      text item.tagLabel font-size=11 color=p.muted
+                      if item.version != ""
+                        text (item.hasUpdate ? `v${item.version} → ${item.latestVersion}` : `v${item.version}`) font-size=11 font-family="monospace" color=(item.active ? p.accent : p.muted) font-weight=(item.active ? 600 : 400)
+                      else if item.inCloud
+                        text (item.cloudSizeLabel != "" ? `云端 ${item.cloudSizeLabel}` : "云端") font-size=11 color=p.accent
+
+                  // Middle Row: Scheme Title + Status Badge + compact variant selector
+                  column gap=5 flex=1
+                    row gap=6 align-items="center" flex-wrap="wrap"
+                      text item.name font-size=15 font-weight=700 color=p.ink
+                      if item.hasUpdate
+                        row padding="1px 7px" border-radius=999 background-color=p.warningBg
+                          text "可更新" font-size=10 font-weight=700 color=p.warning
+                      else if item.inCloud and item.installed
+                        row padding="1px 7px" border-radius=999 background-color=p.accentSoft
+                          text "云端" font-size=10 font-weight=600 color=p.accent
+
                     if item.key == "xmjd-group"
-                      row gap=8 align-items="center" justify-content="space-between" padding="7px 10px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                        text "星猫变体" font-size=11 font-weight=600 color=p.muted
-                        row role="radiogroup" aria-label="星猫键道变体" accent-color=p.accent -exact-control-size="mini"
-                          button role="radio" aria-checked=(xmjdVariant != "xmjd-feiding") press=setXmjdVariant("xmjd") testId="xmjd-var-ding"
-                            text "顶功版"
-                          button role="radio" aria-checked=(xmjdVariant == "xmjd-feiding") press=setXmjdVariant("xmjd-feiding") testId="xmjd-var-feiding"
-                            text "非顶版"
+                      row role="radiogroup" aria-label="星猫键道变体" accent-color=p.accent -exact-control-size="mini"
+                        button role="radio" aria-checked=(xmjdVariant != "xmjd-feiding") press=setXmjdVariant("xmjd") testId="xmjd-var-ding"
+                          text "顶功"
+                        button role="radio" aria-checked=(xmjdVariant == "xmjd-feiding") press=setXmjdVariant("xmjd-feiding") testId="xmjd-var-feiding"
+                          text "非顶"
                     else if item.key == "wanxiang"
-                      row gap=8 align-items="center" padding="7px 10px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline
-                        text "万象变体" font-size=11 font-weight=600 color=p.muted
-                        select value=(item.variant != "" and wanxiangVariant == "base" ? item.variant : wanxiangVariant) change=setWanxiangVariant aria-label="万象拼音变体" testId="wanxiang-variant-select" flex=1 min-width=0
-                          option "基础版 (base)" value="base"
-                          option "自然码 (zrm)" value="zrm"
-                          option "墨奇 (moqi)" value="moqi"
-                          option "小鹤 (flypy)" value="flypy"
-                          option "汉心 (hanxin)" value="hanxin"
-                          option "简单鹤 (jdh)" value="jdh"
-                          option "虎码 (tiger)" value="tiger"
-                          option "五笔 (wubi)" value="wubi"
-                          option "仓颉 (cangjie)" value="cangjie"
-                          option "哲豆 (zhedou)" value="zhedou"
-                          option "自然龙 (zrlong)" value="zrlong"
-                          option "星空 (xk)" value="xk"
+                      select value=(item.variant != "" and wanxiangVariant == "base" ? item.variant : wanxiangVariant) change=setWanxiangVariant aria-label="万象拼音变体" testId="wanxiang-variant-select" width="100%"
+                        option "基础版 (base)" value="base"
+                        option "自然码 (zrm)" value="zrm"
+                        option "墨奇 (moqi)" value="moqi"
+                        option "小鹤 (flypy)" value="flypy"
+                        option "汉心 (hanxin)" value="hanxin"
+                        option "简单鹤 (jdh)" value="jdh"
+                        option "虎码 (tiger)" value="tiger"
+                        option "五笔 (wubi)" value="wubi"
+                        option "仓颉 (cangjie)" value="cangjie"
+                        option "哲豆 (zhedou)" value="zhedou"
+                        option "自然龙 (zrlong)" value="zrlong"
+                        option "星空 (xk)" value="xk"
+                    else if item.description != ""
+                      text item.description font-size=11 color=p.muted line-height=1.35
 
-                    // Metadata strip (version / engine / cache)
-                    if item.installed
-                      row gap=8 align-items="center" flex-wrap="wrap"
-                        if item.version != ""
-                          text `v${item.version}` font-size=11 font-family="monospace" color=p.muted
-                        text `引擎 ${item.engine}` font-size=11 color=p.muted
-                        if item.cacheSizeLabel != ""
-                          text `缓存 ${item.cacheSizeLabel}` font-size=11 color=p.muted
+                  // Per-Card Live Progress Bar
+                  if feed.busy and (feed.targetKey == item.actionKey or feed.targetKey == item.key or (item.key == "xmjd-group" and feed.targetKey == xmjdVariant))
+                    row gap=6 align-items="center"
+                      progress value=feed.percent max=100 aria-label=`${item.name} 进度` flex=1 min-width=0
+                      text `${round(feed.percent)}%` font-size=10 font-weight=700 color=p.accent
+                      button press=onCancelDownload buttonStyle="bordered" destructive=true -exact-control-size="mini"
+                        text "取消"
 
-                    // Per-Card Live Progress Bar!
-                    if feed.busy and (feed.targetKey == item.actionKey or feed.targetKey == item.key or (item.key == "xmjd-group" and feed.targetKey == xmjdVariant))
-                      row gap=8 align-items="center" padding="7px 10px" border-radius=10 background-color=p.surfaceAlt
-                        progress value=feed.percent max=100 aria-label=`${item.name} 进度` flex=1 min-width=0
-                        text `${round(feed.percent)}%` font-size=11 font-weight=700 color=p.accent
-                        button press=onCancelDownload buttonStyle="bordered" destructive=true -exact-control-size="mini"
-                          text "取消"
-
-                    // Primary Action Row (Clean 2-3 primary actions + collapsible 更多 drawer for maintenance!)
-                    row gap=6 align-items="center" justify-content="space-between" flex-wrap="wrap"
-                      row gap=6 align-items="center" flex-wrap="wrap"
-                        if item.installed
-                          if not item.active and item.key != "easy_en"
-                            button press=onSwitchPackage(item.actionKey) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId=`switch-pkg-${item.key}`
-                              text "启用"
-                          if item.hasUpdate
-                            if item.kind == "addon"
-                              button press=onManageAddon(item.key, true, item.key == "wanxiang" ? wanxiangVariant : "") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId=`update-addon-${item.key}`
-                                text "更新"
-                            else
-                              button press=onDownloadScheme(item.key == "xmjd-group" ? xmjdVariant : item.actionKey, downloadSource) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small"
-                                text "更新"
-                          if item.canConfigureSchemas
-                            button press=onInspectPackageSchemas(item.actionKey) disabled=busy buttonStyle="bordered" -exact-control-size="small" testId=`schemas-pkg-${item.key}`
-                              text (inspectedPkgKey == item.actionKey ? "收起子方案" : "子方案")
-                        else
-                          if item.kind == "addon"
-                            button press=onManageAddon(item.key, true, item.key == "wanxiang" ? wanxiangVariant : "") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId=`install-scheme-${item.key}`
-                              image "symbol:download"
-                              text "下载安装"
-                          else if item.kind == "bundled"
-                            button press=onAddBundled(item.bundledId, item.name) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId=`install-scheme-${item.key}`
-                              text "离线添加"
-                          else if item.kind == "cloud"
-                            button press=onDownloadCloudPackage(item.cloudId) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId=`install-scheme-${item.key}`
-                              image "symbol:download"
-                              text "从云端下载"
-                            button press=onDeleteCloudPackage(item.cloudId) disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="small"
-                              text "删云端"
-                          else
-                            button press=onDownloadScheme(item.key == "xmjd-group" ? xmjdVariant : item.actionKey, downloadSource) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId=`install-scheme-${item.key}`
-                              image "symbol:download"
-                              text "下载安装"
-                          if item.repoUrl != ""
-                            button press=onOpenExternalUrl(item.repoUrl) buttonStyle="bordered" -exact-control-size="small"
-                              text "项目主页"
+                  // Bottom Action Row: 1-2 Primary CTAs + Flutter-style circular ⋯ Native Popover Menu
+                  row gap=6 align-items="center" justify-content="space-between"
+                    row gap=6 align-items="center" flex-wrap="wrap"
                       if item.installed
-                        button press=toggleSchemeMore(item.key) buttonStyle="bordered" -exact-control-size="small" testId=`more-pkg-${item.key}`
-                          text (expandedSchemeKey == item.key ? "收起 ▴" : "更多 ▾")
+                        if item.hasUpdate
+                          if item.kind == "addon"
+                            button press=onManageAddon(item.key, true, item.key == "wanxiang" ? wanxiangVariant : "") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId=`update-addon-${item.key}`
+                              text "更新"
+                          else
+                            button press=onDownloadScheme(item.key == "xmjd-group" ? xmjdVariant : item.actionKey, downloadSource) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small"
+                              text "更新"
+                        if item.active
+                          row gap=4 align-items="center" padding="4px 10px" border-radius=999 background-color=p.successBg border-width=1 border-style="solid" border-color=p.success
+                            image "symbol:checkmark" width=11 height=11
+                            text "使用中" font-size=11 font-weight=600 color=p.success
+                        else if item.key != "easy_en"
+                          button press=onSwitchPackage(item.actionKey) disabled=busy buttonStyle=(item.hasUpdate ? "bordered" : "bordered-prominent") accent-color=p.accent -exact-control-size="small" testId=`switch-pkg-${item.key}`
+                            image "symbol:play"
+                            text "使用"
+                        else
+                          row padding="4px 9px" border-radius=999 background-color=p.successBg
+                            text "已安装" font-size=11 font-weight=600 color=p.success
+                      else
+                        if item.kind == "addon"
+                          button press=onManageAddon(item.key, true, item.key == "wanxiang" ? wanxiangVariant : "") disabled=busy buttonStyle="bordered" -exact-control-size="small" testId=`install-scheme-${item.key}`
+                            image "symbol:download"
+                            text "下载"
+                        else if item.kind == "bundled"
+                          button press=onAddBundled(item.bundledId, item.name) disabled=busy buttonStyle="bordered" -exact-control-size="small" testId=`install-scheme-${item.key}`
+                            image "symbol:add"
+                            text "添加"
+                        else if item.kind == "cloud"
+                          button press=onDownloadCloudPackage(item.cloudId) disabled=busy buttonStyle="bordered" -exact-control-size="small" testId=`install-scheme-${item.key}`
+                            image "symbol:download"
+                            text "下载"
+                        else
+                          button press=onDownloadScheme(item.key == "xmjd-group" ? xmjdVariant : item.actionKey, downloadSource) disabled=busy buttonStyle="bordered" -exact-control-size="small" testId=`install-scheme-${item.key}`
+                            image "symbol:download"
+                            text "下载"
 
-                    // Expandable Maintenance Drawer (keeps every single action intact without cluttering the card!)
-                    if item.installed and expandedSchemeKey == item.key
-                      column gap=7 padding="10px 11px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline testId=`more-drawer-${item.key}`
-                        row gap=6 align-items="center" flex-wrap="wrap"
+                    // Native ⋯ More Menu Button (exact mirror of Flutter _SchemeMoreButton + FPopoverMenu!)
+                    if item.installed or item.repoUrl != "" or item.kind == "cloud"
+                      button popovertarget=`scheme-menu-${item.key}` aria-label=`${item.name} 更多操作` buttonStyle="bordered" -exact-control-size="small" testId=`more-pkg-${item.key}`
+                        image "symbol:more"
+
+                      column id=`scheme-menu-${item.key}` popover="auto" role="menu" aria-label=item.name testId=`more-drawer-${item.key}`
+                        if item.installed
+                          if item.canConfigureSchemas
+                            button press=onInspectPackageSchemas(item.actionKey) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide" testId=`schemas-pkg-${item.key}`
+                              image "symbol:list"
+                              text (inspectedPkgKey == item.actionKey ? "收起子方案选择" : "选择子方案…")
                           if item.kind == "addon"
                             if not item.hasUpdate
-                              button press=onManageAddon(item.key, true, item.key == "wanxiang" ? wanxiangVariant : "") disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId=`update-addon-${item.key}`
-                                text "重装/部署"
-                            button press=onCheckAddonUpdate(item.key) disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                              text "查新版"
+                              button press=onManageAddon(item.key, true, item.key == "wanxiang" ? wanxiangVariant : "") disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide" testId=`update-addon-${item.key}`
+                                image "symbol:refresh"
+                                text "重装 / 重新部署"
+                            button press=onCheckAddonUpdate(item.key) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide"
+                              image "symbol:refresh"
+                              text "检查更新"
                           else
                             if item.hasUpdate and item.latestVersion != ""
-                              button press=onDismissSchemeUpdate(item.actionKey, item.latestVersion) disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                                text "忽略此版"
-                            button press=onRepairPackage(item.actionKey) disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                              text "修复"
-                          if summary.accountName != "" and item.canUploadCloud
-                            button press=onUploadCloudPackage(item.actionKey) disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                              text (item.inCloud ? "同步云端" : "传云端")
-                            button press=onSetSchemeSyncEnabled(item.actionKey, not item.syncEnabled) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId=`sync-toggle-${item.key}`
-                              text (item.syncEnabled ? "已随账号同步" : "加入账号同步")
-                          if item.cacheSizeLabel != ""
-                            button press=onReleaseCache(item.actionKey, false) disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                              text "清 Rime 缓存"
-                            if summary.libjdAvailable
-                              button press=onReleaseCache(item.actionKey, true) disabled=busy buttonStyle="bordered" -exact-control-size="mini"
-                                text "清 ime-jd"
-                          button press=onExportSchemeZip(item.actionKey) disabled=busy buttonStyle="bordered" -exact-control-size="mini" testId=`export-pkg-${item.key}`
-                            text "导出 ZIP"
-                          button press=onOpenSchemeDir(item.actionKey) buttonStyle="bordered" -exact-control-size="mini" testId=`open-dir-${item.key}`
-                            text "目录"
+                              button press=onDismissSchemeUpdate(item.actionKey, item.latestVersion) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide"
+                                text "忽略此版本更新"
+                            button press=onRepairPackage(item.actionKey) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide"
+                              image "symbol:adjust"
+                              text "备份并修复方案"
+                          hr
+                          button press=onOpenSchemeDir(item.actionKey) popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide" testId=`open-dir-${item.key}`
+                            image "symbol:open-app"
+                            text "打开方案目录"
+                          button press=onExportSchemeZip(item.actionKey) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide" testId=`export-pkg-${item.key}`
+                            image "symbol:share"
+                            text "导出方案 ZIP"
                           if item.repoUrl != ""
-                            button press=onOpenExternalUrl(item.repoUrl) buttonStyle="bordered" -exact-control-size="mini"
-                              text "主页"
+                            button press=onOpenExternalUrl(item.repoUrl) popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide"
+                              image "symbol:link"
+                              text "仓库主页"
+                          if summary.accountName != "" and item.canUploadCloud
+                            hr
+                            button press=onUploadCloudPackage(item.actionKey) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide"
+                              image "symbol:share"
+                              text (item.inCloud ? "同步到云端" : "上传方案到云端")
+                            button role="menuitemcheckbox" aria-checked=item.syncEnabled press=onSetSchemeSyncEnabled(item.actionKey, not item.syncEnabled) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide" testId=`sync-toggle-${item.key}`
+                              text "随账号同步"
+                          if item.cacheSizeLabel != ""
+                            hr
+                            button press=onReleaseCache(item.actionKey, false) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide"
+                              text `释放编译缓存 (${item.cacheSizeLabel})`
+                            if summary.libjdAvailable
+                              button press=onReleaseCache(item.actionKey, true) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide"
+                                text "释放 ime-jd 词典缓存"
                           if item.canDelete
+                            hr
                             if item.kind == "addon"
-                              button press=onManageAddon(item.key, false, "") disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="mini" testId=`remove-pkg-${item.key}`
-                                text "卸载"
+                              button press=onManageAddon(item.key, false, "") disabled=busy destructive=true popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide" testId=`remove-pkg-${item.key}`
+                                image "symbol:delete"
+                                text "卸载方案"
                             else
-                              button press=onRemovePackage(item.actionKey) disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="mini" testId=`remove-pkg-${item.key}`
-                                text "卸载"
+                              button press=onRemovePackage(item.actionKey) disabled=busy destructive=true popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide" testId=`remove-pkg-${item.key}`
+                                image "symbol:delete"
+                                text "卸载方案"
+                        else
+                          if item.repoUrl != ""
+                            button press=onOpenExternalUrl(item.repoUrl) popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide"
+                              image "symbol:link"
+                              text "仓库地址"
+                          if item.kind == "cloud"
+                            button press=onDeleteCloudPackage(item.cloudId) disabled=busy destructive=true popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide"
+                              image "symbol:delete"
+                              text "删除云端备份"
 
-          // 4) 3-FAMILY MERGED GRAMMAR & RERANKER MODELS (万象语法 / 水杉重排 / 八股文)
-          else
-            column gap=14 testId="grammar-models-section"
-              row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
-                column gap=2
-                  text "语法模型与候选重排" font-size=16 font-weight=700 color=p.ink
-                  text "按模型家族归类，可为任意已装方案包的指定子方案独立绑定语法模型与神经网络重排" font-size=12 color=p.muted
-                row padding="3px 10px" border-radius=999 background-color=(grammar.available ? p.successBg : p.warningBg)
-                  text (grammar.available ? "Octagram & 重排可用" : "模型服务未就绪") font-size=11 font-weight=600 color=(grammar.available ? p.success : p.warning)
+          // 3) FLUTTER-STYLE GRAMMAR MODELS SHELF (Compact 3-Col Cards + Collapsible「按方案设置」Drawer)
+          column gap=10 testId="grammar-models-section"
+            row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
+              row gap=8 align-items="center"
+                text "语法模型" font-size=19 font-weight=700 color=p.ink
+                row padding="2px 8px" border-radius=999 background-color=(grammar.available ? p.successBg : p.warningBg)
+                  text (grammar.available ? "可用" : "未就绪") font-size=10 font-weight=600 color=(grammar.available ? p.success : p.warning)
+              button press=toggleGrammarBinding buttonStyle="bordered" -exact-control-size="small" testId="toggle-grammar-binding"
+                image "symbol:adjust"
+                text (showGrammarBinding ? "收起方案设置 ▴" : "按方案设置 ▾")
 
-              // Target Package + Sub-Schema Selector (Fixes cross-package schema mismatch!)
-              column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12
+            // Collapsible Per-Scheme Binding & Parameters Panel (hidden by default just like Flutter's dialog!)
+            if showGrammarBinding
+              column padding=14 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.accentBorder gap=12 testId="grammar-binding-drawer"
                 row gap=12 align-items="center" flex-wrap="wrap"
                   column flex=1 min-width=180 gap=4
                     text "目标方案包" font-size=11 font-weight=600 color=p.muted
@@ -764,12 +782,12 @@ component InputTab
                         text (effectiveGrammarSchema != "" ? effectiveGrammarSchema : "暂无子方案") font-size=12 color=p.muted
 
                 row gap=8 align-items="center" flex-wrap="wrap"
-                  row padding="3px 9px" border-radius=999 background-color=p.accentSoft
+                  row padding="2px 8px" border-radius=999 background-color=p.accentSoft
                     text `语法：${grammar.activeGrammarId != "" and grammar.activeGrammarId != "@off" ? grammar.activeGrammarId : "未启用"}` font-size=11 font-weight=600 color=p.accent
-                  row padding="3px 9px" border-radius=999 background-color=p.accentSoft
+                  row padding="2px 8px" border-radius=999 background-color=p.accentSoft
                     text `重排：${grammar.activeRerankerId != "" ? grammar.activeRerankerId : "未启用"}` font-size=11 font-weight=600 color=p.accent
                   if grammar.targetSchemaTranslators != ""
-                    row padding="3px 9px" border-radius=999 background-color=p.controlBg
+                    row padding="2px 8px" border-radius=999 background-color=p.controlBg
                       text `翻译器：${grammar.targetSchemaTranslators}` font-size=10 font-family="monospace" color=p.muted
                   if grammar.activeGrammarId != "" and grammar.activeGrammarId != "@off"
                     button press=onSetPackageGrammarModel(effectiveGrammarPkg, effectiveGrammarSchema, "@off") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
@@ -781,85 +799,108 @@ component InputTab
                     button press=onSetPackageReranker(effectiveGrammarPkg, effectiveGrammarSchema, grammar.activeRerankerId, false) disabled=busy buttonStyle="bordered" -exact-control-size="mini"
                       text "关闭重排"
 
-              // Merged Family Cards (万象语法, 水杉重排, 八股文)
-              view display="grid" grid-template-columns=(isWide ? (grammar.families.length >= 3 ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") : "minmax(0, 1fr)") gap=14
-                for fam in grammar.families key=fam.familyId
-                  column padding=14 border-radius=14 gap=10 testId=`grammar-family-${fam.familyId}`
-                    background-color=(fam.selectedBound ? p.accentSoft : p.surface)
-                    border-width=1 border-style="solid" border-color=(fam.selectedBound ? p.accent : p.hairline)
+                // Drafted Model Parameters Panel
+                if grammar.activeParams.length > 0
+                  column padding-top=10 border-top-width=1 border-top-style="solid" border-top-color=p.hairline gap=10 testId="grammar-params-card"
+                    row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
+                      column gap=2
+                        text `模型推理参数 · ${grammar.activeParamModelName} (${grammar.targetSchemaName})` font-size=13 font-weight=700 color=p.ink
+                        text "调整完成后点击「保存参数并部署」一次性生效" font-size=11 color=p.muted
+                      row gap=8 align-items="center"
+                        button press=resetAllParams disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="grammar-params-reset"
+                          text "恢复默认"
+                        button press=commitDraftParams disabled=(busy or not paramDraftDirty) buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="grammar-params-save"
+                          text "保存参数并部署"
 
-                    row align-items="center" justify-content="space-between" gap=6
-                      row gap=6 align-items="center"
-                        text fam.name font-size=15 font-weight=700 color=p.ink
-                        row padding="2px 7px" border-radius=6 background-color=(fam.isReranker ? p.accentSoft : p.controlBg)
-                          text (fam.isReranker ? "神经网络重排" : "语法模型") font-size=10 font-weight=600 color=(fam.isReranker ? p.accent : p.muted)
+                    view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=10
+                      for gp, gpIdx in grammar.activeParams key=gp.key
+                        column padding="10px 12px" border-radius=10 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=5 opacity=(gp.supported ? 1 : 0.56)
+                          row align-items="center" justify-content="space-between" gap=8
+                            text gp.label font-size=12 font-weight=600 color=p.ink
+                            if gp.isBool
+                              input type="checkbox" switch checked=((paramDraftDirty and paramDraftModel == grammar.activeParamModelId ? (gpIdx == 0 ? paramDraftP0 : (gpIdx == 1 ? paramDraftP1 : (gpIdx == 2 ? paramDraftP2 : (gpIdx == 3 ? paramDraftP3 : (gpIdx == 4 ? paramDraftP4 : (gpIdx == 5 ? paramDraftP5 : (gpIdx == 6 ? paramDraftP6 : (gpIdx == 7 ? paramDraftP7 : (gpIdx == 8 ? paramDraftP8 : (gpIdx == 9 ? paramDraftP9 : (gpIdx == 10 ? paramDraftP10 : paramDraftP11))))))))))) : gp.currentValue) >= 1) change=draftBoolParamAt(gpIdx) disabled=(busy or not gp.supported) aria-label=gp.label
+                            else
+                              text `${round(paramDraftDirty and paramDraftModel == grammar.activeParamModelId ? (gpIdx == 0 ? paramDraftP0 : (gpIdx == 1 ? paramDraftP1 : (gpIdx == 2 ? paramDraftP2 : (gpIdx == 3 ? paramDraftP3 : (gpIdx == 4 ? paramDraftP4 : (gpIdx == 5 ? paramDraftP5 : (gpIdx == 6 ? paramDraftP6 : (gpIdx == 7 ? paramDraftP7 : (gpIdx == 8 ? paramDraftP8 : (gpIdx == 9 ? paramDraftP9 : (gpIdx == 10 ? paramDraftP10 : paramDraftP11))))))))))) : gp.currentValue)}${gp.unit}` font-size=11 font-weight=700 color=p.accent
+                          text gp.description font-size=11 color=p.muted line-height=1.35
+                          if not gp.isBool
+                            input type="range" value=(paramDraftDirty and paramDraftModel == grammar.activeParamModelId ? (gpIdx == 0 ? paramDraftP0 : (gpIdx == 1 ? paramDraftP1 : (gpIdx == 2 ? paramDraftP2 : (gpIdx == 3 ? paramDraftP3 : (gpIdx == 4 ? paramDraftP4 : (gpIdx == 5 ? paramDraftP5 : (gpIdx == 6 ? paramDraftP6 : (gpIdx == 7 ? paramDraftP7 : (gpIdx == 8 ? paramDraftP8 : (gpIdx == 9 ? paramDraftP9 : (gpIdx == 10 ? paramDraftP10 : paramDraftP11))))))))))) : gp.currentValue) min=gp.min max=gp.max step=1 change=draftParamAt(gpIdx) disabled=(busy or not gp.supported) accent-color=p.accent aria-label=gp.label width="100%"
+
+            // Compact 3-Column Grammar Family Shelf Cards (exact mirror of Flutter _modelCard!)
+            view display="grid" grid-template-columns=(isWide ? (grammar.families.length >= 3 ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))") : "minmax(0, 1fr)") gap=10
+              for fam in grammar.families key=fam.familyId
+                column padding=13 border-radius=16 gap=9 testId=`grammar-family-${fam.familyId}`
+                  background-color=(fam.selectedBound ? p.accentSoft : p.surface)
+                  border-width=1 border-style="solid" border-color=(fam.selectedBound ? p.accent : p.hairline)
+
+                  // Top Row: 36x36 Stamp icon + Size on right
+                  row gap=8 align-items="center" justify-content="space-between"
+                    column width=36 height=36 border-radius=10 background-color=p.accentSoft align-items="center" justify-content="center"
+                      image "symbol:layers" width=18 height=18
+                    row gap=6 align-items="center"
                       if fam.selectedBound
-                        row padding="2px 8px" border-radius=999 background-color=p.accent
+                        row padding="1px 7px" border-radius=999 background-color=p.accent
                           text "已绑定" font-size=10 font-weight=700 color=p.accentFg
+                      text ((fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) == fam.variantBId ? fam.variantBSize : fam.variantASize) font-size=11 color=p.muted
 
-                    text fam.description font-size=11 color=p.muted line-height=1.45 flex=1
-
-                    // Variant Segmented Switcher inside Family Card
-                    row role="radiogroup" aria-label=`${fam.name} 版本变体` accent-color=p.accent -exact-control-size="small" width="100%"
+                  // Title + Variant Radio Pill
+                  column gap=5 flex=1
+                    text fam.name font-size=15 font-weight=700 color=p.ink
+                    row role="radiogroup" aria-label=`${fam.name} 版本变体` accent-color=p.accent -exact-control-size="mini" width="100%"
                       button role="radio" aria-checked=((fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) == fam.variantAId) press=pickFamilyVariant(fam.familyId, fam.variantAId)
                         text `${fam.variantALabel}${fam.variantAInstalled ? " ✓" : ""}`
                       button role="radio" aria-checked=((fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) == fam.variantBId) press=pickFamilyVariant(fam.familyId, fam.variantBId)
                         text `${fam.variantBLabel}${fam.variantBInstalled ? " ✓" : ""}`
-
-                    // Active Variant Meta + Per-card progress
-                    row gap=8 align-items="center" flex-wrap="wrap"
-                      text (((fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) == fam.variantBId ? fam.variantBInstalled : fam.variantAInstalled) ? "本地已下载" : "未下载") font-size=11 font-weight=600 color=(((fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) == fam.variantBId ? fam.variantBInstalled : fam.variantAInstalled) ? p.success : p.muted)
-                      text ((fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) == fam.variantBId ? fam.variantBSize : fam.variantASize) font-size=11 color=p.muted
-
+                    text fam.description font-size=11 color=p.muted line-height=1.4
                     if not fam.compatible and fam.incompatReason != ""
                       text fam.incompatReason font-size=11 color=p.warning
 
-                    if feed.busy and (feed.targetKey == fam.variantAId or feed.targetKey == fam.variantBId)
-                      row gap=8 align-items="center" padding="6px 8px" border-radius=8 background-color=p.surfaceAlt
-                        progress value=feed.percent max=100 aria-label=`${fam.name} 下载进度` flex=1 min-width=0
-                        text `${round(feed.percent)}%` font-size=10 font-weight=700 color=p.accent
+                  if feed.busy and (feed.targetKey == fam.variantAId or feed.targetKey == fam.variantBId)
+                    row gap=6 align-items="center"
+                      progress value=feed.percent max=100 aria-label=`${fam.name} 下载进度` flex=1 min-width=0
+                      text `${round(feed.percent)}%` font-size=10 font-weight=700 color=p.accent
 
-                    // Card actions
-                    row gap=6 flex-wrap="wrap"
-                      if ((fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) == fam.variantBId ? fam.variantBInstalled : fam.variantAInstalled)
-                        if fam.isReranker
-                          button press=onSetPackageReranker(effectiveGrammarPkg, effectiveGrammarSchema, fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId, grammar.activeRerankerId != (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId)) disabled=(busy or not fam.compatible) buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small"
-                            text (grammar.activeRerankerId == (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId) ? "解绑" : "绑定当前子方案")
-                        else
-                          button press=onSetPackageGrammarModel(effectiveGrammarPkg, effectiveGrammarSchema, (fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) disabled=(busy or not fam.compatible) buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small"
-                            text (grammar.activeGrammarId == (fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId)) ? "已绑定" : "绑定当前子方案")
-                        button press=onSelectGrammarParamModel(fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) buttonStyle="bordered" -exact-control-size="small"
-                          text "调参"
-                        button press=onManageGrammarModel(fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId)), false) disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="small"
-                          text "卸载"
+                  // Bottom Row: Primary CTA + Native ⋯ Menu
+                  row gap=6 align-items="center" justify-content="space-between"
+                    if ((fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) == fam.variantBId ? fam.variantBInstalled : fam.variantAInstalled)
+                      if fam.isReranker
+                        button press=onSetPackageReranker(effectiveGrammarPkg, effectiveGrammarSchema, fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId, grammar.activeRerankerId != (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId)) disabled=(busy or not fam.compatible) buttonStyle=(grammar.activeRerankerId == (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId) ? "bordered" : "bordered-prominent") accent-color=p.accent -exact-control-size="small"
+                          text (grammar.activeRerankerId == (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : fam.selectedVariantId) ? "解绑" : "绑定当前方案")
                       else
-                        button press=onManageGrammarModel(fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId)), true) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small"
-                          image "symbol:download"
-                          text "下载模型"
+                        button press=onSetPackageGrammarModel(effectiveGrammarPkg, effectiveGrammarSchema, (fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) disabled=(busy or not fam.compatible) buttonStyle=(grammar.activeGrammarId == (fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId)) ? "bordered" : "bordered-prominent") accent-color=p.accent -exact-control-size="small"
+                          text (grammar.activeGrammarId == (fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId)) ? "已绑定" : "绑定当前方案")
+                      button popovertarget=`model-menu-${fam.familyId}` aria-label=`${fam.name} 更多操作` buttonStyle="bordered" -exact-control-size="small"
+                        image "symbol:more"
+                      column id=`model-menu-${fam.familyId}` popover="auto" role="menu" aria-label=fam.name
+                        button press=openModelParams(fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId))) popovertarget=`model-menu-${fam.familyId}` popovertargetaction="hide"
+                          image "symbol:adjust"
+                          text "调整推理参数…"
+                        hr
+                        button press=onManageGrammarModel(fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId)), false) disabled=busy destructive=true popovertarget=`model-menu-${fam.familyId}` popovertargetaction="hide"
+                          image "symbol:delete"
+                          text "卸载模型"
+                    else
+                      button press=onManageGrammarModel(fam.familyId == "wanxiang" ? (wanxiangGrammarVar != "" ? wanxiangGrammarVar : fam.selectedVariantId) : (fam.familyId == "shuishan" ? (shuishanVar != "" ? shuishanVar : fam.selectedVariantId) : (baguwenVar != "" ? baguwenVar : fam.selectedVariantId)), true) disabled=busy buttonStyle="bordered" -exact-control-size="small"
+                        image "symbol:download"
+                        text "下载"
 
-              // Drafted Model Parameters Panel (Batch Save & Deploy — no redeploy on every slider tick!)
-              if grammar.activeParams.length > 0
-                column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=(paramDraftDirty ? p.accent : p.hairline) gap=12 testId="grammar-params-card"
-                  row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
-                    column gap=2
-                      text `模型推理参数 · ${grammar.activeParamModelName} (${grammar.targetSchemaName})` font-size=14 font-weight=700 color=p.ink
-                      text "拖动滑块将在本地暂存，调整完成后点击「保存参数并部署」一次性生效" font-size=11 color=p.muted
-                    row gap=8 align-items="center"
-                      button press=resetAllParams disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="grammar-params-reset"
-                        text "恢复默认"
-                      button press=commitDraftParams disabled=(busy or not paramDraftDirty) buttonStyle="bordered-prominent" accent-color=p.accent -exact-control-size="small" testId="grammar-params-save"
-                        text "保存参数并部署"
-
-                  view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=12
-                    for gp, gpIdx in grammar.activeParams key=gp.key
-                      column padding="10px 12px" border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=6 opacity=(gp.supported ? 1 : 0.56)
-                        row align-items="center" justify-content="space-between" gap=8
-                          text gp.label font-size=13 font-weight=600 color=p.ink
-                          if gp.isBool
-                            input type="checkbox" switch checked=((paramDraftDirty and paramDraftModel == grammar.activeParamModelId ? (gpIdx == 0 ? paramDraftP0 : (gpIdx == 1 ? paramDraftP1 : (gpIdx == 2 ? paramDraftP2 : (gpIdx == 3 ? paramDraftP3 : (gpIdx == 4 ? paramDraftP4 : (gpIdx == 5 ? paramDraftP5 : (gpIdx == 6 ? paramDraftP6 : (gpIdx == 7 ? paramDraftP7 : (gpIdx == 8 ? paramDraftP8 : (gpIdx == 9 ? paramDraftP9 : (gpIdx == 10 ? paramDraftP10 : paramDraftP11))))))))))) : gp.currentValue) >= 1) change=draftBoolParamAt(gpIdx) disabled=(busy or not gp.supported) aria-label=gp.label
-                          else
-                            row padding="2px 8px" border-radius=6 background-color=p.accentSoft
-                              text `${round(paramDraftDirty and paramDraftModel == grammar.activeParamModelId ? (gpIdx == 0 ? paramDraftP0 : (gpIdx == 1 ? paramDraftP1 : (gpIdx == 2 ? paramDraftP2 : (gpIdx == 3 ? paramDraftP3 : (gpIdx == 4 ? paramDraftP4 : (gpIdx == 5 ? paramDraftP5 : (gpIdx == 6 ? paramDraftP6 : (gpIdx == 7 ? paramDraftP7 : (gpIdx == 8 ? paramDraftP8 : (gpIdx == 9 ? paramDraftP9 : (gpIdx == 10 ? paramDraftP10 : paramDraftP11))))))))))) : gp.currentValue)}${gp.unit}` font-size=11 font-weight=700 color=p.accent
-                        text gp.description font-size=11 color=p.muted line-height=1.4
-                        if not gp.isBool
-                          input type="range" value=(paramDraftDirty and paramDraftModel == grammar.activeParamModelId ? (gpIdx == 0 ? paramDraftP0 : (gpIdx == 1 ? paramDraftP1 : (gpIdx == 2 ? paramDraftP2 : (gpIdx == 3 ? paramDraftP3 : (gpIdx == 4 ? paramDraftP4 : (gpIdx == 5 ? paramDraftP5 : (gpIdx == 6 ? paramDraftP6 : (gpIdx == 7 ? paramDraftP7 : (gpIdx == 8 ? paramDraftP8 : (gpIdx == 9 ? paramDraftP9 : (gpIdx == 10 ? paramDraftP10 : paramDraftP11))))))))))) : gp.currentValue) min=gp.min max=gp.max step=1 change=draftParamAt(gpIdx) disabled=(busy or not gp.supported) accent-color=p.accent aria-label=gp.label width="100%"
+          // 4) FLUTTER-STYLE HAIRLINE SCHEMA SWITCHES SECTION (Clean 2-Col Hairline Rows)
+          if switches.length > 0
+            column padding=16 border-radius=16 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=8
+              row align-items="center" justify-content="space-between" gap=8
+                text `方案开关 (${switches.length})` font-size=13 font-weight=600 color=p.muted
+                text "实时写入当前子方案配置" font-size=11 color=p.muted
+              view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") column-gap=20 row-gap=0
+                for sw in switches key=`${sw.schemaId}-${sw.name}`
+                  if sw.isChoice
+                    row align-items="center" justify-content="space-between" gap=10 padding="10px 2px" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
+                      text sw.label font-size=13 font-weight=500 color=p.ink
+                      row role="radiogroup" aria-label=sw.label accent-color=p.accent -exact-control-size="mini"
+                        for optLabel, optIdx in sw.options key=`${sw.name}-${optIdx}`
+                          button role="radio" aria-checked=(round(sw.value) == optIdx) press=onSetSwitchOption(sw.schemaId, sw.name, optIdx) disabled=busy testId=`switch-${sw.name}-${optIdx}`
+                            text optLabel
+                  else
+                    row align-items="center" justify-content="space-between" gap=10 padding="10px 2px" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
+                      row gap=8 align-items="center" flex=1 min-width=0
+                        text sw.label font-size=13 font-weight=500 color=p.ink
+                        text (sw.enabled ? sw.onLabel : sw.offLabel) font-size=11 color=(sw.enabled ? p.accent : p.muted)
+                      input type="checkbox" switch checked=sw.enabled change=onToggleSwitch(sw.schemaId, sw.name) aria-label=sw.label testId=`switch-${sw.name}`
