@@ -1388,7 +1388,7 @@ dependencies = [
 
 [[package]]
 name = "exact-app-apple"
-version = "6.0.0-alpha.3"
+version = "6.0.0-alpha.4"
 dependencies = [
  "exact-app-data",
  "exact-apple",
@@ -1401,7 +1401,7 @@ dependencies = [
 
 [[package]]
 name = "exact-app-data"
-version = "6.0.0-alpha.3"
+version = "6.0.0-alpha.4"
 dependencies = [
  "base64 0.22.1",
  "contract",
@@ -1420,7 +1420,7 @@ dependencies = [
 
 [[package]]
 name = "exact-app-linux"
-version = "6.0.0-alpha.3"
+version = "6.0.0-alpha.4"
 dependencies = [
  "exact-app-data",
  "exact-bake",
@@ -1434,7 +1434,7 @@ dependencies = [
 
 [[package]]
 name = "exact-app-windows"
-version = "6.0.0-alpha.3"
+version = "6.0.0-alpha.4"
 dependencies = [
  "exact-app-data",
  "exact-bake",
@@ -2955,7 +2955,7 @@ dependencies = [
 
 [[package]]
 name = "keytao-app-core"
-version = "3.0.0-alpha.4"
+version = "3.0.0"
 dependencies = [
  "crc32fast",
  "dirs",
@@ -3014,7 +3014,7 @@ dependencies = [
 
 [[package]]
 name = "keytao-schema-logo"
-version = "3.0.0-alpha.4"
+version = "3.0.0"
 dependencies = [
  "image",
  "resvg",
