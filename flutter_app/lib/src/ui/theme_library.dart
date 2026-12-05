@@ -455,14 +455,14 @@ class _ThemeLibrarySectionState extends State<ThemeLibrarySection> {
                 ),
                 _action(
                   '导出文件',
-                  AppIcons.download,
+                  AppIcons.upload,
                   _enabled && _current != null
                       ? () => _export(_current!.id)
                       : null,
                 ),
                 _action(
                   '导入文件',
-                  AppIcons.upload,
+                  AppIcons.download,
                   _canSave ? _openFile : null,
                 ),
                 if (widget.onEdit case final onEdit?)
