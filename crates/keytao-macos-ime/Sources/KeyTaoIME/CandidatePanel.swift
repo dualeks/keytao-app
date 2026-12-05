@@ -18,7 +18,9 @@ class CandidatePanel: NSPanel {
     private let cloudBackdrop = PanelBackdrop()
     private let cloudIcon = NSImageView()
     private let cloudGlyph = NSTextField(labelWithString: "☁")
+    private let cloudTabKeycap = NSView()
     private let cloudTabHint = NSTextField(labelWithString: "Tab")
+    private let cloudDivider = NSView()
     private var cloudOptions: [CandidateOptionView] = []
     private let shadowHost = CALayer()
     private let shadowLayer = CAShapeLayer()
@@ -82,10 +84,13 @@ class CandidatePanel: NSPanel {
         cloudContent.addSubview(cloudIcon)
         cloudContent.addSubview(cloudGlyph)
         cloudTabHint.alignment = .center
-        cloudTabHint.wantsLayer = true
-        cloudTabHint.layer?.cornerRadius = 4
-        cloudTabHint.layer?.borderWidth = 0.5
-        cloudContent.addSubview(cloudTabHint)
+        cloudTabKeycap.wantsLayer = true
+        cloudTabKeycap.layer?.cornerRadius = 5
+        cloudTabKeycap.layer?.borderWidth = 0.5
+        cloudTabKeycap.addSubview(cloudTabHint)
+        cloudContent.addSubview(cloudTabKeycap)
+        cloudDivider.wantsLayer = true
+        cloudContent.addSubview(cloudDivider)
         rootView.addSubview(cloudCard)
         panelContent.addSubview(preeditField)
         panelContent.addSubview(candidateContent)
@@ -395,27 +400,16 @@ class CandidatePanel: NSPanel {
     private func layoutCloud(_ candidates: [KeyTaoPanelCandidate], start: Int, focused: Bool,
                              maxWidth: CGFloat, theme: ImeTheme) -> NSSize {
         guard !candidates.isEmpty else { return .zero }
-        let radius = min(theme.panel.cornerRadius, 10)
         let ink = theme.candidate.foreground
-        let needsDarkGlass = theme.panel.material == .liquid && theme.ui.effectiveColorScheme == .light
-            && min(ink.red, ink.green, ink.blue) >= 208
-        cloudBackdrop.apply(theme.panel.backgroundImage, fill: theme.panel.background,
-                            material: theme.panel.material, radius: radius,
-                            scheme: needsDarkGlass ? .dark : theme.ui.effectiveColorScheme,
-                            showsGlassRim: theme.panel.borderWidth == 0, strongGlassTint: needsDarkGlass)
-        cloudCard.layer?.cornerRadius = radius
-        cloudCard.layer?.masksToBounds = !cloudBackdrop.usesNativeGlass
-        cloudCard.layer?.borderColor = theme.panel.borderColor.cgColor
-        cloudCard.layer?.borderWidth = theme.panel.borderWidth
 
         var font = theme.font
         font.size *= 0.84
         font.labelSize *= 0.85
         let fonts = CandidatePanelFonts(font)
         var style = theme.candidate
-        style.minHeight *= 0.75
-        style.paddingX = min(style.paddingX, 6)
-        style.paddingY = min(style.paddingY, 2)
+        style.minHeight = max(24, style.minHeight * 0.78)
+        style.paddingX = 8
+        style.paddingY = 3
         while cloudOptions.count < candidates.count {
             let option = CandidateOptionView(style: style)
             option.target = self
@@ -434,23 +428,39 @@ class CandidatePanel: NSPanel {
         }
 
         let active = cloudOptions.prefix(candidates.count)
-        let inset: CGFloat = 4
-        let gap: CGFloat = 3
         let iconWidth: CGFloat = max(14, min(font.size, 24))
         let foreground = ink.nsColor
         let tint = foreground.withAlphaComponent(0.65)
         cloudTabHint.font = .systemFont(ofSize: max(9, font.labelSize))
         cloudTabHint.textColor = tint
-        cloudTabHint.layer?.backgroundColor = foreground.withAlphaComponent(0.08).cgColor
-        cloudTabHint.layer?.borderColor = foreground.withAlphaComponent(0.18).cgColor
+        cloudTabKeycap.layer?.backgroundColor = foreground.withAlphaComponent(0.08).cgColor
+        cloudTabKeycap.layer?.borderColor = foreground.withAlphaComponent(0.18).cgColor
+        cloudDivider.layer?.backgroundColor = foreground.withAlphaComponent(0.14).cgColor
         let hintSize = cloudTabHint.intrinsicContentSize
-        let hintWidth = ceil(hintSize.width) + 8
-        let hintHeight = ceil(hintSize.height)
-        let height = max(iconWidth, hintHeight, active.map { $0.naturalHeight(alignsFirstRow: false) }.max() ?? 0)
-        let fixedWidth = inset * 2 + iconWidth + gap + hintWidth + gap * CGFloat(active.count)
-        let naturalWidth = active.reduce(CGFloat(0)) { $0 + $1.naturalWidth }
-        let scale = min(1, max(0, maxWidth - fixedWidth) / max(1, naturalWidth))
-        let iconFrame = NSRect(x: inset, y: inset + (height - iconWidth) / 2,
+        let hintWidth = ceil(hintSize.width) + 10
+        let hintHeight = ceil(hintSize.height) + 4
+        let rowHeight = ceil(max(iconWidth, hintHeight,
+                                 active.map { $0.naturalHeight(alignsFirstRow: false) }.max() ?? 0))
+        let padX = CloudCardLayout.padX
+        let gap = CloudCardLayout.itemGap
+        let hintX = padX + iconWidth + gap
+        let dividerX = hintX + hintWidth + gap
+        let layout = CloudCardLayout(widths: active.map(\.naturalWidth), maxWidth: maxWidth,
+                                     headerEndX: dividerX + 1, rowHeight: rowHeight)
+        let radius = min(theme.panel.cornerRadius, layout.rowCount == 1 ? layout.size.height / 2 : 14)
+        let needsDarkGlass = theme.panel.material == .liquid && theme.ui.effectiveColorScheme == .light
+            && min(ink.red, ink.green, ink.blue) >= 208
+        cloudBackdrop.apply(theme.panel.backgroundImage, fill: theme.panel.background,
+                            material: theme.panel.material, radius: radius,
+                            scheme: needsDarkGlass ? .dark : theme.ui.effectiveColorScheme,
+                            showsGlassRim: theme.panel.borderWidth == 0, strongGlassTint: needsDarkGlass)
+        cloudCard.layer?.cornerRadius = radius
+        cloudCard.layer?.masksToBounds = !cloudBackdrop.usesNativeGlass
+        cloudCard.layer?.borderColor = theme.panel.borderColor.cgColor
+        cloudCard.layer?.borderWidth = theme.panel.borderWidth
+        let chipRadius = max(5, min(style.cornerRadius, radius - CloudCardLayout.padY))
+        let rowY = layout.topRowY
+        let iconFrame = NSRect(x: padX, y: rowY + (rowHeight - iconWidth) / 2,
                                width: iconWidth, height: iconWidth)
         cloudIcon.isHidden = cloudIcon.image == nil
         cloudGlyph.isHidden = !cloudIcon.isHidden
@@ -459,18 +469,21 @@ class CandidatePanel: NSPanel {
         cloudGlyph.textColor = tint
         cloudGlyph.font = fonts.label
         cloudGlyph.frame = iconFrame
-        cloudTabHint.frame = NSRect(x: iconFrame.maxX + gap, y: inset + (height - hintHeight) / 2,
-                                    width: hintWidth, height: hintHeight)
-        var x = cloudTabHint.frame.maxX + gap
-        for option in active {
-            let width = option.naturalWidth * scale
-            option.frame = NSRect(x: x, y: inset, width: width, height: height)
+        cloudTabKeycap.frame = NSRect(x: hintX, y: rowY + (rowHeight - hintHeight) / 2,
+                                      width: hintWidth, height: hintHeight)
+        cloudTabHint.frame = cloudTabHint.frame(forAlignmentRect: NSRect(
+            x: (hintWidth - hintSize.width) / 2, y: (hintHeight - hintSize.height) / 2,
+            width: hintSize.width, height: hintSize.height
+        ))
+        let dividerHeight = (rowHeight * 0.52).rounded()
+        cloudDivider.frame = NSRect(x: dividerX, y: rowY + (rowHeight - dividerHeight) / 2,
+                                     width: 1, height: dividerHeight)
+        for (option, frame) in zip(active, layout.frames) {
+            option.frame = frame
+            option.applyCloudAppearance(cornerRadius: chipRadius, usesNativeGlass: cloudBackdrop.usesNativeGlass)
             option.placeFields(alignsFirstRow: false)
-            x += width + gap
         }
-        let size = NSSize(width: min(maxWidth, fixedWidth + naturalWidth * scale),
-                          height: height + inset * 2)
-        return size
+        return layout.size
     }
 
     private func apply(_ theme: ImeTheme) {
@@ -612,6 +625,12 @@ private final class CandidateOptionView: NSControl {
         if fontChanged { field.font = font }
         field.stringValue = text
         return field.intrinsicContentSize
+    }
+
+    func applyCloudAppearance(cornerRadius: CGFloat, usesNativeGlass: Bool) {
+        style.cornerRadius = cornerRadius
+        self.usesNativeGlass = usesNativeGlass
+        applyState()
     }
 
     var naturalWidth: CGFloat {
