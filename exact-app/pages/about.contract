@@ -220,6 +220,7 @@ component AboutTab
                     text "开源组件许可声明" font-size=12 font-weight=700 color=p.ink
                     text "• KeyTao App & Core — MIT License" font-size=11 color=p.muted
                     text "• librime / librime-lua / librime-octagram — BSD-3-Clause" font-size=11 color=p.muted
+                    text "• ime-jd (libjd-engine) — GPL-3.0 (github.com/hronro/ime-jd)" font-size=11 color=p.muted
                     text "• OpenCC — Apache-2.0 License" font-size=11 color=p.muted
                     text "• Exact Native UI Runtime — MIT / Apache-2.0" font-size=11 color=p.muted
                     text "• Rust Ecosystem (tokio, reqwest, serde, zip, image, fontdb) — MIT / Apache-2.0" font-size=11 color=p.muted

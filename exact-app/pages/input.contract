@@ -364,6 +364,10 @@ component InputTab
                       text "一键下载键道6"
                     button press=onAddBundled("luna_pinyin_simp", "朙月拼音 · 简化字") disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="guide-install-luna"
                       text "离线添加朙月拼音"
+                  else if summary.inputEngine == "libjd_engine"
+                    button press=onImportLibjd(summary.activeScheme != "" ? summary.activeScheme : "keytao") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="guide-deploy-now"
+                      image "symbol:play"
+                      text "立即转换为 ime-jd 词库"
                   else
                     button press=onSwitchPackage(summary.activeScheme != "" ? summary.activeScheme : "keytao") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="guide-deploy-now"
                       image "symbol:play"
@@ -378,8 +382,8 @@ component InputTab
                 row gap=8 align-items="center" padding="9px 12px" border-radius=10 background-color=(summary.deployed ? p.successBg : p.surfaceAlt)
                   text (summary.deployed ? "✓" : "2") font-size=13 font-weight=700 color=(summary.deployed ? p.success : p.accent)
                   column gap=1 flex=1 min-width=0
-                    text "部署编译词库" font-size=12 font-weight=700 color=p.ink
-                    text (summary.deployed ? "词库已就绪" : "点击右上角「重新部署」生成编译缓存") font-size=11 color=p.muted
+                    text (summary.inputEngine == "libjd_engine" ? "转换 ime-jd 词库" : "部署编译词库") font-size=12 font-weight=700 color=p.ink
+                    text (summary.deployed ? "词库已就绪" : (summary.inputEngine == "libjd_engine" ? "点击右上角「转换词库」生成 ime-jd 二进制词典" : "点击右上角「重新部署」生成编译缓存")) font-size=11 color=p.muted
                 row gap=8 align-items="center" padding="9px 12px" border-radius=10 background-color=(summary.imeStatusInstalled ? p.successBg : p.surfaceAlt)
                   text (summary.imeStatusInstalled ? "✓" : "3") font-size=13 font-weight=700 color=(summary.imeStatusInstalled ? p.success : p.accent)
                   column gap=1 flex=1 min-width=0
@@ -400,11 +404,11 @@ component InputTab
                       button role="radio" aria-checked=(summary.inputEngine == "libjd_engine") press=onSetInputEngine("libjd_engine") disabled=busy testId="hero-engine-libjd"
                         text "ime-jd"
                   else
-                    text `· ${summary.inputEngine != "" ? summary.inputEngine : "Rime"}` font-size=12 font-weight=600 color=p.muted
+                    text `· ${summary.inputEngine == "libjd_engine" ? "ime-jd" : "Rime"}` font-size=12 font-weight=600 color=p.muted
                 row gap=6 align-items="center"
                   row gap=5 align-items="center" padding="2px 8px" border-radius=999 background-color=(summary.deployed ? p.successBg : p.warningBg)
                     view width=6 height=6 border-radius=3 background-color=(summary.deployed ? p.success : p.warning)
-                    text (summary.deployed ? "已部署" : "待部署") font-size=11 font-weight=600 color=(summary.deployed ? p.success : p.warning)
+                    text (summary.inputEngine == "libjd_engine" ? (summary.usingLibjd ? "已转换" : "待转换") : (summary.deployed ? "已部署" : "待部署")) font-size=11 font-weight=600 color=(summary.deployed ? p.success : p.warning)
                   if summary.activeSchemeVersion != ""
                     text `v${summary.activeSchemeVersion}` font-size=11 font-family="monospace" color=p.muted
 
@@ -431,6 +435,10 @@ component InputTab
                 text summary.deployWarning font-size=11 color=p.warning
 
               row gap=8 align-items="center" flex-wrap="wrap"
+                if summary.inputEngine == "libjd_engine" and summary.installed and not summary.usingLibjd and summary.activeScheme != "" and summary.activeScheme != "easy_en"
+                  button press=onImportLibjd(summary.activeScheme) disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="hero-convert-libjd"
+                    image "symbol:play"
+                    text "转换为 ime-jd"
                 if summary.activeScheme != ""
                   button press=onOpenSchemeDir(summary.activeScheme) buttonStyle="bordered" -exact-control-size="small" testId="hero-open-scheme-dir"
                     text "打开目录"
@@ -612,6 +620,16 @@ component InputTab
                       else if item.inCloud and item.installed
                         row padding="1px 7px" border-radius=999 background-color=p.accentSoft
                           text "云端" font-size=10 font-weight=600 color=p.accent
+                      if summary.inputEngine == "libjd_engine" and item.installed
+                        if item.key == "easy_en"
+                          row padding="1px 7px" border-radius=999 background-color=p.controlBg
+                            text "仅 Rime" font-size=10 font-weight=600 color=p.muted
+                        else if item.engine == "libjd_engine"
+                          row padding="1px 7px" border-radius=999 background-color=p.successBg
+                            text "已转换" font-size=10 font-weight=600 color=p.success
+                        else
+                          row padding="1px 7px" border-radius=999 background-color=p.warningBg
+                            text "待转换" font-size=10 font-weight=600 color=p.warning
 
                     if item.key == "xmjd-group"
                       row role="radiogroup" aria-label="星猫键道变体" accent-color=p.accent -exact-control-size="mini"
@@ -728,13 +746,18 @@ component InputTab
                               text (item.inCloud ? "同步到云端" : "上传方案到云端")
                             button role="menuitemcheckbox" aria-checked=item.syncEnabled press=onSetSchemeSyncEnabled(item.actionKey, not item.syncEnabled) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide" testId=`sync-toggle-${item.key}`
                               text "随账号同步"
-                          if item.cacheSizeLabel != ""
+                          if summary.libjdAvailable and item.key != "easy_en"
+                            button press=onImportLibjd(item.actionKey) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide" testId=`convert-libjd-${item.key}`
+                              image "symbol:sparkles"
+                              text (item.engine == "libjd_engine" ? "重新转换 ime-jd 词库" : "转换为 ime-jd 词库")
+                          if item.cacheSizeLabel != "" or item.imeJdCacheLabel != ""
                             hr
-                            button press=onReleaseCache(item.actionKey, false) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide"
-                              text `释放编译缓存 (${item.cacheSizeLabel})`
-                            if summary.libjdAvailable
+                            if item.cacheSizeLabel != ""
+                              button press=onReleaseCache(item.actionKey, false) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide"
+                                text `释放编译缓存 (${item.cacheSizeLabel})`
+                            if summary.libjdAvailable and item.imeJdCacheLabel != ""
                               button press=onReleaseCache(item.actionKey, true) disabled=busy popovertarget=`scheme-menu-${item.key}` popovertargetaction="hide"
-                                text "释放 ime-jd 词典缓存"
+                                text `释放 ime-jd 词典缓存 (${item.imeJdCacheLabel})`
                           if item.canDelete
                             hr
                             if item.kind == "addon"
@@ -762,6 +785,9 @@ component InputTab
                 text "语法模型" font-size=19 font-weight=700 color=p.ink
                 row padding="2px 8px" border-radius=999 background-color=(grammar.available ? p.successBg : p.warningBg)
                   text (grammar.available ? "可用" : "未就绪") font-size=10 font-weight=600 color=(grammar.available ? p.success : p.warning)
+                if summary.inputEngine == "libjd_engine"
+                  row padding="2px 8px" border-radius=999 background-color=p.controlBg
+                    text "仅 Rime 引擎生效" font-size=10 font-weight=600 color=p.muted
               button press=toggleGrammarBinding buttonStyle="bordered" -exact-control-size="small" testId="toggle-grammar-binding"
                 image "symbol:adjust"
                 text (showGrammarBinding ? "收起方案设置 ▴" : "按方案设置 ▾")

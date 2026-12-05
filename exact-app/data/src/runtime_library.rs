@@ -876,11 +876,75 @@ pub(crate) async fn deploy_active_package(
 ) -> ActionResult {
     let _guard = state.install_lock.lock().await;
     let root = &state.host.root;
+    let active_key = keytao_core::engine_choice::active_package(root);
     let target = if package_key.trim().is_empty() {
-        keytao_core::RuntimeDirs::active_package_key(root)
+        active_key.clone()
     } else {
         Some(package_key.trim().to_string())
     };
+    let uses_jd = keytao_app_core::libjd::input_engine(root)
+        == keytao_core::engine_choice::PackageEngine::LibjdEngine;
+
+    if let Some(ref key) = target {
+        let converted = keytao_app_core::libjd::imported_package_ready(&state.core, key);
+        if (uses_jd || converted) && key != "easy_en" {
+            state
+                .events
+                .begin_for("libjd", key, &format!("正在更新 {key} 的 ime-jd 词库…"));
+            match keytao_app_core::libjd::refresh_package(&state.core, root, key, None).await {
+                Ok(Some(skipped)) => {
+                    if uses_jd {
+                        let msg = if skipped > 0 {
+                            format!("已更新 ime-jd 词库（跳过 {skipped} 条不兼容词条）")
+                        } else {
+                            "已更新 ime-jd 词库".into()
+                        };
+                        state.events.finish(true, &msg);
+                        return ActionResult {
+                            ok: true,
+                            message: msg,
+                        };
+                    }
+                }
+                Ok(None) if uses_jd && active_key.as_deref() == Some(key.as_str()) => {
+                    return match keytao_app_core::libjd::import_package(&state.core, root, key, None)
+                        .await
+                    {
+                        Ok(skipped) => {
+                            let msg = if skipped > 0 {
+                                format!("已转换并更新 ime-jd 词库（跳过 {skipped} 条不兼容词条）")
+                            } else {
+                                "已转换并更新 ime-jd 词库".into()
+                            };
+                            state.events.finish(true, &msg);
+                            ActionResult {
+                                ok: true,
+                                message: msg,
+                            }
+                        }
+                        Err(err) => {
+                            let msg = format!("更新 ime-jd 词库失败：{err}");
+                            state.events.finish(false, &msg);
+                            ActionResult {
+                                ok: false,
+                                message: msg,
+                            }
+                        }
+                    };
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    let msg = format!("更新 ime-jd 词库失败：{err}");
+                    state.events.finish(false, &msg);
+                    return ActionResult {
+                        ok: false,
+                        message: msg,
+                    };
+                }
+            }
+        }
+    }
+
     state.events.begin("deploy_pkg", "正在部署词库更改…");
     if let Some(key) = target {
         match keytao_app_core::deploy::deploy_package(&state.core, root, &key).await {

@@ -169,7 +169,7 @@ component SettingsTab
               row align-items="center" justify-content="space-between" gap=10 padding="10px 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
                 column flex=1 min-width=0 gap=2
                   text "启用算法引擎" font-size=13 font-weight=500 color=p.ink
-                  text `当前引擎：${summary.inputEngine}` font-size=11 color=p.muted
+                  text `当前引擎：${summary.inputEngine == "libjd_engine" ? "ime-jd 极速引擎" : "Rime 引擎"}` font-size=11 color=p.muted
                 input type="checkbox" switch checked=summary.engineEnabled change=onToggleEngine aria-label="启用算法引擎" testId="toggle-engine"
 
               column gap=8 padding="10px 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline
@@ -181,9 +181,9 @@ component SettingsTab
                     text "Rime 引擎"
                   button role="radio" aria-checked=(summary.inputEngine == "libjd_engine") press=onSetInputEngine("libjd_engine") disabled=(busy or not summary.libjdAvailable) testId="engine-libjd"
                     text "ime-jd 引擎"
-                if summary.libjdAvailable and summary.activeScheme != ""
+                if summary.libjdAvailable and summary.activeScheme != "" and summary.activeScheme != "easy_en"
                   button press=onImportLibjd(summary.activeScheme) disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="convert-libjd"
-                    text `转换当前方案 (${summary.activeSchemeName}) 为 ime-jd 词库`
+                    text (summary.usingLibjd ? `重新转换当前方案 (${summary.activeSchemeName}) 为 ime-jd 词库` : `转换当前方案 (${summary.activeSchemeName}) 为 ime-jd 词库`)
 
               row align-items="center" gap=8 padding="10px 0 0 0" border-top-width=1 border-top-style="solid" border-top-color=p.hairline overflow="hidden"
                 text "数据目录" font-size=13 color=p.ink

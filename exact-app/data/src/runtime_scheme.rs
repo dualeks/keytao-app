@@ -281,12 +281,19 @@ pub(crate) fn load_packages(state: &RuntimeState) -> Vec<PackageItem> {
     packages
         .into_iter()
         .map(|p| {
-            let cache_label =
+            let (cache_label, ime_jd_cache_label) =
                 keytao_app_core::package_cache::cache_sizes(&state.core, root, &p.scheme_key)
                     .ok()
-                    .map(|sz| sz.build_bytes + sz.ime_jd_bytes)
-                    .filter(|&b| b > 0)
-                    .map(format_bytes)
+                    .map(|sz| {
+                        (
+                            (sz.build_bytes > 0)
+                                .then(|| format_bytes(sz.build_bytes))
+                                .unwrap_or_default(),
+                            (sz.ime_jd_bytes > 0)
+                                .then(|| format_bytes(sz.ime_jd_bytes))
+                                .unwrap_or_default(),
+                        )
+                    })
                     .unwrap_or_default();
             let logo_uri = package_logo_uri(&state.core, p.logo_path.as_deref(), &p.scheme_key);
             let upd = updates.get(&p.scheme_key);
@@ -322,6 +329,7 @@ pub(crate) fn load_packages(state: &RuntimeState) -> Vec<PackageItem> {
                 source: p.source,
                 supports_user_words: p.supports_user_words,
                 cache_size_label: cache_label,
+                ime_jd_cache_label,
                 has_update,
                 latest_version,
                 is_builtin,
@@ -725,6 +733,7 @@ pub(crate) async fn load_unified_schemes(state: &RuntimeState) -> Vec<UnifiedSch
                 engine: pkg.map(|p| p.engine.clone()).unwrap_or_else(|| "rime".into()),
                 logo_uri: resolve_scheme_logo_uri(&state.core, pkg, action_key),
                 cache_size_label: pkg.map(|p| p.cache_size_label.clone()).unwrap_or_default(),
+                ime_jd_cache_label: pkg.map(|p| p.ime_jd_cache_label.clone()).unwrap_or_default(),
                 repo_url: scheme_repo_url("xmjd"),
                 bundled_id: String::new(),
                 variant: action_key.into(),
@@ -761,6 +770,7 @@ pub(crate) async fn load_unified_schemes(state: &RuntimeState) -> Vec<UnifiedSch
             engine: pkg.map(|p| p.engine.clone()).unwrap_or_else(|| "rime".into()),
             logo_uri: resolve_scheme_logo_uri(&state.core, pkg, key),
             cache_size_label: pkg.map(|p| p.cache_size_label.clone()).unwrap_or_default(),
+            ime_jd_cache_label: pkg.map(|p| p.ime_jd_cache_label.clone()).unwrap_or_default(),
             repo_url: scheme_repo_url(key),
             bundled_id: String::new(),
             variant: String::new(),
@@ -815,6 +825,7 @@ pub(crate) async fn load_unified_schemes(state: &RuntimeState) -> Vec<UnifiedSch
             engine: pkg.map(|p| p.engine.clone()).unwrap_or_else(|| "rime".into()),
             logo_uri: resolve_scheme_logo_uri(&state.core, pkg, &addon.id),
             cache_size_label: pkg.map(|p| p.cache_size_label.clone()).unwrap_or_default(),
+            ime_jd_cache_label: pkg.map(|p| p.ime_jd_cache_label.clone()).unwrap_or_default(),
             repo_url: addon.repo_url,
             bundled_id: String::new(),
             variant: if addon.id == "wanxiang" {
@@ -866,6 +877,7 @@ pub(crate) async fn load_unified_schemes(state: &RuntimeState) -> Vec<UnifiedSch
             engine: pkg.map(|p| p.engine.clone()).unwrap_or_else(|| "rime".into()),
             logo_uri: resolve_scheme_logo_uri(&state.core, pkg, &cat.key),
             cache_size_label: pkg.map(|p| p.cache_size_label.clone()).unwrap_or_default(),
+            ime_jd_cache_label: pkg.map(|p| p.ime_jd_cache_label.clone()).unwrap_or_default(),
             repo_url: cat.repo_url,
             bundled_id: cat.bundled_id,
             variant: String::new(),
@@ -910,6 +922,7 @@ pub(crate) async fn load_unified_schemes(state: &RuntimeState) -> Vec<UnifiedSch
             engine: pkg.engine.clone(),
             logo_uri: pkg.logo_uri.clone(),
             cache_size_label: pkg.cache_size_label.clone(),
+            ime_jd_cache_label: pkg.ime_jd_cache_label.clone(),
             repo_url: pkg.repo_url.clone(),
             bundled_id: String::new(),
             variant: String::new(),
@@ -954,6 +967,7 @@ pub(crate) async fn load_unified_schemes(state: &RuntimeState) -> Vec<UnifiedSch
             engine: "rime".into(),
             logo_uri: cached_remote_scheme_logo_uri(&state.core, norm),
             cache_size_label: String::new(),
+            ime_jd_cache_label: String::new(),
             repo_url: String::new(),
             bundled_id: String::new(),
             variant: String::new(),
@@ -1350,12 +1364,67 @@ pub(crate) fn load_grammar_overview(
 
 pub(crate) async fn switch_package(state: &RuntimeState, key: &str) -> ActionResult {
     let _guard = state.install_lock.lock().await;
+    let root = &state.host.root;
+    if keytao_app_core::libjd::input_engine(root)
+        == keytao_core::engine_choice::PackageEngine::LibjdEngine
+    {
+        if key == "easy_en" {
+            return ActionResult {
+                ok: false,
+                message: "Easy English 仅支持 Rime 引擎".into(),
+            };
+        }
+        #[cfg(target_os = "windows")]
+        if !state.host.uses_default_root() {
+            return ActionResult {
+                ok: false,
+                message: "Windows 仅支持在默认用户目录使用 ime-jd 引擎".into(),
+            };
+        }
+        if !keytao_app_core::libjd::imported_package_ready(&state.core, key) {
+            state
+                .events
+                .begin_for("libjd", key, &format!("正在转换 {key} 为 ime-jd 词库…"));
+            return match keytao_app_core::libjd::import_package(&state.core, root, key, None).await
+            {
+                Ok(skipped) => {
+                    let msg = if skipped > 0 {
+                        format!(
+                            "已切换并转换 {key} 为 ime-jd 词库（跳过 {skipped} 条不兼容词条）"
+                        )
+                    } else {
+                        format!("已切换并转换 {key} 为 ime-jd 词库")
+                    };
+                    state.events.finish(true, &msg);
+                    ActionResult {
+                        ok: true,
+                        message: msg,
+                    }
+                }
+                Err(err) => {
+                    let msg = format!("转换 ime-jd 词库失败：{err}");
+                    state.events.finish(false, &msg);
+                    ActionResult {
+                        ok: false,
+                        message: msg,
+                    }
+                }
+            };
+        }
+    }
+
     state
         .events
         .begin_for("switch_package", key, &format!("正在切换至方案包 {key}…"));
-    match keytao_app_core::deploy::switch_package(&state.core, &state.host.root, key).await {
+    match keytao_app_core::deploy::switch_package(&state.core, root, key).await {
         Ok(()) => {
-            let msg = format!("已切换并部署方案包 {key}");
+            let msg = if keytao_app_core::libjd::input_engine(root)
+                == keytao_core::engine_choice::PackageEngine::LibjdEngine
+            {
+                format!("已切换至 ime-jd 方案包 {key}")
+            } else {
+                format!("已切换并部署方案包 {key}")
+            };
             state.events.finish(true, &msg);
             ActionResult {
                 ok: true,
@@ -1395,7 +1464,45 @@ pub(crate) async fn set_package_schemas(
             let is_addon = keytao_app_core::package_schemas::is_addon_package_key(scheme_key);
             let is_active =
                 keytao_core::RuntimeDirs::active_package_key(root).as_deref() == Some(scheme_key);
-            if is_addon || is_active {
+            let prefers_libjd = keytao_app_core::libjd::input_engine(root)
+                == keytao_core::engine_choice::PackageEngine::LibjdEngine;
+            if prefers_libjd && is_active && scheme_key != "easy_en" {
+                state
+                    .events
+                    .begin_for("libjd", scheme_key, "正在重新转换 ime-jd 子方案词库…");
+                match keytao_app_core::libjd::import_package(
+                    &state.core,
+                    root,
+                    scheme_key,
+                    ids.first().map(String::as_str),
+                )
+                .await
+                {
+                    Ok(skipped) => {
+                        let msg = if skipped > 0 {
+                            format!(
+                                "已保存 {scheme_key} 的 {} 个子方案并完成 ime-jd 转换（跳过 {skipped} 条不兼容词条）",
+                                ids.len()
+                            )
+                        } else {
+                            format!("已保存 {scheme_key} 的 {} 个子方案并完成 ime-jd 转换", ids.len())
+                        };
+                        state.events.finish(true, &msg);
+                        ActionResult {
+                            ok: true,
+                            message: msg,
+                        }
+                    }
+                    Err(err) => {
+                        let msg = format!("子方案已保存但 ime-jd 转换失败：{err}");
+                        state.events.finish(false, &msg);
+                        ActionResult {
+                            ok: false,
+                            message: msg,
+                        }
+                    }
+                }
+            } else if !prefers_libjd && (is_addon || is_active) {
                 state.events.begin("deploy", "正在重新部署子方案变更…");
                 match keytao_app_core::deploy::deploy_package(&state.core, root, scheme_key).await {
                     Ok(()) => {
@@ -1491,7 +1598,60 @@ pub(crate) async fn download_scheme_package(
     .await
     {
         Ok(()) => {
-            let msg = format!("方案 {scheme_key} 下载完成，点击「启用」即可部署使用");
+            let root = &state.host.root;
+            let prefers_libjd = keytao_app_core::libjd::input_engine(root)
+                == keytao_core::engine_choice::PackageEngine::LibjdEngine;
+            if prefers_libjd && scheme_key != "easy_en" {
+                let is_active =
+                    keytao_core::engine_choice::active_package(root).as_deref() == Some(scheme_key);
+                let already_converted =
+                    keytao_app_core::libjd::imported_package_ready(&state.core, scheme_key);
+                if is_active || already_converted {
+                    state.events.begin_for(
+                        "libjd",
+                        scheme_key,
+                        &format!("正在更新 {scheme_key} 的 ime-jd 词库…"),
+                    );
+                    let convert_res = if is_active {
+                        keytao_app_core::libjd::import_package(&state.core, root, scheme_key, None)
+                            .await
+                            .map(Some)
+                    } else {
+                        keytao_app_core::libjd::refresh_package(&state.core, root, scheme_key, None)
+                            .await
+                    };
+                    return match convert_res {
+                        Ok(skipped) => {
+                            let msg = match skipped {
+                                Some(n) if n > 0 => format!(
+                                    "方案 {scheme_key} 已更新并完成 ime-jd 词库转换（跳过 {n} 条不兼容词条）"
+                                ),
+                                _ => format!("方案 {scheme_key} 已更新并完成 ime-jd 词库转换"),
+                            };
+                            state.events.finish(true, &msg);
+                            ActionResult {
+                                ok: true,
+                                message: msg,
+                            }
+                        }
+                        Err(err) => {
+                            let msg = format!("方案已下载，但 ime-jd 词库转换失败：{err}");
+                            state.events.finish(false, &msg);
+                            ActionResult {
+                                ok: false,
+                                message: msg,
+                            }
+                        }
+                    };
+                }
+                let msg = format!("方案 {scheme_key} 下载完成，点击「使用」即可自动转换 ime-jd 词库");
+                state.events.finish(true, &msg);
+                return ActionResult {
+                    ok: true,
+                    message: msg,
+                };
+            }
+            let msg = format!("方案 {scheme_key} 下载完成，点击「使用」即可部署");
             state.events.finish(true, &msg);
             ActionResult {
                 ok: true,
@@ -1687,7 +1847,21 @@ pub(crate) async fn repair_scheme_package(state: &RuntimeState, package_key: &st
         }
     };
     let normalized = package_key.strip_prefix("builtin/").unwrap_or(package_key);
-    let res = if was_active {
+    let prefers_libjd = keytao_app_core::libjd::input_engine(root)
+        == keytao_core::engine_choice::PackageEngine::LibjdEngine;
+    let res = if prefers_libjd && normalized != "easy_en" {
+        if was_active {
+            keytao_app_core::libjd::import_package(&state.core, root, normalized, None)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        } else {
+            keytao_app_core::libjd::refresh_package(&state.core, root, normalized, None)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+    } else if was_active {
         keytao_app_core::deploy::switch_package_with_schema(&state.core, root, normalized, None)
             .await
     } else {
@@ -1735,7 +1909,11 @@ pub(crate) async fn release_package_cache(
     {
         Ok(()) => ActionResult {
             ok: true,
-            message: format!("已释放 {scheme_key} 的编译缓存"),
+            message: if ime_jd {
+                format!("已释放 {scheme_key} 的 ime-jd 词典缓存")
+            } else {
+                format!("已释放 {scheme_key} 的编译缓存")
+            },
         },
         Err(err) => ActionResult {
             ok: false,
@@ -1773,10 +1951,43 @@ pub(crate) async fn remove_scheme_package(state: &RuntimeState, scheme_key: &str
 
 pub(crate) async fn import_libjd_package(state: &RuntimeState, key: &str) -> ActionResult {
     let _guard = state.install_lock.lock().await;
+    let root = &state.host.root;
+    if key == "easy_en" {
+        return ActionResult {
+            ok: false,
+            message: "Easy English 仅支持 Rime 引擎".into(),
+        };
+    }
+    #[cfg(target_os = "windows")]
+    if !state.host.uses_default_root() {
+        return ActionResult {
+            ok: false,
+            message: "Windows 仅支持在默认用户目录使用 ime-jd 引擎".into(),
+        };
+    }
+    if let Err(err) =
+        keytao_app_core::package_migration::ensure_before_write(&state.core, root).await
+    {
+        return ActionResult {
+            ok: false,
+            message: format!("准备转换失败：{err}"),
+        };
+    }
+    if keytao_app_core::libjd::input_engine(root)
+        != keytao_core::engine_choice::PackageEngine::LibjdEngine
+    {
+        if let Err(err) = keytao_app_core::libjd::set_input_engine(&state.core, root, "libjd_engine")
+        {
+            return ActionResult {
+                ok: false,
+                message: format!("切换至 ime-jd 引擎失败：{err}"),
+            };
+        }
+    }
     state
         .events
-        .begin("libjd", &format!("正在转换 {key} 为 ime-jd 词库…"));
-    match keytao_app_core::libjd::import_package(&state.core, &state.host.root, key, None).await {
+        .begin_for("libjd", key, &format!("正在转换 {key} 为 ime-jd 词库…"));
+    match keytao_app_core::libjd::import_package(&state.core, root, key, None).await {
         Ok(skipped) => {
             let msg = if skipped > 0 {
                 format!("已转换 {key} 为 ime-jd 词库（跳过 {skipped} 条不兼容词条）")

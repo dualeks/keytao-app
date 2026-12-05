@@ -285,6 +285,18 @@ if [[ -d "$RIME_LIB_DIR/rime-plugins" ]]; then
   cp -a "$RIME_LIB_DIR/rime-plugins" "$OUT_APP/Contents/Frameworks/"
 fi
 
+# Bundle libjd-engine (ime-jd) runtime + license/source notices when available
+if [[ -f "$REPO_ROOT/scripts/bundle-libjd-engine.py" ]]; then
+  LIBJD_TMP_DIR="$(mktemp -d)"
+  if python3 "$REPO_ROOT/scripts/bundle-libjd-engine.py" macos-universal "$LIBJD_TMP_DIR" "$LIBJD_TMP_DIR"; then
+    cp "$LIBJD_TMP_DIR/libjd-engine.dylib" "$OUT_APP/Contents/Frameworks/"
+    cp "$LIBJD_TMP_DIR/libjd-engine-LICENSE.txt" "$LIBJD_TMP_DIR/libjd-engine-SOURCE.txt" "$OUT_APP/Contents/Resources/"
+  else
+    echo "warning: skipped bundling libjd-engine.dylib in local dev build" >&2
+  fi
+  rm -rf "$LIBJD_TMP_DIR"
+fi
+
 # Bundle rime-data + PrivacyInfo
 if [[ -d "$VENDOR_RIME/rime-data" ]]; then
   cp -a "$VENDOR_RIME/rime-data" "$OUT_APP/Contents/Resources/rime-data"

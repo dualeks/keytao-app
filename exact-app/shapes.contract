@@ -81,6 +81,7 @@ shape AppSummary
   currentSchemaName: string
   deployWarning: string
   inputEngine: string
+  usingLibjd: bool
   engineEnabled: bool
   libjdAvailable: bool
   libjdVersion: string
@@ -192,6 +193,7 @@ shape PackageItem
   source: string
   supportsUserWords: bool
   cacheSizeLabel: string
+  imeJdCacheLabel: string
   hasUpdate: bool
   latestVersion: string
   isBuiltin: bool
@@ -224,6 +226,7 @@ shape UnifiedSchemeItem
   engine: string
   logoUri: string
   cacheSizeLabel: string
+  imeJdCacheLabel: string
   repoUrl: string
   bundledId: string
   variant: string
