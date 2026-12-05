@@ -259,8 +259,16 @@ final class KeyTaoInputController: IMKInputController {
         let modifiers = rimeModifiers(from: event.modifierFlags)
         if modifiers & rimeModifierSuper != 0 {
             // Command chords are reserved by the window system; librime never
-            // binds them on macOS.
+            // binds them on macOS. Clear prediction context so Cmd+A/V/X/Z/Enter
+            // cannot leave stale history or late ghost suggestions behind.
             if hasMarkedText && !hasComposition { commitComposition(sender) }
+            if !hasComposition {
+                keytao_clear_prediction_context()
+                if normalCandidateModel?.isPrediction == true {
+                    normalCandidateModel = nil
+                    hideCandidates()
+                }
+            }
             return false
         }
         guard !keytao_deployment_blocks_input() else {
@@ -287,6 +295,13 @@ final class KeyTaoInputController: IMKInputController {
         // prediction keys even while the placeholder owns marked text.
         if !hasComposition, keytao_key_policy_should_bypass(session, keyval, modifiers) {
             if hasMarkedText { commitComposition(sender) }
+            // Bypassed submit/edit/navigation keys (Enter, Backspace, Delete,
+            // Escape, Tab, arrows, Home/End/PageUp/PageDown) change or leave
+            // the committed tail, so clear cached prediction history and cancel
+            // any in-flight request before it can pop up a stale card.
+            if Self.clearsPredictionContextOnBypass(keyval) {
+                keytao_clear_prediction_context()
+            }
             return false
         }
 
@@ -652,19 +667,32 @@ final class KeyTaoInputController: IMKInputController {
         return model
     }
 
+    private static func clearsPredictionContextOnBypass(_ keyval: UInt32) -> Bool {
+        switch keyval {
+        case rimeKeyReturn, rimeKeyKeypadEnter, 0xff08, 0xff09, 0xff1b, 0xffff, 0xff50...0xff57:
+            return true
+        default:
+            return false
+        }
+    }
+
     private func applyCorrection(_ state: KeyTaoImeState, to client: IMKTextInput?, generation: UInt64) -> Bool {
         guard let client else { return false }
         let length = state.replaceOriginal?.utf16.count ?? state.deleteBefore
         let marked = hasMarkedText ? client.markedRange() : NSRange(location: NSNotFound, length: 0)
 
-        // Primary path: while our zero-width placeholder marked text is active,
-        // replace both the preceding erroneous tail and the marked range in one
-        // atomic `insertText` call to avoid Chromium/Electron async races.
+        // Capture and verify the erroneous tail BEFORE clearing our zero-width
+        // placeholder, because `markedRange().location` is the exact document
+        // index before the placeholder. Then clear marked text FIRST so Blink /
+        // Chromium / Electron exits composition (`HasComposition() == false`)
+        // before `insertText(_:replacementRange:)` runs — otherwise Blink
+        // ignores `replacementRange` and appends into the composition span.
+        var preVerifiedRange: NSRange?
         if hasMarkedText, let atomic = InlineCorrection.atomicRange(before: marked, length: length) {
             var lastActualLength = -1
             let resolved = InlineCorrection.resolveReplacement(
                 verifyRange: atomic.verify,
-                replaceRange: atomic.replace,
+                replaceRange: atomic.verify,
                 expected: state.replaceOriginal
             ) { range in
                 let text = client.attributedSubstring(from: range)?.string
@@ -672,22 +700,24 @@ final class KeyTaoInputController: IMKInputController {
                 return text
             }
             guard inputContextGeneration.isCurrent(generation) else { return false }
-            if let replaceRange = resolved {
-                hasComposition = false
-                lastPreeditCursor = 0
-                hasMarkedText = false
-                invalidatePanelQueries()
-                client.insertText(state.committed, replacementRange: replaceRange)
-                return true
+            if let verified = resolved {
+                preVerifiedRange = verified
+            } else {
+                NSLog("KeyTao: pre-clear inline correction mismatch marked=%@ reqLen=%ld actualLen=%ld",
+                      NSStringFromRange(marked), length, lastActualLength)
+                clearMarkedText(client: client, preserveCursorRect: true)
+                return false
             }
-            NSLog("KeyTao: atomic inline correction mismatch marked=%@ reqLen=%ld actualLen=%ld",
-                  NSStringFromRange(marked), length, lastActualLength)
         }
 
-        // Clear any remaining placeholder marked text before querying selection.
         if hasMarkedText {
             clearMarkedText(client: client, preserveCursorRect: true)
             guard inputContextGeneration.isCurrent(generation) else { return false }
+        }
+
+        if let replaceRange = preVerifiedRange {
+            client.insertText(state.committed, replacementRange: replaceRange)
+            return true
         }
 
         let selection = client.selectedRange()
@@ -747,11 +777,17 @@ final class KeyTaoInputController: IMKInputController {
               inputContextGeneration.isCurrent(generation), isActive else { return }
         let correction = model.isPrediction ? model.candidates.first : nil
         let preferAboveAnchor = correction?.replace != nil
+        var staleCorrection = false
         let anchor: NSRect? = measureKeyStage(\.clientIPC) {
             if let client, let wrong = correction?.replace, let tail = correction?.replaceTail {
                 let cursor = hasMarkedText ? client.markedRange().location : client.selectedRange().location
                 if let tailRange = InlineCorrection.range(before: NSRange(location: cursor, length: 0),
                                                           length: tail.utf16.count) {
+                    let liveTail = client.attributedSubstring(from: tailRange)?.string
+                    if !InlineCorrection.matches(actual: liveTail, expected: tail) {
+                        staleCorrection = true
+                        return nil
+                    }
                     var actualRange = NSRange(location: NSNotFound, length: 0)
                     let word = NSRange(location: tailRange.location, length: wrong.utf16.count)
                     let rect = client.firstRect(forCharacterRange: word, actualRange: &actualRange)
@@ -760,6 +796,13 @@ final class KeyTaoInputController: IMKInputController {
                 }
             }
             return cursorRect(for: client)
+        }
+        if staleCorrection {
+            if hasMarkedText && !hasComposition { clearMarkedText(client: client) }
+            keytao_clear_prediction_context()
+            normalCandidateModel = nil
+            hideCandidates()
+            return
         }
         guard let rect = anchor, inputContextGeneration.isCurrent(generation), isActive else { return }
         let panel = candidatePanel ?? CandidatePanel()
