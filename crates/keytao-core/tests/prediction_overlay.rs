@@ -607,13 +607,15 @@ fn rapid_typing_stretches_composing_delay_and_cancels_intermediate_requests() {
     let fixture = Fixture::new(Some(COMPOSING), false);
     fixture.type_code();
     fixture.key(XK_BACK_SPACE);
+    fixture.key(b'a'.into());
+    fixture.key(XK_BACK_SPACE);
     fixture.expect_no_request();
 
     let typed_at = Instant::now();
     fixture.key(b'a'.into());
     fixture.expect_no_request();
     let request = fixture.composing_request("", &smoke_fixture::WORDS[..5]);
-    assert!(request.called_at.duration_since(typed_at) >= Duration::from_millis(650));
+    assert!(request.called_at.duration_since(typed_at) >= Duration::from_millis(420));
     request.reply.send(Vec::new()).unwrap();
 }
 
@@ -623,7 +625,7 @@ fn rapid_commits_wait_for_a_pause_and_a_new_prefix_cancels_the_timer() {
     fixture.commit_word(0);
     fixture.key(b'a'.into());
     assert!(matches!(
-        fixture.requests.recv_timeout(Duration::from_millis(650)),
+        fixture.requests.recv_timeout(Duration::from_millis(500)),
         Err(RecvTimeoutError::Timeout)
     ));
     fixture.key(b'a'.into());
@@ -631,7 +633,7 @@ fn rapid_commits_wait_for_a_pause_and_a_new_prefix_cancels_the_timer() {
     let committed_at = Instant::now();
     fixture.commit_word(0);
     let request = fixture.request("甲乙甲");
-    assert!(request.called_at.duration_since(committed_at) >= Duration::from_millis(550));
+    assert!(request.called_at.duration_since(committed_at) >= Duration::from_millis(380));
     request.reply.send(Vec::new()).unwrap();
 }
 
@@ -650,7 +652,7 @@ fn composing_prediction_delays_raw_snapshot_and_appends_distinct_cloud_candidate
     assert_eq!(native.preedit, "組字");
     assert_eq!(native.cloud_start, None);
     let request = fixture.composing_request("", &smoke_fixture::WORDS[..5]);
-    assert!(request.called_at.duration_since(typed_at) >= Duration::from_millis(250));
+    assert!(request.called_at.duration_since(typed_at) >= Duration::from_millis(150));
 
     let state = fixture.publish_state(
         request,

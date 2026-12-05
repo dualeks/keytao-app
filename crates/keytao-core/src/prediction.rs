@@ -72,7 +72,7 @@ impl Default for PredictionSettings {
             enabled: false,
             composing: true,
             trigger: PredictionTrigger::Auto,
-            delay_ms: 350,
+            delay_ms: 250,
             digit_select: false,
             context_chars: 24,
         }
@@ -125,13 +125,13 @@ mod runtime {
             return base_delay_ms;
         }
         match kind {
-            RequestKind::PostCommit if fast_typing => base_delay_ms.max(550),
+            RequestKind::PostCommit if fast_typing => base_delay_ms.max(380),
             RequestKind::PostCommit => base_delay_ms,
             RequestKind::Composing if fast_typing => {
-                base_delay_ms.saturating_add(250).clamp(650, 2000)
+                base_delay_ms.saturating_add(150).clamp(420, 2000)
             }
-            RequestKind::Composing => base_delay_ms.saturating_add(100).min(2000),
-            RequestKind::CandidateNavigation => base_delay_ms.min(250),
+            RequestKind::Composing => base_delay_ms,
+            RequestKind::CandidateNavigation => base_delay_ms.min(200),
         }
     }
 
@@ -241,8 +241,8 @@ mod runtime {
         }
 
         fn is_fast_typing(&self, now: Instant) -> bool {
-            self.recent_input.iter().rev().nth(2).is_some_and(|third| {
-                now.saturating_duration_since(*third) <= Duration::from_millis(650)
+            self.recent_input.iter().rev().nth(3).is_some_and(|fourth| {
+                now.saturating_duration_since(*fourth) <= Duration::from_millis(450)
             })
         }
 
@@ -632,15 +632,15 @@ mod runtime {
     #[test]
     fn prediction_delay_adapts_to_request_kind_and_cadence() {
         use RequestKind::*;
-        assert_eq!(effective_delay_ms(350, PostCommit, false), 350);
-        assert_eq!(effective_delay_ms(350, PostCommit, true), 550);
+        assert_eq!(effective_delay_ms(250, PostCommit, false), 250);
+        assert_eq!(effective_delay_ms(250, PostCommit, true), 380);
         assert_eq!(effective_delay_ms(900, PostCommit, true), 900);
-        assert_eq!(effective_delay_ms(350, Composing, false), 450);
-        assert_eq!(effective_delay_ms(350, Composing, true), 650);
-        assert_eq!(effective_delay_ms(700, Composing, true), 950);
-        assert_eq!(effective_delay_ms(1900, Composing, false), 2000);
+        assert_eq!(effective_delay_ms(250, Composing, false), 250);
+        assert_eq!(effective_delay_ms(250, Composing, true), 420);
+        assert_eq!(effective_delay_ms(700, Composing, true), 850);
+        assert_eq!(effective_delay_ms(1900, Composing, false), 1900);
         assert_eq!(effective_delay_ms(1900, Composing, true), 2000);
-        assert_eq!(effective_delay_ms(350, CandidateNavigation, true), 250);
+        assert_eq!(effective_delay_ms(250, CandidateNavigation, true), 200);
         assert_eq!(effective_delay_ms(150, CandidateNavigation, false), 150);
         assert_eq!(effective_delay_ms(0, PostCommit, true), 0);
         assert_eq!(effective_delay_ms(20, Composing, true), 20);
@@ -649,22 +649,23 @@ mod runtime {
 
     #[cfg(test)]
     #[test]
-    fn prediction_cadence_counts_three_recent_events_and_resets() {
+    fn prediction_cadence_counts_four_recent_events_and_resets() {
         let mut context = Context::default();
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
         context.record_input(at(0));
+        context.record_input(at(150));
         context.record_input(at(300));
         assert!(!context.is_fast_typing(at(300)));
-        context.record_input(at(650));
-        assert!(context.is_fast_typing(at(650)));
-        assert!(!context.is_fast_typing(at(651)));
-        context.record_input(at(700));
-        context.record_input(at(800));
+        context.record_input(at(450));
+        assert!(context.is_fast_typing(at(450)));
+        assert!(!context.is_fast_typing(at(451)));
+        context.record_input(at(500));
+        context.record_input(at(550));
         assert_eq!(context.recent_input.len(), 4);
-        assert!(context.is_fast_typing(at(800)));
+        assert!(context.is_fast_typing(at(550)));
         context.clear();
-        assert!(!context.is_fast_typing(at(800)));
+        assert!(!context.is_fast_typing(at(550)));
     }
 
     #[cfg(test)]
