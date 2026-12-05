@@ -62,29 +62,172 @@ Future<void> showThemeEditorDialog(
     return AppDialog(
       title: '编辑主题',
       animation: animation,
-      constraints: const BoxConstraints(maxWidth: 1200, maxHeight: 900),
+      constraints: const BoxConstraints(maxWidth: 1200, maxHeight: 920),
       scrollable: false,
       actions: [close],
       child: SizedBox(
         width: 1120,
-        height: (MediaQuery.sizeOf(context).height - 200).clamp(240, 720),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 8,
-          children: [
-            ThemeLibrarySection(controller: controller),
-            Expanded(child: ThemeEditorSection(controller: controller)),
-          ],
-        ),
+        height: (MediaQuery.sizeOf(context).height - 172).clamp(260, 800),
+        child: _DesktopThemeEditorDialogBody(controller: controller),
       ),
     );
   },
 );
 
+class _DesktopThemeEditorDialogBody extends StatefulWidget {
+  const _DesktopThemeEditorDialogBody({required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<_DesktopThemeEditorDialogBody> createState() =>
+      _DesktopThemeEditorDialogBodyState();
+}
+
+class _DesktopThemeEditorDialogBodyState
+    extends State<_DesktopThemeEditorDialogBody> {
+  bool _libraryExpanded = false;
+  String? _themeName;
+
+  void _onThemeNameChanged(String? name) {
+    final trimmed = name?.trim();
+    final next = trimmed == null || trimmed.isEmpty ? null : trimmed;
+    if (next == _themeName || !mounted) return;
+    setState(() => _themeName = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final accent = ChromeAccent.of(context);
+    final disabledAnimations = MediaQuery.disableAnimationsOf(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: palette.ground,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: _libraryExpanded
+                  ? Color.lerp(palette.hairline, accent, 0.35)!
+                  : palette.hairline,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FTappable(
+                key: const ValueKey('theme-library-toggle'),
+                semanticsLabel: _libraryExpanded ? '收起主题库' : '展开主题库',
+                onPress: () =>
+                    setState(() => _libraryExpanded = !_libraryExpanded),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      Icon(AppIcons.palette, size: 15, color: palette.muted),
+                      Text(
+                        '当前主题',
+                        style: context.theme.typography.body.xs.copyWith(
+                          color: palette.muted,
+                        ),
+                      ),
+                      Flexible(
+                        child: Text(
+                          _themeName ?? '主题库',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.theme.typography.body.sm.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: palette.ink,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        _libraryExpanded ? '收起主题库' : '切换主题库',
+                        style: context.theme.typography.body.xs.copyWith(
+                          color: palette.muted,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      Icon(
+                        _libraryExpanded
+                            ? AppIcons.chevronUp
+                            : AppIcons.chevronDown,
+                        size: 15,
+                        color: palette.muted,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              AnimatedSize(
+                duration: disabledAnimations
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: _libraryExpanded
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Divider(
+                            height: 1,
+                            thickness: 1,
+                            color: palette.hairline,
+                          ),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 268),
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.fromLTRB(
+                                12,
+                                10,
+                                12,
+                                12,
+                              ),
+                              child: ThemeLibrarySection(
+                                controller: widget.controller,
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ThemeEditorSection(
+            controller: widget.controller,
+            onThemeNameChanged: _onThemeNameChanged,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class ThemeEditorSection extends StatefulWidget {
-  const ThemeEditorSection({super.key, required this.controller, this.header});
+  const ThemeEditorSection({
+    super.key,
+    required this.controller,
+    this.header,
+    this.onThemeNameChanged,
+  });
   final AppController controller;
   final Widget? header;
+  final ValueChanged<String?>? onThemeNameChanged;
 
   @override
   State<ThemeEditorSection> createState() => _ThemeEditorSectionState();
@@ -168,6 +311,13 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     _draft = null;
     _textDrafts.clear();
     _loadFontWeights();
+    final meta = _source['meta'];
+    final name = meta is Map ? meta['name'] as String? : null;
+    if (widget.onThemeNameChanged case final onThemeNameChanged?) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) onThemeNameChanged(name);
+      });
+    }
   }
 
   void _loadFontWeights() {
@@ -637,6 +787,10 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
             ],
           )
         : _row(label, control, trailing: reset);
+    final rowPadding = EdgeInsets.symmetric(
+      horizontal: compact ? 6 : 10,
+      vertical: compact ? 4 : 6,
+    );
     return KeyedSubtree(
       key: ValueKey(('theme-control', path)),
       child: supported
@@ -657,13 +811,37 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
                   },
                   child: Builder(
                     key: const ValueKey('theme-field-focus'),
-                    builder: (_) =>
-                        themePreviewOutline(row, _highlightPath == path),
+                    builder: (context) {
+                      final highlighted = _highlightPath == path;
+                      final accent = ChromeAccent.of(context);
+                      return AnimatedContainer(
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 120),
+                        curve: Curves.easeOut,
+                        padding: rowPadding,
+                        decoration: BoxDecoration(
+                          color: highlighted
+                              ? accent.withValues(alpha: 0.08)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: highlighted
+                                ? accent.withValues(alpha: 0.36)
+                                : Colors.transparent,
+                          ),
+                        ),
+                        child: row,
+                      );
+                    },
                   ),
                 ),
               ),
             )
-          : FTooltip(tipBuilder: (_, _) => const Text('本平台不支持'), child: row),
+          : FTooltip(
+              tipBuilder: (_, _) => const Text('本平台不支持'),
+              child: Padding(padding: rowPadding, child: row),
+            ),
     );
   }
 
@@ -734,7 +912,10 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
       ),
     );
     return colorAlpha
-        ? _row(label, slider)
+        ? Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: _row(label, slider),
+          )
         : _field(label, path, slider, compact: compact);
   }
 
@@ -1095,17 +1276,28 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
 
   Widget _color(String label, String path, {required bool showValue}) {
     final value = _colorValue(path);
+    final compactChipSize = context.platformVariant.touch ? 44.0 : 34.0;
     Widget trigger(VoidCallback? open) => FTooltip(
       tipBuilder: (_, _) => Text('$label $value'),
       child: FButton(
-        variant: FButtonVariant.ghost,
+        variant: FButtonVariant.outline,
+        size: FButtonSizeVariant.sm,
         mainAxisSize: MainAxisSize.min,
         style: showValue
-            ? const FButtonStyleDelta.context()
-            : const FButtonStyleDelta.delta(
+            ? const FButtonStyleDelta.delta(
                 contentStyle: FButtonContentStyleDelta.delta(
-                  constraints: BoxConstraints.tightFor(width: 44, height: 44),
-                  padding: EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
+                  padding: EdgeInsetsGeometryDelta.value(
+                    EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  ),
+                ),
+              )
+            : FButtonStyleDelta.delta(
+                contentStyle: FButtonContentStyleDelta.delta(
+                  constraints: BoxConstraints.tightFor(
+                    width: compactChipSize,
+                    height: compactChipSize,
+                  ),
+                  padding: const EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
                 ),
               ),
         onPress: open,
@@ -1114,12 +1306,12 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           value: value,
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            spacing: 6,
+            spacing: 7,
             children: [
-              ThemeColorSwatch(value: value, size: 20),
+              ThemeColorSwatch(value: value, size: 18),
               if (showValue)
                 SizedBox(
-                  width: 76,
+                  width: 72,
                   child: Text(
                     value.isEmpty ? '默认' : value,
                     maxLines: 1,
@@ -1187,20 +1379,25 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
       return [from.first, if (count == 3) from[from.length ~/ 2], from.last];
     }
 
+    final swatchSize = context.platformVariant.touch ? 44.0 : 34.0;
     Widget swatch(int index, VoidCallback? open) => FButton(
-      variant: FButtonVariant.ghost,
+      variant: FButtonVariant.outline,
+      size: FButtonSizeVariant.sm,
       mainAxisSize: MainAxisSize.min,
-      style: const FButtonStyleDelta.delta(
+      style: FButtonStyleDelta.delta(
         contentStyle: FButtonContentStyleDelta.delta(
-          constraints: BoxConstraints.tightFor(width: 44, height: 44),
-          padding: EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
+          constraints: BoxConstraints.tightFor(
+            width: swatchSize,
+            height: swatchSize,
+          ),
+          padding: const EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
         ),
       ),
       onPress: open,
       child: Semantics(
         label: '选择$label ${index + 1}',
         value: stops[index],
-        child: ThemeColorSwatch(value: stops[index], size: 20),
+        child: ThemeColorSwatch(value: stops[index], size: 18),
       ),
     );
     List<String> withStop(int index, String color) =>
@@ -1274,15 +1471,15 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
   Widget _colors(Map<String, String> fields) => LayoutBuilder(
     builder: (context, constraints) {
       final columns = constraints.maxWidth >= 300 ? 2 : 1;
-      final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
+      final width = (constraints.maxWidth - (columns - 1) * 8) / columns;
       return Wrap(
-        spacing: 12,
+        spacing: 8,
         runSpacing: 2,
         children: [
           for (final entry in fields.entries)
             SizedBox(
               width: width,
-              child: _color(entry.value, entry.key, showValue: width >= 260),
+              child: _color(entry.value, entry.key, showValue: width >= 268),
             ),
         ],
       );
@@ -1294,9 +1491,9 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
       final columns = !_controller.isMobile && constraints.maxWidth >= 640
           ? 2
           : 1;
-      final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
+      final width = (constraints.maxWidth - (columns - 1) * 8) / columns;
       return Wrap(
-        spacing: 12,
+        spacing: 8,
         runSpacing: 2,
         children: [
           for (final child in children) SizedBox(width: width, child: child),
@@ -1305,37 +1502,133 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     },
   );
 
-  Widget _group(String id, String title, List<Widget> children) => FAccordion(
-    key: ValueKey(('theme-group', id)),
-    control: FAccordionControl.lifted(
-      expanded: (_) => _expandedGroups[id] ?? false,
-      onChange: (_, expanded) => setState(() {
-        _openingGroup = null;
-        _expandedGroups[id] = expanded;
-      }),
-    ),
-    style: FAccordionStyleDelta.delta(
-      motion: _openingGroup == id
-          ? const FAccordionMotionDelta.delta(expandDuration: Duration.zero)
-          : null,
-      titlePadding: EdgeInsetsGeometryDelta.value(
-        EdgeInsets.symmetric(vertical: context.platformVariant.touch ? 12 : 8),
+  Widget _sectionCard({
+    required String title,
+    required List<Widget> children,
+  }) {
+    final palette = AppPalette.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: palette.ground,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: palette.hairline),
       ),
-      childPadding: const EdgeInsetsGeometryDelta.value(
-        EdgeInsets.only(bottom: 4),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 9, 14, 8),
+            decoration: BoxDecoration(
+              color: palette.surface.withValues(alpha: 0.45),
+              border: Border(bottom: BorderSide(color: palette.hairline)),
+            ),
+            child: Text(
+              title,
+              style: context.theme.typography.body.xs.copyWith(
+                color: palette.muted,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.3,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < children.length; i++) ...[
+                  if (i > 0)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Divider(
+                        height: 1,
+                        thickness: 1,
+                        color: palette.hairline.withValues(alpha: 0.55),
+                      ),
+                    ),
+                  children[i],
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
-    ),
-    children: [
-      FAccordionItem(
-        title: Text(title, style: context.theme.typography.body.sm),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 2,
-          children: children,
+    );
+  }
+
+  Widget _group(String id, String title, List<Widget> children) {
+    final palette = AppPalette.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: palette.ground,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: palette.hairline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: FAccordion(
+        key: ValueKey(('theme-group', id)),
+        control: FAccordionControl.lifted(
+          expanded: (_) => _expandedGroups[id] ?? false,
+          onChange: (_, expanded) => setState(() {
+            _openingGroup = null;
+            _expandedGroups[id] = expanded;
+          }),
         ),
+        style: FAccordionStyleDelta.delta(
+          dividerStyle: const FDividerStyleDelta.delta(
+            color: Colors.transparent,
+          ),
+          motion: _openingGroup == id
+              ? const FAccordionMotionDelta.delta(expandDuration: Duration.zero)
+              : null,
+          titlePadding: EdgeInsetsGeometryDelta.value(
+            EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: context.platformVariant.touch ? 12 : 10,
+            ),
+          ),
+          childPadding: const EdgeInsetsGeometryDelta.value(
+            EdgeInsets.fromLTRB(4, 0, 4, 6),
+          ),
+        ),
+        children: [
+          FAccordionItem(
+            title: Text(
+              title,
+              style: context.theme.typography.body.sm.copyWith(
+                fontWeight: FontWeight.w600,
+                color: palette.ink,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Divider(
+                  height: 1,
+                  thickness: 1,
+                  color: palette.hairline.withValues(alpha: 0.7),
+                ),
+                const SizedBox(height: 4),
+                for (var i = 0; i < children.length; i++) ...[
+                  if (i > 0)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Divider(
+                        height: 1,
+                        thickness: 1,
+                        color: palette.hairline.withValues(alpha: 0.55),
+                      ),
+                    ),
+                  children[i],
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
-    ],
-  );
+    );
+  }
 
   void _switchTab(bool mobile) {
     if (_mobile == mobile) return;
@@ -1360,115 +1653,181 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
         ],
       );
     }
-    final settings = [
-      _row(
-        '外观',
-        _select<UiColorSchemeDto>(
-          '外观',
-          UiColorSchemeDto.values.byName(_snapshot!['colorScheme'] as String),
-          const {
-            UiColorSchemeDto.auto: '自动',
-            UiColorSchemeDto.light: '浅色',
-            UiColorSchemeDto.dark: '深色',
-          },
-          _enabled
-              ? (value) => ThemeReveal.run(
-                  context,
-                  () => _perform(
-                    () => _controller.setThemeEditorColorScheme(value),
-                  ),
-                )
-              : null,
-        ),
-        trailing: _reset(
-          '外观',
-          _enabled
-              ? () => ThemeReveal.run(
-                  context,
-                  () => _perform(
-                    () => _controller.setThemeEditorColorScheme(null),
-                  ),
-                )
-              : null,
-        ),
-      ),
-      _row(
-        '编辑目标',
-        _select<String>(
-          '编辑目标',
-          _target,
-          {
-            for (final entry in const {'light': '浅色', 'dark': '深色'}.entries)
-              if (!_disabledTargets.contains(entry.key)) entry.key: entry.value,
-          },
-          _canPreview
-              ? (value) => setState(() {
-                  _cancelPreview();
-                  _target = value;
-                  _draft = null;
-                  _loadFontWeights();
-                })
-              : null,
-        ),
-      ),
-      if (_working) const FProgress(),
-    ];
+    final colorSchemeSelect = _select<UiColorSchemeDto>(
+      '外观',
+      UiColorSchemeDto.values.byName(_snapshot!['colorScheme'] as String),
+      const {
+        UiColorSchemeDto.auto: '自动',
+        UiColorSchemeDto.light: '浅色',
+        UiColorSchemeDto.dark: '深色',
+      },
+      _enabled
+          ? (value) => ThemeReveal.run(
+              context,
+              () => _perform(
+                () => _controller.setThemeEditorColorScheme(value),
+              ),
+            )
+          : null,
+    );
+    final colorSchemeReset = _reset(
+      '外观',
+      _enabled
+          ? () => ThemeReveal.run(
+              context,
+              () => _perform(
+                () => _controller.setThemeEditorColorScheme(null),
+              ),
+            )
+          : null,
+    );
+    final targetSelect = _select<String>(
+      '编辑目标',
+      _target,
+      {
+        for (final entry in const {'light': '浅色', 'dark': '深色'}.entries)
+          if (!_disabledTargets.contains(entry.key)) entry.key: entry.value,
+      },
+      _canPreview
+          ? (value) => setState(() {
+              _cancelPreview();
+              _target = value;
+              _draft = null;
+              _loadFontWeights();
+            })
+          : null,
+    );
     if (_controller.isMobile) {
-      return _mobileEditor(settings);
+      return _mobileEditor([
+        _row('外观', colorSchemeSelect, trailing: colorSchemeReset),
+        _row('编辑目标', targetSelect),
+        if (_working) const FProgress(),
+      ]);
     }
     final palette = AppPalette.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final accent = ChromeAccent.of(context);
+    final platformToggle = Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: palette.hairline),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 2,
+        children: [
+          for (final (mobile, title) in const [(false, 'PC'), (true, '移动端')])
+            FTappable(
+              onPress: _mobile == mobile ? null : () => _switchTab(mobile),
+              child: AnimatedContainer(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 120),
+                curve: Curves.easeOut,
+                height: 28,
+                constraints: const BoxConstraints(minWidth: 74),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: _mobile == mobile
+                      ? Color.alphaBlend(
+                          accent.withValues(alpha: 0.14),
+                          palette.controlSurface,
+                        )
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: _mobile == mobile
+                        ? Color.lerp(palette.hairline, accent, 0.42)!
+                        : Colors.transparent,
+                  ),
+                ),
+                child: Text(
+                  title,
+                  style: context.theme.typography.body.sm.copyWith(
+                    fontWeight: _mobile == mobile
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                    color: _mobile == mobile ? palette.ink : palette.muted,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    final appearanceItem = Row(
+      mainAxisSize: MainAxisSize.min,
       spacing: 6,
       children: [
-        ...settings,
-        // Segmented PC / 移动端 switcher without TabBarView's horizontal PageView
-        // so focusing or scrolling controls never causes horizontal tab jitter.
+        Text(
+          '外观',
+          style: context.theme.typography.body.xs.copyWith(
+            color: palette.muted,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        SizedBox(width: 104, child: colorSchemeSelect),
+        colorSchemeReset,
+      ],
+    );
+    final targetItem = Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 6,
+      children: [
+        Text(
+          '编辑目标',
+          style: context.theme.typography.body.xs.copyWith(
+            color: palette.muted,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        SizedBox(width: 96, child: targetSelect),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
         Container(
-          padding: const EdgeInsets.all(3),
+          key: const ValueKey('theme-editor-desktop-toolbar'),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           decoration: BoxDecoration(
             color: palette.ground,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: palette.hairline),
           ),
-          child: Row(
-            spacing: 4,
-            children: [
-              for (final (mobile, title) in const [(false, 'PC'), (true, '移动端')])
-                Expanded(
-                  child: FTappable(
-                    onPress: _mobile == mobile ? null : () => _switchTab(mobile),
-                    child: Container(
-                      height: 30,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: _mobile == mobile
-                            ? palette.surface
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(7),
-                        border: Border.all(
-                          color: _mobile == mobile
-                              ? palette.hairline
-                              : Colors.transparent,
-                        ),
+          child: LayoutBuilder(
+            builder: (context, constraints) => constraints.maxWidth >= 600
+                ? Row(
+                    spacing: 12,
+                    children: [
+                      platformToggle,
+                      Container(
+                        width: 1,
+                        height: 20,
+                        color: palette.hairline,
                       ),
-                      child: Text(
-                        title,
-                        style: context.theme.typography.body.sm.copyWith(
-                          fontWeight: _mobile == mobile
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                          color: _mobile == mobile
-                              ? palette.ink
-                              : palette.muted,
-                        ),
+                      appearanceItem,
+                      Container(
+                        width: 1,
+                        height: 20,
+                        color: palette.hairline,
                       ),
-                    ),
+                      targetItem,
+                      const Spacer(),
+                    ],
+                  )
+                : Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [platformToggle, appearanceItem, targetItem],
                   ),
-                ),
-            ],
           ),
         ),
+        if (_working) const FProgress(),
         Expanded(child: _tabContent(_mobile)),
         if (_error case final error?) ErrorMessage(error),
       ],
@@ -1543,72 +1902,118 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
 
   Widget _controls(bool mobile) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: 2,
+    spacing: 10,
     children: [
       if (mobile) ...[
-        _backgroundImage('mobile.keyboard.backgroundImage'),
-        _slider(
-          '背景不透明度',
-          'mobile.keyboard.backgroundOpacity',
-          0,
-          100,
-          100,
-          scale: true,
+        _sectionCard(
+          title: '键盘背景与纹理',
+          children: [
+            _backgroundImage('mobile.keyboard.backgroundImage'),
+            _slider(
+              '背景不透明度',
+              'mobile.keyboard.backgroundOpacity',
+              0,
+              100,
+              100,
+              scale: true,
+            ),
+            _color('键盘背景', 'mobile.keyboard.background', showValue: true),
+            _gradient(
+              '键盘渐变',
+              '键盘渐变方向',
+              'mobile.keyboard',
+              enabled:
+                  (_value('mobile.keyboard.backgroundImage') as String? ?? '')
+                      .isEmpty,
+            ),
+            _choice('键盘纹理', 'mobile.keyboard.backgroundTexture', const {
+              'none': '无',
+              'grain': '颗粒',
+              'dots': '点阵',
+              'grid': '方格',
+              'scanlines': '横纹',
+            }),
+            if (_value('mobile.keyboard.backgroundTexture') != null) ...[
+              _color(
+                '纹理颜色',
+                'mobile.keyboard.backgroundTextureColor',
+                showValue: true,
+              ),
+              _slider(
+                '纹理缩放',
+                'mobile.keyboard.backgroundTextureScale',
+                50,
+                200,
+                15,
+                scale: true,
+                fallback: 1,
+              ),
+            ],
+          ],
         ),
-        _color('键盘背景', 'mobile.keyboard.background', showValue: true),
-        _gradient(
-          '键盘渐变',
-          '键盘渐变方向',
-          'mobile.keyboard',
-          enabled: (_value('mobile.keyboard.backgroundImage') as String? ?? '')
-              .isEmpty,
+        _sectionCard(
+          title: '全局与按键基础',
+          children: [
+            _colors(const {
+              'common.accentColor': '强调色',
+              'common.backgroundColor': '应用背景色',
+            }),
+            _slider('圆角', 'common.cornerRadius', 0, 28, 28),
+            _colors(const {
+              'mobile.keyboard.key.background': '按键底色',
+              'mobile.keyboard.key.foreground': '按键字色',
+              'mobile.keyboard.key.hintForeground': '提示字色',
+            }),
+            _compactRows([
+              _slider('按键圆角', 'mobile.keyboard.key.cornerRadius', 0, 24, 24),
+              _slider(
+                '按键字号',
+                'mobile.keyboard.key.fontScale',
+                80,
+                130,
+                50,
+                scale: true,
+              ),
+            ]),
+          ],
         ),
-        _choice('键盘纹理', 'mobile.keyboard.backgroundTexture', const {
-          'none': '无',
-          'grain': '颗粒',
-          'dots': '点阵',
-          'grid': '方格',
-          'scanlines': '横纹',
-        }),
-        if (_value('mobile.keyboard.backgroundTexture') != null) ...[
-          _color(
-            '纹理颜色',
-            'mobile.keyboard.backgroundTextureColor',
-            showValue: true,
-          ),
-          _slider(
-            '纹理缩放',
-            'mobile.keyboard.backgroundTextureScale',
-            50,
-            200,
-            15,
-            scale: true,
-            fallback: 1,
-          ),
-        ],
       ] else ...[
-        _choice('背景材质', 'pc.panel.material', const {
-          'flat': '普通',
-          'frosted': '磨砂玻璃',
-          'liquid': '液态玻璃',
-        }),
-        _backgroundImage('pc.panel.backgroundImage'),
-        _color('面板背景', 'pc.panel.background', showValue: true),
-        _slider(
-          '背景不透明度',
-          'pc.panel.background',
-          0,
-          100,
-          100,
-          scale: true,
-          colorAlpha: true,
+        _sectionCard(
+          title: '背景与材质',
+          children: [
+            _choice('背景材质', 'pc.panel.material', const {
+              'flat': '普通',
+              'frosted': '磨砂玻璃',
+              'liquid': '液态玻璃',
+            }),
+            _backgroundImage('pc.panel.backgroundImage'),
+            _color('面板背景', 'pc.panel.background', showValue: true),
+            _slider(
+              '背景不透明度',
+              'pc.panel.background',
+              0,
+              100,
+              100,
+              scale: true,
+              colorAlpha: true,
+            ),
+          ],
+        ),
+        _sectionCard(
+          title: '全局与布局',
+          children: [
+            _colors(const {
+              'common.accentColor': '强调色',
+              'common.backgroundColor': '应用背景色',
+            }),
+            _slider('圆角', 'common.cornerRadius', 0, 28, 28),
+            _choice('方向', 'pc.panel.orientation', const {
+              'horizontal': '横排',
+              'vertical': '竖排',
+            }),
+          ],
         ),
       ],
-      _colors(const {
-        'common.accentColor': '强调色',
-        'common.backgroundColor': '应用背景色',
-      }),
-      _slider('圆角', 'common.cornerRadius', 0, 28, 28),
       _group(mobile ? 'mobile.font' : 'pc.font', '字体', [
         _fontFamily(),
         _fontWeight(),
@@ -1623,10 +2028,6 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           ]),
       ]),
       if (!mobile) ...[
-        _choice('方向', 'pc.panel.orientation', const {
-          'horizontal': '横排',
-          'vertical': '竖排',
-        }),
         _group('pc.panel', '面板', [
           _colors(const {'pc.panel.borderColor': '面板边框'}),
           _compactRows([
@@ -1689,22 +2090,6 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           ]),
         ]),
       ] else ...[
-        _colors(const {
-          'mobile.keyboard.key.background': '按键底色',
-          'mobile.keyboard.key.foreground': '按键字色',
-          'mobile.keyboard.key.hintForeground': '提示字色',
-        }),
-        _compactRows([
-          _slider('按键圆角', 'mobile.keyboard.key.cornerRadius', 0, 24, 24),
-          _slider(
-            '按键字号',
-            'mobile.keyboard.key.fontScale',
-            80,
-            130,
-            50,
-            scale: true,
-          ),
-        ]),
         _group('mobile.keyTypes', '功能键', [
           _colors({
             for (final entry in _keyTypes.entries) ...{
@@ -1967,13 +2352,52 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           child: _controls(mobile),
         ),
       );
-      return constraints.maxWidth >= 900
+      final palette = AppPalette.of(context);
+      final sideBySide = constraints.maxWidth >= 760;
+      final previewWidth = constraints.maxWidth >= 920 ? 360.0 : 300.0;
+      return sideBySide
           ? Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 16,
+              spacing: 12,
               children: [
                 Expanded(child: stableControls),
-                SizedBox(width: 360, child: RepaintBoundary(child: preview)),
+                Container(
+                  width: previewWidth,
+                  decoration: BoxDecoration(
+                    color: palette.ground,
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: palette.hairline),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(14, 9, 14, 8),
+                        decoration: BoxDecoration(
+                          color: palette.surface.withValues(alpha: 0.45),
+                          border: Border(
+                            bottom: BorderSide(color: palette.hairline),
+                          ),
+                        ),
+                        child: Text(
+                          '实时预览',
+                          style: context.theme.typography.body.xs.copyWith(
+                            color: palette.muted,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: RepaintBoundary(child: preview),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             )
           : Column(
