@@ -336,6 +336,7 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     super.initState();
     _mobile = _controller.isMobile;
     _settings = _controller.uiSettings;
+    _previewEmbedded = _settings?.effectiveEmbeddedComposition ?? false;
     _storageReady = _ready;
     _target = _settings?.effectiveColorScheme == EffectiveColorSchemeDto.dark
         ? 'dark'
@@ -356,6 +357,9 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
     if (!identical(_settings, _controller.uiSettings) ||
         _storageReady != _ready) {
       _settings = _controller.uiSettings;
+      if (_settings != null) {
+        _previewEmbedded = _settings!.effectiveEmbeddedComposition;
+      }
       _storageReady = _ready;
       _pending = true;
     }
@@ -2134,7 +2138,8 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
           _compactRows([
             _slider('边框宽度', 'pc.candidate.borderWidth', 0, 3, 6),
             _slider('高亮圆角', 'pc.candidate.cornerRadius', 0, 24, 24),
-            _slider('候选内间距', 'pc.candidate.paddingX', 0, 28, 28),
+            _slider('候选左右内间距', 'pc.candidate.paddingX', 0, 28, 28),
+            _slider('候选上下内间距', 'pc.candidate.paddingY', 0, 24, 24),
             _toggle('竖排高亮等宽', 'pc.candidate.verticalFullWidth'),
             _toggle('显示候选分隔线', 'pc.candidate.separatorVisible'),
           ]),
@@ -2160,7 +2165,16 @@ class _ThemeEditorSectionState extends State<ThemeEditorSection> {
                     '翻页预览模式',
                     _previewEmbedded,
                     const {false: '非内嵌', true: '内嵌'},
-                    (value) => setState(() => _previewEmbedded = value),
+                    (value) {
+                      setState(() => _previewEmbedded = value);
+                      if (!_controller.isMobile &&
+                          _controller.canSaveTheme &&
+                          !(_controller.uiSettings?.hideCandidatePanel ??
+                              false) &&
+                          _controller.uiSettings?.embeddedComposition != value) {
+                        unawaited(_controller.saveEmbedded(value));
+                      }
+                    },
                   ),
                 ),
               ],

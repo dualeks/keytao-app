@@ -504,11 +504,9 @@ pub fn duplicate_theme(theme_path: &Path, id: &str) -> Result<String, String> {
         id.trim_start_matches("keytao.").trim_start_matches("my.")
     );
     let next = unused_copy_id(theme_path, &base)?;
+    let name = unused_copy_name(theme_path, source.name())?;
     source.value["meta"]["id"] = json!(next);
-    source.value["meta"]["name"] = json!(format!(
-        "{}（副本）",
-        source.name().graphemes(true).take(60).collect::<String>()
-    ));
+    source.value["meta"]["name"] = json!(name);
     let source =
         crate::source::parse_theme_source_json(&crate::share::canonical_json(&source.value)?)?;
     save_library_source(theme_path, &source)?;
@@ -867,7 +865,9 @@ pub fn update_theme_editor(
     let changed = canonical_source_json(&source)? != canonical_source_json(&next)?;
     if changed && is_built_in(source.id()) {
         let id = unused_copy_id(theme_path, &format!("my.{}", &source.id()[7..]))?;
+        let name = unused_copy_name(theme_path, source.name())?;
         next.value["meta"]["id"] = json!(id);
+        next.value["meta"]["name"] = json!(name);
         next = parse_source_value(next.value)?;
     }
     if changed {
@@ -1326,7 +1326,9 @@ pub(crate) fn write_source_settings(
             });
         if changed {
             let id = unused_copy_id(theme_path, &format!("my.{}", &source.id()[7..]))?;
+            let name = unused_copy_name(theme_path, original.name())?;
             source.value["meta"]["id"] = json!(id);
+            source.value["meta"]["name"] = json!(name);
             source = parse_source_value(source.value)?;
         } else {
             source = original;
@@ -1523,6 +1525,47 @@ fn unused_copy_id(theme_path: &Path, id: &str) -> Result<String, String> {
             Ok(_) => (),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(copy),
             Err(error) => return Err(format!("Inspect theme copy id: {error}")),
+        }
+    }
+    unreachable!()
+}
+
+fn strip_copy_number_suffix(name: &str) -> &str {
+    let trimmed = name
+        .trim()
+        .trim_end_matches("（副本）")
+        .trim_end_matches(" (copy)")
+        .trim_end();
+    if let Some((prefix, suffix)) = trimmed.rsplit_once(' ') {
+        if !prefix.is_empty()
+            && !suffix.is_empty()
+            && suffix.bytes().all(|b| b.is_ascii_digit())
+            && suffix.parse::<u64>().is_ok_and(|n| n >= 2)
+        {
+            return prefix.trim_end();
+        }
+    }
+    trimmed
+}
+
+fn unused_copy_name(theme_path: &Path, original_name: &str) -> Result<String, String> {
+    let existing: std::collections::HashSet<String> = installed_sources(theme_path)?
+        .into_iter()
+        .map(|source| source.name().to_string())
+        .collect();
+    let base = strip_copy_number_suffix(original_name);
+    let base = if base.is_empty() {
+        original_name.trim()
+    } else {
+        base
+    };
+    for n in 2u64.. {
+        let suffix = format!(" {n}");
+        let max_base = 64usize.saturating_sub(suffix.len());
+        let truncated: String = base.graphemes(true).take(max_base).collect();
+        let candidate = format!("{}{suffix}", truncated.trim_end());
+        if !existing.contains(&candidate) {
+            return Ok(candidate);
         }
     }
     unreachable!()
@@ -2874,6 +2917,13 @@ pub(crate) mod tests {
                 .id(),
             "my.default-2"
         );
+        assert_eq!(
+            read_current_theme_source(&dir.theme())
+                .unwrap()
+                .unwrap()
+                .name(),
+            "默认 2"
+        );
         for id in ["../escape", "con.theme", "my.nul"] {
             fs::write(
                 dir.theme(),
@@ -2882,6 +2932,49 @@ pub(crate) mod tests {
             .unwrap();
             assert!(current_theme_source_path(&dir.theme()).is_err());
         }
+    }
+
+    #[test]
+    fn built_in_editor_forks_with_incrementing_numbered_names_and_activates_copy() {
+        let dir = TempDir::new();
+        let platform = crate::editor::EditorPlatform::Macos;
+        apply_theme(&dir.theme(), "keytao.liquid-glass").unwrap();
+
+        let first: Value = serde_json::from_str(
+            &update_theme_editor(
+                &dir.theme(),
+                platform,
+                "light",
+                "pc.candidate.paddingY",
+                Some(json!(9)),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(first["source"]["meta"]["id"], "my.liquid-glass-2");
+        assert_eq!(first["source"]["meta"]["name"], "系统液态玻璃 2");
+        let base = read_base(&dir.theme()).unwrap();
+        assert_eq!(base["themeId"], "my.liquid-glass-2");
+        assert_eq!(base["candidate"]["paddingY"], 9.0);
+
+        // Editing the built-in theme again allocates the next unused number and activates it.
+        apply_theme(&dir.theme(), "keytao.liquid-glass").unwrap();
+        let second: Value = serde_json::from_str(
+            &update_theme_editor(
+                &dir.theme(),
+                platform,
+                "light",
+                "pc.candidate.paddingY",
+                Some(json!(11)),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(second["source"]["meta"]["id"], "my.liquid-glass-3");
+        assert_eq!(second["source"]["meta"]["name"], "系统液态玻璃 3");
+        let base = read_base(&dir.theme()).unwrap();
+        assert_eq!(base["themeId"], "my.liquid-glass-3");
+        assert_eq!(base["candidate"]["paddingY"], 11.0);
     }
 
     fn import_source(id: &str, extra: Value) -> String {
