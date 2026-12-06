@@ -1,4 +1,4 @@
-use AppPaletteModel, AppSummary, EventSnapshot, ImeUiConfig, MobileKeySoundModel, OrphanReportModel, RimeSyncConfig from "../shapes.contract"
+use AppPaletteModel, AppSummary, EventSnapshot, ImeUiConfig, MobileKeySoundModel, MobileToolbarModel, OrphanReportModel, RimeSyncConfig from "../shapes.contract"
 
 component SettingsTab
   props
@@ -8,6 +8,7 @@ component SettingsTab
     summary: AppSummary
     imeUi: ImeUiConfig
     mobileKeySounds: MobileKeySoundModel
+    mobileToolbar: MobileToolbarModel
     rimeSync: RimeSyncConfig
     orphans: OrphanReportModel
     feed: EventSnapshot
@@ -21,6 +22,7 @@ component SettingsTab
     onSetShowTray: action
     onSetReduceMotion: action
     onSetMobileKeySounds: action
+    onMutateMobileToolbar: action
     onUploadKeySoundToLibrary: action
     onDeleteKeySoundFromLibrary: action
     onSetKeySoundSlot: action
@@ -339,6 +341,66 @@ component SettingsTab
                           option "内置：复古打字机 · 回车铃" value="builtin:typewriter:return"
                         for item in mobileKeySounds.library key=item.filename
                           option `自定义：${item.name}` value=item.filename
+
+          if isMobile
+            column padding=16 border-radius=14 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline gap=12 testId="mobile-toolbar-card"
+              row align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
+                column flex=1 min-width=200 gap=2
+                  row gap=8 align-items="center" flex-wrap="wrap"
+                    text "移动端候选工具栏" font-size=15 font-weight=700 color=p.ink
+                    row padding="2px 9px" border-radius=999 background-color=p.accentSoft
+                      text "全局生效 · 不绑定键盘" font-size=11 font-weight=600 color=p.accent
+                  text (mobileToolbar.buttons.length > 0 ? `已自定义 ${mobileToolbar.buttons.length} 个按钮，切换任意键盘保持一致` : "当前使用默认内置工具栏（方案、中英、选择、剪贴板、表情、布局）") font-size=11 color=p.muted
+                if mobileToolbar.buttons.length > 0
+                  button press=onMutateMobileToolbar("toolbar_reset_default", 0, "{}") disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="mobile-toolbar-reset"
+                    text "恢复默认"
+                else
+                  button press=onMutateMobileToolbar("toolbar_enable_custom", 0, "{}") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="mobile-toolbar-enable"
+                    text "开始自定义"
+
+              column gap=6
+                text "快捷添加常用动作" font-size=11 font-weight=600 color=p.muted
+                row gap=5 flex-wrap="wrap"
+                  button press=onMutateMobileToolbar("toolbar_add_preset", 0, "{\"id\":\"undo\",\"label\":\"撤销\",\"actionType\":\"edit\",\"actionValue\":\"undo\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                    text "+ 撤销"
+                  button press=onMutateMobileToolbar("toolbar_add_preset", 0, "{\"id\":\"redo\",\"label\":\"重做\",\"actionType\":\"edit\",\"actionValue\":\"redo\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                    text "+ 重做"
+                  button press=onMutateMobileToolbar("toolbar_add_preset", 0, "{\"id\":\"forward_delete\",\"label\":\"向后删\",\"actionType\":\"edit\",\"actionValue\":\"forwardDelete\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                    text "+ 向后删"
+                  button press=onMutateMobileToolbar("toolbar_add_preset", 0, "{\"id\":\"paste\",\"label\":\"粘贴\",\"actionType\":\"edit\",\"actionValue\":\"paste\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                    text "+ 粘贴"
+                  button press=onMutateMobileToolbar("toolbar_add_preset", 0, "{\"id\":\"copy\",\"label\":\"复制\",\"actionType\":\"edit\",\"actionValue\":\"copy\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                    text "+ 复制"
+                  button press=onMutateMobileToolbar("toolbar_add_preset", 0, "{\"id\":\"select_all\",\"label\":\"全选\",\"actionType\":\"edit\",\"actionValue\":\"selectAll\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                    text "+ 全选"
+                  button press=onMutateMobileToolbar("toolbar_add_preset", 0, "{\"id\":\"phrases\",\"label\":\"短语\",\"actionType\":\"panel\",\"actionValue\":\"phrases\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                    text "+ 短语"
+                  button press=onMutateMobileToolbar("toolbar_add_preset", 0, "{\"id\":\"line_start\",\"label\":\"行首\",\"actionType\":\"edit\",\"actionValue\":\"lineStart\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                    text "+ 行首"
+                  button press=onMutateMobileToolbar("toolbar_add_preset", 0, "{\"id\":\"line_end\",\"label\":\"行尾\",\"actionType\":\"edit\",\"actionValue\":\"lineEnd\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                    text "+ 行尾"
+                  button press=onMutateMobileToolbar("toolbar_add_preset", 0, "{\"id\":\"dismiss\",\"label\":\"收起\",\"actionType\":\"dismissKeyboard\",\"actionValue\":\"\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                    text "+ 收起"
+                  button press=onMutateMobileToolbar("toolbar_add_custom", 0, "{}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                    text "+ 自定义"
+
+              if mobileToolbar.buttons.length > 0
+                column gap=6
+                  for tb, tbIdx in mobileToolbar.buttons key=tb.id
+                    row padding=8 border-radius=8 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline align-items="center" gap=6
+                      column gap=2 flex=1 min-width=0
+                        row gap=6 align-items="center"
+                          text tb.displayLabel font-size=12 font-weight=600 color=(tb.enabled ? p.ink : p.muted)
+                          text (tb.builtIn ? "内置" : "自定义") font-size=10 color=(tb.builtIn ? p.muted : p.accent)
+                        text tb.actionSummary font-size=10 color=p.muted
+                      button press=onMutateMobileToolbar("toolbar_toggle", tbIdx, "{}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                        text (tb.enabled ? "显示" : "隐藏")
+                      button press=onMutateMobileToolbar("toolbar_move_up", tbIdx, "{}") disabled=(busy or tbIdx == 0) buttonStyle="bordered" -exact-control-size="mini"
+                        text "↑"
+                      button press=onMutateMobileToolbar("toolbar_move_down", tbIdx, "{}") disabled=(busy or tbIdx + 1 >= mobileToolbar.buttons.length) buttonStyle="bordered" -exact-control-size="mini"
+                        text "↓"
+                      button press=onMutateMobileToolbar("toolbar_delete", tbIdx, "{}") disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="mini"
+                        text "删"
 
           // Row 3: Rime User Data Sync + Isolated Package Health & Orphan Cleanup (Hairline Cards)
           view display="grid" grid-template-columns=(isWide ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)") gap=14

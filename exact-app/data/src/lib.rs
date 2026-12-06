@@ -88,6 +88,7 @@ impl DataSource for KeyTao {
                 | "loadSwitches"
                 | "loadImeUi"
                 | "loadMobileKeySounds"
+                | "loadMobileToolbar"
                 | "loadRimeSync"
                 | "loadOrphanReport"
                 | "loadLivePreview"
@@ -140,6 +141,7 @@ impl DataSource for KeyTao {
                 | "trashAllOrphans"
                 | "trashSelectedOrphans"
                 | "setMobileKeySounds"
+                | "mutateMobileToolbar"
                 | "uploadKeySoundToLibrary"
                 | "deleteKeySoundFromLibrary"
                 | "setKeySoundSlot"
@@ -261,6 +263,7 @@ impl DataSource for KeyTao {
                 "loadSwitches" => self.enqueue(Job::LoadSwitches),
                 "loadImeUi" => self.enqueue(Job::LoadImeUi),
                 "loadMobileKeySounds" => self.enqueue(Job::LoadMobileKeySounds),
+                "loadMobileToolbar" => self.enqueue(Job::LoadMobileToolbar),
                 "loadRimeSync" => self.enqueue(Job::LoadRimeSync),
                 "loadOrphanReport" => self.enqueue(Job::LoadOrphanReport),
                 "loadLivePreview" => self.enqueue(Job::LoadLivePreview {
@@ -410,6 +413,12 @@ impl DataSource for KeyTao {
                         .ok_or_else(|| DataError::BadArguments(source.into()))?,
                     volume: arg_f64(args, 1).unwrap_or(100.0).clamp(0.0, 100.0).round() as u8,
                     profile: arg_str(args, 2).unwrap_or_else(|| "system".into()),
+                }),
+                "mutateMobileToolbar" => self.enqueue(Job::MutateMobileToolbar {
+                    op: arg_str(args, 0)
+                        .ok_or_else(|| DataError::BadArguments(source.into()))?,
+                    idx: arg_f64(args, 1).unwrap_or(0.0).max(0.0) as usize,
+                    payload_json: arg_str(args, 2).unwrap_or_else(|| "{}".into()),
                 }),
                 "uploadKeySoundToLibrary" => self.enqueue(Job::UploadKeySoundToLibrary {
                     source_path: arg_str(args, 0).unwrap_or_default(),
@@ -948,6 +957,7 @@ mod tests {
             ("loadSummary", vec![]),
             ("loadUnifiedSchemes", vec![]),
             ("loadMobileKeySounds", vec![]),
+            ("loadMobileToolbar", vec![]),
             ("loadCatalog", vec![]),
             ("loadGrammarOverview", vec![Value::str(""), Value::str(""), Value::str("")]),
             ("loadThemes", vec![]),

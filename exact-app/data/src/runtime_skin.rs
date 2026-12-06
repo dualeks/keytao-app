@@ -11,8 +11,8 @@ use crate::palette::{
 };
 use crate::shapes::{
     ActionResult, CandidatePreviewModel, CandidatePreviewRow, KeyboardDocModel,
-    KeyboardLibraryItem, KeyboardPreviewModel, KeyboardToolbarButtonModel, SystemFontItem,
-    ThemeItem,
+    KeyboardLibraryItem, KeyboardPreviewModel, KeyboardToolbarButtonModel, MobileToolbarModel,
+    SystemFontItem, ThemeItem,
 };
 use keytao_theme::{EffectiveColorScheme, PanelMaterial, PanelOrientation, UiColorScheme};
 use std::path::PathBuf;
@@ -1223,9 +1223,31 @@ pub(crate) fn load_keyboard_doc(
         dark,
     );
 
-    let toolbar_buttons = layout
-        .toolbar_buttons
-        .iter()
+    KeyboardDocModel {
+        id: doc.id,
+        name: doc.name,
+        description: doc.description.unwrap_or_default(),
+        built_in: doc.built_in,
+        current: doc.current,
+        has_mnemonics: doc.has_mnemonics,
+        number_row,
+        hint_align,
+        bottom_hint_align,
+        height: layout.height as f64,
+        horizontal_gap: layout.horizontal_gap as f64,
+        vertical_gap: layout.vertical_gap as f64,
+        outer_inset: layout.outer_inset as f64,
+        layout_json: doc.layout_json,
+        rows,
+        ascii_rows,
+        number_rows,
+        symbol_rows,
+    }
+}
+
+pub(crate) fn load_mobile_toolbar(state: &RuntimeState) -> MobileToolbarModel {
+    let buttons = keytao_app_core::ime_settings::read_mobile_toolbar_buttons_at(&state.host.root)
+        .into_iter()
         .map(|btn| {
             let built_in_title = match btn.id.as_str() {
                 "rime" => Some("方案菜单 (Rime)"),
@@ -1260,8 +1282,8 @@ pub(crate) fn load_keyboard_doc(
                 ),
             };
             KeyboardToolbarButtonModel {
-                id: btn.id.clone(),
-                label: btn.label.clone(),
+                id: btn.id,
+                label: btn.label,
                 display_label,
                 action_summary,
                 action_type,
@@ -1271,27 +1293,147 @@ pub(crate) fn load_keyboard_doc(
             }
         })
         .collect();
+    MobileToolbarModel { buttons }
+}
 
-    KeyboardDocModel {
-        id: doc.id,
-        name: doc.name,
-        description: doc.description.unwrap_or_default(),
-        built_in: doc.built_in,
-        current: doc.current,
-        has_mnemonics: doc.has_mnemonics,
-        number_row,
-        hint_align,
-        bottom_hint_align,
-        height: layout.height as f64,
-        horizontal_gap: layout.horizontal_gap as f64,
-        vertical_gap: layout.vertical_gap as f64,
-        outer_inset: layout.outer_inset as f64,
-        layout_json: doc.layout_json,
-        rows,
-        ascii_rows,
-        number_rows,
-        symbol_rows,
-        toolbar_buttons,
+pub(crate) fn mutate_mobile_toolbar(
+    state: &RuntimeState,
+    op: &str,
+    idx: usize,
+    payload_json: &str,
+) -> ActionResult {
+    let payload: serde_json::Value =
+        serde_json::from_str(payload_json).unwrap_or(serde_json::Value::Null);
+    let mut buttons =
+        keytao_app_core::ime_settings::read_mobile_toolbar_buttons_at(&state.host.root);
+    let default_toolbar = || -> Vec<keytao_theme::mobile_layout::MobileToolbarButton> {
+        ["rime", "language", "editor", "clipboard", "emoji", "layout"]
+            .into_iter()
+            .map(|id| keytao_theme::mobile_layout::MobileToolbarButton {
+                id: id.into(),
+                label: String::new(),
+                action: None,
+                long_press: None,
+                icon: None,
+                enabled: true,
+            })
+            .collect()
+    };
+    match op {
+        "toolbar_enable_custom" => {
+            if buttons.is_empty() {
+                buttons = default_toolbar();
+            }
+        }
+        "toolbar_reset_default" => {
+            buttons.clear();
+        }
+        "toolbar_add_preset" => {
+            if buttons.is_empty() {
+                buttons = default_toolbar();
+            }
+            let btn_id = payload
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let label = payload
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let action_type = payload
+                .get("actionType")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let action_value = payload
+                .get("actionValue")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            if !btn_id.is_empty() && !buttons.iter().any(|b| b.id == btn_id) {
+                buttons.push(keytao_theme::mobile_layout::MobileToolbarButton {
+                    id: btn_id,
+                    label,
+                    action: (!action_type.is_empty()).then(|| {
+                        keytao_theme::mobile_layout::MobileCommand {
+                            command_type: action_type,
+                            value: action_value,
+                            fallback_value: None,
+                        }
+                    }),
+                    long_press: None,
+                    icon: None,
+                    enabled: true,
+                });
+            }
+        }
+        "toolbar_add_custom" => {
+            if buttons.is_empty() {
+                buttons = default_toolbar();
+            }
+            let mut next_idx = 1usize;
+            while buttons.iter().any(|b| b.id == format!("custom_{next_idx}")) {
+                next_idx += 1;
+            }
+            buttons.push(keytao_theme::mobile_layout::MobileToolbarButton {
+                id: format!("custom_{next_idx}"),
+                label: format!("快捷{next_idx}"),
+                action: Some(keytao_theme::mobile_layout::MobileCommand {
+                    command_type: "edit".into(),
+                    value: Some("paste".into()),
+                    fallback_value: None,
+                }),
+                long_press: None,
+                icon: None,
+                enabled: true,
+            });
+        }
+        "toolbar_toggle" => {
+            if let Some(btn) = buttons.get_mut(idx) {
+                btn.enabled = !btn.enabled;
+            }
+        }
+        "toolbar_move_up" => {
+            if idx > 0 && idx < buttons.len() {
+                buttons.swap(idx - 1, idx);
+            }
+        }
+        "toolbar_move_down" => {
+            if idx + 1 < buttons.len() {
+                buttons.swap(idx, idx + 1);
+            }
+        }
+        "toolbar_delete" => {
+            if idx < buttons.len() {
+                buttons.remove(idx);
+            }
+        }
+        _ => {
+            return ActionResult {
+                ok: false,
+                message: format!("未知工具栏编辑操作：{op}"),
+            };
+        }
+    }
+    match keytao_app_core::ime_settings::save_mobile_toolbar_buttons_at(&state.host.root, buttons) {
+        Ok(saved) => ActionResult {
+            ok: true,
+            message: if saved.is_empty() {
+                "已恢复默认候选工具栏（对所有键盘生效）".into()
+            } else {
+                format!("已保存全局候选工具栏（{} 个按钮，对所有键盘生效）", saved.len())
+            },
+        },
+        Err(err) => ActionResult {
+            ok: false,
+            message: err,
+        },
     }
 }
 
@@ -1438,153 +1580,6 @@ pub(crate) fn mutate_keyboard_doc(
         }
         if let Some(g) = payload.get("outerInset").and_then(|v| v.as_f64()) {
             layout.outer_inset = (g as f32).clamp(0.0, 20.0);
-        }
-    } else if op.starts_with("toolbar_") {
-        let default_toolbar = || -> Vec<keytao_theme::mobile_layout::MobileToolbarButton> {
-            ["rime", "language", "editor", "clipboard", "emoji", "layout"]
-                .into_iter()
-                .map(|id| keytao_theme::mobile_layout::MobileToolbarButton {
-                    id: id.into(),
-                    label: String::new(),
-                    action: None,
-                    long_press: None,
-                    icon: None,
-                    enabled: true,
-                })
-                .collect()
-        };
-        match op {
-            "toolbar_enable_custom" => {
-                if layout.toolbar_buttons.is_empty() {
-                    layout.toolbar_buttons = default_toolbar();
-                }
-            }
-            "toolbar_reset_default" => {
-                layout.toolbar_buttons.clear();
-            }
-            "toolbar_add_preset" => {
-                if layout.toolbar_buttons.is_empty() {
-                    layout.toolbar_buttons = default_toolbar();
-                }
-                let btn_id = payload
-                    .get("id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                let label = payload
-                    .get("label")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                let action_type = payload
-                    .get("actionType")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                let action_value = payload
-                    .get("actionValue")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(ToString::to_string);
-                if !btn_id.is_empty() && !layout.toolbar_buttons.iter().any(|b| b.id == btn_id) {
-                    layout.toolbar_buttons.push(
-                        keytao_theme::mobile_layout::MobileToolbarButton {
-                            id: btn_id,
-                            label,
-                            action: (!action_type.is_empty()).then(|| {
-                                keytao_theme::mobile_layout::MobileCommand {
-                                    command_type: action_type,
-                                    value: action_value,
-                                    fallback_value: None,
-                                }
-                            }),
-                            long_press: None,
-                            icon: None,
-                            enabled: true,
-                        },
-                    );
-                }
-            }
-            "toolbar_add_custom" => {
-                if layout.toolbar_buttons.is_empty() {
-                    layout.toolbar_buttons = default_toolbar();
-                }
-                let mut idx = 1usize;
-                while layout
-                    .toolbar_buttons
-                    .iter()
-                    .any(|b| b.id == format!("custom_{idx}"))
-                {
-                    idx += 1;
-                }
-                layout
-                    .toolbar_buttons
-                    .push(keytao_theme::mobile_layout::MobileToolbarButton {
-                        id: format!("custom_{idx}"),
-                        label: format!("快捷{idx}"),
-                        action: Some(keytao_theme::mobile_layout::MobileCommand {
-                            command_type: "edit".into(),
-                            value: Some("paste".into()),
-                            fallback_value: None,
-                        }),
-                        long_press: None,
-                        icon: None,
-                        enabled: true,
-                    });
-            }
-            "toolbar_toggle" => {
-                if let Some(btn) = layout.toolbar_buttons.get_mut(row_idx) {
-                    btn.enabled = !btn.enabled;
-                }
-            }
-            "toolbar_move_up" => {
-                if row_idx > 0 && row_idx < layout.toolbar_buttons.len() {
-                    layout.toolbar_buttons.swap(row_idx - 1, row_idx);
-                }
-            }
-            "toolbar_move_down" => {
-                if row_idx + 1 < layout.toolbar_buttons.len() {
-                    layout.toolbar_buttons.swap(row_idx, row_idx + 1);
-                }
-            }
-            "toolbar_delete" => {
-                if row_idx < layout.toolbar_buttons.len() {
-                    layout.toolbar_buttons.remove(row_idx);
-                }
-            }
-            "toolbar_update" => {
-                if let Some(btn) = layout.toolbar_buttons.get_mut(row_idx) {
-                    if let Some(lbl) = payload.get("label").and_then(|v| v.as_str()) {
-                        btn.label = lbl.trim().to_string();
-                    }
-                    if let Some(at) = payload.get("actionType").and_then(|v| v.as_str()) {
-                        let at = at.trim();
-                        let av = payload
-                            .get("actionValue")
-                            .and_then(|v| v.as_str())
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(ToString::to_string);
-                        btn.action = (!at.is_empty()).then(|| {
-                            keytao_theme::mobile_layout::MobileCommand {
-                                command_type: at.to_string(),
-                                value: av,
-                                fallback_value: None,
-                            }
-                        });
-                    }
-                }
-            }
-            _ => {
-                return ActionResult {
-                    ok: false,
-                    message: format!("未知工具栏编辑操作：{op}"),
-                };
-            }
         }
     } else {
         let rows_ref: &mut Vec<Vec<keytao_theme::mobile_layout::MobileKey>> = match layer {

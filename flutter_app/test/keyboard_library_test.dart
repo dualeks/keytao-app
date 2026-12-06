@@ -127,7 +127,22 @@ class _KeyboardTestController extends ViewController {
 
   final List<String> appliedIds = [];
   final List<(String id, String layoutJson)> savedDocuments = [];
+  final List<List<Map<String, dynamic>>> savedToolbarButtons = [];
   final Map<String, String> documents = {};
+
+  @override
+  Future<bool> saveMobileToolbarButtons(
+    List<Map<String, dynamic>> buttons,
+  ) async {
+    final copy = [
+      for (final b in buttons)
+        jsonDecode(jsonEncode(b)) as Map<String, dynamic>,
+    ];
+    mobileToolbarButtons = copy;
+    savedToolbarButtons.add(copy);
+    notifyListeners();
+    return true;
+  }
 
   @override
   Future<bool> applyKeyboardProfile(String id) async {
@@ -465,7 +480,7 @@ void main() {
   );
 
   testWidgets(
-    '更多键盘 opens detail page with key tap editing, instant live preview, toolbar editor, and save',
+    '更多键盘 opens detail page with key tap editing, instant live preview, and save',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(430, 960));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -553,14 +568,45 @@ void main() {
         findsOneWidget,
       );
 
-      // 效果测试 mode has been removed.
+      // 效果测试 mode has been removed, and toolbar settings are global (not bound to keyboards).
       expect(find.byKey(const ValueKey('mode-test-keyboard')), findsNothing);
+      expect(find.byKey(const ValueKey('mode-toolbar-settings')), findsNothing);
 
-      // Switch to 候选工具栏 mode, add 撤销 preset, and verify it appears in live preview.
-      await tester.tap(find.byKey(const ValueKey('mode-toolbar-settings')));
+      // Save edited built-in keyboard -> forks and persists via controller.
+      await tester.tap(find.text('保存为自定义'));
       await tester.pumpAndSettle();
+      expect(c.savedDocuments.length, 1);
+      expect(c.savedDocuments.first.$1, 'keytao.qwerty26');
+      final savedJson =
+          jsonDecode(c.savedDocuments.first.$2) as Map<String, dynamic>;
+      expect(savedJson['rows'][1][2]['icon'], 'filled');
+      expect(savedJson['asciiRows'], asciiRows);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'global mobile toolbar editor lives in settings and saves independently of keyboards',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(430, 960));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final c = _KeyboardTestController();
+      c.keyboards = _sixKeyboards(currentId: 'keytao.qwerty26');
+
+      await tester.pumpWidget(_testApp(InputSettingsPage(controller: c)));
+      await tester.pumpAndSettle();
+
+      final openToolbarBtn = find.byKey(
+        const ValueKey('mobile-toolbar-editor-button'),
+      );
+      await tester.ensureVisible(openToolbarBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(openToolbarBtn);
+      await tester.pumpAndSettle();
+
       expect(
-        find.byKey(const ValueKey('keyboard-toolbar-settings')),
+        find.byKey(const ValueKey('mobile-toolbar-editor-page')),
         findsOneWidget,
       );
       await tester.ensureVisible(
@@ -572,23 +618,20 @@ void main() {
       expect(find.byKey(const ValueKey('toolbar-item-undo')), findsOneWidget);
       expect(
         find.descendant(
-          of: find.byKey(const ValueKey('keyboard-detail-live-preview')),
+          of: find.byKey(const ValueKey('mobile-toolbar-live-preview')),
           matching: find.text('撤销'),
         ),
         findsOneWidget,
       );
 
-      // Save edited built-in keyboard -> forks and persists via controller.
-      await tester.tap(find.text('保存为自定义'));
+      await tester.tap(find.byKey(const ValueKey('toolbar-save-button')));
       await tester.pumpAndSettle();
-      expect(c.savedDocuments.length, 1);
-      expect(c.savedDocuments.first.$1, 'keytao.qwerty26');
-      final savedJson =
-          jsonDecode(c.savedDocuments.first.$2) as Map<String, dynamic>;
-      expect(savedJson['rows'][1][2]['icon'], 'filled');
-      expect(savedJson['asciiRows'], asciiRows);
-      final savedToolbar = savedJson['toolbarButtons'] as List;
-      expect(savedToolbar.any((b) => (b as Map)['id'] == 'undo'), isTrue);
+      expect(c.savedToolbarButtons.length, 1);
+      expect(
+        c.savedToolbarButtons.first.any((b) => b['id'] == 'undo'),
+        isTrue,
+      );
+      expect(c.savedDocuments, isEmpty);
       expect(tester.takeException(), isNull);
     },
   );

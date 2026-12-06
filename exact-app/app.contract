@@ -2,7 +2,7 @@
 // Aligned 1:1 with Flutter's 5 top-level tabs: 输入 / 外观 / 词库 / 设置 / 关于.
 // macOS sidebar icons dynamically follow the active theme's accent color via `KeyTaoMacModule` (`data-accent`).
 
-use AccountStatsModel, ActionResult, AppPaletteModel, AppSummary, AppUpdateModel, CandidatePreviewModel, DictChainModel, DictPage, EventSnapshot, GrammarOverviewModel, ImeUiConfig, KeyboardDocModel, KeyboardLibraryItem, LivePreviewResult, LocalImportInspectionModel, LogSnapshot, MobileKeySoundModel, OrphanReportModel, PackageItem, PackageSchemaItem, PendingSyncDeletionModel, RimeSyncConfig, SchemaItem, SchemaSwitch, SchemeLogoItem, SubmissionPreviewModel, SystemFontItem, ThemeItem, UnifiedSchemeItem, UserWordItem, VersionsInfo, Viewport from "./shapes.contract"
+use AccountStatsModel, ActionResult, AppPaletteModel, AppSummary, AppUpdateModel, CandidatePreviewModel, DictChainModel, DictPage, EventSnapshot, GrammarOverviewModel, ImeUiConfig, KeyboardDocModel, KeyboardLibraryItem, LivePreviewResult, LocalImportInspectionModel, LogSnapshot, MobileKeySoundModel, MobileToolbarModel, OrphanReportModel, PackageItem, PackageSchemaItem, PendingSyncDeletionModel, RimeSyncConfig, SchemaItem, SchemaSwitch, SchemeLogoItem, SubmissionPreviewModel, SystemFontItem, ThemeItem, UnifiedSchemeItem, UserWordItem, VersionsInfo, Viewport from "./shapes.contract"
 use InputTab from "./pages/input.contract"
 use SkinTab from "./pages/skin.contract"
 use LibraryTab from "./pages/library.contract"
@@ -96,6 +96,7 @@ component KeyTaoApp
   resource rimeSync = loadRimeSync() when nav.tab == "settings" as shape RimeSyncConfig else empty()
   resource orphans = loadOrphanReport() when nav.tab == "settings" as shape OrphanReportModel else empty()
   resource mobileKeySounds = loadMobileKeySounds() when nav.tab == "settings" as shape MobileKeySoundModel else empty()
+  resource mobileToolbar = loadMobileToolbar() when nav.tab == "settings" as shape MobileToolbarModel else empty()
 
   // About-tab resources (max 8 concurrent on about tab)
   resource versions = loadVersions() when nav.tab == "about" as shape VersionsInfo else empty()
@@ -162,7 +163,7 @@ component KeyTaoApp
     codeBg="#e8ecf2"
   ))
 
-  mutation op as shape ActionResult queue refreshes palette, summary, schemas, switches, imeUi, livePreview, packages, unifiedSchemes, localImport, packageSchemas, grammar, themes, keyboards, keyboardDoc, preview, libPackageSchemas, accountStats, userWords, dictPage, dictChain, pendingSync, submissionPreview, rimeSync, orphans, mobileKeySounds, appUpdate, logs, feed then afterOp
+  mutation op as shape ActionResult queue refreshes palette, summary, schemas, switches, imeUi, livePreview, packages, unifiedSchemes, localImport, packageSchemas, grammar, themes, keyboards, keyboardDoc, preview, libPackageSchemas, accountStats, userWords, dictPage, dictChain, pendingSync, submissionPreview, rimeSync, orphans, mobileKeySounds, mobileToolbar, appUpdate, logs, feed then afterOp
   mutation audioOp as shape ActionResult queue then afterAudioOp
 
   derive isBusy = pending(op) or feed.busy
@@ -220,6 +221,7 @@ component KeyTaoApp
     refresh rimeSync
     refresh orphans
     refresh mobileKeySounds
+    refresh mobileToolbar
     refresh appUpdate
     refresh logs
 
@@ -610,6 +612,9 @@ component KeyTaoApp
   action setMobileKeySounds(enabled: bool, volume: number, profile: string)
     send op = setMobileKeySounds(enabled, volume, profile)
 
+  action mutateMobileToolbar(opName: string, idx: number, payloadJson: string)
+    send op = mutateMobileToolbar(opName, idx, payloadJson)
+
   action uploadKeySoundToLibrary(path: string)
     send op = uploadKeySoundToLibrary(path)
 
@@ -951,6 +956,7 @@ component KeyTaoApp
                     summary=summary,
                     imeUi=imeUi,
                     mobileKeySounds=mobileKeySounds,
+                    mobileToolbar=mobileToolbar,
                     rimeSync=rimeSync,
                     orphans=orphans,
                     feed=feed,
@@ -964,6 +970,7 @@ component KeyTaoApp
                     onSetShowTray=setShowTray,
                     onSetReduceMotion=setReduceMotion,
                     onSetMobileKeySounds=setMobileKeySounds,
+                    onMutateMobileToolbar=mutateMobileToolbar,
                     onUploadKeySoundToLibrary=uploadKeySoundToLibrary,
                     onDeleteKeySoundFromLibrary=deleteKeySoundFromLibrary,
                     onSetKeySoundSlot=setKeySoundSlot,

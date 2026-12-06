@@ -554,6 +554,8 @@ class AppController extends ChangeNotifier {
   AppUpdateDto? appUpdate;
   MobileKeySoundSettingsDto? mobileKeySounds;
   bool mobileKeySoundBusy = false;
+  List<Map<String, dynamic>> mobileToolbarButtons = const [];
+  bool mobileToolbarBusy = false;
   bool checkingAppUpdate = false;
   String? appUpdateError;
   bool appUpdateBusy = false;
@@ -2710,6 +2712,11 @@ class AppController extends ChangeNotifier {
       if (!isAndroid || storageReady)
         read(() async {
           mobileKeySounds = await core.getMobileKeySoundSettings();
+        }),
+      if (!isAndroid || storageReady)
+        read(() async {
+          final raw = await core.getMobileToolbarButtons();
+          mobileToolbarButtons = _parseToolbarButtonsJson(raw);
         }),
       if (!isAndroid || storageReady)
         read(() async {
@@ -5893,6 +5900,44 @@ class AppController extends ChangeNotifier {
   });
 
   Future<bool> saveAndroid(Map<String, Object> patch) => _saveAndroid(patch);
+
+  static List<Map<String, dynamic>> _parseToolbarButtonsJson(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return [
+        for (final item in decoded)
+          if (item is Map) Map<String, dynamic>.from(item),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<bool> saveMobileToolbarButtons(
+    List<Map<String, dynamic>> buttons,
+  ) async {
+    if (_disposed || mobileToolbarBusy) return false;
+    mobileToolbarBusy = true;
+    _changed();
+    try {
+      if (isAndroid) await _requireStorage();
+      final saved = await core.setMobileToolbarButtons(
+        buttonsJson: jsonEncode(buttons),
+      );
+      mobileToolbarButtons = _parseToolbarButtonsJson(saved);
+      return true;
+    } catch (failure) {
+      if (!_disposed) {
+        error = errorText(failure);
+        showToast(error!);
+      }
+      return false;
+    } finally {
+      mobileToolbarBusy = false;
+      _changed();
+    }
+  }
 
   Future<bool> saveMobileKeySounds({
     required bool enabled,

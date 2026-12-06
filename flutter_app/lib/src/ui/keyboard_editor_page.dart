@@ -31,7 +31,7 @@ Future<void> showKeyboardDetailPage(
   ),
 );
 
-enum _EditorMode { editKeys, toolbar, layoutSettings }
+enum _EditorMode { editKeys, layoutSettings }
 
 enum _KeyInspectorTab { basic, action, swipe, longPress, extra }
 
@@ -184,7 +184,6 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   _EditorMode _mode = _EditorMode.editKeys;
   _KeyInspectorTab _keyTab = _KeyInspectorTab.basic;
   (int, int)? _selectedKey;
-  String? _expandedToolbarButtonId;
 
   // Live preview toggles
   bool? _previewDarkOverride;
@@ -1032,13 +1031,6 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           onTap: () => setState(() => _mode = _EditorMode.editKeys),
         ),
         _ModeChip(
-          key: const ValueKey('mode-toolbar-settings'),
-          label: '候选工具栏',
-          icon: AppIcons.gridDots,
-          selected: _mode == _EditorMode.toolbar,
-          onTap: () => setState(() => _mode = _EditorMode.toolbar),
-        ),
-        _ModeChip(
           key: const ValueKey('mode-layout-settings'),
           label: '整体布局',
           icon: AppIcons.layoutGrid,
@@ -1123,11 +1115,9 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             children: [
               Expanded(
                 child: Text(
-                  switch (_mode) {
-                    _EditorMode.editKeys => '点击键盘任意按键即可选中编辑',
-                    _EditorMode.toolbar => '在右侧添加、排序或隐藏候选工具栏按钮，上方实时预览',
-                    _EditorMode.layoutSettings => '调整布局参数后实时预览比例与间距',
-                  },
+                  _mode == _EditorMode.editKeys
+                      ? '点击键盘任意按键即可选中编辑'
+                      : '调整布局参数后实时预览比例与间距',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.theme.typography.body.xs.copyWith(
@@ -1183,7 +1173,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                           ? _selectedKey
                           : null,
                       selectedKeyColor: accent,
-                      showToolbar: _mode == _EditorMode.toolbar,
+                      showToolbar: false,
                       fullHeight: true,
                       onKeyTap: _mode == _EditorMode.editKeys
                           ? (row, col) =>
@@ -1407,12 +1397,6 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                                           palette,
                                           accent,
                                         )
-                                      else if (_mode == _EditorMode.toolbar)
-                                        _buildToolbarSettings(
-                                          context,
-                                          palette,
-                                          accent,
-                                        )
                                       else
                                         _buildLayoutSettings(
                                           context,
@@ -1454,8 +1438,6 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                         const SizedBox(height: 12),
                         if (_mode == _EditorMode.editKeys)
                           _buildKeyInspector(context, palette, accent)
-                        else if (_mode == _EditorMode.toolbar)
-                          _buildToolbarSettings(context, palette, accent)
                         else
                           _buildLayoutSettings(context, palette, accent),
                       ],
@@ -2123,439 +2105,6 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
     );
   }
 
-  static const _builtInToolbarLabels = <String, String>{
-    'rime': '方案菜单 (Rime)',
-    'language': '中英切换',
-    'editor': '光标记选面板',
-    'clipboard': '剪贴板',
-    'emoji': '表情 Emoji',
-    'layout': '单手 / 悬浮布局',
-    'phrases': '常用短语',
-  };
-
-  static const _toolbarQuickPresets =
-      <({String id, String label, Map<String, dynamic> action})>[
-        (
-          id: 'undo',
-          label: '撤销',
-          action: {'type': 'edit', 'value': 'undo'},
-        ),
-        (
-          id: 'redo',
-          label: '重做',
-          action: {'type': 'edit', 'value': 'redo'},
-        ),
-        (
-          id: 'forward_delete',
-          label: '向后删',
-          action: {'type': 'edit', 'value': 'forwardDelete'},
-        ),
-        (
-          id: 'paste',
-          label: '粘贴',
-          action: {'type': 'edit', 'value': 'paste'},
-        ),
-        (
-          id: 'copy',
-          label: '复制',
-          action: {'type': 'edit', 'value': 'copy'},
-        ),
-        (
-          id: 'select_all',
-          label: '全选',
-          action: {'type': 'edit', 'value': 'selectAll'},
-        ),
-        (
-          id: 'phrases',
-          label: '短语',
-          action: {'type': 'panel', 'value': 'phrases'},
-        ),
-        (
-          id: 'line_start',
-          label: '行首',
-          action: {'type': 'edit', 'value': 'lineStart'},
-        ),
-        (
-          id: 'line_end',
-          label: '行尾',
-          action: {'type': 'edit', 'value': 'lineEnd'},
-        ),
-        (
-          id: 'dismiss',
-          label: '收起',
-          action: {'type': 'dismissKeyboard'},
-        ),
-      ];
-
-  List<Map<String, dynamic>> _defaultToolbarButtons() => [
-    for (final id in const [
-      'rime',
-      'language',
-      'editor',
-      'clipboard',
-      'emoji',
-      'layout',
-    ])
-      <String, dynamic>{'id': id, 'enabled': true},
-  ];
-
-  List<Map<String, dynamic>> _readToolbarButtons() {
-    final raw = _layout['toolbarButtons'];
-    if (raw is! List) return <Map<String, dynamic>>[];
-    return [
-      for (final item in raw)
-        if (item is Map) Map<String, dynamic>.from(item),
-    ];
-  }
-
-  void _writeToolbarButtons(List<Map<String, dynamic>> buttons) {
-    _mutateLayout(() {
-      if (buttons.isEmpty) {
-        _layout.remove('toolbarButtons');
-      } else {
-        _layout['toolbarButtons'] = buttons;
-      }
-    });
-  }
-
-  void _addToolbarPreset(
-    ({String id, String label, Map<String, dynamic> action}) preset,
-  ) {
-    final current = _readToolbarButtons();
-    final next = current.isEmpty ? _defaultToolbarButtons() : current;
-    if (next.any((b) => b['id'] == preset.id)) {
-      setState(() => _expandedToolbarButtonId = preset.id);
-      return;
-    }
-    next.add(<String, dynamic>{
-      'id': preset.id,
-      'label': preset.label,
-      'action': Map<String, dynamic>.from(preset.action),
-      'enabled': true,
-    });
-    _writeToolbarButtons(next);
-  }
-
-  void _addCustomToolbarButton() {
-    final current = _readToolbarButtons();
-    final next = current.isEmpty ? _defaultToolbarButtons() : current;
-    var index = 1;
-    while (next.any((b) => b['id'] == 'custom_$index')) {
-      index++;
-    }
-    final id = 'custom_$index';
-    next.add(<String, dynamic>{
-      'id': id,
-      'label': '快捷$index',
-      'action': <String, dynamic>{'type': 'edit', 'value': 'paste'},
-      'enabled': true,
-    });
-    _expandedToolbarButtonId = id;
-    _writeToolbarButtons(next);
-  }
-
-  Widget _buildToolbarSettings(
-    BuildContext context,
-    AppPalette palette,
-    Color accent,
-  ) {
-    final buttons = _readToolbarButtons();
-    final isCustom = buttons.isNotEmpty;
-
-    return Container(
-      key: const ValueKey('keyboard-toolbar-settings'),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: palette.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: palette.hairline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 2,
-                  children: [
-                    Text(
-                      '候选工具栏按钮',
-                      style: context.theme.typography.body.sm.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    Text(
-                      isCustom
-                          ? '已自定义 ${buttons.length} 个按钮，无候选词时显示在候选栏工具条'
-                          : '当前使用默认内置工具栏（方案、中英、选择、剪贴板、表情、布局）',
-                      style: context.theme.typography.body.xs.copyWith(
-                        color: palette.muted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (isCustom)
-                _ActionChip(
-                  '恢复默认',
-                  AppIcons.arrowBackUp,
-                  () {
-                    _expandedToolbarButtonId = null;
-                    _writeToolbarButtons(const []);
-                  },
-                  key: const ValueKey('toolbar-reset-default'),
-                )
-              else
-                ActionButton(
-                  '开始自定义',
-                  primary: true,
-                  key: const ValueKey('toolbar-enable-custom'),
-                  onPress: () => _writeToolbarButtons(_defaultToolbarButtons()),
-                ),
-            ],
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 6,
-            children: [
-              Text(
-                '快捷添加常用动作',
-                style: context.theme.typography.body.xs.copyWith(
-                  color: palette.muted,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final preset in _toolbarQuickPresets)
-                    _ActionChip(
-                      '+ ${preset.label}',
-                      AppIcons.plus,
-                      buttons.any((b) => b['id'] == preset.id)
-                          ? null
-                          : () => _addToolbarPreset(preset),
-                      key: ValueKey('toolbar-preset-${preset.id}'),
-                    ),
-                  _ActionChip(
-                    '自定义按钮',
-                    AppIcons.pencil,
-                    _addCustomToolbarButton,
-                    key: const ValueKey('toolbar-add-custom'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          if (isCustom)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 8,
-              children: [
-                for (var i = 0; i < buttons.length; i++)
-                  _buildToolbarButtonCard(
-                    context,
-                    palette,
-                    accent,
-                    buttons,
-                    i,
-                  ),
-              ],
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildToolbarButtonCard(
-    BuildContext context,
-    AppPalette palette,
-    Color accent,
-    List<Map<String, dynamic>> buttons,
-    int index,
-  ) {
-    final item = buttons[index];
-    final id = (item['id'] as String?) ?? '';
-    final enabled = item['enabled'] != false;
-    final label = (item['label'] as String?) ?? '';
-    final action = _commandMap(item['action']);
-    final longPress = _commandMap(item['longPress']);
-    final isBuiltIn = _builtInToolbarLabels.containsKey(id) && action == null;
-    final title = label.isNotEmpty
-        ? label
-        : (_builtInToolbarLabels[id] ?? id);
-    final expanded = _expandedToolbarButtonId == id;
-
-    void updateItem(void Function(Map<String, dynamic> target) fn) {
-      final next = [for (final b in buttons) _deepCopyMap(b)];
-      fn(next[index]);
-      _writeToolbarButtons(next);
-    }
-
-    void moveBy(int delta) {
-      final nextIndex = index + delta;
-      if (nextIndex < 0 || nextIndex >= buttons.length) return;
-      final next = [for (final b in buttons) _deepCopyMap(b)];
-      final moved = next.removeAt(index);
-      next.insert(nextIndex, moved);
-      _writeToolbarButtons(next);
-    }
-
-    void removeItem() {
-      final next = [for (final b in buttons) _deepCopyMap(b)]..removeAt(index);
-      if (_expandedToolbarButtonId == id) _expandedToolbarButtonId = null;
-      _writeToolbarButtons(next);
-    }
-
-    return Container(
-      key: ValueKey('toolbar-item-$id'),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: enabled
-            ? palette.ground
-            : palette.ground.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: expanded ? accent : palette.hairline,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 8,
-        children: [
-          Row(
-            spacing: 6,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 2,
-                  children: [
-                    Row(
-                      spacing: 6,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: enabled ? palette.ink : palette.muted,
-                            ),
-                          ),
-                        ),
-                        _SmallTag(
-                          isBuiltIn ? '内置' : '自定义',
-                          isBuiltIn ? palette.muted : accent,
-                        ),
-                      ],
-                    ),
-                    Text(
-                      action != null
-                          ? 'id: $id · ${action['type']}${action['value'] != null ? ':${action['value']}' : ''}'
-                          : 'id: $id · 系统内置行为',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.theme.typography.body.xs.copyWith(
-                        color: palette.muted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              _TogglePill(
-                key: ValueKey('toolbar-toggle-$id'),
-                label: enabled ? '显示' : '隐藏',
-                active: enabled,
-                onTap: () => updateItem((t) => t['enabled'] = !enabled),
-              ),
-              FButton.icon(
-                key: ValueKey('toolbar-up-$id'),
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.sm,
-                onPress: index > 0 ? () => moveBy(-1) : null,
-                child: const Icon(AppIcons.chevronUp, size: 15),
-              ),
-              FButton.icon(
-                key: ValueKey('toolbar-down-$id'),
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.sm,
-                onPress: index < buttons.length - 1 ? () => moveBy(1) : null,
-                child: const Icon(AppIcons.chevronDown, size: 15),
-              ),
-              FButton.icon(
-                key: ValueKey('toolbar-edit-$id'),
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.sm,
-                onPress: () => setState(
-                  () => _expandedToolbarButtonId = expanded ? null : id,
-                ),
-                child: Icon(
-                  expanded ? AppIcons.check : AppIcons.pencil,
-                  size: 15,
-                ),
-              ),
-              FButton.icon(
-                key: ValueKey('toolbar-delete-$id'),
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.sm,
-                onPress: removeItem,
-                child: const Icon(AppIcons.trash, size: 15),
-              ),
-            ],
-          ),
-          if (expanded) ...[
-            _InlineTextField(
-              fieldKey: 'toolbar-label-$id',
-              inputKey: ValueKey('toolbar-label-input-$id'),
-              label: isBuiltIn ? '自定义文字（留空保持内置图标/名称）' : '按钮显示文字',
-              value: label,
-              onChanged: (v) => updateItem((t) {
-                if (v.trim().isEmpty) {
-                  t.remove('label');
-                } else {
-                  t['label'] = v;
-                }
-              }),
-            ),
-            _CommandEditor(
-              keyPrefix: 'toolbar-action-$id',
-              title: isBuiltIn ? '点击指令（留空使用内置行为）' : '点击指令 (action)',
-              command: action,
-              layerNames: _allLayerNames,
-              onChanged: (cmd) => updateItem((t) {
-                if (cmd == null) {
-                  t.remove('action');
-                } else {
-                  t['action'] = cmd;
-                }
-              }),
-            ),
-            _CommandEditor(
-              keyPrefix: 'toolbar-longpress-$id',
-              title: '长按指令 (longPress，可选)',
-              command: longPress,
-              layerNames: _allLayerNames,
-              onChanged: (cmd) => updateItem((t) {
-                if (cmd == null) {
-                  t.remove('longPress');
-                } else {
-                  t['longPress'] = cmd;
-                }
-              }),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
   Widget _buildLayoutSettings(
     BuildContext context,
     AppPalette palette,
@@ -3081,7 +2630,7 @@ class _SmallTag extends StatelessWidget {
 }
 
 class _ActionChip extends StatelessWidget {
-  const _ActionChip(this.label, this.icon, this.onTap, {super.key});
+  const _ActionChip(this.label, this.icon, this.onTap);
 
   final String label;
   final IconData icon;
@@ -3167,7 +2716,6 @@ class _ModeChip extends StatelessWidget {
 
 class _TogglePill extends StatelessWidget {
   const _TogglePill({
-    super.key,
     required this.label,
     required this.active,
     required this.onTap,

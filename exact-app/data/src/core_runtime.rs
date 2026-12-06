@@ -10,7 +10,8 @@ use crate::shapes::{
     CandidatePreviewModel, CatalogSchemeItem, CloudPackageItem, ContractValue, DeployStepItem,
     DictChainModel, DictPage, EventSnapshot, GrammarOverviewModel, ImeUiConfig,
     KeySoundLibraryItem, KeyboardDocModel, KeyboardLibraryItem, LivePreviewResult,
-    LocalImportInspectionModel, LogSnapshot, MobileKeySoundModel, OrphanFileItem,
+    LocalImportInspectionModel, LogSnapshot, MobileKeySoundModel, MobileToolbarModel,
+    OrphanFileItem,
     OrphanReportModel, PackageItem, PackageSchemaItem, PendingSyncDeletionModel, RimeSyncConfig,
     SchemaItem, SchemaQuickItem, SchemaSwitch, SchemeLogoItem, SubmissionPreviewModel,
     SystemFontItem, ThemeItem, UnifiedSchemeItem, UserWordItem, VersionsInfo,
@@ -562,6 +563,7 @@ pub(crate) enum Job {
     LoadSwitches,
     LoadImeUi,
     LoadMobileKeySounds,
+    LoadMobileToolbar,
     LoadRimeSync,
     LoadOrphanReport,
     LoadLivePreview { page_size: u8 },
@@ -639,6 +641,7 @@ pub(crate) enum Job {
     TrashAllOrphans,
     TrashSelectedOrphans { paths_csv: String, include_kept_backups: bool },
     SetMobileKeySounds { enabled: bool, volume: u8, profile: String },
+    MutateMobileToolbar { op: String, idx: usize, payload_json: String },
     UploadKeySoundToLibrary { source_path: String },
     DeleteKeySoundFromLibrary { filename: String },
     SetKeySoundSlot { slot: String, selection: String },
@@ -806,6 +809,7 @@ pub(crate) enum JobOutput {
     Switches(Vec<SchemaSwitch>),
     ImeUi(ImeUiConfig),
     MobileKeySounds(MobileKeySoundModel),
+    MobileToolbar(MobileToolbarModel),
     RimeSync(RimeSyncConfig),
     OrphanReport(OrphanReportModel),
     LivePreview(LivePreviewResult),
@@ -844,6 +848,7 @@ impl JobOutput {
             Self::Switches(v) => v.to_value(),
             Self::ImeUi(v) => v.to_value(),
             Self::MobileKeySounds(v) => v.to_value(),
+            Self::MobileToolbar(v) => v.to_value(),
             Self::RimeSync(v) => v.to_value(),
             Self::OrphanReport(v) => v.to_value(),
             Self::LivePreview(v) => v.to_value(),
@@ -885,6 +890,9 @@ pub(crate) async fn execute(job: Job) -> Result<JobOutput, String> {
         Job::LoadSwitches => Ok(JobOutput::Switches(load_switches(state))),
         Job::LoadImeUi => Ok(JobOutput::ImeUi(load_ime_ui(state))),
         Job::LoadMobileKeySounds => Ok(JobOutput::MobileKeySounds(load_mobile_key_sounds(state))),
+        Job::LoadMobileToolbar => Ok(JobOutput::MobileToolbar(
+            runtime_skin::load_mobile_toolbar(state),
+        )),
         Job::LoadRimeSync => Ok(JobOutput::RimeSync(load_rime_sync(state))),
         Job::LoadOrphanReport => Ok(JobOutput::OrphanReport(load_orphan_report(state).await)),
         Job::LoadLivePreview { page_size } => {
@@ -1085,6 +1093,16 @@ pub(crate) async fn execute(job: Job) -> Result<JobOutput, String> {
             profile,
         } => Ok(JobOutput::Action(set_mobile_key_sounds(
             state, enabled, volume, &profile,
+        ))),
+        Job::MutateMobileToolbar {
+            op,
+            idx,
+            payload_json,
+        } => Ok(JobOutput::Action(runtime_skin::mutate_mobile_toolbar(
+            state,
+            &op,
+            idx,
+            &payload_json,
         ))),
         Job::UploadKeySoundToLibrary { source_path } => Ok(JobOutput::Action(
             upload_key_sound_to_library(state, &source_path).await,
