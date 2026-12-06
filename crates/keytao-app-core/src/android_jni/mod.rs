@@ -2031,3 +2031,51 @@ pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeReloadS
         )
     })
 }
+
+/// Add a user word directly from the Android IME native quick-add popup (`ozz`),
+/// avoiding any overlay permission or secondary Flutter engine launch.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeQuickAddUserWord(
+    mut env: JNIEnv<'_>,
+    _receiver: JObject<'_>,
+    user_dir: JString<'_>,
+    package_key: JString<'_>,
+    schema_id: JString<'_>,
+    word: JString<'_>,
+    code: JString<'_>,
+) -> jstring {
+    android_jni_guard("nativeQuickAddUserWord", std::ptr::null_mut(), || {
+        let Some(user_dir) = optional_jni_path(&mut env, user_dir) else {
+            return jni_string(
+                &mut env,
+                &serde_json::json!({ "ok": false, "error": "缺少输入法数据目录" }).to_string(),
+            );
+        };
+        let package_key = optional_jni_text(&mut env, package_key);
+        let schema_id = optional_jni_text(&mut env, schema_id);
+        let word = optional_jni_raw_text(&mut env, word).unwrap_or_default();
+        let code = optional_jni_raw_text(&mut env, code).unwrap_or_default();
+        let payload = match crate::user_words::quick_add_ime_user_word(
+            &user_dir,
+            package_key.as_deref(),
+            schema_id.as_deref(),
+            &word,
+            &code,
+        ) {
+            Ok(result) => serde_json::json!({
+                "ok": true,
+                "word": result.word,
+                "code": result.code,
+                "alreadyExists": result.already_exists,
+                "message": result.message,
+                "needsDeploy": result.needs_deploy,
+            }),
+            Err(error) => serde_json::json!({
+                "ok": false,
+                "error": error.to_string(),
+            }),
+        };
+        jni_string(&mut env, &payload.to_string())
+    })
+}

@@ -447,6 +447,29 @@ object KeytaoNativeBridge {
             ?.takeIf { it.isNotBlank() }
     }
 
+    fun quickAddUserWord(
+        userDir: String,
+        packageKey: String?,
+        schemaId: String?,
+        word: String,
+        code: String,
+    ): QuickAddWordResult {
+        if (!loaded) return QuickAddWordResult(ok = false, error = "本地输入法核心未就绪")
+        val raw = runCatching {
+            nativeQuickAddUserWord(userDir, packageKey, schemaId, word, code)
+        }.getOrNull() ?: return QuickAddWordResult(ok = false, error = "写入用户词库失败")
+        return runCatching {
+            val json = JSONObject(raw)
+            QuickAddWordResult(
+                ok = json.optBoolean("ok", false),
+                message = json.optString("message").ifBlank { null },
+                error = json.optString("error").ifBlank { null },
+                alreadyExists = json.optBoolean("alreadyExists", false),
+                needsDeploy = json.optBoolean("needsDeploy", false),
+            )
+        }.getOrElse { QuickAddWordResult(ok = false, error = "解析加词结果失败") }
+    }
+
     fun asciiMode(session: Long): Boolean {
         if (!loaded || session == 0L) return false
         return runCatching { nativeGetAsciiMode(session) }.getOrDefault(false)
@@ -617,7 +640,23 @@ object KeytaoNativeBridge {
     external fun nativeReloadStampSignature(userDir: String): String?
 
     external fun nativeReloadStampPath(userDir: String): String
+
+    external fun nativeQuickAddUserWord(
+        userDir: String,
+        packageKey: String?,
+        schemaId: String?,
+        word: String,
+        code: String,
+    ): String?
 }
+
+data class QuickAddWordResult(
+    val ok: Boolean,
+    val message: String? = null,
+    val error: String? = null,
+    val alreadyExists: Boolean = false,
+    val needsDeploy: Boolean = false,
+)
 
 data class KeytaoRimeSchema(
     val id: String,

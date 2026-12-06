@@ -291,6 +291,18 @@ impl PackageIndex {
         self.by_word.shrink_to_fit();
     }
 
+    fn codes_for_word(&self, word: &str) -> Vec<String> {
+        let word_start = self
+            .by_word
+            .partition_point(|row| row.entry(&self.text).0 < word);
+        let word_rows = &self.by_word[word_start..];
+        let word_end = word_rows.partition_point(|row| row.entry(&self.text).0 == word);
+        word_rows[..word_end]
+            .iter()
+            .map(|row| row.entry(&self.text).1.to_string())
+            .collect()
+    }
+
     fn compare(&self, entry: UserWord) -> UserWordComparison {
         let word_start = self
             .by_word
@@ -699,6 +711,48 @@ pub fn search_stock_words(
             remove: false,
         })
         .collect())
+}
+
+pub(crate) fn lookup_scheme_word_codes(
+    core: &Core,
+    scheme: &str,
+    root: Option<&Path>,
+    candidates: &[String],
+) -> Result<HashMap<String, Vec<String>>, CoreError> {
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    let mut state = core
+        .user_words
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Ok((package, dictionaries)) =
+        load_package_data(&mut state, core, scheme, PackageAccess::Index)
+        && let Ok(index) = package_index(&package, &dictionaries)
+    {
+        for word in candidates {
+            let codes = index.codes_for_word(word);
+            if !codes.is_empty() {
+                map.insert(word.clone(), codes);
+            }
+        }
+    }
+    drop(state);
+
+    if let Some(root_path) = root
+        && let Ok(user_entries) = list_user_words(core, scheme, root_path)
+    {
+        let wanted: HashSet<&str> = candidates.iter().map(String::as_str).collect();
+        for entry in user_entries {
+            if entry.remove || !wanted.contains(entry.word.as_str()) {
+                continue;
+            }
+            let list = map.entry(entry.word).or_default();
+            if !list.contains(&entry.code) {
+                list.push(entry.code);
+            }
+        }
+    }
+
+    Ok(map)
 }
 
 pub fn reconcile_user_words(
@@ -1625,6 +1679,151 @@ pub(crate) fn delete_user_word_locked(
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickAddImeResult {
+    pub word: String,
+    pub code: String,
+    pub already_exists: bool,
+    pub message: String,
+    pub needs_deploy: bool,
+}
+
+fn default_user_dict_bytes(name: &str) -> Vec<u8> {
+    format!(
+        "---\nname: {name}\nversion: \"1.0\"\nsort: original\ncolumns:\n  - text\n  - code\n  - weight\n...\n"
+    )
+    .into_bytes()
+}
+
+fn append_quick_add_file(path: &Path, dict_name: &str, word: &str, code: &str) -> Result<bool, CoreError> {
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(CoreError::Other("用户词典不能是符号链接".into()));
+    }
+    if !path.try_exists()? {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let bytes = default_user_dict_bytes(dict_name);
+        Dictionary::parse(&bytes)?;
+        keytao_core::write_file_atomic(path, &bytes)?;
+    }
+    let mut dictionary = Dictionary::parse(&fs::read(path)?)?;
+    if dictionary
+        .entries()
+        .iter()
+        .any(|entry| entry.word == word && entry.code == code)
+    {
+        return Ok(true);
+    }
+    dictionary.append(word, code, None, dictionary.newline())?;
+    dictionary.write(path)?;
+    Ok(false)
+}
+
+/// Fast IME-side quick add used by the native mobile popup (e.g. `ozz`) without
+/// requiring a full Flutter engine or overlay window permission.
+pub fn quick_add_ime_user_word(
+    root: &Path,
+    package_key: Option<&str>,
+    schema_id: Option<&str>,
+    word: &str,
+    code: &str,
+) -> Result<QuickAddImeResult, CoreError> {
+    let word = word.trim();
+    let code = code.trim().to_ascii_lowercase();
+    validate_input(word, &code, None)?;
+
+    let pkg = package_key
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.strip_prefix("builtin/").unwrap_or(s));
+    let schema = schema_id.map(str::trim).filter(|s| !s.is_empty());
+
+    let runtime_user_dir = keytao_core::RuntimeDirs::resolve(root, root)
+        .map(|dirs| dirs.user_data_dir)
+        .unwrap_or_else(|_| root.to_path_buf());
+
+    let is_keytao = matches!(pkg, Some("keytao" | "keytao-dz" | "keytao-bj" | "keytao-yjl"))
+        || matches!(schema, Some("keytao" | "keytao-dz" | "keytao-bj" | "keytao-yjl"))
+        || (pkg.is_none() && schema.is_none());
+
+    let already_exists = if is_keytao {
+        let control_file = root.join(crate::account::USER_DICTIONARY);
+        let existed = append_quick_add_file(&control_file, "keytao.user", word, &code)?;
+        let _ = crate::account::ensure_user_dictionary_imports(root);
+        if runtime_user_dir != root && runtime_user_dir.is_dir() {
+            let runtime_file = runtime_user_dir.join(crate::account::USER_DICTIONARY);
+            if runtime_file.is_file() || runtime_user_dir.join("keytao.extended.dict.yaml").is_file() {
+                let _ = append_quick_add_file(&runtime_file, "keytao.user", word, &code);
+            }
+        }
+        existed
+    } else {
+        let mut candidate_files: Vec<PathBuf> = Vec::new();
+        if let Some(s) = schema {
+            candidate_files.push(runtime_user_dir.join(format!("{s}.user.dict.yaml")));
+        }
+        if let Some(p) = pkg {
+            candidate_files.push(runtime_user_dir.join(format!("{p}.user.dict.yaml")));
+        }
+        let target = candidate_files
+            .into_iter()
+            .find(|p| p.is_file())
+            .or_else(|| {
+                fs::read_dir(&runtime_user_dir)
+                    .ok()?
+                    .flatten()
+                    .map(|e| e.path())
+                    .find(|p| {
+                        p.is_file()
+                            && p.file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| n.ends_with(".user.dict.yaml"))
+                    })
+            })
+            .unwrap_or_else(|| {
+                let stem = schema.or(pkg).unwrap_or("custom");
+                runtime_user_dir.join(format!("{stem}.user.dict.yaml"))
+            });
+        let dict_name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".dict.yaml"))
+            .unwrap_or("custom.user")
+            .to_string();
+        let existed = append_quick_add_file(&target, &dict_name, word, &code)?;
+        if runtime_user_dir != root
+            && let Some(file_name) = target.file_name()
+        {
+            let control_mirror = root.join(file_name);
+            if control_mirror.is_file() {
+                let _ = append_quick_add_file(&control_mirror, &dict_name, word, &code);
+            }
+        }
+        existed
+    };
+
+    let using_libjd =
+        crate::libjd::input_engine(root) == keytao_core::engine_choice::PackageEngine::Libjd;
+    let needs_deploy = !already_exists && !using_libjd;
+    if !already_exists {
+        let _ = keytao_core::ReloadStamp::write(root);
+    }
+    let message = if already_exists {
+        format!("「{word}」({code}) 已在用户词库中")
+    } else {
+        format!("已添加「{word}」({code})")
+    };
+    Ok(QuickAddImeResult {
+        word: word.to_string(),
+        code,
+        already_exists,
+        message,
+        needs_deploy,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1750,6 +1949,33 @@ mod tests {
         }
         let bytes = archive.finish().unwrap().into_inner();
         crate::packages::store_cloud_archive(core, scheme, Some("v1"), "official", None, &bytes, &core.env().data_dir).unwrap();
+    }
+
+    #[test]
+    fn quick_add_ime_user_word_appends_and_deduplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let runtime_dir = root.join("runtime/keytao");
+        fs::create_dir_all(&runtime_dir).unwrap();
+        fs::write(
+            runtime_dir.join("keytao.extended.dict.yaml"),
+            "---\nname: keytao.extended\nimport_tables:\n  - keytao.user\n...\n",
+        )
+        .unwrap();
+
+        let first =
+            quick_add_ime_user_word(root, Some("keytao"), Some("keytao"), "键道自造", "jdzz")
+                .unwrap();
+        assert!(!first.already_exists);
+        assert_eq!(first.word, "键道自造");
+        assert_eq!(first.code, "jdzz");
+        let saved = fs::read_to_string(root.join(crate::account::USER_DICTIONARY)).unwrap();
+        assert!(saved.contains("键道自造\tjdzz"));
+
+        let dup =
+            quick_add_ime_user_word(root, Some("keytao"), Some("keytao"), "键道自造", "JDZZ")
+                .unwrap();
+        assert!(dup.already_exists);
     }
 
     #[test]
