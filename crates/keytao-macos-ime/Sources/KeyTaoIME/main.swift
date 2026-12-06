@@ -2,6 +2,18 @@ import Cocoa
 import InputMethodKit
 import CKeytaoCore
 
+switch CommandLine.arguments.dropFirst().first {
+case "--check-accessibility":
+  let status = AccessibilityPermissionHelper.Status.read()
+  print("{\"trusted\":\(status.trusted),\"postEventAccess\":\(status.postEventAccess)}")
+  exit(EXIT_SUCCESS)
+case "--request-accessibility":
+  AccessibilityPermissionHelper.requestAccess()
+  exit(EXIT_SUCCESS)
+default:
+  break
+}
+
 if let subcommand = CommandLine.arguments.dropFirst().first,
   subcommand == "--deploy" || subcommand == "--reload" || subcommand == "--preview-candidates"
 {
@@ -73,6 +85,7 @@ _ = imkServer
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+_ = AccessibilityPermissionHelper.shared
 _ = KeyTaoExecutableUpdateGuard.shared
 // Bring the shared runtime up before the first client connects, so librime
 // initialization never happens inside a synchronous IMKit callback.

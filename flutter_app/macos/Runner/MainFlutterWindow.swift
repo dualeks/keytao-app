@@ -9,6 +9,8 @@ class MainFlutterWindow: NSWindow {
   private var windowChannel: FlutterMethodChannel?
   private var quickAddChannel: FlutterMethodChannel?
   private let fontQueue = DispatchQueue(label: "ink.rea.keytao.system-fonts", qos: .userInitiated)
+  private let accessibilityQueue = DispatchQueue(
+    label: "ink.rea.keytao.ime-accessibility", qos: .userInitiated)
 
   func showMain(url: String? = nil) {
     isOpen = true
@@ -48,6 +50,13 @@ class MainFlutterWindow: NSWindow {
     }
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
+      case "checkImeAccessibilityStatus", "requestImeAccessibilityPermission",
+        "restartImeForAccessibility":
+        guard let self else {
+          result(FlutterError(code: "window_unavailable", message: nil, details: nil))
+          return
+        }
+        self.handleImeAccessibility(call.method, result: result)
       case "setTitle":
         guard let title = call.arguments as? String else {
           result(FlutterMethodNotImplemented)
@@ -74,6 +83,101 @@ class MainFlutterWindow: NSWindow {
         result(FlutterMethodNotImplemented)
       }
     }
+  }
+
+  private static let imeBundleID = "ink.rea.inputmethod.keytao"
+  private static let imeExecutable = URL(
+    fileURLWithPath: "/Library/Input Methods/KeyTao.app/Contents/MacOS/KeyTaoIME")
+
+  private struct ImeProbe: Decodable {
+    let trusted: Bool
+    let postEventAccess: Bool
+  }
+
+  private struct ImeSnapshot: Decodable {
+    let pid: Int32
+    let postEventAccess: Bool
+  }
+
+  private enum ImeAccessibilityError: Error {
+    case timedOut, probeFailed, liveStatusUnavailable, restartFailed
+  }
+
+  private func handleImeAccessibility(_ method: String, result: @escaping FlutterResult) {
+    accessibilityQueue.async {
+      do {
+        if method == "requestImeAccessibilityPermission" {
+          _ = try Self.runIme("--request-accessibility")
+          DispatchQueue.main.async {
+            let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            if let url { NSWorkspace.shared.open(url) }
+            result(true)
+          }
+          return
+        }
+        if method == "restartImeForAccessibility" {
+          let running = NSRunningApplication.runningApplications(withBundleIdentifier: Self.imeBundleID)
+          guard running.map({ $0.terminate() || $0.isTerminated }).allSatisfy({ $0 }) else {
+            throw ImeAccessibilityError.restartFailed
+          }
+          // Give the input method host time to observe the exit before probing.
+          Thread.sleep(forTimeInterval: 0.3)
+        }
+        let status = try Self.checkImeAccessibilityStatus()
+        DispatchQueue.main.async { result(status) }
+      } catch {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "ime_accessibility", message: String(describing: error), details: nil))
+        }
+      }
+    }
+  }
+
+  private static func runIme(_ argument: String) throws -> Data {
+    let process = Process()
+    let output = Pipe()
+    let exited = DispatchSemaphore(value: 0)
+    process.executableURL = imeExecutable
+    process.arguments = [argument]
+    process.standardOutput = output
+    process.terminationHandler = { _ in exited.signal() }
+    try process.run()
+    guard exited.wait(timeout: .now() + 2) == .success else {
+      if process.isRunning { process.terminate() }
+      throw ImeAccessibilityError.timedOut
+    }
+    guard process.terminationStatus == 0 else { throw ImeAccessibilityError.probeFailed }
+    return output.fileHandleForReading.readDataToEndOfFile()
+  }
+
+  private static func checkImeAccessibilityStatus() throws -> [String: Bool] {
+    guard FileManager.default.fileExists(atPath: imeExecutable.path) else {
+      return ["installed": false, "trusted": false, "effective": false, "needsRestart": false]
+    }
+    let probe = try JSONDecoder().decode(ImeProbe.self, from: runIme("--check-accessibility"))
+    let url = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("Library/keytao/.keytao-ime-accessibility.json")
+    let snapshot = (try? Data(contentsOf: url)).flatMap {
+      try? JSONDecoder().decode(ImeSnapshot.self, from: $0)
+    }
+    let liveSnapshot = snapshot.flatMap { snapshot -> ImeSnapshot? in
+      guard snapshot.pid > 0, kill(snapshot.pid, 0) == 0 else { return nil }
+      var path = [CChar](repeating: 0, count: 4096)
+      guard proc_pidpath(snapshot.pid, &path, UInt32(path.count)) > 0,
+        String(cString: path) == imeExecutable.path else { return nil }
+      return snapshot
+    }
+    let needsRestart = probe.trusted && liveSnapshot?.postEventAccess == false
+    if probe.trusted && liveSnapshot == nil {
+      let running = NSRunningApplication.runningApplications(withBundleIdentifier: imeBundleID)
+      guard running.isEmpty, probe.postEventAccess else {
+        throw ImeAccessibilityError.liveStatusUnavailable
+      }
+    }
+    return [
+      "installed": true, "trusted": probe.trusted,
+      "effective": probe.trusted && !needsRestart, "needsRestart": needsRestart,
+    ]
   }
 
   private static func resolveSystemFontFamily(_ family: String, path: String?) -> String? {

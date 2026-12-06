@@ -22,7 +22,6 @@ private let chordModifiers: NSEvent.ModifierFlags = [.command, .control, .option
 final class KeyTaoInputController: IMKInputController {
 
     private static let syntheticCorrectionEventTag: Int64 = 0x4B544352 // "KTCR"
-    private static var hasRequestedPostEventAccess = false
     private static var chromiumHostCache: [String: Bool] = [:]
     private static let controllers = NSHashTable<KeyTaoInputController>.weakObjects()
     private static weak var focusedController: KeyTaoInputController?
@@ -79,6 +78,8 @@ final class KeyTaoInputController: IMKInputController {
     }
 
     // MARK: Lifecycle
+
+    static var canTerminateForRelaunch: Bool { keyHandlingDepth == 0 }
 
     static func prepareForShutdown() {
         shuttingDown = true
@@ -736,6 +737,7 @@ final class KeyTaoInputController: IMKInputController {
         reqLen: Int,
         path: String
     ) {
+        guard keytao_log_enabled(1) else { return }
         let logURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/keytao/log/inline-correction.jsonl")
         let entry = "{\"ts\":\(Int(Date().timeIntervalSince1970)),\"bundle\":\"\(bundle)\",\"chromium\":\(chromium),\"postAccess\":\(postAccess),\"markedLoc\":\(marked.location == NSNotFound ? -1 : marked.location),\"markedLen\":\(marked.length),\"selLoc\":\(selection.location == NSNotFound ? -1 : selection.location),\"selLen\":\(selection.length),\"reqLen\":\(reqLen),\"path\":\"\(path)\"}\n"
@@ -758,7 +760,7 @@ final class KeyTaoInputController: IMKInputController {
         let host = NSWorkspace.shared.frontmostApplication
         let clientBundle = client.bundleIdentifier() ?? host?.bundleIdentifier ?? ""
         let isChromium = Self.isChromiumOrElectronHost(host, bundleID: clientBundle)
-        let postAccess = AXIsProcessTrusted() || CGPreflightPostEventAccess()
+        let postAccess = CGPreflightPostEventAccess()
 
         // In Chromium/Electron rich-text editors (Lexical/ProseMirror/TipTap/Slack/
         // Notion/Up.computer), IMKit `insertText(_:replacementRange:)` with a non-
@@ -781,10 +783,7 @@ final class KeyTaoInputController: IMKInputController {
                 return false
             }
             if !postAccess {
-                if !Self.hasRequestedPostEventAccess {
-                    Self.hasRequestedPostEventAccess = true
-                    _ = CGRequestPostEventAccess()
-                }
+                AccessibilityPermissionHelper.shared.correctionNeedsAccess()
                 Self.logCorrectionEvent(bundle: clientBundle, chromium: true, postAccess: false,
                                         marked: marked, selection: selection, reqLen: length, path: "chromium_need_permission")
                 return false

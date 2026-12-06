@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
 import '../app/options.dart';
+import '../platform/ime_accessibility.dart';
 import '../rust/api/types.dart';
 import 'candidate_panel_preview.dart';
 import 'color_picker.dart';
@@ -643,6 +645,7 @@ class _SettingsCardState extends State<SettingsCard> {
                 ? (value) => c.saveCloudPrediction(delayMs: value.round())
                 : null,
           ),
+          if (Platform.isMacOS) const _ImeAccessibilityCard(),
         ],
       ],
     );
@@ -2137,6 +2140,168 @@ class _SettingsCardState extends State<SettingsCard> {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _ImeAccessibilityCard extends StatefulWidget {
+  const _ImeAccessibilityCard();
+
+  @override
+  State<_ImeAccessibilityCard> createState() => _ImeAccessibilityCardState();
+}
+
+class _ImeAccessibilityCardState extends State<_ImeAccessibilityCard>
+    with WidgetsBindingObserver {
+  ImeAccessibilityState? _status;
+  bool _busy = false;
+  bool _failed = false;
+  bool _refreshPending = false;
+  Timer? _restartCheck;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _restartCheck?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_refresh());
+  }
+
+  Future<void> _refresh({int remainingChecks = 3}) async {
+    if (_busy) {
+      _refreshPending = true;
+      return;
+    }
+    await _run(ImeAccessibility.check);
+    if (mounted &&
+        !_busy &&
+        !_failed &&
+        _status == ImeAccessibilityState.needsRestart &&
+        remainingChecks > 0) {
+      _restartCheck = Timer(
+        const Duration(seconds: 1),
+        () => unawaited(_refresh(remainingChecks: remainingChecks - 1)),
+      );
+    }
+  }
+
+  Future<void> _run(Future<ImeAccessibilityState> Function() action) async {
+    _restartCheck?.cancel();
+    setState(() {
+      _busy = true;
+      _failed = false;
+    });
+    try {
+      final status = await action();
+      if (mounted) setState(() => _status = status);
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+        if (_refreshPending) {
+          _refreshPending = false;
+          unawaited(_refresh());
+        }
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final status = _failed ? null : _status;
+    final (label, description, color) = switch (status) {
+      ImeAccessibilityState.effective => (
+        '已生效',
+        '已在浏览器、Electron 等应用中启用 Tab 一键纠错',
+        palette.success,
+      ),
+      ImeAccessibilityState.needsRestart => (
+        '已授权，等待输入法重启生效',
+        null,
+        Colors.amber.shade700,
+      ),
+      ImeAccessibilityState.denied => (
+        '未授权',
+        '用于在浏览器、Electron 等富文本应用中按 Tab 原地纠错',
+        Colors.amber.shade700,
+      ),
+      ImeAccessibilityState.notInstalled => (
+        '未安装 KeyTao 输入法',
+        null,
+        palette.muted,
+      ),
+      null => (_failed ? '无法获取权限状态' : '正在检查…', null, palette.muted),
+    };
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border.all(color: palette.hairline),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 8,
+          children: [
+            const Text('跨应用一键纠错权限（辅助功能）'),
+            StatusPill(label, color: color),
+            if (description != null)
+              Text(
+                description,
+                style: context.theme.typography.body.xs.copyWith(
+                  color: palette.muted,
+                ),
+              ),
+            ActionRow(
+              children: [
+                if (status == ImeAccessibilityState.denied)
+                  ActionButton(
+                    '前往授权',
+                    compact: true,
+                    onPress: _busy
+                        ? null
+                        : () => _run(() async {
+                            await ImeAccessibility.request();
+                            return ImeAccessibility.check();
+                          }),
+                  ),
+                if (status == ImeAccessibilityState.needsRestart)
+                  ActionButton(
+                    '立即重启输入法',
+                    compact: true,
+                    onPress: _busy
+                        ? null
+                        : () => _run(ImeAccessibility.restart),
+                  ),
+                ActionButton(
+                  '检查状态',
+                  compact: true,
+                  icon: AppIcons.refresh,
+                  iconOnly:
+                      status == ImeAccessibilityState.effective ||
+                      status == ImeAccessibilityState.needsRestart,
+                  tooltip: '检查状态',
+                  onPress: _busy ? null : _refresh,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
