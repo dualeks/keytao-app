@@ -5,7 +5,7 @@ mod smoke_fixture;
 
 use keytao_core::key_policy::{
     candidate_arrow_key, CandidatePanelLayout, XK_BACK_SPACE, XK_DOWN, XK_ESCAPE, XK_LEFT,
-    XK_RIGHT, XK_SPACE, XK_TAB, XK_UP,
+    XK_RETURN, XK_RIGHT, XK_SPACE, XK_TAB, XK_UP,
 };
 use keytao_core::{
     english_mode, ComposingSnapshot, ImeRuntime, ImeRuntimeSession, ImeState, InputContextPolicy,
@@ -211,6 +211,67 @@ fn items(texts: &[&str]) -> Vec<PredictionItem> {
             commit_text: None,
         })
         .collect()
+}
+
+#[test]
+fn prediction_corrects_inline_english_with_no_native_candidates() {
+    let fixture = Fixture::with_files(Some(COMPOSING_SPACE), |dir| {
+        edit_schema(dir, |schema| {
+            schema
+                .replace("    - key_binder\n", "    - recognizer\n    - key_binder\n")
+                .replace(
+                    "    - abc_segmentor\n",
+                    "    - matcher\n    - abc_segmentor\n",
+                )
+                + "\nrecognizer:\n  patterns:\n    uppercase: '[A-Z][A-Za-z]*$'\n"
+        });
+    });
+    for (word, corrected, key, expected) in [
+        ("Documetn", "Document", b'1'.into(), "Document"),
+        ("Chrom", "Chrome", XK_TAB, "Chrome"),
+        ("Documetn", "Document", XK_SPACE, "Documetn"),
+        ("Documetn", "Document", XK_RETURN, "Documetn"),
+        ("Documetn", "Document", XK_DOWN, "Document"),
+        ("Documetn", "Document", XK_RIGHT, "Document"),
+    ] {
+        fixture.runtime.clear_prediction_context();
+        let keys: Vec<_> = word.bytes().map(|byte| (u32::from(byte), 0)).collect();
+        let native = fixture.session.process_keys_result(&keys).unwrap().state;
+        assert_eq!(native.preedit, word);
+        assert!(native.candidates.is_empty());
+        let request = fixture.expect_request(
+            "",
+            Some(ComposingSnapshot {
+                input: word.into(),
+                candidates: vec![word.into()],
+            }),
+        );
+        let cloud = fixture.publish_state(request, &[corrected, "Alternative"]);
+        assert_eq!(cloud.cloud_start, Some(0));
+        assert_eq!(cloud.page_size, 2);
+        assert_eq!(cloud.select_keys.as_deref(), Some("12"));
+        assert_eq!(cloud.candidates[0].text, corrected);
+        assert!(!cloud.cloud_focused);
+
+        let result = if key == XK_RETURN {
+            fixture.session.process_enter().unwrap()
+        } else {
+            fixture.key(key)
+        };
+        let committed = if matches!(key, XK_DOWN | XK_RIGHT) {
+            assert!(result.state.cloud_focused);
+            assert_eq!(result.state.highlighted_candidate_index, 0);
+            assert_eq!(result.state.select_keys.as_deref(), Some("12"));
+            fixture.session.select_candidate_on_page(0).unwrap()
+        } else {
+            assert!(result.accepted);
+            result.state
+        };
+        assert_eq!(committed.committed.as_deref(), Some(expected));
+        assert!(committed.preedit.is_empty());
+        assert!(committed.candidates.is_empty());
+        assert!(fixture.session.raw_input().is_none_or(|raw| raw.is_empty()));
+    }
 }
 
 #[test]

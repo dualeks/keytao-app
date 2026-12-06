@@ -86,7 +86,9 @@ impl Default for PredictionSettings {
     target_os = "android",
     target_os = "ios"
 ))]
-pub(crate) use runtime::{ComposingOverlay, Context, PredictionRuntime, RequestKind};
+pub(crate) use runtime::{
+    is_inline_english_composing, ComposingOverlay, Context, PredictionRuntime, RequestKind,
+};
 
 #[cfg(any(
     target_os = "linux",
@@ -135,12 +137,25 @@ mod runtime {
         }
     }
 
+    pub(crate) fn is_inline_english_composing(preedit: &str) -> bool {
+        if !(3..=32).contains(&preedit.len()) {
+            return false;
+        }
+        let first = preedit.as_bytes()[0];
+        (first.is_ascii_alphabetic() || matches!(first, b';' | b'\''))
+            && preedit.bytes().filter(u8::is_ascii_alphabetic).count() >= 3
+            && preedit.bytes().skip(1).all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-')
+            })
+    }
+
     impl ImeState {
         pub(crate) fn can_request_composing(&self) -> bool {
             self.page == 0
-                && !self.candidates.is_empty()
                 && self.schema_id != ".default"
                 && !self.is_package_switcher()
+                && (!self.candidates.is_empty()
+                    || (!self.ascii_mode && is_inline_english_composing(&self.preedit)))
         }
 
         pub(crate) fn composing_snapshot(&self, input: String) -> Option<ComposingSnapshot> {
@@ -149,6 +164,9 @@ mod runtime {
             }
             let mut candidates = Vec::new();
             let native = &self.candidates[..self.cloud_start.unwrap_or(self.candidates.len())];
+            if native.is_empty() && is_inline_english_composing(&input) {
+                candidates.push(input[..input.len().min(16)].to_owned());
+            }
             for candidate in native
                 .get(self.highlighted_candidate_index)
                 .into_iter()
@@ -207,13 +225,26 @@ mod runtime {
             let (native, cloud) = self.state.candidates.split_at(start);
             // Keep the published cloud indices and select keys aligned with the live page.
             (state.can_request_composing()
-                && state.select_keys == self.state.select_keys
+                && (native.is_empty() || state.select_keys == self.state.select_keys)
                 && state
                     .candidates
                     .iter()
                     .map(|candidate| &candidate.text)
                     .eq(native.iter().map(|candidate| &candidate.text)))
             .then_some(cloud)
+        }
+
+        pub(crate) fn append_to(&self, state: &mut ImeState, candidates: &[Candidate]) {
+            state.cloud_start = self.state.cloud_start;
+            state.candidates.extend_from_slice(candidates);
+            state.cloud_focused = self.state.cloud_focused;
+            if state.cloud_start == Some(0) {
+                state.page_size = self.state.page_size;
+                state.select_keys.clone_from(&self.state.select_keys);
+            }
+            if state.cloud_focused {
+                state.highlighted_candidate_index = self.state.highlighted_candidate_index;
+            }
         }
     }
 
@@ -550,6 +581,12 @@ mod runtime {
                         }
                         state.cloud_start = Some(state.candidates.len());
                         state.candidates.extend(candidates);
+                        if state.cloud_start == Some(0) {
+                            state.page_size = state.candidates.len();
+                            if state.select_keys.as_deref().is_none_or(str::is_empty) {
+                                state.select_keys = Some("123456789"[..state.page_size].into());
+                            }
+                        }
                         publish(state, Some(snapshot.input))
                     }
                 };
@@ -666,6 +703,38 @@ mod runtime {
         assert!(context.is_fast_typing(at(550)));
         context.clear();
         assert!(!context.is_fast_typing(at(550)));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn composing_snapshot_uses_inline_english_without_native_candidates() {
+        let mut state = ImeState::empty();
+        state.schema_id = "keytao".into();
+        for word in ["Documetn", "Chrom", "'JavaScrpt", ";Web-API_2.+"] {
+            state.preedit = word.into();
+            assert!(state.can_request_composing());
+            assert_eq!(
+                state.composing_snapshot(word.into()),
+                Some(ComposingSnapshot {
+                    input: word.into(),
+                    candidates: vec![word.into()],
+                })
+            );
+        }
+        for input in ["ab", "a12", "1abc", "你好", "abc def", "abc!"] {
+            state.preedit = input.into();
+            assert!(!state.can_request_composing());
+            assert!(state.composing_snapshot(input.into()).is_none());
+        }
+        let input = "a".repeat(32);
+        assert_eq!(
+            state.composing_snapshot(input.clone()),
+            Some(ComposingSnapshot {
+                candidates: vec!["a".repeat(16)],
+                input,
+            })
+        );
+        assert!(state.composing_snapshot("a".repeat(33)).is_none());
     }
 
     #[cfg(test)]

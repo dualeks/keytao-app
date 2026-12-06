@@ -8043,12 +8043,7 @@ impl ImeRuntimeSession {
                 && policy.learning
                 && engine.raw_input().as_deref() == Some(overlay.input.as_str())
         }) {
-            state.cloud_start = Some(state.candidates.len());
-            state.candidates.extend_from_slice(candidates);
-            state.cloud_focused = overlay.state.cloud_focused;
-            if state.cloud_focused {
-                state.highlighted_candidate_index = overlay.state.highlighted_candidate_index;
-            }
+            overlay.append_to(state, candidates);
         } else {
             pending.prediction.composing = None;
         }
@@ -8167,9 +8162,6 @@ impl ImeRuntimeSession {
     }
 
     fn request_composing_prediction(&self, generation: u64, navigated: bool) {
-        if PROCESS_RIME.using_libjd() {
-            return;
-        }
         let request = self
             .with_engine_access_mode(false, false, false, |engine, policy, _, _, _| {
                 if !policy.composing || !policy.learning {
@@ -8177,6 +8169,12 @@ impl ImeRuntimeSession {
                 }
                 let state = engine.state();
                 if !state.can_request_composing() {
+                    return None;
+                }
+                if PROCESS_RIME.using_libjd()
+                    && !(state.candidates.is_empty()
+                        && prediction::is_inline_english_composing(&state.preedit))
+                {
                     return None;
                 }
                 let input = engine.raw_input()?;
@@ -8452,6 +8450,10 @@ impl ImeRuntimeSession {
             .map(|index| if focused { start + index } else { index })
             .filter(|index| (start..count).contains(index))
             .or_else(|| {
+                (mask == 0 && start == 0 && key == XK_TAB)
+                    .then_some(if focused { highlighted } else { start })
+            })
+            .or_else(|| {
                 (mask == 0 && focused && (key == XK_SPACE || is_enter_key(key)))
                     .then_some(highlighted)
             });
@@ -8494,6 +8496,16 @@ impl ImeRuntimeSession {
                             overlay.state.cloud_focused = !focused;
                             overlay.state.highlighted_candidate_index = start;
                         }
+                        XK_LEFT | XK_RIGHT | XK_UP | XK_DOWN if start == 0 => {
+                            overlay.state.cloud_focused = true;
+                            overlay.state.highlighted_candidate_index = if !focused {
+                                0
+                            } else if matches!(key, XK_RIGHT | XK_DOWN) {
+                                (highlighted + 1) % count
+                            } else {
+                                (highlighted + count - 1) % count
+                            };
+                        }
                         XK_UP if !focused => {
                             overlay.state.cloud_focused = true;
                             overlay.state.highlighted_candidate_index = start;
@@ -8533,14 +8545,7 @@ impl ImeRuntimeSession {
                     }
                 }
                 mode.switch_key.apply_to_state(&mut state);
-                state
-                    .candidates
-                    .extend_from_slice(&overlay.state.candidates[start..]);
-                state.cloud_start = Some(start);
-                state.cloud_focused = overlay.state.cloud_focused;
-                if state.cloud_focused {
-                    state.highlighted_candidate_index = overlay.state.highlighted_candidate_index;
-                }
+                overlay.append_to(&mut state, &overlay.state.candidates[start..]);
                 commits.skip_composing_request = true;
                 commits.composing = Some((generation, overlay));
                 Some(state)
