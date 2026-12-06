@@ -485,6 +485,16 @@ shape KeyboardPreviewModel
   numberRows: KeyboardRowCells[]
   symbolRows: KeyboardRowCells[]
 
+shape KeyboardToolbarButtonModel
+  id: string
+  label: string
+  displayLabel: string
+  actionSummary: string
+  actionType: string
+  actionValue: string
+  enabled: bool
+  builtIn: bool
+
 shape KeyboardDocModel
   id: string
   name: string
@@ -504,6 +514,7 @@ shape KeyboardDocModel
   asciiRows: KeyboardRowCells[]
   numberRows: KeyboardRowCells[]
   symbolRows: KeyboardRowCells[]
+  toolbarButtons: KeyboardToolbarButtonModel[]
 
 // Live Canvas Engine v2 & press-effects theme editor state for the active appearance target (`light` / `dark`).
 shape ThemeEditorModel

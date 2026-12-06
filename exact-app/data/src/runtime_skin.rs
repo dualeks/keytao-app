@@ -11,7 +11,8 @@ use crate::palette::{
 };
 use crate::shapes::{
     ActionResult, CandidatePreviewModel, CandidatePreviewRow, KeyboardDocModel,
-    KeyboardLibraryItem, KeyboardPreviewModel, SystemFontItem, ThemeItem,
+    KeyboardLibraryItem, KeyboardPreviewModel, KeyboardToolbarButtonModel, SystemFontItem,
+    ThemeItem,
 };
 use keytao_theme::{EffectiveColorScheme, PanelMaterial, PanelOrientation, UiColorScheme};
 use std::path::PathBuf;
@@ -1222,6 +1223,55 @@ pub(crate) fn load_keyboard_doc(
         dark,
     );
 
+    let toolbar_buttons = layout
+        .toolbar_buttons
+        .iter()
+        .map(|btn| {
+            let built_in_title = match btn.id.as_str() {
+                "rime" => Some("方案菜单 (Rime)"),
+                "language" => Some("中英切换"),
+                "editor" => Some("光标记选面板"),
+                "clipboard" => Some("剪贴板"),
+                "emoji" => Some("表情 Emoji"),
+                "layout" => Some("单手 / 悬浮布局"),
+                "phrases" => Some("常用短语"),
+                _ => None,
+            };
+            let built_in = built_in_title.is_some() && btn.action.is_none();
+            let display_label = if !btn.label.is_empty() {
+                btn.label.clone()
+            } else {
+                built_in_title.unwrap_or(btn.id.as_str()).to_string()
+            };
+            let (action_type, action_value, action_summary) = match &btn.action {
+                Some(cmd) => {
+                    let val = cmd.value.clone().unwrap_or_default();
+                    let summary = if val.is_empty() {
+                        format!("id: {} · {}", btn.id, cmd.command_type)
+                    } else {
+                        format!("id: {} · {}:{}", btn.id, cmd.command_type, val)
+                    };
+                    (cmd.command_type.clone(), val, summary)
+                }
+                None => (
+                    String::new(),
+                    String::new(),
+                    format!("id: {} · 系统内置行为", btn.id),
+                ),
+            };
+            KeyboardToolbarButtonModel {
+                id: btn.id.clone(),
+                label: btn.label.clone(),
+                display_label,
+                action_summary,
+                action_type,
+                action_value,
+                enabled: btn.enabled,
+                built_in,
+            }
+        })
+        .collect();
+
     KeyboardDocModel {
         id: doc.id,
         name: doc.name,
@@ -1241,6 +1291,7 @@ pub(crate) fn load_keyboard_doc(
         ascii_rows,
         number_rows,
         symbol_rows,
+        toolbar_buttons,
     }
 }
 
@@ -1388,6 +1439,153 @@ pub(crate) fn mutate_keyboard_doc(
         if let Some(g) = payload.get("outerInset").and_then(|v| v.as_f64()) {
             layout.outer_inset = (g as f32).clamp(0.0, 20.0);
         }
+    } else if op.starts_with("toolbar_") {
+        let default_toolbar = || -> Vec<keytao_theme::mobile_layout::MobileToolbarButton> {
+            ["rime", "language", "editor", "clipboard", "emoji", "layout"]
+                .into_iter()
+                .map(|id| keytao_theme::mobile_layout::MobileToolbarButton {
+                    id: id.into(),
+                    label: String::new(),
+                    action: None,
+                    long_press: None,
+                    icon: None,
+                    enabled: true,
+                })
+                .collect()
+        };
+        match op {
+            "toolbar_enable_custom" => {
+                if layout.toolbar_buttons.is_empty() {
+                    layout.toolbar_buttons = default_toolbar();
+                }
+            }
+            "toolbar_reset_default" => {
+                layout.toolbar_buttons.clear();
+            }
+            "toolbar_add_preset" => {
+                if layout.toolbar_buttons.is_empty() {
+                    layout.toolbar_buttons = default_toolbar();
+                }
+                let btn_id = payload
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let label = payload
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let action_type = payload
+                    .get("actionType")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let action_value = payload
+                    .get("actionValue")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string);
+                if !btn_id.is_empty() && !layout.toolbar_buttons.iter().any(|b| b.id == btn_id) {
+                    layout.toolbar_buttons.push(
+                        keytao_theme::mobile_layout::MobileToolbarButton {
+                            id: btn_id,
+                            label,
+                            action: (!action_type.is_empty()).then(|| {
+                                keytao_theme::mobile_layout::MobileCommand {
+                                    command_type: action_type,
+                                    value: action_value,
+                                    fallback_value: None,
+                                }
+                            }),
+                            long_press: None,
+                            icon: None,
+                            enabled: true,
+                        },
+                    );
+                }
+            }
+            "toolbar_add_custom" => {
+                if layout.toolbar_buttons.is_empty() {
+                    layout.toolbar_buttons = default_toolbar();
+                }
+                let mut idx = 1usize;
+                while layout
+                    .toolbar_buttons
+                    .iter()
+                    .any(|b| b.id == format!("custom_{idx}"))
+                {
+                    idx += 1;
+                }
+                layout
+                    .toolbar_buttons
+                    .push(keytao_theme::mobile_layout::MobileToolbarButton {
+                        id: format!("custom_{idx}"),
+                        label: format!("快捷{idx}"),
+                        action: Some(keytao_theme::mobile_layout::MobileCommand {
+                            command_type: "edit".into(),
+                            value: Some("paste".into()),
+                            fallback_value: None,
+                        }),
+                        long_press: None,
+                        icon: None,
+                        enabled: true,
+                    });
+            }
+            "toolbar_toggle" => {
+                if let Some(btn) = layout.toolbar_buttons.get_mut(row_idx) {
+                    btn.enabled = !btn.enabled;
+                }
+            }
+            "toolbar_move_up" => {
+                if row_idx > 0 && row_idx < layout.toolbar_buttons.len() {
+                    layout.toolbar_buttons.swap(row_idx - 1, row_idx);
+                }
+            }
+            "toolbar_move_down" => {
+                if row_idx + 1 < layout.toolbar_buttons.len() {
+                    layout.toolbar_buttons.swap(row_idx, row_idx + 1);
+                }
+            }
+            "toolbar_delete" => {
+                if row_idx < layout.toolbar_buttons.len() {
+                    layout.toolbar_buttons.remove(row_idx);
+                }
+            }
+            "toolbar_update" => {
+                if let Some(btn) = layout.toolbar_buttons.get_mut(row_idx) {
+                    if let Some(lbl) = payload.get("label").and_then(|v| v.as_str()) {
+                        btn.label = lbl.trim().to_string();
+                    }
+                    if let Some(at) = payload.get("actionType").and_then(|v| v.as_str()) {
+                        let at = at.trim();
+                        let av = payload
+                            .get("actionValue")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(ToString::to_string);
+                        btn.action = (!at.is_empty()).then(|| {
+                            keytao_theme::mobile_layout::MobileCommand {
+                                command_type: at.to_string(),
+                                value: av,
+                                fallback_value: None,
+                            }
+                        });
+                    }
+                }
+            }
+            _ => {
+                return ActionResult {
+                    ok: false,
+                    message: format!("未知工具栏编辑操作：{op}"),
+                };
+            }
+        }
     } else {
         let rows_ref: &mut Vec<Vec<keytao_theme::mobile_layout::MobileKey>> = match layer {
             "ascii" => {
@@ -1452,8 +1650,7 @@ pub(crate) fn mutate_keyboard_doc(
                     key.label = v.to_string();
                 }
                 if let Some(v) = payload.get("value").and_then(|v| v.as_str()) {
-                    let t = v.trim();
-                    key.value = (!t.is_empty()).then(|| t.to_string());
+                    key.value = Some(v.trim().to_string());
                 }
                 if let Some(v) = payload.get("asciiLabel").and_then(|v| v.as_str()) {
                     let t = v.trim();

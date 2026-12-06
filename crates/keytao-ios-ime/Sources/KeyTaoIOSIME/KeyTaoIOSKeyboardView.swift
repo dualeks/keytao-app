@@ -22,6 +22,7 @@ protocol KeyTaoIOSKeyboardViewDelegate: AnyObject {
     func keyboardView(_ view: KeyTaoIOSKeyboardView, previewSetting key: String, value: String)
     func keyboardView(_ view: KeyTaoIOSKeyboardView, persistSetting key: String, value: String)
     func keyboardViewCanUndo(_ view: KeyTaoIOSKeyboardView) -> Bool
+    func keyboardViewCanRedo(_ view: KeyTaoIOSKeyboardView) -> Bool
     func keyboardViewNeedsFullAccessForHaptics(_ view: KeyTaoIOSKeyboardView)
 }
 
@@ -7226,6 +7227,9 @@ final class KeyTaoIOSKeyboardView: UIView {
             ]
         }
         let base = baseToolbarActions()
+        if !config.toolbarButtons.isEmpty {
+            return buildCustomToolbarActions(base: base)
+        }
         let byID = Dictionary(uniqueKeysWithValues: base.compactMap { action in
             action.id.map { ($0, action) }
         })
@@ -7234,6 +7238,145 @@ final class KeyTaoIOSKeyboardView: UIView {
             available: base.compactMap(\.id),
             clipboardHistoryEnabled: config.clipboardHistoryEnabled
         ).compactMap { byID[$0] }
+    }
+
+    private func buildCustomToolbarActions(base: [ToolbarAction]) -> [ToolbarAction] {
+        let byID = Dictionary(uniqueKeysWithValues: base.compactMap { action in
+            action.id.map { ($0, action) }
+        })
+        var result: [ToolbarAction] = []
+        for spec in config.toolbarButtons {
+            guard spec.enabled else { continue }
+            if spec.id == "clipboard" && !config.clipboardHistoryEnabled && spec.action == nil {
+                continue
+            }
+            guard let customAction = spec.action else {
+                if var builtIn = byID[spec.id] {
+                    if !spec.label.isEmpty {
+                        builtIn.label = spec.label
+                    }
+                    if let longPress = spec.longPress {
+                        builtIn.longPressCommand = longPress
+                    }
+                    if let icon = parseToolbarIcon(spec.icon) {
+                        builtIn.icon = icon
+                    }
+                    result.append(builtIn)
+                } else if spec.id == "phrases" {
+                    result.append(
+                        ToolbarAction(
+                            label: spec.label.isEmpty ? "短语" : spec.label,
+                            command: .panel("phrases"),
+                            selected: functionPanelActive && functionPanelMode == .phrases,
+                            icon: parseToolbarIcon(spec.icon),
+                            longPressCommand: spec.longPress,
+                            id: spec.id
+                        )
+                    )
+                }
+                continue
+            }
+            let label = spec.label.isEmpty ? defaultLabelForToolbarCommand(customAction) : spec.label
+            result.append(
+                ToolbarAction(
+                    label: label,
+                    command: customAction,
+                    selected: isToolbarCommandSelected(customAction),
+                    icon: parseToolbarIcon(spec.icon),
+                    longPressCommand: spec.longPress,
+                    id: spec.id
+                )
+            )
+        }
+        return result
+    }
+
+    private func isToolbarCommandSelected(_ command: KeyTaoKeyCommand) -> Bool {
+        switch command.type {
+        case KeyTaoCommandType.panel:
+            guard functionPanelActive, let value = command.value else { return false }
+            return value == functionPanelModeName(functionPanelMode)
+        case KeyTaoCommandType.keyboardMode:
+            if command.value == "emoji:last" {
+                return isEmojiLayer
+            }
+            let target = config.normalizedLayer(navigation.resolve(command.value).id)
+            return target == layerMode
+        case KeyTaoCommandType.mode:
+            switch command.value {
+            case "chinese": return !isEnglishMode
+            case "ascii": return isEnglishMode
+            default: return false
+            }
+        case KeyTaoCommandType.floating:
+            return layoutPresentation.isEnabled
+        default:
+            return false
+        }
+    }
+
+    private func parseToolbarIcon(_ name: String?) -> KeyTaoToolbarIcon? {
+        switch name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "function", "rime": return .function
+        case "selection", "editor": return .selection
+        case "clipboard": return .clipboard
+        case "emoji": return .emoji
+        case "layout", "floating", "onehanded", "one_handed": return .layout
+        case "back": return .back
+        case "edit": return .edit
+        case "settings": return .settings
+        default: return nil
+        }
+    }
+
+    private func defaultLabelForToolbarCommand(_ command: KeyTaoKeyCommand) -> String {
+        switch command.type {
+        case KeyTaoCommandType.edit:
+            switch command.value {
+            case "undo": return "撤销"
+            case "redo": return "重做"
+            case "forwardDelete": return "向后删"
+            case "paste": return "粘贴"
+            case "copy": return "复制"
+            case "cut": return "剪切"
+            case "selectAll": return "全选"
+            case "lineStart", "home": return "行首"
+            case "lineEnd", "end": return "行尾"
+            case "cursorLeft", "left": return "左移"
+            case "cursorRight", "right": return "右移"
+            default: return command.value ?? "编辑"
+            }
+        case KeyTaoCommandType.panel:
+            switch command.value {
+            case "rime": return "Rime"
+            case "clipboard": return "剪贴板"
+            case "phrases": return "短语"
+            case "settings": return "设置"
+            default: return command.value ?? "面板"
+            }
+        case KeyTaoCommandType.keyboardMode:
+            switch command.value {
+            case "editor": return "选择"
+            case "emoji:last", "emoji": return "Emoji"
+            case "numbers": return "123"
+            case "symbols", "symbols:last": return "符号"
+            case "letters": return "ABC"
+            default: return command.value ?? "键盘"
+            }
+        case KeyTaoCommandType.mode:
+            return isEnglishMode ? "En" : "中"
+        case KeyTaoCommandType.floating:
+            return layoutPresentation.displayedMode == .split ? "分栏" : "单手"
+        case KeyTaoCommandType.dismissKeyboard:
+            return "收起"
+        case KeyTaoCommandType.input, KeyTaoCommandType.directInput, KeyTaoCommandType.rimeInput:
+            if let v = command.value, !v.isEmpty {
+                return String(v.prefix(4))
+            }
+            return "输入"
+        default:
+            return command.value ?? command.type
+        }
     }
 
     private func baseToolbarActions() -> [ToolbarAction] {
@@ -7325,10 +7468,12 @@ final class KeyTaoIOSKeyboardView: UIView {
         if isCandidatePageCommand(command), !toolbarRects.contains(where: { $0.action.command == command }) {
             return
         }
-        if command.type == KeyTaoCommandType.keyboardMode,
-           (command.value == "editor" && layerMode.id == "editor" || command.value == "emoji:last" && isEmojiLayer) {
-            navigate(to: .layer("back"))
-            return
+        if command.type == KeyTaoCommandType.keyboardMode {
+            let target = config.normalizedLayer(navigation.resolve(command.value).id)
+            if target == layerMode || (command.value == "emoji:last" && isEmojiLayer) {
+                navigate(to: .layer("back"))
+                return
+            }
         }
         if command.type == KeyTaoCommandType.panel,
            functionPanelActive,
@@ -8282,6 +8427,9 @@ final class KeyTaoIOSKeyboardView: UIView {
         var verbs = Self.alwaysUnsupportedEditVerbs
         if delegate?.keyboardViewCanUndo(self) != true {
             verbs.insert("undo")
+        }
+        if delegate?.keyboardViewCanRedo(self) != true {
+            verbs.insert("redo")
         }
         return verbs
     }
@@ -9604,7 +9752,6 @@ final class KeyTaoIOSKeyboardView: UIView {
         "toggleSelection",
         "selectLeft",
         "selectRight",
-        "redo",
         "clearAll",
     ]
 }

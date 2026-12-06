@@ -50,6 +50,52 @@ public struct KeyTaoKeyCommand: Codable, Equatable {
     }
 }
 
+public struct KeyTaoToolbarButtonSpec: Codable, Equatable {
+    public var id: String
+    public var label: String
+    public var action: KeyTaoKeyCommand?
+    public var longPress: KeyTaoKeyCommand?
+    public var icon: String?
+    public var enabled: Bool
+
+    public init(
+        id: String,
+        label: String = "",
+        action: KeyTaoKeyCommand? = nil,
+        longPress: KeyTaoKeyCommand? = nil,
+        icon: String? = nil,
+        enabled: Bool = true
+    ) {
+        self.id = id
+        self.label = label
+        self.action = action
+        self.longPress = longPress
+        self.icon = icon
+        self.enabled = enabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case label
+        case action
+        case longPress
+        case icon
+        case enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = ((try? container.decode(String.self, forKey: .id)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        label = ((try? container.decode(String.self, forKey: .label)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        action = try? container.decodeIfPresent(KeyTaoKeyCommand.self, forKey: .action)
+        longPress = try? container.decodeIfPresent(KeyTaoKeyCommand.self, forKey: .longPress)
+        let rawIcon = try? container.decodeIfPresent(String.self, forKey: .icon)
+        let trimmedIcon = rawIcon?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        icon = trimmedIcon.isEmpty ? nil : trimmedIcon
+        enabled = (try? container.decode(Bool.self, forKey: .enabled)) ?? true
+    }
+}
+
 public struct KeyTaoKeyStackItem: Codable, Equatable {
     public var label: String
     public var value: String?
@@ -333,6 +379,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
     public var doubleSpacePeriodEnabled: Bool
     public var symbolAutoReturn: Bool
     public var phrases: [String]
+    public var toolbarButtons: [KeyTaoToolbarButtonSpec]
     public var clipboardHistoryEnabled: Bool
     public var clipboardHistoryLimit: Int
     public var clipboardSuggestionEnabled: Bool
@@ -412,6 +459,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         case doubleSpacePeriodEnabled
         case symbolAutoReturn
         case phrases
+        case toolbarButtons
         case clipboardHistoryEnabled
         case clipboardHistoryLimit
         case clipboardSuggestionEnabled
@@ -478,6 +526,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         doubleSpacePeriodEnabled: Bool = true,
         symbolAutoReturn: Bool = false,
         phrases: [String] = ["谢谢", "好的", "收到", "稍等", "我在路上"],
+        toolbarButtons: [KeyTaoToolbarButtonSpec] = [],
         clipboardHistoryEnabled: Bool = true,
         clipboardHistoryLimit: Int = 50,
         clipboardSuggestionEnabled: Bool = true,
@@ -539,6 +588,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         self.doubleSpacePeriodEnabled = doubleSpacePeriodEnabled
         self.symbolAutoReturn = symbolAutoReturn
         self.phrases = phrases
+        self.toolbarButtons = Self.normalizeToolbarButtons(toolbarButtons)
         self.clipboardHistoryEnabled = clipboardHistoryEnabled
         self.clipboardHistoryLimit = Self.clampInt(clipboardHistoryLimit, min: 10, max: 200)
         self.clipboardSuggestionEnabled = clipboardSuggestionEnabled
@@ -692,6 +742,9 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         self.symbolAutoReturn = (try? container.decode(Bool.self, forKey: .symbolAutoReturn))
             ?? Self.fallback.symbolAutoReturn
         self.phrases = (try? container.decode([String].self, forKey: .phrases)) ?? Self.fallback.phrases
+        self.toolbarButtons = Self.normalizeToolbarButtons(
+            (try? container.decode([KeyTaoToolbarButtonSpec].self, forKey: .toolbarButtons)) ?? []
+        )
         self.clipboardHistoryEnabled = preferences?.clipboardHistoryEnabled ?? Self.fallback.clipboardHistoryEnabled
         self.clipboardHistoryLimit = preferences?.clipboardHistoryLimit ?? Self.fallback.clipboardHistoryLimit
         self.clipboardSuggestionEnabled = preferences?.clipboardSuggestionEnabled ?? Self.fallback.clipboardSuggestionEnabled
@@ -840,6 +893,9 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         try container.encode(doubleSpacePeriodEnabled, forKey: .doubleSpacePeriodEnabled)
         try container.encode(symbolAutoReturn, forKey: .symbolAutoReturn)
         try container.encode(phrases, forKey: .phrases)
+        if !toolbarButtons.isEmpty {
+            try container.encode(toolbarButtons, forKey: .toolbarButtons)
+        }
         try container.encode(clipboardHistoryEnabled, forKey: .clipboardHistoryEnabled)
         try container.encode(clipboardHistoryLimit, forKey: .clipboardHistoryLimit)
         try container.encode(clipboardSuggestionEnabled, forKey: .clipboardSuggestionEnabled)
@@ -914,6 +970,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
             doubleSpacePeriodEnabled: Self.fallback.doubleSpacePeriodEnabled,
             symbolAutoReturn: preferences?.symbolAutoReturn ?? Self.fallback.symbolAutoReturn,
             phrases: preferences?.phrases ?? Self.fallback.phrases,
+            toolbarButtons: keyboard.toolbarButtons ?? [],
             clipboardHistoryEnabled: preferences?.clipboardHistoryEnabled ?? Self.fallback.clipboardHistoryEnabled,
             clipboardHistoryLimit: preferences?.clipboardHistoryLimit ?? Self.fallback.clipboardHistoryLimit,
             clipboardSuggestionEnabled: preferences?.clipboardSuggestionEnabled ?? Self.fallback.clipboardSuggestionEnabled,
@@ -1219,6 +1276,23 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
     private static let keyboardHeightScaleMax = 130
     private static let keyboardHeightScaleStep = 5
     private static let keyboardHeightScaleDefault = 100
+    private static func normalizeToolbarButtons(_ buttons: [KeyTaoToolbarButtonSpec]) -> [KeyTaoToolbarButtonSpec] {
+        let builtInIDs: Set<String> = ["rime", "language", "editor", "clipboard", "emoji", "layout", "phrases"]
+        var seen = Set<String>()
+        var result: [KeyTaoToolbarButtonSpec] = []
+        for button in buttons {
+            guard result.count < 24 else { break }
+            let id = button.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty, seen.insert(id).inserted else { continue }
+            guard button.action != nil || builtInIDs.contains(id) else { continue }
+            var normalized = button
+            normalized.id = id
+            normalized.label = button.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            result.append(normalized)
+        }
+        return result
+    }
+
     private static let excludedToolbarActionID = "settings"
 
     private static func normalizeKeyboardHeightScale(_ value: Int) -> Int {
@@ -1389,6 +1463,7 @@ private struct KeyTaoThemeKeyboard: Decodable {
     var numberRows: [[KeyTaoKeySpec]]?
     var symbolRows: [[KeyTaoKeySpec]]?
     var layers: [String: KeyTaoLayerRows]?
+    var toolbarButtons: [KeyTaoToolbarButtonSpec]?
 
     var layerRows: [String: [[KeyTaoKeySpec]]]? {
         layers?.mapValues(\.rows)
@@ -1413,6 +1488,7 @@ private struct KeyTaoKeyboardPreferences: Decodable {
     private enum CodingKeys: String, CodingKey {
         case symbolAutoReturn
         case phrases
+        case toolbarButtons
         case clipboardHistoryEnabled
         case clipboardHistoryLimit
         case clipboardSuggestionEnabled

@@ -6314,11 +6314,140 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             )
         }
         val base = baseToolbarActions()
+        if (keyboardLayer != "symbols" && config.toolbarButtons.isNotEmpty()) {
+            return buildCustomToolbarActions(base)
+        }
         val byId = base.groupBy(ToolbarAction::id)
         val orderedIds = config.visibleToolbarActionIds(
             (configuredToolbarActionOrder + base.mapNotNull(ToolbarAction::id)).distinct(),
         )
         return orderedIds.flatMap { byId[it].orEmpty() }
+    }
+
+    private fun buildCustomToolbarActions(base: List<ToolbarAction>): List<ToolbarAction> {
+        val byId = base.groupBy(ToolbarAction::id)
+        return buildList {
+            for (spec in config.toolbarButtons) {
+                if (!spec.enabled) continue
+                if (spec.id == "clipboard" && !config.clipboardHistoryEnabled && spec.action == null) continue
+                val customAction = spec.action
+                if (customAction == null) {
+                    val builtIns = byId[spec.id]
+                    if (!builtIns.isNullOrEmpty()) {
+                        for (item in builtIns) {
+                            add(
+                                item.copy(
+                                    label = if (builtIns.size == 1 && spec.label.isNotBlank()) spec.label else item.label,
+                                    longPressCommand = spec.longPress ?: item.longPressCommand,
+                                    icon = parseToolbarIcon(spec.icon) ?: item.icon,
+                                ),
+                            )
+                        }
+                    } else if (spec.id == "phrases") {
+                        add(
+                            ToolbarAction(
+                                label = spec.label.ifBlank { "短语" },
+                                command = KeyCommand.panel("phrases"),
+                                selected = navigation.panel == KeyboardPanel.PHRASES,
+                                icon = parseToolbarIcon(spec.icon),
+                                longPressCommand = spec.longPress,
+                                id = spec.id,
+                            ),
+                        )
+                    }
+                    continue
+                }
+                add(
+                    ToolbarAction(
+                        label = spec.label.ifBlank { defaultLabelForToolbarCommand(customAction) },
+                        command = customAction,
+                        selected = isToolbarCommandSelected(customAction),
+                        icon = parseToolbarIcon(spec.icon),
+                        longPressCommand = spec.longPress,
+                        id = spec.id,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun isToolbarCommandSelected(command: KeyCommand): Boolean {
+        return when (command.type) {
+            KeyCommandTypes.PANEL -> {
+                val activePanel = navigation.panel?.name?.lowercase(Locale.ROOT)
+                command.value != null && command.value == activePanel
+            }
+            KeyCommandTypes.KEYBOARD_MODE -> {
+                val target = config.normalizedLayer(navigation.resolveLayer(command.value))
+                target == keyboardLayer || (command.value == "emoji:last" && keyboardLayer.isEmojiLayer())
+            }
+            KeyCommandTypes.MODE -> when (command.value) {
+                "chinese" -> !isEnglishMode
+                "ascii" -> isEnglishMode
+                else -> false
+            }
+            KeyCommandTypes.ONE_HANDED -> keyboardLayoutMode == KeyboardLayoutMode.ONE_HANDED
+            KeyCommandTypes.FLOATING -> keyboardLayoutMode == KeyboardLayoutMode.FLOATING
+            else -> false
+        }
+    }
+
+    private fun parseToolbarIcon(name: String?): ToolbarIcon? {
+        return when (name?.trim()?.lowercase(Locale.ROOT)) {
+            "function", "rime" -> ToolbarIcon.FUNCTION
+            "selection", "editor" -> ToolbarIcon.SELECTION
+            "clipboard" -> ToolbarIcon.CLIPBOARD
+            "emoji" -> ToolbarIcon.EMOJI
+            "globe", "language" -> ToolbarIcon.GLOBE
+            "onehanded", "one_handed" -> ToolbarIcon.ONE_HANDED
+            "floating", "layout" -> ToolbarIcon.FLOATING
+            "back" -> ToolbarIcon.BACK
+            "forward" -> ToolbarIcon.FORWARD
+            "edit" -> ToolbarIcon.EDIT
+            "settings" -> ToolbarIcon.SETTINGS
+            else -> null
+        }
+    }
+
+    private fun defaultLabelForToolbarCommand(command: KeyCommand): String {
+        return when (command.type) {
+            KeyCommandTypes.EDIT -> when (command.value) {
+                "undo" -> "撤销"
+                "redo" -> "重做"
+                "forwardDelete" -> "向后删"
+                "paste" -> "粘贴"
+                "copy" -> "复制"
+                "cut" -> "剪切"
+                "selectAll" -> "全选"
+                "lineStart", "home" -> "行首"
+                "lineEnd", "end" -> "行尾"
+                "cursorLeft", "left" -> "左移"
+                "cursorRight", "right" -> "右移"
+                else -> command.value ?: "编辑"
+            }
+            KeyCommandTypes.PANEL -> when (command.value) {
+                "rime" -> "Rime"
+                "clipboard" -> "剪贴板"
+                "phrases" -> "短语"
+                "settings" -> "设置"
+                else -> command.value ?: "面板"
+            }
+            KeyCommandTypes.KEYBOARD_MODE -> when (command.value) {
+                "editor" -> "选择"
+                "emoji:last", "emoji" -> "Emoji"
+                "numbers" -> "123"
+                "symbols", "symbols:last" -> "符号"
+                "letters" -> "ABC"
+                else -> command.value ?: "键盘"
+            }
+            KeyCommandTypes.MODE -> if (isEnglishMode) "En" else "中"
+            KeyCommandTypes.ONE_HANDED -> "单手"
+            KeyCommandTypes.FLOATING -> "悬浮"
+            KeyCommandTypes.DISMISS_KEYBOARD -> "收起"
+            KeyCommandTypes.INPUT, KeyCommandTypes.DIRECT_INPUT, KeyCommandTypes.RIME_INPUT ->
+                command.value?.take(4) ?: "输入"
+            else -> command.value ?: command.type
+        }
     }
 
     private fun baseToolbarActions(): List<ToolbarAction> {
@@ -6614,9 +6743,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         }
         if (command.type == KeyCommandTypes.EDIT && command.value == "pasteText") {
             clearRecentClipboardSuggestion()
+        } else {
+            clearRecentClipboardSuggestionForCommand(command)
         }
         performConfiguredSelectionFeedback()
         listener?.onKeyCommand(command)
+        clearOneShotShiftAfter(command)
         if (command.type == KeyCommandTypes.EDIT && command.value in setOf("paste", "pasteText") &&
             navigation.panel == KeyboardPanel.CLIPBOARD) {
             returnAfterClipboardPaste()

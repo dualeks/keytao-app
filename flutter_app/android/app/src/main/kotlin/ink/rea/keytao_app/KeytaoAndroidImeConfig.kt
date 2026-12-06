@@ -32,6 +32,7 @@ object KeyCommandTypes {
     const val ONE_HANDED = "oneHanded"
     const val FLOATING = "floating"
     const val SETTING = "setting"
+    const val DISMISS_KEYBOARD = "dismissKeyboard"
 }
 
 object EnterKeyBehaviors {
@@ -175,6 +176,15 @@ data class FloatingKeyboardConfig(
     }
 }
 
+data class ToolbarButtonSpec(
+    val id: String,
+    val label: String = "",
+    val action: KeyCommand? = null,
+    val longPress: KeyCommand? = null,
+    val icon: String? = null,
+    val enabled: Boolean = true,
+)
+
 data class KeytaoAndroidImeConfig(
     val keyboardHeightDp: Int,
     val candidateBarHeightDp: Int,
@@ -220,6 +230,7 @@ data class KeytaoAndroidImeConfig(
     val toolbarSymbolPinnedCount: Int = 5,
     val symbolAutoReturn: Boolean = false,
     val phrases: List<String> = listOf("谢谢", "好的", "收到", "稍等", "我在路上"),
+    val toolbarButtons: List<ToolbarButtonSpec> = emptyList(),
     val clipboardHistoryEnabled: Boolean = true,
     val clipboardHistoryLimit: Int = 50,
     val clipboardSuggestionEnabled: Boolean = true,
@@ -630,6 +641,7 @@ data class KeytaoAndroidImeConfig(
                 phrases = phraseList(root.opt("phrases"))
                     ?: phraseList(fallbackRoot?.opt("phrases"))
                     ?: listOf("谢谢", "好的", "收到", "稍等", "我在路上"),
+                toolbarButtons = parseToolbarButtons(root.optJSONArray("toolbarButtons")),
                 clipboardHistoryEnabled = clipboardBoolean(root, fallbackRoot, "clipboardHistoryEnabled"),
                 clipboardHistoryLimit = clipboardInteger(root, fallbackRoot, "clipboardHistoryLimit", 50, 10, 200),
                 clipboardSuggestionEnabled = clipboardBoolean(root, fallbackRoot, "clipboardSuggestionEnabled"),
@@ -1500,6 +1512,36 @@ data class KeytaoAndroidImeConfig(
                             rimeValue = item.optString("rimeValue").takeIf { it.isNotBlank() },
                             action = parseOptionalCommand(item.opt("action")),
                             asciiAction = parseOptionalCommand(item.opt("asciiAction")),
+                        ),
+                    )
+                }
+            }
+        }
+
+        private fun parseToolbarButtons(buttons: JSONArray?): List<ToolbarButtonSpec> {
+            if (buttons == null) return emptyList()
+            val builtInIds = setOf("rime", "language", "editor", "clipboard", "emoji", "layout", "phrases")
+            val seen = mutableSetOf<String>()
+            return buildList {
+                for (index in 0 until buttons.length()) {
+                    if (size >= 24) break
+                    val obj = buttons.optJSONObject(index) ?: continue
+                    val id = obj.optString("id").trim()
+                    if (id.isEmpty() || !seen.add(id)) continue
+                    val label = obj.optString("label").trim()
+                    val action = parseOptionalCommand(obj.opt("action"))
+                    val longPress = parseOptionalCommand(obj.opt("longPress"))
+                    val icon = obj.optString("icon").trim().takeIf { it.isNotEmpty() }
+                    val enabled = obj.optBoolean("enabled", true)
+                    if (action == null && id !in builtInIds) continue
+                    add(
+                        ToolbarButtonSpec(
+                            id = id,
+                            label = label,
+                            action = action,
+                            longPress = longPress,
+                            icon = icon,
+                            enabled = enabled,
                         ),
                     )
                 }

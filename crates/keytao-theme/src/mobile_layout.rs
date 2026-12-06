@@ -103,6 +103,22 @@ impl MobileKeyMnemonic {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileToolbarButton {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<MobileCommand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_press: Option<MobileCommand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MobileKeyboardMeta {
@@ -152,6 +168,9 @@ pub struct MobileLayout {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bottom_hint_align: Option<String>,
     pub phrases: Vec<String>,
+    /// Custom candidate toolbar buttons (empty = platform built-in defaults).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub toolbar_buttons: Vec<MobileToolbarButton>,
     pub floating: MobileFloatingLayout,
     pub rows: Vec<Vec<MobileKey>>,
     /// English letter rows: the keyboard's own `asciiRows`, else the bundled QWERTY.
@@ -275,7 +294,7 @@ pub struct MobileKeyAlternate {
     pub action: Option<MobileCommand>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MobileCommand {
     #[serde(rename = "type")]
@@ -313,6 +332,7 @@ impl Default for MobileLayout {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
+            toolbar_buttons: Vec::new(),
             floating: MobileFloatingLayout::default(),
             rows: Vec::new(),
             ascii_rows: Vec::new(),
@@ -492,6 +512,20 @@ fn sanitize(mut layout: MobileLayout) -> MobileLayout {
     layout.floating.margin = clamp(layout.floating.margin, 0.0, 24.0);
     layout.floating.portrait.scale = clamp(layout.floating.portrait.scale, 0.70, 1.0);
     layout.floating.landscape.scale = clamp(layout.floating.landscape.scale, 0.45, 1.0);
+    let mut seen_toolbar_ids = std::collections::HashSet::new();
+    layout.toolbar_buttons.retain_mut(|button| {
+        button.id = button.id.trim().to_string();
+        button.label = button.label.trim().to_string();
+        if button.id.is_empty() || !seen_toolbar_ids.insert(button.id.clone()) {
+            return false;
+        }
+        let is_builtin = matches!(
+            button.id.as_str(),
+            "rime" | "language" | "editor" | "clipboard" | "emoji" | "layout" | "phrases"
+        );
+        is_builtin || button.action.is_some()
+    });
+    layout.toolbar_buttons.truncate(24);
     layout.layers.retain(|name, rows| {
         !name.trim().is_empty()
             && name != "letters"
@@ -576,6 +610,7 @@ pub(crate) struct PartialMobileLayout {
     hint_align: Option<String>,
     bottom_hint_align: Option<String>,
     phrases: Option<Vec<String>>,
+    toolbar_buttons: Option<Vec<MobileToolbarButton>>,
     floating: Option<PartialMobileFloatingLayout>,
     rows: Option<Vec<Vec<MobileKey>>>,
     ascii_rows: Option<Vec<Vec<MobileKey>>>,
@@ -662,6 +697,7 @@ impl PartialMobileLayout {
             || self.hint_align.is_some()
             || self.bottom_hint_align.is_some()
             || self.phrases.is_some()
+            || self.toolbar_buttons.is_some()
             || self.floating.is_some()
             || self.rows.is_some()
             || self
@@ -720,6 +756,7 @@ impl MobileLayout {
             partial.bottom_hint_align.map(Some),
         );
         assign(&mut self.phrases, partial.phrases);
+        assign(&mut self.toolbar_buttons, partial.toolbar_buttons);
         if let Some(floating) = partial.floating {
             self.floating.apply(floating);
         }
@@ -1243,5 +1280,54 @@ rows:
             serde_json::from_str(&mobile_layout_preview_json(&custom).unwrap()).unwrap();
         assert_eq!(custom_preview["hintAlign"], "center");
         assert_eq!(custom_preview["bottomHintAlign"], "left");
+    }
+
+    #[test]
+    fn toolbar_buttons_round_trip_and_sanitize() {
+        let default_json: serde_json::Value =
+            serde_json::from_str(&mobile_layout_json(&resolve_mobile_layout_from_yaml("")).unwrap())
+                .unwrap();
+        assert!(default_json.get("toolbarButtons").is_none());
+
+        let layout = resolve_mobile_layout_from_yaml(
+            r#"
+toolbarButtons:
+  - id: rime
+  - id: undo
+    label: 撤销
+    action: { type: edit, value: undo }
+  - id: undo
+    label: 重复项应去重
+    action: { type: edit, value: undo }
+  - id: invalid_without_action
+    label: 无效项
+  - id: paste
+    label: 粘贴
+    action: { type: edit, value: paste }
+    longPress: { type: panel, value: clipboard }
+    enabled: false
+"#,
+        );
+        assert_eq!(layout.toolbar_buttons.len(), 3);
+        assert_eq!(layout.toolbar_buttons[0].id, "rime");
+        assert!(layout.toolbar_buttons[0].enabled);
+        assert_eq!(layout.toolbar_buttons[1].id, "undo");
+        assert_eq!(layout.toolbar_buttons[1].label, "撤销");
+        assert_eq!(
+            layout.toolbar_buttons[1]
+                .action
+                .as_ref()
+                .map(|c| (c.command_type.as_str(), c.value.as_deref())),
+            Some(("edit", Some("undo")))
+        );
+        assert_eq!(layout.toolbar_buttons[2].id, "paste");
+        assert!(!layout.toolbar_buttons[2].enabled);
+        assert_eq!(
+            layout.toolbar_buttons[2]
+                .long_press
+                .as_ref()
+                .map(|c| (c.command_type.as_str(), c.value.as_deref())),
+            Some(("panel", Some("clipboard")))
+        );
     }
 }

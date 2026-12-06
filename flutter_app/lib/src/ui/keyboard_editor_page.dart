@@ -31,7 +31,7 @@ Future<void> showKeyboardDetailPage(
   ),
 );
 
-enum _EditorMode { editKeys, testKeyboard, layoutSettings }
+enum _EditorMode { editKeys, toolbar, layoutSettings }
 
 enum _KeyInspectorTab { basic, action, swipe, longPress, extra }
 
@@ -50,6 +50,8 @@ const _commandTypes = <(String, String)>[
   ('edit', '高级编辑命令 (edit)'),
   ('panel', '打开功能面板 (panel)'),
   ('floating', '悬浮键盘 (floating)'),
+  ('oneHanded', '单手模式 (oneHanded)'),
+  ('dismissKeyboard', '收起键盘 (dismissKeyboard)'),
   ('nextInputMethod', '切换输入法 (nextInputMethod)'),
   ('keyboardPicker', '键盘选择器 (keyboardPicker)'),
   ('previousCandidatePage', '候选上一页 (previousCandidatePage)'),
@@ -179,10 +181,10 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
         }
       : _layout;
   String _layerName = 'letters';
-  final List<String> _layerHistory = <String>[];
   _EditorMode _mode = _EditorMode.editKeys;
   _KeyInspectorTab _keyTab = _KeyInspectorTab.basic;
   (int, int)? _selectedKey;
+  String? _expandedToolbarButtonId;
 
   // Live preview toggles
   bool? _previewDarkOverride;
@@ -194,14 +196,6 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   // Hints the editor filled from a swipe, by field, for the key it filled.
   final Map<String, String> _autoHints = {};
   Object? _autoHintOwner;
-
-  // Effect test state
-  final TextEditingController _testController = TextEditingController();
-  final List<String> _testUndoStack = <String>[];
-  final List<String> _testRedoStack = <String>[];
-  String _lastCommit = '';
-  String _testFeedback = '点击、长按或四向滑动预览键盘上的任意按键即可实时测试';
-  bool _selectionMode = false;
 
   AppController get _controller => widget.controller;
 
@@ -220,7 +214,6 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   @override
   void dispose() {
     _controller.removeListener(_onControllerChanged);
-    _testController.dispose();
     super.dispose();
   }
 
@@ -255,7 +248,6 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
         _isCurrent = doc.current;
         _layout = parsed;
         _layerName = 'letters';
-        _layerHistory.clear();
         _selectedKey = rows.isNotEmpty && rows.first.isNotEmpty ? (0, 0) : null;
         _showMnemonics = doc.hasMnemonics;
         _dirty = false;
@@ -357,23 +349,54 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   String get _fieldScope =>
       '$_selectedId-$_layerName-${_asciiMode ? 'en' : 'zh'}';
 
-  /// The field the inspector edits for [field] in the current mode.
-  String _modeField(String field) =>
-      _asciiMode ? _asciiFields[field] ?? field : field;
+  /// True when editing the dedicated English letters layout (`asciiRows`),
+  /// whose keys are independent of the Chinese `rows`.
+  bool get _editingDedicatedEnglishLayer =>
+      _asciiMode && _layerName == 'letters';
 
-  /// The ascii variant in English mode, or the Chinese value when unset.
-  Object? _modeValue(Map<String, dynamic> key, String field) {
-    final own = key[_modeField(field)];
-    return own == null || own is List && own.isEmpty ? key[field] : own;
+  /// The field the inspector edits for [field] in the current mode.
+  String _modeField(String field) {
+    if (_editingDedicatedEnglishLayer) return field;
+    return _asciiMode ? _asciiFields[field] ?? field : field;
   }
 
-  /// Writes [field] for the current mode; an empty value deletes it.
+  /// The ascii variant in English mode, or the base value when unset.
+  Object? _modeValue(Map<String, dynamic> key, String field) {
+    if (!_asciiMode) return key[field];
+    final asciiKey = _asciiFields[field];
+    if (asciiKey == null) return key[field];
+    if (key.containsKey(asciiKey)) {
+      final own = key[asciiKey];
+      if (_editingDedicatedEnglishLayer) return own;
+      return own == null || own is List && own.isEmpty ? key[field] : own;
+    }
+    return key[field];
+  }
+
+  /// Writes [field] for the current mode; an empty value clears it.
+  /// On the dedicated English letters layer (`asciiRows`), clearing removes
+  /// both any legacy `ascii*` override and the base field on that key so it
+  /// stays empty instead of reverting to cloned defaults.
   void _setModeField(String field, Object? value) => _mutateSelectedKey((k) {
+    final isEmpty =
+        value == null || value == '' || (value is List && value.isEmpty);
+    if (_editingDedicatedEnglishLayer) {
+      final asciiKey = _asciiFields[field];
+      if (asciiKey != null) k.remove(asciiKey);
+      if (!isEmpty) {
+        k[field] = value;
+      } else if (field == 'label' || field == 'value') {
+        k[field] = '';
+      } else {
+        k.remove(field);
+      }
+      return;
+    }
     final target = _modeField(field);
-    if (value != null && value != '' && !(value is List && value.isEmpty)) {
+    if (!isEmpty) {
       k[target] = value;
-    } else if (target == 'label') {
-      k['label'] = '';
+    } else if (target == 'label' || target == 'value') {
+      k[target] = '';
     } else {
       k.remove(target);
     }
@@ -892,212 +915,8 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
     });
   }
 
-  // ---------------------------------------------------------------------------
-  // Interactive Effect Test Engine
-  // ---------------------------------------------------------------------------
-
-  void _pushUndoSnapshot() {
-    if (_testUndoStack.isEmpty || _testUndoStack.last != _testController.text) {
-      _testUndoStack.add(_testController.text);
-      if (_testUndoStack.length > 50) _testUndoStack.removeAt(0);
-    }
-    _testRedoStack.clear();
-  }
-
-  void _insertTextAtSelection(String text) {
-    if (text.isEmpty) return;
-    _pushUndoSnapshot();
-    final value = _testController.value;
-    final sel = value.selection;
-    final start = sel.isValid ? sel.start : value.text.length;
-    final end = sel.isValid ? sel.end : value.text.length;
-    final nextText = value.text.replaceRange(start, end, text);
-    _lastCommit = text;
-    _testController.value = TextEditingValue(
-      text: nextText,
-      selection: TextSelection.collapsed(offset: start + text.length),
-    );
-  }
-
-  void _handleTestGesture(int row, int col, KeyboardPreviewGesture gesture) {
-    final rows = _rowsForLayer(_previewLayout, _layerName);
-    if (row < 0 || row >= rows.length || col < 0 || col >= rows[row].length) {
-      return;
-    }
-    final key = rows[row][col];
-    final gestureLabel = switch (gesture) {
-      KeyboardPreviewGesture.tap => '点击',
-      KeyboardPreviewGesture.longPress => '长按',
-      KeyboardPreviewGesture.swipeUp => '上滑',
-      KeyboardPreviewGesture.swipeDown => '下滑',
-      KeyboardPreviewGesture.swipeLeft => '左滑',
-      KeyboardPreviewGesture.swipeRight => '右滑',
-    };
-
-    if (gesture == KeyboardPreviewGesture.longPress) {
-      final altsRaw = _asciiMode
-          ? (key['asciiAlternates'] ?? key['alternates'])
-          : key['alternates'];
-      if (altsRaw is List && altsRaw.isNotEmpty) {
-        _showAlternatesTestDialog(
-          altsRaw.whereType<Map>().map(Map<String, dynamic>.from).toList(),
-        );
-        setState(() => _testFeedback = '$gestureLabel · 打开长按候选 (${altsRaw.length} 项)');
-        return;
-      }
-      final cmd = _commandMap(_asciiMode ? (key['asciiLongPress'] ?? key['longPress']) : key['longPress']);
-      if (cmd != null) {
-        _executeCommand(cmd, gestureLabel, key);
-        return;
-      }
-    }
-
-    if (gesture != KeyboardPreviewGesture.tap) {
-      final cmd = keyGestureCommand(
-        key,
-        gesture,
-        ascii: _asciiMode,
-        flickKeysEnabled: _controller.androidSettings?.flickKeysEnabled ?? true,
-      );
-      if (cmd != null) {
-        _executeCommand(cmd, gestureLabel, key);
-        return;
-      }
-      if (gesture == KeyboardPreviewGesture.swipeLeft ||
-          gesture == KeyboardPreviewGesture.swipeRight) {
-        setState(() => _testFeedback = '$gestureLabel · 未配置$gestureLabel动作');
-        return;
-      }
-    }
-
-    // Tap
-    _tapTestKey(key, gestureLabel);
-  }
-
-  void _tapTestKey(Map<String, dynamic> key, String gestureLabel) {
-    final action = _commandMap(
-      _asciiMode ? (key['asciiAction'] ?? key['action']) : key['action'],
-    );
-    if (action != null) {
-      _executeCommand(action, gestureLabel, key);
-      return;
-    }
-    final rawText = _asciiMode
-        ? ((key['asciiValue'] as String?) ??
-              (key['asciiLabel'] as String?) ??
-              (key['value'] as String?) ??
-              (key['label'] as String?) ??
-              '')
-        : ((key['rimeValue'] as String?) ??
-              (key['value'] as String?) ??
-              (key['label'] as String?) ??
-              '');
-    final output = _shifted && rawText.length == 1
-        ? rawText.toUpperCase()
-        : rawText;
-    _insertTextAtSelection(output);
-    setState(() {
-      if (_shifted) _shifted = false;
-      _testFeedback = '$gestureLabel · 输入「$output」';
-    });
-  }
-
   Map<String, dynamic>? _commandMap(dynamic raw) =>
       raw is Map ? Map<String, dynamic>.from(raw) : null;
-
-  Future<void> _showAlternatesTestDialog(
-    List<Map<String, dynamic>> items, {
-    String title = '长按候选测试',
-  }) async {
-    final chosen = await showFDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (context, _, animation) => AppDialog(
-        title: title,
-        animation: animation,
-        actions: [
-          ActionButton('关闭', onPress: () => Navigator.pop(context)),
-        ],
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final item in items)
-              ActionButton(
-                (item['label'] as String?) ?? (item['value'] as String?) ?? '?',
-                onPress: () => Navigator.pop(context, item),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (chosen == null || !mounted) return;
-    final cmd = _commandMap(chosen['action']);
-    if (cmd != null) {
-      _executeCommand(cmd, '候选', chosen);
-    } else {
-      final text =
-          (chosen['value'] as String?) ?? (chosen['label'] as String?) ?? '';
-      _insertTextAtSelection(text);
-      setState(() => _testFeedback = '长按候选 · 输入「$text」');
-    }
-  }
-
-  void _executeCommand(
-    Map<String, dynamic> cmd,
-    String gestureLabel,
-    Map<String, dynamic> key,
-  ) {
-    final type = (cmd['type'] as String?) ?? '';
-    final value = (cmd['value'] as String?) ?? '';
-    switch (type) {
-      case 'input':
-      case 'directInput':
-      case 'rimeInput':
-        final text = value.isNotEmpty
-            ? value
-            : ((key['value'] as String?) ?? (key['label'] as String?) ?? '');
-        final output = _shifted && text.length == 1 ? text.toUpperCase() : text;
-        _insertTextAtSelection(output);
-        setState(() {
-          if (_shifted) _shifted = false;
-          _testFeedback = '$gestureLabel · $type("$output")';
-        });
-      case 'space':
-        _insertTextAtSelection(' ');
-        setState(() => _testFeedback = '$gestureLabel · 空格');
-      case 'enter':
-        _insertTextAtSelection('\n');
-        setState(() => _testFeedback = '$gestureLabel · 回车');
-      case 'backspace':
-      case 'backspaceGesture':
-        _backspaceTest();
-        setState(() => _testFeedback = '$gestureLabel · 退格 ($type)');
-      case 'shift':
-        setState(() {
-          _shifted = !_shifted;
-          _testFeedback = '$gestureLabel · Shift ${_shifted ? "开启" : "关闭"}';
-        });
-      case 'mode':
-        setState(() {
-          _setPreviewLanguage(switch (value) {
-            'english' || 'ascii' => true,
-            'chinese' => false,
-            _ => !_asciiMode,
-          });
-          _testFeedback = '$gestureLabel · 切换为 ${_asciiMode ? "英文" : "中文"}';
-        });
-      case 'keyboardMode':
-        _switchPreviewLayer(value);
-        setState(() => _testFeedback = '$gestureLabel · 切换键盘层 → $_layerName');
-      case 'edit':
-        _executeEditVerb(value, gestureLabel);
-      default:
-        setState(
-          () => _testFeedback =
-              '$gestureLabel · 触发原生指令 $type${value.isEmpty ? '' : '($value)'}',
-        );
-    }
-  }
 
   String get _languageSymbols =>
       _asciiMode && _allLayerNames.contains('symbols_en') ? 'symbols_en' : 'symbols';
@@ -1111,145 +930,6 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
     if (_selectedKeyMap == null) {
       final rows = _rowsForLayer(_layout, _layerName);
       _selectedKey = rows.isNotEmpty && rows.first.isNotEmpty ? (0, 0) : null;
-    }
-  }
-
-  void _switchPreviewLayer(String target) {
-    setState(() {
-      if (target == 'back') {
-        _layerName = _layerHistory.isNotEmpty ? _layerHistory.removeLast() : 'letters';
-      } else {
-        final resolved = target == 'symbols:last'
-            ? _languageSymbols
-            : (target.isEmpty ? 'letters' : target);
-        if (_allLayerNames.contains(resolved)) {
-          if (_layerName != resolved) _layerHistory.add(_layerName);
-          _layerName = resolved;
-        }
-      }
-      final rows = _rowsForLayer(_layout, _layerName);
-      _selectedKey = rows.isNotEmpty && rows.first.isNotEmpty ? (0, 0) : null;
-    });
-  }
-
-  void _backspaceTest() {
-    final v = _testController.value;
-    final sel = v.selection;
-    if (!sel.isValid) return;
-    _pushUndoSnapshot();
-    if (!sel.isCollapsed) {
-      _testController.value = TextEditingValue(
-        text: v.text.replaceRange(sel.start, sel.end, ''),
-        selection: TextSelection.collapsed(offset: sel.start),
-      );
-    } else if (sel.start > 0) {
-      _testController.value = TextEditingValue(
-        text: v.text.replaceRange(sel.start - 1, sel.start, ''),
-        selection: TextSelection.collapsed(offset: sel.start - 1),
-      );
-    }
-  }
-
-  Future<void> _executeEditVerb(String verb, String gestureLabel) async {
-    final v = _testController.value;
-    final text = v.text;
-    final sel = v.selection.isValid
-        ? v.selection
-        : TextSelection.collapsed(offset: text.length);
-
-    void moveCursor(int nextOffset, {bool extend = false}) {
-      final clamped = nextOffset.clamp(0, text.length);
-      _testController.selection = extend || _selectionMode
-          ? TextSelection(baseOffset: sel.baseOffset, extentOffset: clamped)
-          : TextSelection.collapsed(offset: clamped);
-    }
-
-    switch (verb) {
-      case 'cursorLeft':
-        moveCursor(sel.extentOffset - 1);
-      case 'cursorRight':
-        moveCursor(sel.extentOffset + 1);
-      case 'cursorUp':
-        moveCursor(0);
-      case 'cursorDown':
-        moveCursor(text.length);
-      case 'lineStart':
-        final prevNl = text.lastIndexOf('\n', math.max(0, sel.extentOffset - 1));
-        moveCursor(prevNl < 0 ? 0 : prevNl + 1);
-      case 'lineEnd':
-        final nextNl = text.indexOf('\n', sel.extentOffset);
-        moveCursor(nextNl < 0 ? text.length : nextNl);
-      case 'selectAll':
-        _testController.selection = TextSelection(
-          baseOffset: 0,
-          extentOffset: text.length,
-        );
-      case 'selectLeft':
-        moveCursor(sel.extentOffset - 1, extend: true);
-      case 'selectRight':
-        moveCursor(sel.extentOffset + 1, extend: true);
-      case 'toggleSelection':
-        _selectionMode = !_selectionMode;
-      case 'copy':
-        final selected = sel.isCollapsed
-            ? text
-            : text.substring(sel.start, sel.end);
-        await Clipboard.setData(ClipboardData(text: selected));
-      case 'cut':
-        final selected = sel.isCollapsed
-            ? text
-            : text.substring(sel.start, sel.end);
-        await Clipboard.setData(ClipboardData(text: selected));
-        _pushUndoSnapshot();
-        if (sel.isCollapsed) {
-          _testController.clear();
-        } else {
-          _testController.value = TextEditingValue(
-            text: text.replaceRange(sel.start, sel.end, ''),
-            selection: TextSelection.collapsed(offset: sel.start),
-          );
-        }
-      case 'paste':
-        final data = await Clipboard.getData(Clipboard.kTextPlain);
-        if (data?.text case final clip? when clip.isNotEmpty) {
-          _insertTextAtSelection(clip);
-        }
-      case 'clearAll':
-        _pushUndoSnapshot();
-        _testController.clear();
-      case 'forwardDelete':
-        if (sel.start < text.length) {
-          _pushUndoSnapshot();
-          _testController.value = TextEditingValue(
-            text: text.replaceRange(sel.start, sel.start + 1, ''),
-            selection: TextSelection.collapsed(offset: sel.start),
-          );
-        }
-      case 'tab':
-        _insertTextAtSelection('\t');
-      case 'repeatCommit':
-        if (_lastCommit.isNotEmpty) _insertTextAtSelection(_lastCommit);
-      case 'undo':
-        if (_testUndoStack.isNotEmpty) {
-          _testRedoStack.add(text);
-          final prev = _testUndoStack.removeLast();
-          _testController.value = TextEditingValue(
-            text: prev,
-            selection: TextSelection.collapsed(offset: prev.length),
-          );
-        }
-      case 'redo':
-        if (_testRedoStack.isNotEmpty) {
-          _testUndoStack.add(text);
-          final next = _testRedoStack.removeLast();
-          _testController.value = TextEditingValue(
-            text: next,
-            selection: TextSelection.collapsed(offset: next.length),
-          );
-        }
-    }
-    if (mounted) {
-      setState(() => _testFeedback = '$gestureLabel · edit($verb)');
     }
   }
 
@@ -1352,11 +1032,11 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           onTap: () => setState(() => _mode = _EditorMode.editKeys),
         ),
         _ModeChip(
-          key: const ValueKey('mode-test-keyboard'),
-          label: '效果测试',
-          icon: AppIcons.playerPlay,
-          selected: _mode == _EditorMode.testKeyboard,
-          onTap: () => setState(() => _mode = _EditorMode.testKeyboard),
+          key: const ValueKey('mode-toolbar-settings'),
+          label: '候选工具栏',
+          icon: AppIcons.gridDots,
+          selected: _mode == _EditorMode.toolbar,
+          onTap: () => setState(() => _mode = _EditorMode.toolbar),
         ),
         _ModeChip(
           key: const ValueKey('mode-layout-settings'),
@@ -1443,11 +1123,11 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             children: [
               Expanded(
                 child: Text(
-                  _mode == _EditorMode.editKeys
-                      ? '点击键盘任意按键即可选中编辑'
-                      : _mode == _EditorMode.testKeyboard
-                      ? '支持点击、长按候选和四向滑动测试'
-                      : '调整布局参数后实时预览比例与间距',
+                  switch (_mode) {
+                    _EditorMode.editKeys => '点击键盘任意按键即可选中编辑',
+                    _EditorMode.toolbar => '在右侧添加、排序或隐藏候选工具栏按钮，上方实时预览',
+                    _EditorMode.layoutSettings => '调整布局参数后实时预览比例与间距',
+                  },
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.theme.typography.body.xs.copyWith(
@@ -1503,17 +1183,11 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                           ? _selectedKey
                           : null,
                       selectedKeyColor: accent,
-                      showToolbar: false,
+                      showToolbar: _mode == _EditorMode.toolbar,
                       fullHeight: true,
                       onKeyTap: _mode == _EditorMode.editKeys
                           ? (row, col) =>
                                 setState(() => _selectedKey = (row, col))
-                          : null,
-                      onStackItemTap: _mode == _EditorMode.testKeyboard
-                          ? (item) => _tapTestKey(item, '符号栏')
-                          : null,
-                      onKeyGesture: _mode == _EditorMode.testKeyboard
-                          ? _handleTestGesture
                           : null,
                     ),
                   ),
@@ -1733,9 +1407,12 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                                           palette,
                                           accent,
                                         )
-                                      else if (_mode ==
-                                          _EditorMode.testKeyboard)
-                                        _buildTestArea(context, palette, accent)
+                                      else if (_mode == _EditorMode.toolbar)
+                                        _buildToolbarSettings(
+                                          context,
+                                          palette,
+                                          accent,
+                                        )
                                       else
                                         _buildLayoutSettings(
                                           context,
@@ -1773,15 +1450,13 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                         const SizedBox(height: 8),
                         buildLayerStrip(),
                         const SizedBox(height: 10),
-                        if (_mode == _EditorMode.testKeyboard) ...[
-                          _buildTestArea(context, palette, accent),
-                          const SizedBox(height: 8),
-                        ],
                         buildPreviewCard(wide: false),
                         const SizedBox(height: 12),
                         if (_mode == _EditorMode.editKeys)
                           _buildKeyInspector(context, palette, accent)
-                        else if (_mode == _EditorMode.layoutSettings)
+                        else if (_mode == _EditorMode.toolbar)
+                          _buildToolbarSettings(context, palette, accent)
+                        else
                           _buildLayoutSettings(context, palette, accent),
                       ],
                     ),
@@ -1793,66 +1468,6 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
       ),
     );
   }
-
-  Widget _buildTestArea(
-    BuildContext context,
-    AppPalette palette,
-    Color accent,
-  ) => Container(
-    key: const ValueKey('keyboard-test-area'),
-    padding: const EdgeInsets.all(10),
-    decoration: BoxDecoration(
-      color: accent.withValues(alpha: 0.06),
-      borderRadius: BorderRadius.circular(10),
-      border: Border.all(color: accent.withValues(alpha: 0.3)),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 8,
-      children: [
-        Row(
-          spacing: 8,
-          children: [
-            Expanded(
-              child: FTextField.multiline(
-                key: const ValueKey('keyboard-test-input'),
-                control: FTextFieldControl.managed(controller: _testController),
-                readOnly: true,
-                showCursor: true,
-                minLines: 1,
-                maxLines: 3,
-                hint: '在下方预览键盘上输入或滑动进行效果测试…',
-              ),
-            ),
-            ActionButton(
-              '清空',
-              onPress: () {
-                _pushUndoSnapshot();
-                _testController.clear();
-                setState(() => _testFeedback = '已清空测试区');
-              },
-            ),
-          ],
-        ),
-        Row(
-          spacing: 6,
-          children: [
-            Icon(AppIcons.activity, size: 14, color: accent),
-            Expanded(
-              child: Text(
-                _testFeedback,
-                key: const ValueKey('keyboard-test-feedback'),
-                style: context.theme.typography.body.xs.copyWith(
-                  color: palette.ink,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ],
-    ),
-  );
 
   Widget _buildKeyInspector(
     BuildContext context,
@@ -2021,6 +1636,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             Expanded(
               child: _InlineTextField(
                 fieldKey: 'key-value-${sel.$1}-${sel.$2}-$_fieldScope',
+                inputKey: const ValueKey('key-value-input'),
                 label: '输入值 (${_modeField('value')})',
                 value: (_modeValue(keyMap, 'value') as String?) ?? '',
                 onChanged: (v) => _setModeField('value', v),
@@ -2149,7 +1765,7 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
       _CommandEditor(
         keyPrefix: 'act-${sel.$1}-${sel.$2}-$_fieldScope',
         title: _asciiMode
-            ? '英文主动作 (asciiAction)'
+            ? '英文主动作 (${_modeField('action')})'
             : '中文 / 默认主动作 (action)',
         command: _commandMap(_modeValue(keyMap, 'action')),
         layerNames: _allLayerNames,
@@ -2212,13 +1828,10 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             ),
             ActionButton(
               '添加候选',
-              onPress: () => _mutateSelectedKey((k) {
-                final list = [
-                  ...alts,
-                  <String, dynamic>{'label': '★', 'value': '★'},
-                ];
-                k[altsField] = list;
-              }),
+              onPress: () => _setModeField('alternates', [
+                ...alts,
+                <String, dynamic>{'label': '★', 'value': '★'},
+              ]),
             ),
           ],
         ),
@@ -2235,11 +1848,11 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                         'alt-lbl-${sel.$1}-${sel.$2}-$i-${alts.length}-$_fieldScope',
                     label: '显示',
                     value: (alts[i]['label'] as String?) ?? '',
-                    onChanged: (v) => _mutateSelectedKey((k) {
+                    onChanged: (v) {
                       final next = List<Map<String, dynamic>>.from(alts);
                       next[i] = {...next[i], 'label': v};
-                      k[altsField] = next;
-                    }),
+                      _setModeField('alternates', next);
+                    },
                   ),
                 ),
                 Expanded(
@@ -2248,25 +1861,22 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
                         'alt-val-${sel.$1}-${sel.$2}-$i-${alts.length}-$_fieldScope',
                     label: '上屏值',
                     value: (alts[i]['value'] as String?) ?? '',
-                    onChanged: (v) => _mutateSelectedKey((k) {
+                    onChanged: (v) {
                       final next = List<Map<String, dynamic>>.from(alts);
                       next[i] = {...next[i], 'value': v};
-                      k[altsField] = next;
-                    }),
+                      _setModeField('alternates', next);
+                    },
                   ),
                 ),
                 FButton.icon(
+                  key: ValueKey('alt-delete-$i'),
                   variant: FButtonVariant.ghost,
                   size: FButtonSizeVariant.sm,
-                  onPress: () => _mutateSelectedKey((k) {
+                  onPress: () {
                     final next = List<Map<String, dynamic>>.from(alts)
                       ..removeAt(i);
-                    if (next.isEmpty) {
-                      k.remove(altsField);
-                    } else {
-                      k[altsField] = next;
-                    }
-                  }),
+                    _setModeField('alternates', next);
+                  },
                   child: const Icon(AppIcons.trash, size: 15),
                 ),
               ],
@@ -2510,6 +2120,439 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
             ],
           ),
       ],
+    );
+  }
+
+  static const _builtInToolbarLabels = <String, String>{
+    'rime': '方案菜单 (Rime)',
+    'language': '中英切换',
+    'editor': '光标记选面板',
+    'clipboard': '剪贴板',
+    'emoji': '表情 Emoji',
+    'layout': '单手 / 悬浮布局',
+    'phrases': '常用短语',
+  };
+
+  static const _toolbarQuickPresets =
+      <({String id, String label, Map<String, dynamic> action})>[
+        (
+          id: 'undo',
+          label: '撤销',
+          action: {'type': 'edit', 'value': 'undo'},
+        ),
+        (
+          id: 'redo',
+          label: '重做',
+          action: {'type': 'edit', 'value': 'redo'},
+        ),
+        (
+          id: 'forward_delete',
+          label: '向后删',
+          action: {'type': 'edit', 'value': 'forwardDelete'},
+        ),
+        (
+          id: 'paste',
+          label: '粘贴',
+          action: {'type': 'edit', 'value': 'paste'},
+        ),
+        (
+          id: 'copy',
+          label: '复制',
+          action: {'type': 'edit', 'value': 'copy'},
+        ),
+        (
+          id: 'select_all',
+          label: '全选',
+          action: {'type': 'edit', 'value': 'selectAll'},
+        ),
+        (
+          id: 'phrases',
+          label: '短语',
+          action: {'type': 'panel', 'value': 'phrases'},
+        ),
+        (
+          id: 'line_start',
+          label: '行首',
+          action: {'type': 'edit', 'value': 'lineStart'},
+        ),
+        (
+          id: 'line_end',
+          label: '行尾',
+          action: {'type': 'edit', 'value': 'lineEnd'},
+        ),
+        (
+          id: 'dismiss',
+          label: '收起',
+          action: {'type': 'dismissKeyboard'},
+        ),
+      ];
+
+  List<Map<String, dynamic>> _defaultToolbarButtons() => [
+    for (final id in const [
+      'rime',
+      'language',
+      'editor',
+      'clipboard',
+      'emoji',
+      'layout',
+    ])
+      <String, dynamic>{'id': id, 'enabled': true},
+  ];
+
+  List<Map<String, dynamic>> _readToolbarButtons() {
+    final raw = _layout['toolbarButtons'];
+    if (raw is! List) return <Map<String, dynamic>>[];
+    return [
+      for (final item in raw)
+        if (item is Map) Map<String, dynamic>.from(item),
+    ];
+  }
+
+  void _writeToolbarButtons(List<Map<String, dynamic>> buttons) {
+    _mutateLayout(() {
+      if (buttons.isEmpty) {
+        _layout.remove('toolbarButtons');
+      } else {
+        _layout['toolbarButtons'] = buttons;
+      }
+    });
+  }
+
+  void _addToolbarPreset(
+    ({String id, String label, Map<String, dynamic> action}) preset,
+  ) {
+    final current = _readToolbarButtons();
+    final next = current.isEmpty ? _defaultToolbarButtons() : current;
+    if (next.any((b) => b['id'] == preset.id)) {
+      setState(() => _expandedToolbarButtonId = preset.id);
+      return;
+    }
+    next.add(<String, dynamic>{
+      'id': preset.id,
+      'label': preset.label,
+      'action': Map<String, dynamic>.from(preset.action),
+      'enabled': true,
+    });
+    _writeToolbarButtons(next);
+  }
+
+  void _addCustomToolbarButton() {
+    final current = _readToolbarButtons();
+    final next = current.isEmpty ? _defaultToolbarButtons() : current;
+    var index = 1;
+    while (next.any((b) => b['id'] == 'custom_$index')) {
+      index++;
+    }
+    final id = 'custom_$index';
+    next.add(<String, dynamic>{
+      'id': id,
+      'label': '快捷$index',
+      'action': <String, dynamic>{'type': 'edit', 'value': 'paste'},
+      'enabled': true,
+    });
+    _expandedToolbarButtonId = id;
+    _writeToolbarButtons(next);
+  }
+
+  Widget _buildToolbarSettings(
+    BuildContext context,
+    AppPalette palette,
+    Color accent,
+  ) {
+    final buttons = _readToolbarButtons();
+    final isCustom = buttons.isNotEmpty;
+
+    return Container(
+      key: const ValueKey('keyboard-toolbar-settings'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: palette.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 2,
+                  children: [
+                    Text(
+                      '候选工具栏按钮',
+                      style: context.theme.typography.body.sm.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      isCustom
+                          ? '已自定义 ${buttons.length} 个按钮，无候选词时显示在候选栏工具条'
+                          : '当前使用默认内置工具栏（方案、中英、选择、剪贴板、表情、布局）',
+                      style: context.theme.typography.body.xs.copyWith(
+                        color: palette.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (isCustom)
+                _ActionChip(
+                  '恢复默认',
+                  AppIcons.arrowBackUp,
+                  () {
+                    _expandedToolbarButtonId = null;
+                    _writeToolbarButtons(const []);
+                  },
+                  key: const ValueKey('toolbar-reset-default'),
+                )
+              else
+                ActionButton(
+                  '开始自定义',
+                  primary: true,
+                  key: const ValueKey('toolbar-enable-custom'),
+                  onPress: () => _writeToolbarButtons(_defaultToolbarButtons()),
+                ),
+            ],
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 6,
+            children: [
+              Text(
+                '快捷添加常用动作',
+                style: context.theme.typography.body.xs.copyWith(
+                  color: palette.muted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final preset in _toolbarQuickPresets)
+                    _ActionChip(
+                      '+ ${preset.label}',
+                      AppIcons.plus,
+                      buttons.any((b) => b['id'] == preset.id)
+                          ? null
+                          : () => _addToolbarPreset(preset),
+                      key: ValueKey('toolbar-preset-${preset.id}'),
+                    ),
+                  _ActionChip(
+                    '自定义按钮',
+                    AppIcons.pencil,
+                    _addCustomToolbarButton,
+                    key: const ValueKey('toolbar-add-custom'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (isCustom)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
+              children: [
+                for (var i = 0; i < buttons.length; i++)
+                  _buildToolbarButtonCard(
+                    context,
+                    palette,
+                    accent,
+                    buttons,
+                    i,
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToolbarButtonCard(
+    BuildContext context,
+    AppPalette palette,
+    Color accent,
+    List<Map<String, dynamic>> buttons,
+    int index,
+  ) {
+    final item = buttons[index];
+    final id = (item['id'] as String?) ?? '';
+    final enabled = item['enabled'] != false;
+    final label = (item['label'] as String?) ?? '';
+    final action = _commandMap(item['action']);
+    final longPress = _commandMap(item['longPress']);
+    final isBuiltIn = _builtInToolbarLabels.containsKey(id) && action == null;
+    final title = label.isNotEmpty
+        ? label
+        : (_builtInToolbarLabels[id] ?? id);
+    final expanded = _expandedToolbarButtonId == id;
+
+    void updateItem(void Function(Map<String, dynamic> target) fn) {
+      final next = [for (final b in buttons) _deepCopyMap(b)];
+      fn(next[index]);
+      _writeToolbarButtons(next);
+    }
+
+    void moveBy(int delta) {
+      final nextIndex = index + delta;
+      if (nextIndex < 0 || nextIndex >= buttons.length) return;
+      final next = [for (final b in buttons) _deepCopyMap(b)];
+      final moved = next.removeAt(index);
+      next.insert(nextIndex, moved);
+      _writeToolbarButtons(next);
+    }
+
+    void removeItem() {
+      final next = [for (final b in buttons) _deepCopyMap(b)]..removeAt(index);
+      if (_expandedToolbarButtonId == id) _expandedToolbarButtonId = null;
+      _writeToolbarButtons(next);
+    }
+
+    return Container(
+      key: ValueKey('toolbar-item-$id'),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: enabled
+            ? palette.ground
+            : palette.ground.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: expanded ? accent : palette.hairline,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          Row(
+            spacing: 6,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 2,
+                  children: [
+                    Row(
+                      spacing: 6,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: enabled ? palette.ink : palette.muted,
+                            ),
+                          ),
+                        ),
+                        _SmallTag(
+                          isBuiltIn ? '内置' : '自定义',
+                          isBuiltIn ? palette.muted : accent,
+                        ),
+                      ],
+                    ),
+                    Text(
+                      action != null
+                          ? 'id: $id · ${action['type']}${action['value'] != null ? ':${action['value']}' : ''}'
+                          : 'id: $id · 系统内置行为',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.theme.typography.body.xs.copyWith(
+                        color: palette.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              _TogglePill(
+                key: ValueKey('toolbar-toggle-$id'),
+                label: enabled ? '显示' : '隐藏',
+                active: enabled,
+                onTap: () => updateItem((t) => t['enabled'] = !enabled),
+              ),
+              FButton.icon(
+                key: ValueKey('toolbar-up-$id'),
+                variant: FButtonVariant.ghost,
+                size: FButtonSizeVariant.sm,
+                onPress: index > 0 ? () => moveBy(-1) : null,
+                child: const Icon(AppIcons.chevronUp, size: 15),
+              ),
+              FButton.icon(
+                key: ValueKey('toolbar-down-$id'),
+                variant: FButtonVariant.ghost,
+                size: FButtonSizeVariant.sm,
+                onPress: index < buttons.length - 1 ? () => moveBy(1) : null,
+                child: const Icon(AppIcons.chevronDown, size: 15),
+              ),
+              FButton.icon(
+                key: ValueKey('toolbar-edit-$id'),
+                variant: FButtonVariant.ghost,
+                size: FButtonSizeVariant.sm,
+                onPress: () => setState(
+                  () => _expandedToolbarButtonId = expanded ? null : id,
+                ),
+                child: Icon(
+                  expanded ? AppIcons.check : AppIcons.pencil,
+                  size: 15,
+                ),
+              ),
+              FButton.icon(
+                key: ValueKey('toolbar-delete-$id'),
+                variant: FButtonVariant.ghost,
+                size: FButtonSizeVariant.sm,
+                onPress: removeItem,
+                child: const Icon(AppIcons.trash, size: 15),
+              ),
+            ],
+          ),
+          if (expanded) ...[
+            _InlineTextField(
+              fieldKey: 'toolbar-label-$id',
+              inputKey: ValueKey('toolbar-label-input-$id'),
+              label: isBuiltIn ? '自定义文字（留空保持内置图标/名称）' : '按钮显示文字',
+              value: label,
+              onChanged: (v) => updateItem((t) {
+                if (v.trim().isEmpty) {
+                  t.remove('label');
+                } else {
+                  t['label'] = v;
+                }
+              }),
+            ),
+            _CommandEditor(
+              keyPrefix: 'toolbar-action-$id',
+              title: isBuiltIn ? '点击指令（留空使用内置行为）' : '点击指令 (action)',
+              command: action,
+              layerNames: _allLayerNames,
+              onChanged: (cmd) => updateItem((t) {
+                if (cmd == null) {
+                  t.remove('action');
+                } else {
+                  t['action'] = cmd;
+                }
+              }),
+            ),
+            _CommandEditor(
+              keyPrefix: 'toolbar-longpress-$id',
+              title: '长按指令 (longPress，可选)',
+              command: longPress,
+              layerNames: _allLayerNames,
+              onChanged: (cmd) => updateItem((t) {
+                if (cmd == null) {
+                  t.remove('longPress');
+                } else {
+                  t['longPress'] = cmd;
+                }
+              }),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -3038,7 +3081,7 @@ class _SmallTag extends StatelessWidget {
 }
 
 class _ActionChip extends StatelessWidget {
-  const _ActionChip(this.label, this.icon, this.onTap);
+  const _ActionChip(this.label, this.icon, this.onTap, {super.key});
 
   final String label;
   final IconData icon;
@@ -3124,6 +3167,7 @@ class _ModeChip extends StatelessWidget {
 
 class _TogglePill extends StatelessWidget {
   const _TogglePill({
+    super.key,
     required this.label,
     required this.active,
     required this.onTap,

@@ -522,6 +522,10 @@ component SkinTab
       keyDraftLoaded = false
       onMutateKeyboardDoc(keyboardDoc.id, kbEditLayer, kbSelRow, kbSelCol, op, "{}")
 
+  action runKbToolbarOp(op: string, idx: number, payload: string)
+    if keyboardDoc.id != ""
+      onMutateKeyboardDoc(keyboardDoc.id, kbEditLayer, idx, 0, op, payload)
+
   action toggleKbRawJson
     if not kbShowRawJson
       kbRawJsonId = keyboardDoc.id
@@ -2019,6 +2023,8 @@ component SkinTab
                           row role="radiogroup" aria-label="右侧编辑面板" accent-color=p.accent -exact-control-size="small"
                             button role="radio" aria-checked=(kbEditPane == "key") press=setKbEditPane("key") testId="kb-pane-key"
                               text "按键属性"
+                            button role="radio" aria-checked=(kbEditPane == "toolbar") press=setKbEditPane("toolbar") testId="kb-pane-toolbar"
+                              text "候选工具栏"
                             button role="radio" aria-checked=(kbEditPane == "layout") press=setKbEditPane("layout") testId="kb-pane-layout"
                               text "整体布局参数"
                           if kbEditPane == "key" and keyDraftLoaded
@@ -2028,7 +2034,64 @@ component SkinTab
                             button press=saveKbLayoutMeta disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="kb-save-meta"
                               text "保存布局参数"
 
-                        if kbEditPane == "layout"
+                        if kbEditPane == "toolbar"
+                          column padding=14 border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=10
+                            row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                              column gap=2 flex=1 min-width=160
+                                text "候选工具栏按钮" font-size=12 font-weight=600 color=p.ink
+                                text (keyboardDoc.toolbarButtons.length > 0 ? `已自定义 ${keyboardDoc.toolbarButtons.length} 个按钮，无候选词时显示在候选栏工具条` : "当前使用默认内置工具栏（方案、中英、选择、剪贴板、表情、布局）") font-size=11 color=p.muted
+                              if keyboardDoc.toolbarButtons.length > 0
+                                button press=runKbToolbarOp("toolbar_reset_default", 0, "{}") disabled=busy buttonStyle="bordered" -exact-control-size="small" testId="kb-toolbar-reset"
+                                  text "恢复默认"
+                              else
+                                button press=runKbToolbarOp("toolbar_enable_custom", 0, "{}") disabled=busy buttonStyle="bordered-prominent" accent-color=p.accentProminent -exact-control-size="small" testId="kb-toolbar-enable"
+                                  text "开始自定义"
+
+                            column gap=6
+                              text "快捷添加常用动作" font-size=11 font-weight=600 color=p.muted
+                              row gap=5 flex-wrap="wrap"
+                                button press=runKbToolbarOp("toolbar_add_preset", 0, "{\"id\":\"undo\",\"label\":\"撤销\",\"actionType\":\"edit\",\"actionValue\":\"undo\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                                  text "+ 撤销"
+                                button press=runKbToolbarOp("toolbar_add_preset", 0, "{\"id\":\"redo\",\"label\":\"重做\",\"actionType\":\"edit\",\"actionValue\":\"redo\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                                  text "+ 重做"
+                                button press=runKbToolbarOp("toolbar_add_preset", 0, "{\"id\":\"forward_delete\",\"label\":\"向后删\",\"actionType\":\"edit\",\"actionValue\":\"forwardDelete\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                                  text "+ 向后删"
+                                button press=runKbToolbarOp("toolbar_add_preset", 0, "{\"id\":\"paste\",\"label\":\"粘贴\",\"actionType\":\"edit\",\"actionValue\":\"paste\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                                  text "+ 粘贴"
+                                button press=runKbToolbarOp("toolbar_add_preset", 0, "{\"id\":\"copy\",\"label\":\"复制\",\"actionType\":\"edit\",\"actionValue\":\"copy\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                                  text "+ 复制"
+                                button press=runKbToolbarOp("toolbar_add_preset", 0, "{\"id\":\"select_all\",\"label\":\"全选\",\"actionType\":\"edit\",\"actionValue\":\"selectAll\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                                  text "+ 全选"
+                                button press=runKbToolbarOp("toolbar_add_preset", 0, "{\"id\":\"phrases\",\"label\":\"短语\",\"actionType\":\"panel\",\"actionValue\":\"phrases\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                                  text "+ 短语"
+                                button press=runKbToolbarOp("toolbar_add_preset", 0, "{\"id\":\"line_start\",\"label\":\"行首\",\"actionType\":\"edit\",\"actionValue\":\"lineStart\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                                  text "+ 行首"
+                                button press=runKbToolbarOp("toolbar_add_preset", 0, "{\"id\":\"line_end\",\"label\":\"行尾\",\"actionType\":\"edit\",\"actionValue\":\"lineEnd\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                                  text "+ 行尾"
+                                button press=runKbToolbarOp("toolbar_add_preset", 0, "{\"id\":\"dismiss\",\"label\":\"收起\",\"actionType\":\"dismissKeyboard\",\"actionValue\":\"\"}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                                  text "+ 收起"
+                                button press=runKbToolbarOp("toolbar_add_custom", 0, "{}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                                  text "+ 自定义"
+
+                            if keyboardDoc.toolbarButtons.length > 0
+                              column gap=6
+                                for tb, tbIdx in keyboardDoc.toolbarButtons key=tb.id
+                                  row padding=8 border-radius=8 background-color=p.surface border-width=1 border-style="solid" border-color=p.hairline align-items="center" gap=6
+                                    column gap=2 flex=1 min-width=0
+                                      row gap=6 align-items="center"
+                                        text tb.displayLabel font-size=12 font-weight=600 color=(tb.enabled ? p.ink : p.muted)
+                                        text (tb.builtIn ? "内置" : "自定义") font-size=10 color=(tb.builtIn ? p.muted : p.accent)
+                                      text tb.actionSummary font-size=10 color=p.muted
+                                    button press=runKbToolbarOp("toolbar_toggle", tbIdx, "{}") disabled=busy buttonStyle="bordered" -exact-control-size="mini"
+                                      text (tb.enabled ? "显示" : "隐藏")
+                                    button press=runKbToolbarOp("toolbar_move_up", tbIdx, "{}") disabled=(busy or tbIdx == 0) buttonStyle="bordered" -exact-control-size="mini"
+                                      text "↑"
+                                    button press=runKbToolbarOp("toolbar_move_down", tbIdx, "{}") disabled=(busy or tbIdx + 1 >= keyboardDoc.toolbarButtons.length) buttonStyle="bordered" -exact-control-size="mini"
+                                      text "↓"
+                                    button press=runKbToolbarOp("toolbar_delete", tbIdx, "{}") disabled=busy buttonStyle="bordered" destructive=true -exact-control-size="mini"
+                                      text "删"
+
+                        else if kbEditPane == "layout"
                           column padding=14 border-radius=12 background-color=p.surfaceAlt border-width=1 border-style="solid" border-color=p.hairline gap=10
                             row gap=8 align-items="center" flex-wrap="wrap"
                               input value=(kbMetaLoadedId == keyboardDoc.id ? kbNameDraft : keyboardDoc.name) input=editKbName placeholder="布局名称" aria-label="键盘名称" flex=1 min-width=140
