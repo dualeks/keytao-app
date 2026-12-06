@@ -22,6 +22,13 @@ pub struct AiEntitlement {
     pub usage: AiUsage,
     pub plans: Vec<AiPlan>,
     pub channels: BillingChannels,
+    pub store_account_tokens: Option<StoreAccountTokens>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct StoreAccountTokens {
+    pub apple: String,
+    pub google: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -59,6 +66,8 @@ pub struct AiPlan {
     pub monthly_predict_limit: u32,
     pub daily_transform_limit: u32,
     pub monthly_transform_limit: u32,
+    pub apple_product_id: Option<String>,
+    pub google_product_id: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -223,7 +232,13 @@ mod tests {
                 "limits": quota, "remaining": quota, "bonus": { "predict": 0, "transform": 0 },
                 "resetAt": "2026-12-07T16:00:00.000Z"
             },
-            "plans": [],
+            "plans": [{
+                "slug": "pro_monthly", "tier": "pro", "billingCycle": "monthly",
+                "priceFen": 1200, "dailyPredictLimit": 100, "monthlyPredictLimit": 1000,
+                "dailyTransformLimit": 10, "monthlyTransformLimit": 100,
+                "appleProductId": "apple.pro.monthly", "googleProductId": "google.pro.monthly"
+            }],
+            "storeAccountTokens": { "apple": "apple-account", "google": "google-account" },
             "channels": {
                 "lantuWechat": true, "lantuAlipay": true, "afdian": false,
                 "manualQr": { "enabled": true }, "redeemCode": true,
@@ -235,6 +250,11 @@ mod tests {
         assert_eq!(state.usage.remaining.monthly_transform, 20);
         assert!(state.channels.manual_qr.enabled);
         assert!(!state.can_claim_trial);
+        let payload = serde_json::to_value(state).unwrap();
+        assert_eq!(payload["plans"][0]["appleProductId"], "apple.pro.monthly");
+        assert_eq!(payload["plans"][0]["googleProductId"], "google.pro.monthly");
+        assert_eq!(payload["storeAccountTokens"]["apple"], "apple-account");
+        assert_eq!(payload["storeAccountTokens"]["google"], "google-account");
     }
 
     #[test]

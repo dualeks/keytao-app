@@ -9,6 +9,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var androidChannel: KeytaoAndroidChannel? = null
     private var appLinkChannel: MethodChannel? = null
+    private var playBilling: KeytaoPlayBilling? = null
 
     private fun takeAppUrl(intent: Intent?): String? {
         if (intent?.getStringExtra("keytao_page") != "ai-subscribe") return null
@@ -26,6 +27,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        playBilling?.dispose()
+        playBilling = KeytaoPlayBilling(this, flutterEngine.dartExecutor.binaryMessenger)
         appLinkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "keytao/app-links")
             .apply {
                 setMethodCallHandler { call, result ->
@@ -69,11 +72,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        playBilling?.resume()
         KeytaoAndroidPaths.retryResolution()
         KeytaoRuntimeLog.adoptAppLoggerIfEnabled()
     }
 
     override fun onDestroy() {
+        playBilling?.dispose()
         androidChannel?.dispose()
         super.onDestroy()
     }

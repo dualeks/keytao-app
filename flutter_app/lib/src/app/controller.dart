@@ -8,6 +8,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../billing/billing_service.dart';
 import '../platform/android_host.dart';
 import '../platform/ios_host.dart';
 import '../rust/api/core.dart' as core;
@@ -29,7 +30,7 @@ import 'options.dart'
         xmjdVariantSchemes;
 import 'strings.dart';
 
-enum BillingChannel { direct, appStore, googlePlay }
+export '../billing/billing_service.dart' show BillingChannel;
 
 class AiEntitlementState {
   AiEntitlementState(String response)
@@ -4666,14 +4667,17 @@ class AppController extends ChangeNotifier {
   int _aiRefreshGeneration = 0;
   bool _aiSubscriptionRequested = false;
 
-  BillingChannel get billingChannel {
-    if (isIos) return BillingChannel.appStore;
-    if (isAndroid && _androidAppUpdateSource == 'package') {
-      return BillingChannel.direct;
-    }
-    if (isAndroid) return BillingChannel.googlePlay;
-    return BillingChannel.direct;
-  }
+  BillingChannel get billingChannel => BillingChannel.resolve(
+    const String.fromEnvironment('KEYTAO_BILLING_CHANNEL', defaultValue: 'direct'),
+    isIos: isIos,
+    isAndroid: isAndroid,
+  );
+
+  late final BillingService billingService = switch (billingChannel) {
+    BillingChannel.direct => DirectBillingService(this),
+    BillingChannel.appStore => AppleStoreKitBillingService(this),
+    BillingChannel.googlePlay => GooglePlayBillingService(this),
+  };
 
   bool takeAiSubscriptionRequest() {
     final requested = _aiSubscriptionRequested;
@@ -4688,6 +4692,7 @@ class AppController extends ChangeNotifier {
       final state = AiEntitlementState(await core.fetchAiEntitlement());
       if (generation != _aiRefreshGeneration || _disposed) return;
       aiEntitlement = state;
+      billingService.listenForUpdates();
       aiEntitlementError = null;
     } catch (failure) {
       if (generation != _aiRefreshGeneration || _disposed) return;
@@ -4716,6 +4721,12 @@ class AppController extends ChangeNotifier {
 
   Future<void> submitAiPayerNote(String orderNo, String note) =>
       core.submitBillingPayerNote(orderNo: orderNo, note: note);
+
+  Future<void> verifyApplePurchase(String signedTransaction, String plan) =>
+      core.verifyAppleIap(signedTransaction: signedTransaction, planSlug: plan);
+
+  Future<void> verifyGooglePurchase(String token, String productId, String plan) =>
+      core.verifyGooglePlayPurchase(purchaseToken: token, productId: productId, planSlug: plan);
 
   Future<void> _refreshAccountProfileSilently() async {
     if (accountUser == null) return;
@@ -7405,6 +7416,7 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    billingService.dispose();
     _disposed = true;
     _reduceMotion.dispose();
     _dictionarySyncDebounce?.cancel();

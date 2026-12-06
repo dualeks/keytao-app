@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
+import '../billing/billing_service.dart'
+    show DirectBillingService, StoreBillingService;
 import 'login.dart';
 import 'widgets.dart';
 
@@ -133,17 +135,68 @@ class _AiSubscriptionDialogState extends State<AiSubscriptionDialog> {
   Timer? _poll;
   String? _pollingOrder;
   Object? _account;
+  String? _catalogKey;
+  Map<String, String> _prices = {};
 
   AppController get c => widget.controller;
+  StoreBillingService? get _store => switch (c.billingService) {
+    final StoreBillingService service => service,
+    _ => null,
+  };
+  DirectBillingService get _direct => c.billingService as DirectBillingService;
 
   @override
   void initState() {
     super.initState();
     _account = c.accountUser?.id;
     c.addListener(_accountChanged);
+    _loadCatalog();
+  }
+
+  Future<void> _loadCatalog() async {
+    final store = _store;
+    if (store == null) return;
+    final ids =
+        (c.aiEntitlement?.plans ?? [])
+            .map((p) => p[store.productKey])
+            .whereType<String>()
+            .toSet()
+            .toList()
+          ..sort();
+    final key = ids.join(',');
+    if (_catalogKey == key) return;
+    _catalogKey = key;
+    _prices = {};
+    try {
+      final prices = await store.loadProducts(ids);
+      if (mounted && _catalogKey == key) setState(() => _prices = prices);
+    } catch (error) {
+      if (mounted && _catalogKey == key) {
+        setState(() => _notice = errorText(error));
+      }
+    }
+  }
+
+  Future<void> _storePurchase(String product) async {
+    final result = await _store!.purchase(product);
+    if (!mounted) return;
+    setState(
+      () => _notice = switch (result['status']) {
+        'purchased' => '订阅已同步。',
+        'pending' => '购买等待确认。',
+        'cancelled' => '购买已取消。',
+        _ => '应用商店购买失败，请重试。',
+      },
+    );
+  }
+
+  Future<void> _restore() async {
+    final count = await _store!.restorePurchases();
+    if (mounted) setState(() => _notice = count == 0 ? '没有可恢复的购买。' : '购买已恢复。');
   }
 
   void _accountChanged() {
+    _loadCatalog();
     final current = c.accountUser?.id;
     if (_account == current) return;
     _account = current;
@@ -187,7 +240,7 @@ class _AiSubscriptionDialogState extends State<AiSubscriptionDialog> {
       if (_pollingOrder == orderNo) return;
       _pollingOrder = orderNo;
       try {
-        final order = await c.queryAiOrder(orderNo);
+        final order = await _direct.queryOrder(orderNo);
         if (!mounted || _order?['orderNo'] != orderNo) return;
         setState(() => _order = order);
         if (order['status'] == 'PAID') await c.refreshAiEntitlement();
@@ -203,7 +256,7 @@ class _AiSubscriptionDialogState extends State<AiSubscriptionDialog> {
 
   Future<void> _checkout(String plan, String channel) async {
     final account = _account;
-    final order = await c.createAiCheckout(plan, channel);
+    final order = await _direct.purchase(plan, paymentMethod: channel);
     if (!mounted || account != _account) return;
     setState(() => _order = order);
     if (order['status'] == 'PENDING') {
@@ -240,6 +293,10 @@ class _AiSubscriptionDialogState extends State<AiSubscriptionDialog> {
     final price = amount == null
         ? '—'
         : (amount / 100).toStringAsFixed(amount % 100 == 0 ? 0 : 2);
+    final store = _store;
+    final displayPrice = store == null
+        ? '¥$price/${_yearly ? '年' : '月'}'
+        : _prices[plan?[store.productKey]] ?? '商店价格暂不可用';
     return Semantics(
       selected: selected,
       child: OutlinedButton(
@@ -269,7 +326,7 @@ class _AiSubscriptionDialogState extends State<AiSubscriptionDialog> {
             if (tier == 'pro')
               Text('推荐', style: TextStyle(color: colors.primary)),
             Text(
-              '¥$price/${_yearly ? '年' : '月'}',
+              displayPrice,
               style: context.theme.typography.body.lg.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -308,6 +365,10 @@ class _AiSubscriptionDialogState extends State<AiSubscriptionDialog> {
       };
       final colors = context.theme.colors;
       final pending = _order?['status'] == 'PENDING';
+      final store = _store;
+      final product = store == null
+          ? null
+          : plans[_tier]?[store.productKey] as String?;
       return Dialog(
         backgroundColor: colors.background,
         insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
@@ -381,9 +442,12 @@ class _AiSubscriptionDialogState extends State<AiSubscriptionDialog> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(value: false, label: Text('月付')),
-                      ButtonSegment(value: true, label: Text('年付省 32%')),
+                    segments: [
+                      const ButtonSegment(value: false, label: Text('月付')),
+                      ButtonSegment(
+                        value: true,
+                        label: Text(store == null ? '年付省 32%' : '年付'),
+                      ),
                     ],
                     selected: {_yearly},
                     onSelectionChanged: _busy || pending
@@ -422,16 +486,24 @@ class _AiSubscriptionDialogState extends State<AiSubscriptionDialog> {
                     );
                   },
                 ),
-                if (c.billingChannel != BillingChannel.direct) ...[
+                if (store != null) ...[
                   ActionButton(
                     c.billingChannel == BillingChannel.appStore
                         ? '通过 App Store 订阅'
                         : '通过 Google Play 订阅',
-                    onPress: () => setState(() => _notice = '应用商店购买功能即将开放。'),
+                    onPress:
+                        _busy ||
+                            product == null ||
+                            !_prices.containsKey(product) ||
+                            c.accountUser == null
+                        ? null
+                        : () => _run(() => _storePurchase(product)),
                   ),
                   ActionButton(
                     '恢复购买',
-                    onPress: () => setState(() => _notice = '应用商店恢复购买功能即将开放。'),
+                    onPress: _busy || c.accountUser == null
+                        ? null
+                        : () => _run(_restore),
                   ),
                   const Text('订阅由应用商店管理，开启后按所选周期自动续订。'),
                 ] else if (entitlement != null)
@@ -562,7 +634,7 @@ class _AiSubscriptionDialogState extends State<AiSubscriptionDialog> {
                     final code = _code.text.trim();
                     if (code.isEmpty) throw StateError('请输入兑换码。');
                     final account = _account;
-                    await c.redeemAiCode(code);
+                    await _direct.redeem(code);
                     if (!mounted || account != _account) return;
                     _code.clear();
                     setState(() => _notice = '兑换成功。');

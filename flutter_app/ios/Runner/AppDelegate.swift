@@ -134,6 +134,8 @@ enum KeyTaoIOSBundledData {
 
   private var iosChannel: FlutterMethodChannel?
   private var appLinkChannel: FlutterMethodChannel?
+  private var appleBillingChannel: FlutterMethodChannel?
+  private var appleBilling: AnyObject?
   private var pendingAiUrl: String?
   private var appLinksReady = false
 
@@ -164,6 +166,22 @@ enum KeyTaoIOSBundledData {
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let billingChannel = FlutterMethodChannel(
+      name: "keytao/billing/apple", binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    appleBillingChannel = billingChannel
+    if #available(iOS 15.0, *) {
+      let billing = KeyTaoStoreKitBilling(channel: billingChannel)
+      appleBilling = billing
+      billingChannel.setMethodCallHandler { [weak billing] call, result in
+        guard let billing else { return result(FlutterMethodNotImplemented) }
+        billing.handle(call, result: result)
+      }
+    } else {
+      billingChannel.setMethodCallHandler { _, result in
+        result(FlutterError(code: "storekit_unavailable", message: "StoreKit 2 requires iOS 15.", details: nil))
+      }
+    }
     let links = FlutterMethodChannel(
       name: "keytao/app-links", binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )

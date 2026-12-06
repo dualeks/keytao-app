@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keytao/src/app/controller.dart';
 import 'package:keytao/src/rust/api/types.dart';
@@ -25,6 +26,24 @@ class _Controller extends AppController {
   int orderQueries = 0;
   (String, String)? checkout;
   String? redeemedCode;
+  final billingEvents = <String>[];
+  bool failVerification = false;
+
+  @override
+  Future<void> verifyApplePurchase(String jws, String plan) async {
+    billingEvents.add('apple:$jws:$plan');
+    if (failVerification) throw StateError('verification failed');
+  }
+
+  @override
+  Future<void> verifyGooglePurchase(
+    String token,
+    String product,
+    String plan,
+  ) async {
+    billingEvents.add('google:$token:$plan');
+    if (failVerification) throw StateError('verification failed');
+  }
 
   void setStatus(String status) {
     final quotas = {
@@ -42,6 +61,10 @@ class _Controller extends AppController {
         'trialTransformTotal': 20,
         'daysRemaining': 2,
         'planName': 'Pro',
+        'storeAccountTokens': {
+          'apple': 'apple-account',
+          'google': 'play-account',
+        },
         'plans': [
           for (final (tier, monthly, yearly) in [
             ('lite', 600, 4900),
@@ -57,6 +80,8 @@ class _Controller extends AppController {
                 'priceFen': price,
                 'billingCycle': cycle,
                 'slug': '${tier}_$cycle',
+                'appleProductId': 'apple.${tier}_$cycle',
+                'googleProductId': 'google.${tier}_$cycle',
                 'dailyPredictLimit': 300,
                 'monthlyPredictLimit': 6000,
                 'dailyTransformLimit': 20,
@@ -176,19 +201,113 @@ void main() {
     },
   );
 
-  for (final (channel, label) in [
-    (BillingChannel.appStore, '通过 App Store 订阅'),
-    (BillingChannel.googlePlay, '通过 Google Play 订阅'),
-  ]) {
+  test('billing channel requires the corresponding platform', () {
+    expect(
+      BillingChannel.resolve('direct', isIos: true, isAndroid: false),
+      BillingChannel.direct,
+    );
+    expect(
+      BillingChannel.resolve('app_store', isIos: true, isAndroid: false),
+      BillingChannel.appStore,
+    );
+    expect(
+      BillingChannel.resolve('app_store', isIos: false, isAndroid: true),
+      BillingChannel.direct,
+    );
+    expect(
+      BillingChannel.resolve('google_play', isIos: false, isAndroid: true),
+      BillingChannel.googlePlay,
+    );
+    expect(
+      BillingChannel.resolve('google_play', isIos: true, isAndroid: false),
+      BillingChannel.direct,
+    );
+  });
+
+  for (final (channel, provider, accountArgument, accountToken, finish, label)
+      in [
+        (
+          BillingChannel.appStore,
+          'apple',
+          'appAccountToken',
+          'apple-account',
+          'finishTransaction',
+          '通过 App Store 订阅',
+        ),
+        (
+          BillingChannel.googlePlay,
+          'google',
+          'obfuscatedAccountId',
+          'play-account',
+          'acknowledgePurchase',
+          '通过 Google Play 订阅',
+        ),
+      ]) {
     testWidgets('renders $channel controls without third-party payments', (
       tester,
     ) async {
-      await _pump(tester, _Controller(channel: channel));
+      final controller = _Controller(channel: channel);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final native = MethodChannel('keytao/billing/$provider');
+      final product = '$provider.pro_monthly';
+      final transaction = {
+        'status': 'purchased',
+        'productId': product,
+        if (provider == 'apple') ...{
+          'transactionId': '1',
+          'signedTransaction': 'receipt',
+        } else
+          'purchaseToken': 'receipt',
+      };
+      messenger.setMockMethodCallHandler(native, (call) async {
+        switch (call.method) {
+          case 'loadProducts':
+            expect(call.arguments['productIds'], contains(product));
+            return [
+              {'productId': product, 'price': 'US\$4.99'},
+            ];
+          case 'purchase':
+            expect(call.arguments[accountArgument], accountToken);
+            expect(call.arguments['productId'], product);
+            return transaction;
+          case 'restorePurchases':
+            return [transaction];
+          default:
+            expect(call.method, finish);
+            controller.billingEvents.add(finish);
+            return null;
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+      await _pump(tester, controller);
       expect(find.text(label), findsOneWidget);
       expect(find.text('恢复购买'), findsOneWidget);
       for (final method in ['微信支付', '支付宝', '爱发电', '人工收款码', '兑换码激活']) {
         expect(find.text(method), findsNothing);
       }
+      expect(find.text('US\$4.99'), findsOneWidget);
+      final buy = find.text(label);
+      final restore = find.text('恢复购买');
+      controller.failVerification = true;
+      await tester.ensureVisible(buy);
+      await tester.tap(buy);
+      await tester.pumpAndSettle();
+      final verified = '$provider:receipt:pro_monthly';
+      expect(controller.billingEvents, [verified]);
+      controller.failVerification = false;
+      await tester.tap(buy);
+      await tester.pumpAndSettle();
+      expect(controller.billingEvents, [verified, verified, finish]);
+      await tester.ensureVisible(restore);
+      await tester.tap(restore);
+      await tester.pumpAndSettle();
+      expect(controller.billingEvents, [
+        verified,
+        verified,
+        finish,
+        verified,
+        finish,
+      ]);
     });
   }
 
