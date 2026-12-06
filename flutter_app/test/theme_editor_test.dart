@@ -1074,4 +1074,109 @@ void main() {
       expect(find.text('›'), findsNothing);
     },
   );
+
+  testWidgets(
+    'desktop theme editor exposes both horizontal and vertical candidate padding and persists embedded toggle',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(980, 900);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final embeddedCalls = <bool>[];
+      final controller = _EmbeddedRecordingController(
+        BridgePlatform.macOs,
+        onSaveEmbedded: (value) async {
+          embeddedCalls.add(value);
+          return true;
+        },
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        KeyTaoTheme(
+          platform: BridgePlatform.macOs,
+          home: FScaffold(
+            child: Builder(
+              builder: (context) => FButton(
+                onPress: () =>
+                    showThemeEditorDialog(context, controller: controller),
+                child: const Text('打开编辑'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开编辑'));
+      await tester.pumpAndSettle();
+
+      // Expand 候选 group to verify both paddingX and paddingY controls exist.
+      final layoutGroup = find.text('候选');
+      await tester.ensureVisible(layoutGroup);
+      await tester.tap(layoutGroup);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey(('theme-control', 'pc.candidate.paddingX'))),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey(('theme-control', 'pc.candidate.paddingY'))),
+        findsOneWidget,
+      );
+      expect(find.text('候选左右内间距'), findsOneWidget);
+      expect(find.text('候选上下内间距'), findsOneWidget);
+
+      // Expand 翻页按钮 group and toggle 非内嵌 -> 内嵌; must persist via saveEmbedded(true).
+      final navGroup = find.text('翻页按钮');
+      await tester.ensureVisible(navGroup);
+      await tester.tap(navGroup);
+      await tester.pumpAndSettle();
+
+      final modeDropdown = find.text('非内嵌');
+      await tester.ensureVisible(modeDropdown);
+      await tester.tap(modeDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('内嵌').last);
+      await tester.pumpAndSettle();
+
+      expect(embeddedCalls, [true]);
+      expect(controller.uiSettings?.effectiveEmbeddedComposition, isTrue);
+    },
+  );
+}
+
+class _EmbeddedRecordingController extends ViewController {
+  _EmbeddedRecordingController(
+    super.platform, {
+    required this.onSaveEmbedded,
+  });
+
+  final Future<bool> Function(bool value) onSaveEmbedded;
+
+  @override
+  Future<bool> saveEmbedded(bool value) async {
+    final ok = await onSaveEmbedded(value);
+    if (ok && uiSettings != null) {
+      final current = uiSettings!;
+      uiSettings = ImeUiSettingsDto(
+        colorScheme: current.colorScheme,
+        effectiveColorScheme: current.effectiveColorScheme,
+        orientation: current.orientation,
+        embeddedComposition: value,
+        hideCandidatePanel: current.hideCandidatePanel,
+        showTrayModeIndicator: current.showTrayModeIndicator,
+        effectiveEmbeddedComposition: value,
+        accentColor: current.accentColor,
+        cornerRadius: current.cornerRadius,
+        backgroundColor: current.backgroundColor,
+        fontSize: current.fontSize,
+        themeExists: current.themeExists,
+        themePath: current.themePath,
+        message: current.message,
+      );
+      notifyListeners();
+    }
+    return ok;
+  }
 }
