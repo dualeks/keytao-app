@@ -92,11 +92,18 @@ let shifted = InlineCorrection.resolveReplacement(
 }
 precondition(shifted == NSRange(location: 4, length: 5))
 
-let cjkPrefixDiff = InlineCorrection.diff(replace: "才别字", text: "错别字")
-precondition(cjkPrefixDiff == .init(prefix: "", wrong: "才", fixed: "错", suffix: "别字", isWholeWord: false))
-let cjkSuffixDiff = InlineCorrection.diff(replace: "权为", text: "权威")
-precondition(cjkSuffixDiff == .init(prefix: "权", wrong: "为", fixed: "威", suffix: "", isWholeWord: false))
-let englishDiff = InlineCorrection.diff(replace: "documetn", text: "document")
-precondition(englishDiff == .init(prefix: "", wrong: "documetn", fixed: "document", suffix: "", isWholeWord: true))
+let cjkPrefixDiff = InlineCorrection.diffPieces(replace: "才别字", text: "错别字")
+precondition(cjkPrefixDiff == [.change(wrong: "才", fixed: "错", isWholeWord: false), .context("别字")])
+let cjkSuffixDiff = InlineCorrection.diffPieces(replace: "权为", text: "权威")
+precondition(cjkSuffixDiff == [.context("权"), .change(wrong: "为", fixed: "威", isWholeWord: false)])
+let multiDiff = InlineCorrection.diffPieces(replace: "我门明天去吃反", text: "我们明天去吃饭")
+precondition(multiDiff == [
+    .context("我"),
+    .change(wrong: "门", fixed: "们", isWholeWord: false),
+    .context("明天去吃"),
+    .change(wrong: "反", fixed: "饭", isWholeWord: false),
+])
+let englishDiff = InlineCorrection.diffPieces(replace: "documetn", text: "document")
+precondition(englishDiff == [.change(wrong: "documetn", fixed: "document", isWholeWord: true)])
 precondition(InlineCorrection.estimatedAdvance(of: "才别字", lineHeight: 20) > 40)
 print("Inline correction range tests passed")

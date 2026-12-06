@@ -444,10 +444,13 @@ class CandidatePanel: NSPanel {
         let hintWidth = ceil(hintSize.width) + 10
         let hintHeight = ceil(hintSize.height) + 4
         let tabBeforeFirst = !tabInHeader && candidates.first?.replace != nil
-        if tabBeforeFirst {
-            let innerWidth = min(maxWidth, CloudCardLayout.maximumWidth) - 2 * CloudCardLayout.padX
-            let hintReservation = hintWidth + CloudCardLayout.candidateTabGap
-            active.first?.wrapCorrection(to: innerWidth - (hintReservation < innerWidth ? hintReservation : 0))
+        let innerWidth = min(maxWidth, CloudCardLayout.maximumWidth) - 2 * CloudCardLayout.padX
+        let hintReservation = hintWidth + CloudCardLayout.candidateTabGap
+        for (index, option) in active.enumerated() where candidates[index].replace != nil {
+            let maxOptionWidth = index == 0 && tabBeforeFirst
+                ? innerWidth - (hintReservation < innerWidth ? hintReservation : 0)
+                : innerWidth
+            option.wrapCorrection(to: maxOptionWidth)
         }
         let rowHeight = ceil(max(iconWidth, hintHeight,
                                  active.map { $0.naturalHeight(alignsFirstRow: false) }.max() ?? 0))
@@ -826,7 +829,7 @@ private final class CandidateOptionView: NSControl {
         let foreground = (pressed ? style.pressedForeground : isSelectedOption ? style.selectedForeground : style.foreground).nsColor
         textField.textColor = foreground
         if let replacedText, let font = textField.font {
-            let segments = InlineCorrection.diff(replace: replacedText, text: correctedText)
+            let pieces = InlineCorrection.diffPieces(replace: replacedText, text: correctedText)
             let diff = NSMutableAttributedString()
             let contextAttributes: [NSAttributedString.Key: Any] = [
                 .font: font,
@@ -842,14 +845,19 @@ private final class CandidateOptionView: NSControl {
                 .font: font,
                 .foregroundColor: foreground,
             ]
-            if !segments.prefix.isEmpty {
-                diff.append(NSAttributedString(string: segments.prefix, attributes: contextAttributes))
-            }
-            diff.append(NSAttributedString(string: segments.wrong, attributes: wrongAttributes))
-            let separator = segments.isWholeWord ? " " : "\u{2009}"
-            diff.append(NSAttributedString(string: separator + segments.fixed, attributes: fixedAttributes))
-            if !segments.suffix.isEmpty {
-                diff.append(NSAttributedString(string: segments.suffix, attributes: contextAttributes))
+            for piece in pieces {
+                switch piece {
+                case let .context(text):
+                    diff.append(NSAttributedString(string: text, attributes: contextAttributes))
+                case let .change(wrong, fixed, isWholeWord):
+                    if !wrong.isEmpty {
+                        diff.append(NSAttributedString(string: wrong, attributes: wrongAttributes))
+                    }
+                    if !fixed.isEmpty {
+                        let separator = wrong.isEmpty ? "" : (isWholeWord ? " " : "\u{2009}")
+                        diff.append(NSAttributedString(string: separator + fixed, attributes: fixedAttributes))
+                    }
+                }
             }
             textField.attributedStringValue = diff
             textSize = textField.intrinsicContentSize

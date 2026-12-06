@@ -772,7 +772,7 @@ final class KeyTaoInputController: IMKInputController {
                 guard inputContextGeneration.isCurrent(generation) else { return false }
             }
             let selection = client.selectedRange()
-            guard state.deleteBefore <= 16,
+            guard state.deleteBefore <= 24,
                   let host,
                   host.bundleIdentifier == nil || clientBundle.isEmpty || host.bundleIdentifier == clientBundle
             else {
@@ -866,7 +866,7 @@ final class KeyTaoInputController: IMKInputController {
 
         let canFallback = selection.length == 0
             && (selection.location == NSNotFound || selection.location < length)
-            && state.deleteBefore <= 16
+            && state.deleteBefore <= 24
             && (state.replaceOriginal.map({ $0.count == state.deleteBefore }) ?? true)
         guard canFallback,
               let host,
@@ -904,7 +904,10 @@ final class KeyTaoInputController: IMKInputController {
         }
         guard let windowLevel = measureKeyStage(\.clientIPC, { panelLevel(for: client) }),
               inputContextGeneration.isCurrent(generation), isActive else { return }
-        let correction = model.isPrediction ? model.candidates.first : nil
+        let selectedCorrection = model.isPrediction
+            ? model.candidates.first(where: { $0.selected && $0.replace != nil })
+            : nil
+        let correction = selectedCorrection ?? (model.isPrediction ? model.candidates.first : nil)
         let preferAboveAnchor = correction?.replace != nil
         var staleCorrection = false
         let anchor: NSRect? = measureKeyStage(\.clientIPC) {

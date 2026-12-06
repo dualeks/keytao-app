@@ -3,45 +3,84 @@ import Foundation
 enum InlineCorrection {
     private static let placeholderScalar = "\u{200B}"
 
-    struct DiffSegments: Equatable {
-        let prefix: String
-        let wrong: String
-        let fixed: String
-        let suffix: String
-        let isWholeWord: Bool
+    enum DiffPiece: Equatable {
+        case context(String)
+        case change(wrong: String, fixed: String, isWholeWord: Bool)
     }
 
-    static func diff(replace: String, text: String) -> DiffSegments {
+    /// Computes multi-span character-level diff pieces for CJK phrases/clauses
+    /// (e.g. "我门明天去吃反" -> "我们明天去吃饭" becomes
+    /// `context("我"), change("门","们"), context("明天去吃"), change("反","饭")`),
+    /// while keeping pure ASCII English words whole-word for readability.
+    static func diffPieces(replace: String, text: String) -> [DiffPiece] {
         let hasCjk = replace.unicodeScalars.contains(where: isCjkScalar)
             || text.unicodeScalars.contains(where: isCjkScalar)
         guard hasCjk else {
-            return DiffSegments(prefix: "", wrong: replace, fixed: text, suffix: "", isWholeWord: true)
+            return [.change(wrong: replace, fixed: text, isWholeWord: true)]
         }
         let a = Array(replace)
         let b = Array(text)
-        var prefixCount = 0
-        while prefixCount < a.count && prefixCount < b.count && a[prefixCount] == b[prefixCount] {
-            prefixCount += 1
+        let m = a.count
+        let n = b.count
+        guard m > 0, n > 0, m <= 40, n <= 40 else {
+            return [.change(wrong: replace, fixed: text, isWholeWord: true)]
         }
-        var suffixCount = 0
-        while suffixCount < a.count - prefixCount
-            && suffixCount < b.count - prefixCount
-            && a[a.count - 1 - suffixCount] == b[b.count - 1 - suffixCount]
-        {
-            suffixCount += 1
+
+        // Standard DP LCS table on Unicode characters (tiny: <= 40x40).
+        var dp = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
+        for i in stride(from: m - 1, through: 0, by: -1) {
+            for j in stride(from: n - 1, through: 0, by: -1) {
+                if a[i] == b[j] {
+                    dp[i][j] = dp[i + 1][j + 1] + 1
+                } else {
+                    dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+                }
+            }
         }
-        let wrong = String(a[prefixCount..<(a.count - suffixCount)])
-        let fixed = String(b[prefixCount..<(b.count - suffixCount)])
-        guard !wrong.isEmpty, !fixed.isEmpty else {
-            return DiffSegments(prefix: "", wrong: replace, fixed: text, suffix: "", isWholeWord: true)
+        if dp[0][0] == 0 {
+            return [.change(wrong: replace, fixed: text, isWholeWord: true)]
         }
-        return DiffSegments(
-            prefix: String(a[0..<prefixCount]),
-            wrong: wrong,
-            fixed: fixed,
-            suffix: String(a[(a.count - suffixCount)...]),
-            isWholeWord: false
-        )
+
+        var pieces: [DiffPiece] = []
+        var i = 0
+        var j = 0
+        var ctxBuf = ""
+        var wrongBuf = ""
+        var fixedBuf = ""
+
+        func flushContext() {
+            if !ctxBuf.isEmpty {
+                pieces.append(.context(ctxBuf))
+                ctxBuf = ""
+            }
+        }
+        func flushChange() {
+            if !wrongBuf.isEmpty || !fixedBuf.isEmpty {
+                pieces.append(.change(wrong: wrongBuf, fixed: fixedBuf, isWholeWord: false))
+                wrongBuf = ""
+                fixedBuf = ""
+            }
+        }
+
+        while i < m || j < n {
+            if i < m && j < n && a[i] == b[j] {
+                flushChange()
+                ctxBuf.append(a[i])
+                i += 1
+                j += 1
+            } else if i < m && (j == n || dp[i + 1][j] >= dp[i][j + 1]) {
+                flushContext()
+                wrongBuf.append(a[i])
+                i += 1
+            } else {
+                flushContext()
+                fixedBuf.append(b[j])
+                j += 1
+            }
+        }
+        flushChange()
+        flushContext()
+        return pieces.isEmpty ? [.change(wrong: replace, fixed: text, isWholeWord: true)] : pieces
     }
 
     static func estimatedAdvance(of text: String, lineHeight: CGFloat) -> CGFloat {
