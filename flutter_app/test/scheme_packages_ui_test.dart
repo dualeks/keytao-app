@@ -2457,6 +2457,70 @@ void main() {
         matching: find.byType(FButton),
       );
       expect(tester.widget<FButton>(closeButton).onPress, isNull);
+
+      // While updating this scheme: shows 更新中 + determinate progress bar + message + cancel.
+      c.operation = OperationKind.install;
+      c.installingSchemeKey = 'keytao';
+      c.installProgress = const InstallProgressDto(
+        stage: 'downloading',
+        percent: 42,
+        message: '正在下载键道6',
+      );
+      c.rebuild();
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: banner,
+          matching: find.widgetWithText(ActionButton, '更新中 42%'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: banner,
+          matching: find.byType(FDeterminateProgress),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: banner, matching: find.text('正在下载键道6 42%')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: banner,
+          matching: find.widgetWithText(ActionButton, '取消'),
+        ),
+        findsOneWidget,
+      );
+
+      // While deploying after download: shows 部署中… + progress bar + deploy status.
+      c.operation = OperationKind.deploy;
+      c.deployingSchemeKey = 'keytao';
+      c.installProgress = null;
+      c.progress = '正在部署方案…';
+      c.rebuild();
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: banner,
+          matching: find.widgetWithText(ActionButton, '部署中…'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: banner, matching: find.byType(FProgress)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: banner, matching: find.text('正在部署方案…')),
+        findsOneWidget,
+      );
+
+      c.installingSchemeKey = null;
+      c.deployingSchemeKey = null;
+      c.operation = null;
+      c.progress = '';
       c.busy = false;
       c.rebuild();
       await tester.pumpAndSettle();

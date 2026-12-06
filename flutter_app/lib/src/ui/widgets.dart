@@ -1717,66 +1717,167 @@ class SchemeUpdateBanner extends StatelessWidget {
   final SchemeUpdateDto update;
 
   @override
-  Widget build(BuildContext context) => FTileGroup(
-    children: [
-      FTile.raw(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  AppIcons.circleArrowUp,
-                  size: context.platformVariant.touch ? 18 : 16,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    controller.packageDisplayName(update.schemeKey),
+  Widget build(BuildContext context) {
+    final schemeKey = update.schemeKey;
+    final deployLabel = controller.hasPackageDeployProgress
+        ? controller.packageDeployLabel(schemeKey)
+        : controller.isDeploying && controller.deployingSchemeKey == schemeKey
+        ? AppStrings.deploying
+        : null;
+    final isDeployingThis = deployLabel != null;
+    final isImportingThis =
+        !isDeployingThis &&
+        controller.isImportingLibjd &&
+        controller.installingSchemeKey == schemeKey;
+    final isInstallingThis =
+        !isDeployingThis &&
+        !isImportingThis &&
+        controller.installingSchemeKey == schemeKey;
+    final isUpdatingThis =
+        isDeployingThis || isImportingThis || isInstallingThis;
+    final installProgress = isDeployingThis ? null : controller.installProgress;
+    final rawPercent = installProgress?.percent;
+    final percent = rawPercent?.clamp(0, 100);
+    final fraction = isDeployingThis
+        ? null
+        : percent != null && percent > 0
+        ? percent / 100
+        : controller.installFraction;
+
+    String statusMessage() {
+      if (isDeployingThis) {
+        final activeStep = controller.deploySteps
+            .where((step) => step.state == DeployStepState.neutral)
+            .lastOrNull
+            ?.message;
+        if (activeStep != null && activeStep.isNotEmpty) {
+          return activeStep;
+        }
+        final progressText = controller.progress.trim();
+        if (progressText.isNotEmpty) return progressText;
+        return AppStrings.deployingLibrime;
+      }
+      final msg = installProgress?.message.trim();
+      if (msg != null && msg.isNotEmpty) {
+        if (percent != null && percent > 0 && !msg.contains('%')) {
+          return '$msg $percent%';
+        }
+        return msg;
+      }
+      if (isImportingThis) {
+        final progressText = controller.progress.trim();
+        return progressText.isNotEmpty ? progressText : '正在转换词库…';
+      }
+      return percent != null && percent > 0 ? '正在更新… $percent%' : '正在更新…';
+    }
+
+    final actionButton = isDeployingThis
+        ? ActionButton(
+            deployLabel == AppStrings.packageDeploying
+                ? AppStrings.deploying
+                : deployLabel,
+            primary: true,
+            loading: true,
+          )
+        : isImportingThis
+        ? const ActionButton('转换中…', primary: true, loading: true)
+        : isInstallingThis
+        ? ActionButton(
+            percent != null && percent > 0 ? '更新中 $percent%' : '更新中…',
+            primary: true,
+            loading: true,
+          )
+        : ActionButton(
+            '更新',
+            primary: true,
+            onPress: controller.busy
+                ? null
+                : () => controller.updateSchemePackage(schemeKey),
+          );
+
+    return FTileGroup(
+      children: [
+        FTile.raw(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    AppIcons.circleArrowUp,
+                    size: context.platformVariant.touch ? 18 : 16,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      controller.packageDisplayName(schemeKey),
+                      style: context.theme.typography.body.sm.copyWith(
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  FTooltip(
+                    tipBuilder: (_, _) => const Text(AppStrings.close),
+                    child: FButton.icon(
+                      variant: FButtonVariant.ghost,
+                      onPress: controller.busy
+                          ? null
+                          : () => controller.dismissSchemeUpdate(update),
+                      child: const Icon(
+                        AppIcons.x,
+                        size: 16,
+                        semanticLabel: AppStrings.close,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ActionRow(
+                children: [
+                  Text(
+                    '→ ${update.latestVersion}',
                     style: context.theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w500,
+                      color: context.theme.colors.mutedForeground,
                     ),
                   ),
-                ),
-                FTooltip(
-                  tipBuilder: (_, _) => const Text(AppStrings.close),
-                  child: FButton.icon(
-                    variant: FButtonVariant.ghost,
-                    onPress: controller.busy
-                        ? null
-                        : () => controller.dismissSchemeUpdate(update),
-                    child: const Icon(
-                      AppIcons.x,
-                      size: 16,
-                      semanticLabel: AppStrings.close,
+                  actionButton,
+                  if (isInstallingThis && controller.canCancelDownload)
+                    ActionButton(
+                      AppStrings.cancel,
+                      icon: AppIcons.x,
+                      onPress: controller.cancelDownload,
                     ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            ActionRow(
-              children: [
-                Text(
-                  '→ ${update.latestVersion}',
-                  style: context.theme.typography.body.sm.copyWith(
-                    color: context.theme.colors.mutedForeground,
-                  ),
-                ),
-                ActionButton(
-                  '更新',
-                  primary: true,
-                  onPress: controller.busy
-                      ? null
-                      : () => controller.updateSchemePackage(update.schemeKey),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
-      ),
-    ],
-  );
+        if (isUpdatingThis)
+          FTile.raw(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
+              children: [
+                if (fraction == null)
+                  const FProgress()
+                else
+                  FDeterminateProgress(value: fraction.clamp(0, 1)),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    statusMessage(),
+                    style: context.theme.typography.body.xs.copyWith(
+                      color: context.theme.colors.mutedForeground,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 class AppBrand extends StatelessWidget {
