@@ -917,6 +917,8 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
   Map<String, dynamic>? _commandMap(dynamic raw) =>
       raw is Map ? Map<String, dynamic>.from(raw) : null;
 
+  int _alternateOrderRevision = 0;
+
   String get _languageSymbols =>
       _asciiMode && _allLayerNames.contains('symbols_en') ? 'symbols_en' : 'symbols';
 
@@ -1812,7 +1814,10 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
               '添加候选',
               onPress: () => _setModeField('alternates', [
                 ...alts,
-                <String, dynamic>{'label': '★', 'value': '★'},
+                <String, dynamic>{
+                  'label': '★',
+                  'action': {'type': 'input', 'value': '★'},
+                },
               ]),
             ),
           ],
@@ -1821,49 +1826,91 @@ class _KeyboardDetailPageState extends State<KeyboardDetailPage> {
           const Text('未配置长按候选，点击「添加候选」后长按该键可弹出选择')
         else
           for (var i = 0; i < alts.length; i++)
-            Row(
-              spacing: 8,
-              children: [
-                Expanded(
-                  child: _InlineTextField(
-                    fieldKey:
-                        'alt-lbl-${sel.$1}-${sel.$2}-$i-${alts.length}-$_fieldScope',
-                    label: '显示',
-                    value: (alts[i]['label'] as String?) ?? '',
-                    onChanged: (v) {
-                      final next = List<Map<String, dynamic>>.from(alts);
-                      next[i] = {...next[i], 'label': v};
-                      _setModeField('alternates', next);
-                    },
-                  ),
-                ),
-                Expanded(
-                  child: _InlineTextField(
-                    fieldKey:
-                        'alt-val-${sel.$1}-${sel.$2}-$i-${alts.length}-$_fieldScope',
-                    label: '上屏值',
-                    value: (alts[i]['value'] as String?) ?? '',
-                    onChanged: (v) {
-                      final next = List<Map<String, dynamic>>.from(alts);
-                      next[i] = {...next[i], 'value': v};
-                      _setModeField('alternates', next);
-                    },
-                  ),
-                ),
-                FButton.icon(
-                  key: ValueKey('alt-delete-$i'),
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.sm,
-                  onPress: () {
-                    final next = List<Map<String, dynamic>>.from(alts)
-                      ..removeAt(i);
-                    _setModeField('alternates', next);
-                  },
-                  child: const Icon(AppIcons.trash, size: 15),
-                ),
-              ],
-            ),
+            _buildAlternateEditor(sel, alts, i),
       ],
+    );
+  }
+
+  Widget _buildAlternateEditor(
+    (int, int) sel,
+    List<Map<String, dynamic>> alternates,
+    int index,
+  ) {
+    final item = alternates[index];
+    final label = item['label'] as String? ?? '';
+    final value = item['value'] as String? ?? label;
+    final rimeValue = item['rimeValue'] as String?;
+    final action = _commandMap(item['action']);
+    final command = action != null && (action['type'] as String? ?? '').isNotEmpty
+        ? action
+        : <String, dynamic>{
+            'type': rimeValue == null || rimeValue.isEmpty ? 'input' : 'rimeInput',
+            'value': rimeValue == null || rimeValue.isEmpty ? value : rimeValue,
+            if (rimeValue != null && rimeValue.isNotEmpty) 'fallbackValue': value,
+          };
+    final prefix = 'alt-${sel.$1}-${sel.$2}-$_fieldScope-$index-$_alternateOrderRevision';
+
+    void move(int destination) {
+      final next = [...alternates]..removeAt(index);
+      next.insert(destination, item);
+      _alternateOrderRevision++;
+      _setModeField('alternates', next);
+    }
+
+    return _CommandEditor(
+      keyPrefix: prefix,
+      title: '',
+      command: command,
+      layerNames: _allLayerNames,
+      requiredCommand: true,
+      header: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              IconButton(
+                key: ValueKey('alt-up-$index'),
+                tooltip: '上移候选',
+                onPressed: index == 0 ? null : () => move(index - 1),
+                icon: const Icon(Icons.arrow_upward),
+              ),
+              IconButton(
+                key: ValueKey('alt-down-$index'),
+                tooltip: '下移候选',
+                onPressed: index == alternates.length - 1 ? null : () => move(index + 1),
+                icon: const Icon(Icons.arrow_downward),
+              ),
+              IconButton(
+                key: ValueKey('alt-delete-$index'),
+                tooltip: '删除候选',
+                onPressed: () {
+                  _alternateOrderRevision++;
+                  _setModeField('alternates', [...alternates]..removeAt(index));
+                },
+                icon: const Icon(AppIcons.trash, size: 15),
+              ),
+            ],
+          ),
+          _InlineTextField(
+            fieldKey: '$prefix-label',
+            inputKey: ValueKey('alt-label-$index'),
+            label: '显示值',
+            value: label,
+            onChanged: (v) {
+              final next = [...alternates];
+              next[index] = {...item, 'label': v};
+              _setModeField('alternates', next);
+            },
+          ),
+        ],
+      ),
+      onChanged: (cmd) {
+        final next = [...alternates];
+        next[index] = {...item, 'action': cmd}
+          ..remove('value')
+          ..remove('rimeValue');
+        _setModeField('alternates', next);
+      },
     );
   }
 
@@ -2311,6 +2358,8 @@ class _CommandEditor extends StatelessWidget {
     required this.command,
     required this.layerNames,
     required this.onChanged,
+    this.requiredCommand = false,
+    this.header,
   });
 
   final String keyPrefix;
@@ -2318,6 +2367,8 @@ class _CommandEditor extends StatelessWidget {
   final Map<String, dynamic>? command;
   final List<String> layerNames;
   final ValueChanged<Map<String, dynamic>?> onChanged;
+  final bool requiredCommand;
+  final Widget? header;
 
   @override
   Widget build(BuildContext context) {
@@ -2358,8 +2409,9 @@ class _CommandEditor extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
         children: [
-          Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-          _keyboardSelect('指令类型', type, _commandTypes,
+          header ?? Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+          _keyboardSelect('指令类型', type,
+            requiredCommand ? _commandTypes.skip(1).toList() : _commandTypes,
             (next) {
               final defaultVal = switch (next) {
                 'edit' => 'cursorLeft',

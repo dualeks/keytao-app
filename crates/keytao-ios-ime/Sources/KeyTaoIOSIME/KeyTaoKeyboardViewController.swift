@@ -731,7 +731,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             openContainingApp(page: command.value)
         case KeyTaoCommandType.edit:
             handleEditAction(command.value.orEmpty, value: command.fallbackValue)
-        case KeyTaoCommandType.floating:
+        case KeyTaoCommandType.floating, KeyTaoCommandType.oneHanded:
             toggleKeyboardLayout()
         case KeyTaoCommandType.panel:
             if command.value == "ai" { openAiPanel() }

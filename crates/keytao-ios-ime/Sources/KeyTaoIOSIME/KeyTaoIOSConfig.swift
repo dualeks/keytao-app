@@ -25,6 +25,7 @@ public enum KeyTaoCommandType {
     public static let edit = "edit"
     public static let panel = "panel"
     public static let floating = "floating"
+    public static let oneHanded = "oneHanded"
     public static let setting = "setting"
 }
 

@@ -570,7 +570,7 @@ class KeytaoAndroidImeConfigTest {
                   { "label": "、", "rimeValue": ";d" }
                 ],
                 "asciiAlternates": [
-                  { "label": "!", "value": "!" }
+                  { "label": "!", "action": { "type": "input", "value": "1", "fallbackValue": "!" } }
                 ]
               }]]
             }
@@ -595,6 +595,11 @@ class KeytaoAndroidImeConfigTest {
         assertEquals(";d", key.alternates[2].action.value)
         assertEquals("、", key.alternates[2].action.fallbackValue)
         assertEquals(listOf("!"), key.asciiAlternates.map { it.label })
+        val asciiAlternate = key.asciiAlternates.single()
+        assertEquals(true, asciiAlternate.hasExplicitAction)
+        assertEquals(KeyCommandTypes.INPUT, asciiAlternate.action.type)
+        assertEquals("1", asciiAlternate.action.value)
+        assertEquals("!", asciiAlternate.action.fallbackValue)
     }
 
     @Test

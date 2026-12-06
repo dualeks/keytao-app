@@ -71,6 +71,7 @@ data class KeyAlternate(
     val value: String? = null,
     val rimeValue: String? = null,
     val action: KeyCommand = KeyCommand.input(value ?: label),
+    val hasExplicitAction: Boolean = false,
 )
 
 data class KeyGroupStyle(
@@ -1493,10 +1494,11 @@ data class KeytaoAndroidImeConfig(
                     val label = alternate.optString("label").takeIf { it.isNotBlank() } ?: continue
                     val value = alternate.optString("value").takeIf { it.isNotBlank() }
                     val rimeValue = alternate.optString("rimeValue").takeIf { it.isNotBlank() }
-                    val action = parseOptionalCommand(alternate.opt("action"))
+                    val explicitAction = parseOptionalCommand(alternate.opt("action"))
+                    val action = explicitAction
                         ?: rimeValue?.let { KeyCommand.rimeInput(it, value ?: label) }
                         ?: KeyCommand.input(value ?: label)
-                    add(KeyAlternate(label = label, value = value, rimeValue = rimeValue, action = action))
+                    add(KeyAlternate(label, value, rimeValue, action, hasExplicitAction = explicitAction != null))
                 }
             }
         }

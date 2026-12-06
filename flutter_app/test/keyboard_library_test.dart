@@ -656,6 +656,10 @@ void main() {
             'longPress': {'type': 'input', 'value': '1'},
             'alternates': [
               {'label': '1', 'value': '1'},
+              {
+                'label': '123',
+                'action': {'type': 'keyboardMode', 'value': 'numbers'},
+              },
             ],
           },
           {'label': 'w', 'value': 'w'},
@@ -696,6 +700,26 @@ void main() {
       await tester.pumpAndSettle();
       // Delete the alternate bubble item (first trash icon inside the longPress tab).
       final inspector = find.byKey(const ValueKey('keyboard-key-inspector'));
+      Future<void> tapVisible(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      Finder alternateLabel(int index) => find.descendant(
+        of: find.byKey(ValueKey('alt-label-$index')),
+        matching: find.byType(EditableText),
+      );
+
+      expect(tester.widget<EditableText>(alternateLabel(0)).controller.text, '1');
+      expect(find.text('切换键盘层 (keyboardMode)'), findsOneWidget);
+      await tapVisible(find.byKey(const ValueKey('alt-down-0')));
+      expect(tester.widget<EditableText>(alternateLabel(0)).controller.text, '123');
+      expect(tester.widget<EditableText>(alternateLabel(1)).controller.text, '1');
+      await tapVisible(find.byKey(const ValueKey('alt-up-1')));
+      expect(tester.widget<EditableText>(alternateLabel(0)).controller.text, '1');
+      await tapVisible(find.byKey(const ValueKey('alt-delete-1')));
       final trashIcons = find.descendant(
         of: inspector,
         matching: find.byIcon(AppIcons.trash),
@@ -704,6 +728,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(trashIcons.last);
       await tester.pumpAndSettle();
+      await tapVisible(find.text('添加候选'));
+      expect(tester.widget<EditableText>(alternateLabel(0)).controller.text, '★');
+      await tapVisible(find.byKey(const ValueKey('alt-delete-0')));
 
       // Change longPress command type dropdown to '无 / 跟随默认'.
       final longPressSelect = find.descendant(
@@ -734,6 +761,101 @@ void main() {
       expect(qKey.containsKey('alternates'), isFalse);
       expect(qKey.containsKey('asciiAlternates'), isFalse);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Long press alternate actions save in display order',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(960, 860));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final c = _KeyboardTestController();
+      c.keyboards = _sixKeyboards(currentId: 'keytao.qwerty26');
+      final keyboard = c.keyboards.firstWhere((item) => item.current);
+      final layout =
+          jsonDecode(keyboard.previewLayoutJson) as Map<String, dynamic>;
+      layout['rows'] = [
+        [
+          {
+            'label': 'q',
+            'value': 'q',
+            'longPress': {'type': 'input', 'value': '1'},
+            'alternates': [
+              {'label': '1', 'value': '1'},
+              {
+                'label': '123',
+                'action': {'type': 'keyboardMode', 'value': 'numbers'},
+              },
+            ],
+          },
+          {'label': 'w', 'value': 'w'},
+        ],
+      ];
+      c.documents[keyboard.id] = jsonEncode(layout);
+
+      await tester.pumpWidget(
+        _testApp(
+          KeyboardDetailPage(
+            controller: c,
+            previewTheme: c.resolveCandidatePanelPreview(
+              colorScheme: UiColorSchemeDto.light,
+              accentColor: '#2563EB',
+              fontSize: 16,
+              systemDark: false,
+            ),
+            schemeName: '键道6',
+            initialKeyboardId: keyboard.id,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tapVisible(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tapVisible(find.byKey(const ValueKey('inspector-tab-longPress')));
+      final label = find.byKey(const ValueKey('alt-label-0'));
+      await tester.ensureVisible(label);
+      await tester.enterText(label, 'Custom');
+      await tester.pumpAndSettle();
+      final inputTypes = find.text('常规输入 (input)');
+      await tapVisible(inputTypes.last);
+      await tapVisible(find.text('打开功能面板 (panel)').last);
+      expect(find.text('功能面板'), findsOneWidget);
+      await tapVisible(find.text('打开功能面板 (panel)').last);
+      await tapVisible(find.text('高级编辑命令 (edit)').last);
+      expect(find.text('编辑动作'), findsOneWidget);
+      await tapVisible(find.text('高级编辑命令 (edit)').last);
+      await tapVisible(find.byWidgetPredicate(
+        (widget) => widget is FSelectItem<String> && widget.value == 'keyboardMode',
+      ));
+      await tapVisible(find.text('numbers').first);
+      await tapVisible(find.text('返回上一层 (back)').last);
+      await tapVisible(find.byKey(const ValueKey('alt-down-0')));
+      await tapVisible(find.text('添加候选'));
+      await tapVisible(find.byKey(const ValueKey('alt-delete-2')));
+      await tapVisible(find.byKey(const ValueKey('layer-chip-numbers')));
+      await tapVisible(find.text('中文'));
+      await tapVisible(find.byKey(const ValueKey('inspector-tab-longPress')));
+      expect(find.text('长按候选气泡 (asciiAlternates)'), findsOneWidget);
+      final asciiCount = find.byTooltip('删除候选').evaluate().length;
+      await tapVisible(find.text('添加候选'));
+      await tapVisible(find.byKey(ValueKey('alt-delete-$asciiCount')));
+      await tapVisible(find.text('添加候选'));
+      await tapVisible(find.text('保存为自定义'));
+      final saved = jsonDecode(c.savedDocuments.single.$2) as Map<String, dynamic>;
+      expect(saved['rows'][0][0]['alternates'], [
+        {'label': '123', 'action': {'type': 'keyboardMode', 'value': 'numbers'}},
+        {'label': 'Custom', 'action': {'type': 'keyboardMode', 'value': 'back'}},
+      ]);
+      expect(saved['numberRows'][0][0]['asciiAlternates'].last, {
+        'label': '★',
+        'action': {'type': 'input', 'value': '★'},
+      });
     },
   );
 

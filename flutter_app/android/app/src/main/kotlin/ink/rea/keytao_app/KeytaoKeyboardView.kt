@@ -5827,10 +5827,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             )
         }
         return source.map { alternate ->
-            val command = if (keyboardLayer.isSymbolLayer() && alternate.action.type == KeyCommandTypes.INPUT) {
-                KeyCommand.directInput(alternate.value ?: alternate.rimeValue ?: alternate.label)
-            } else {
-                alternate.action
+            val text = alternate.value ?: alternate.rimeValue ?: alternate.label
+            val command = when {
+                alternate.hasExplicitAction -> alternate.action
+                !isEnglishMode && alternate.rimeValue != null -> alternate.action
+                keyboardLayer.isSymbolLayer() -> KeyCommand.directInput(text)
+                else -> KeyCommand.input(text)
             }
             AlternateOption(alternate.label, applyShift(command))
         }
