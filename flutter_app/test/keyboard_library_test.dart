@@ -615,6 +615,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('toolbar-preset-undo')));
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('toolbar-item-ai')), findsOneWidget);
       expect(find.byKey(const ValueKey('toolbar-item-undo')), findsOneWidget);
       expect(
         find.descendant(
@@ -628,8 +629,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.savedToolbarButtons.length, 1);
       expect(
-        c.savedToolbarButtons.first.any((b) => b['id'] == 'undo'),
-        isTrue,
+        c.savedToolbarButtons.first.map((b) => b['id']),
+        containsAll(['ai', 'undo']),
       );
       expect(c.savedDocuments, isEmpty);
       expect(tester.takeException(), isNull);

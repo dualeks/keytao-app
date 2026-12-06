@@ -54,6 +54,18 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
     private val cloudBarSideMargin = (9f * resources.displayMetrics.density).roundToInt()
     private val cloudBandHeight = cloudBarHeight + cloudBarGap * 2
     private var cloudBounds: CloudBarBounds? = null
+    internal var aiPanel: KeytaoAiPanel? = null
+        private set
+    private var aiBounds: CloudBarBounds? = null
+
+    internal fun showAiPanel(panel: KeytaoAiPanel?) {
+        aiPanel?.let { removeView(it) }
+        aiPanel = panel
+        aiBounds = null
+        updateAiAccessibility()
+        if (panel != null) addView(panel)
+        requestLayout()
+    }
     val keyboardTop: Int get() = getChildAt(0)?.top ?: 0
     private val sideSwitchView = KeyboardSideSwitchView(context).apply {
         visibility = View.GONE
@@ -124,6 +136,7 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
         safeBottomInsetPx = (safeBottomInsetDp.coerceIn(0f, 80f) * resources.displayMetrics.density).roundToInt()
         sideSwitchView.updateTheme(theme)
         cloudBar.updateTheme(theme)
+        aiPanel?.updateTheme(theme)
         sideSwitchView.destination = layoutState.oneHandedSide.opposite
         if (layoutState.mode != KeyboardLayoutMode.FLOATING) {
             resetDragState()
@@ -153,6 +166,7 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
     }
 
     fun unionCloudTouchableRegion(outRegion: Region) {
+        aiBounds?.let { outRegion.op(it.left, it.top, it.right, it.bottom, Region.Op.UNION) }
         if (cloudBar.visibility != VISIBLE) return
         val bounds = cloudBounds ?: return
         val offsetY = cloudBar.translationY.roundToInt()
@@ -160,6 +174,14 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
             bounds.left, bounds.top + offsetY, bounds.right, bounds.bottom + offsetY,
             Region.Op.UNION,
         )
+    }
+
+    internal fun updateAiAccessibility() {
+        getChildAt(0)?.importantForAccessibility = if (aiPanel?.live == false) {
+            IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        } else {
+            IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        }
     }
 
     fun requestInsetsAfterLayout() {
@@ -209,6 +231,12 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
             MeasureSpec.makeMeasureSpec((targetWidth - cloudBarSideMargin * 2).coerceAtLeast(0), MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(cloudBarHeight, MeasureSpec.EXACTLY),
         )
+        aiPanel?.let { panel ->
+            panel.measure(
+                MeasureSpec.makeMeasureSpec(targetWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(if (panel.live) cloudBarHeight else child.measuredHeight, MeasureSpec.EXACTLY),
+            )
+        }
         setMeasuredDimension(
             resolveSize(width, widthMeasureSpec),
             resolveSize(desiredHeight, heightMeasureSpec),
@@ -263,6 +291,11 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
             cloudBarSideMargin, cloudBarGap, cloudBarHeight,
         )
         cloudBounds?.let { cloudBar.layout(it.left, it.top, it.right, it.bottom) }
+        aiBounds = aiPanel?.let { panel ->
+            val panelTop = if (panel.live) (child.top - cloudBarHeight).coerceAtLeast(0) else child.top
+            CloudBarBounds(child.left, panelTop, child.right, panelTop + panel.measuredHeight)
+                .also { panel.layout(it.left, it.top, it.right, it.bottom) }
+        }
         if (insetsAfterLayoutPending && width > 0 && height > 0 && child.width > 0 && child.height > 0) {
             insetsAfterLayoutPending = false
             // A single traversal after the first usable layout recomputes IME insets.
@@ -274,6 +307,9 @@ class KeytaoKeyboardHost(context: Context) : FrameLayout(context) {
         if (layoutState.mode != KeyboardLayoutMode.FLOATING) return false
         return when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (aiBounds?.let { event.x >= it.left && event.x < it.right && event.y >= it.top && event.y < it.bottom } == true) {
+                    return false
+                }
                 if (cloudBar.visibility == VISIBLE &&
                     event.x >= cloudBar.x && event.x < cloudBar.x + cloudBar.width &&
                     event.y >= cloudBar.y && event.y < cloudBar.y + cloudBar.height

@@ -77,6 +77,8 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     private var voiceRecognitionAvailable = false
     private var voiceNoSpeechTimeoutRunnable: Runnable? = null
     private val candidateExecutor = Executors.newSingleThreadExecutor()
+    private val aiExecutor = Executors.newSingleThreadExecutor()
+    private var aiSelectionStart = -1
     private var clipboardHistory = ClipboardHistoryState()
     private val clipboardPreferences by lazy { getSharedPreferences("keytao_ime_clipboard", MODE_PRIVATE) }
     private val clipboardExecutor = Executors.newSingleThreadExecutor()
@@ -311,6 +313,8 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         if (::engine.isInitialized) {
             engine.close()
         }
+        closeAiPanel()
+        aiExecutor.shutdownNow()
         candidateExecutor.shutdownNow()
         clipboardExecutor.shutdown()
         super.onDestroy()
@@ -426,6 +430,8 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         discardPendingHostBackspace(resetOutstanding = true)
         hasKnownCursor = (attribute?.initialSelStart ?: -1) >= 0 &&
             (attribute?.initialSelEnd ?: -1) >= 0
+        closeAiPanel()
+        aiSelectionStart = attribute?.initialSelStart ?: -1
         knownSelectionEnd = attribute?.initialSelEnd ?: -1
         onEmojiSearchRequested(false)
         backspaceSelectionSession = null
@@ -497,6 +503,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        closeAiPanel()
         releaseHardwareChordKeys()
         keyboardView?.clearActiveKeyTouches()
         keyboardView?.onKeyboardHidden()
@@ -548,6 +555,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     }
 
     override fun onWindowHidden() {
+        closeAiPanel()
         consumedKeyUps.clear()
         releaseHardwareChordKeys()
         keyboardView?.clearActiveKeyTouches()
@@ -816,6 +824,8 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         // A valid report makes buffer editing available for this input session.
         if (newSelStart >= 0 && newSelEnd >= 0) hasKnownCursor = true
         knownSelectionEnd = newSelEnd
+        aiSelectionStart = newSelStart
+        keyboardHost?.aiPanel?.editorChanged()
         if (emojiSearchQuery != null) return
         selectionModeActive = selectionModeLocked || newSelStart != newSelEnd
         composingRegionStart = if (candidatesStart >= 0 && candidatesEnd >= candidatesStart) {
@@ -1035,6 +1045,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     }
 
     override fun onFinishInput() {
+        closeAiPanel()
         consumedKeyUps.clear()
         loggedHardwareDevice = false
         mainHandler.removeCallbacks(readinessRetry)
@@ -1101,6 +1112,10 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             (isShiftKey(keyCode) || (!emojiSearchActive && modifierKeysym in currentState.modifierTapKeys))
         ) deferredEvent else null
         if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (keyboardHost?.aiPanel != null) {
+                closeAiPanel()
+                panelBackDownConsumed = true
+            }
             if (!panelBackDownConsumed && currentState.isPackageSwitcher) {
                 applyState(engine.processKey(AndroidKeyMapper.XK_ESCAPE, 0))
                 panelBackDownConsumed = true
@@ -1303,7 +1318,71 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         if (!released && !result.accepted && !result.hasComposition) commitDirect(text)
     }
 
+    private fun closeAiPanel() {
+        keyboardHost?.aiPanel?.cancel()
+        keyboardHost?.showAiPanel(null)
+    }
+
+    private fun openAiPanel() {
+        val host = keyboardHost ?: return
+        if (!privacyMode.allowsLearning || directInputEditor) {
+            Toast.makeText(this, "当前输入框不支持 AI", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val connection = currentInputConnection ?: return
+        fun capture(): AiSource? {
+            if (!privacyMode.allowsLearning || currentInputConnection !== connection ||
+                composing || currentState.hasComposition
+            ) return null
+            val selection = connection.getSelectedText(0)?.toString().orEmpty()
+            if (selection.isEmpty() && aiSelectionStart != knownSelectionEnd) return null
+            val before = connection.getTextBeforeCursor(200, 0)?.toString().orEmpty()
+            val after = connection.getTextAfterCursor(32, 0)?.toString().orEmpty()
+            val text = selection.ifEmpty { latestAiSentence(before) }
+            if (text.isBlank()) return null
+            return AiSource(text, selection.isNotEmpty(), before, after, aiSelectionStart, knownSelectionEnd)
+        }
+        closeAiPanel()
+        val panel = KeytaoAiPanel(this, aiExecutor, ::capture, { source, result, replace ->
+            if (capture() != source) false else {
+                connection.beginBatchEdit()
+                try {
+                    val ready = when {
+                        source.selected && !replace -> {
+                            val end = maxOf(source.selectionStart, source.selectionEnd)
+                            end >= 0 && connection.setSelection(end, end)
+                        }
+                        !source.selected && replace -> connection.deleteSurroundingText(source.text.length, 0)
+                        else -> true
+                    }
+                    if (!ready) false else {
+                        val committed = connection.commitText(result, 1)
+                        if (!committed && !source.selected && replace) connection.commitText(source.text, 1)
+                        if (committed) {
+                            discardPendingHostBackspace()
+                            backspaceRestoreStack.clear()
+                            rememberCommittedText(result)
+                        }
+                        committed
+                    }
+                } finally {
+                    connection.endBatchEdit()
+                }
+            }
+        }, {
+            host.updateAiAccessibility()
+            host.requestLayout()
+        }, ::closeAiPanel)
+        panel.updateTheme(resolvePresentationTheme())
+        host.showAiPanel(panel)
+        panel.open()
+    }
+
     override fun onKeyCommand(command: KeyCommand) {
+        if (command.type == KeyCommandTypes.PANEL && command.value == "ai") {
+            openAiPanel()
+            return
+        }
         if (!runningDeferredDeploymentKey) inputCounts.recordCommand(command.type)
         if (command.type == KeyCommandTypes.RIME_MENU) {
             onUserInteraction()
@@ -3988,6 +4067,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     private fun applyState(state: KeytaoImeState) {
         if (!inputViewShown && state.candidates.isNotEmpty()) inputCounts.record("candidates_hidden")
         if (state.hasComposition || state.committed.isNotEmpty()) discardPendingHostBackspace()
+        keyboardHost?.aiPanel?.editorChanged()
         val started = applyStateDurations.start()
         try {
             if (emojiSearchQuery != null) {

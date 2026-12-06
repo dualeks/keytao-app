@@ -273,6 +273,9 @@ final class ContextResetHarness {
     var inputDocumentIdentifier: UUID?
     var queuedCommands: [Int] = []
     var backspaceRestoreStack: [Int] = []
+    var editUndoStack: [Int] = []
+    var editRedoStack: [Int] = []
+    func closeAiPanel() {}
     var doubleSpacePeriodTracker = ContextResetTracker()
     var lastCommittedText: String?
     var textDocumentProxy = 0
@@ -286,6 +289,10 @@ final class ContextResetHarness {
     func invalidateCloudPredictionContext() {}
     func updateKeyboardState() { keyboardView?.update(state: currentState) }
 }
+
+expect(KeyTaoIOSAiSource.latestSentence("上一句。  这一句！  ") == "这一句！  ", "AI replacement must keep exact suffix")
+expect(KeyTaoIOSAiSource.latestSentence("First.\n👩‍💻 ok?") == "👩‍💻 ok?", "AI replacement must keep grapheme clusters")
+expect(KeyTaoIOSAiSource.latestSentence("\n  ").isEmpty, "AI must skip whitespace-only input")
 
 for resetNavigation in [false, true] {
     let view = KeyTaoIOSKeyboardView()

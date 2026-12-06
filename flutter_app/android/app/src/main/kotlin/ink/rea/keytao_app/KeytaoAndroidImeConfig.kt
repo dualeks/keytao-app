@@ -386,7 +386,7 @@ data class KeytaoAndroidImeConfig(
         internal const val defaultKeyAreaHeightDp = 238
         internal const val defaultCandidateBarHeightDp = 50
         private const val excludedToolbarActionId = "settings"
-        internal val defaultToolbarActionOrder = listOf("rime", "language", "editor", "clipboard", "emoji", "layout")
+        internal val defaultToolbarActionOrder = listOf("rime", "language", "ai", "editor", "clipboard", "emoji", "layout")
         internal val defaultSymbolToolbarActionOrder = listOf("rime", "chinese", "english", "numbers", "letters", "layout")
         // All versions of crates/keytao-theme/default-keyboard.yaml in Git history.
         internal val historicalDefaultKeyboardHashes = setOf(
@@ -1525,7 +1525,7 @@ data class KeytaoAndroidImeConfig(
 
         private fun parseToolbarButtons(buttons: JSONArray?): List<ToolbarButtonSpec> {
             if (buttons == null) return emptyList()
-            val builtInIds = setOf("rime", "language", "editor", "clipboard", "emoji", "layout", "phrases")
+            val builtInIds = setOf("rime", "language", "ai", "editor", "clipboard", "emoji", "layout", "phrases")
             val seen = mutableSetOf<String>()
             return buildList {
                 for (index in 0 until buttons.length()) {

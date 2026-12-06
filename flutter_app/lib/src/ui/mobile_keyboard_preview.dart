@@ -2105,6 +2105,15 @@ class MobileKeyboardPreview extends StatelessWidget {
                                               ? buildTextChip(label)
                                               : buildLanguageTile(),
                                         );
+                                      case 'ai':
+                                        items.add(
+                                          label.isNotEmpty
+                                              ? buildTextChip(label)
+                                              : toolbarIcon(
+                                                  Icons.auto_awesome,
+                                                  'AI',
+                                                ),
+                                        );
                                       case 'editor':
                                         items.add(
                                           label.isNotEmpty
@@ -2180,6 +2189,7 @@ class MobileKeyboardPreview extends StatelessWidget {
                                   active: true,
                                 ),
                                 buildLanguageTile(),
+                                toolbarIcon(Icons.auto_awesome, 'AI'),
                                 toolbarIcon(
                                   AppIcons.cursorText,
                                   '选择',

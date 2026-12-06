@@ -110,6 +110,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         side: .right
     )
     private var currentTheme: KeyTaoImeTheme = .fallback
+    private var aiPanel: KeyTaoIOSAiPanel?
+    private var aiLiveHeight: CGFloat { aiPanel?.live == true ? 36 : 0 }
     private var currentThemeCacheKey: String?
     private var rimeOptionsReloadStamp: String?
     private var lastPresentationLandscape: Bool?
@@ -406,6 +408,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
 
     public override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        aiPanel?.editorChanged()
         guard hostTextMutationDepth == 0 else {
             return
         }
@@ -488,6 +491,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        layoutAiPanel()
         refreshCloudPredictionAccess()
         applyKeyboardPresentationIfOrientationChanged()
         updateKeyboardPositionConstraints()
@@ -514,6 +518,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
 
     public override func selectionDidChange(_ textInput: UITextInput?) {
         super.selectionDidChange(textInput)
+        aiPanel?.editorChanged()
         guard hostTextMutationDepth == 0 else { return }
         _ = refreshInputDocumentIfNeeded()
         applyHostTraits()
@@ -532,6 +537,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     /// clipboard snapshot. Called whenever the input context ends or changes.
     private func resetInputContextCaches(resetNavigation: Bool = false) {
         resettingInputContext = true
+        closeAiPanel()
         defer {
             resettingInputContext = false
             releaseMemoryIfNeeded()
@@ -728,7 +734,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         case KeyTaoCommandType.floating:
             toggleKeyboardLayout()
         case KeyTaoCommandType.panel:
-            break
+            if command.value == "ai" { openAiPanel() }
         default:
             break
         }
@@ -2467,7 +2473,85 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         return true
     }
 
+    private func layoutAiPanel() {
+        guard let aiPanel, let keyboardView else { return }
+        let frame = keyboardView.frame
+        aiPanel.frame = aiPanel.live
+            ? CGRect(x: frame.minX, y: frame.minY - aiLiveHeight, width: frame.width, height: aiLiveHeight)
+            : frame
+    }
+
+    private func closeAiPanel() {
+        guard let aiPanel else { return }
+        let wasLive = aiPanel.live
+        aiPanel.cancel()
+        aiPanel.removeFromSuperview()
+        self.aiPanel = nil
+        keyboardView?.accessibilityElementsHidden = false
+        if wasLive { updateCloudBar() }
+    }
+
+    private func captureAiSource() -> KeyTaoIOSAiSource? {
+        guard !hostTraits.isSensitive, !hostTraits.bypassesRime,
+              !currentState.hasComposition, keyboardView?.isEmojiSearching != true else { return nil }
+        let proxy = textDocumentProxy
+        let selection = proxy.selectedText ?? ""
+        let before = String((proxy.documentContextBeforeInput ?? "").suffix(200))
+        let after = String((proxy.documentContextAfterInput ?? "").prefix(32))
+        let text = selection.isEmpty ? KeyTaoIOSAiSource.latestSentence(before) : selection
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return KeyTaoIOSAiSource(text: text, selected: !selection.isEmpty, before: before, after: after)
+    }
+
+    private func openAiPanel() {
+        guard let keyboardView, let container = keyboardView.superview else { return }
+        guard !hostTraits.isSensitive, !hostTraits.bypassesRime else {
+            showMessage("当前输入框不支持 AI")
+            return
+        }
+        closeAiPanel()
+        let generation = inputContextGeneration
+        let document = currentDocumentIdentifier()
+        let panel = KeyTaoIOSAiPanel(
+            theme: currentTheme,
+            capture: { [weak self] in
+                guard let self, self.inputContextIsCurrent(generation, documentIdentifier: document) else { return nil }
+                return self.captureAiSource()
+            },
+            write: { [weak self] source, result, replace in
+                guard let self, self.hasFullAccess,
+                      self.inputContextIsCurrent(generation, documentIdentifier: document),
+                      self.captureAiSource() == source else { return false }
+                self.withHostTextMutation {
+                    if replace && !source.selected {
+                        for _ in source.text { self.textDocumentProxy.deleteBackward() }
+                    }
+                    self.textDocumentProxy.insertText(!replace && source.selected ? source.text + result : result)
+                }
+                self.backspaceRestoreStack.removeAll()
+                self.editUndoStack.removeAll()
+                self.editRedoStack.removeAll()
+                self.lastCommittedText = result
+                return true
+            },
+            hasFullAccess: { [weak self] in self?.hasFullAccess == true },
+            modeChanged: { [weak self] in
+                guard let self else { return }
+                self.keyboardView?.accessibilityElementsHidden = self.aiPanel?.live != true
+                self.updateCloudBar()
+                self.layoutAiPanel()
+            },
+            close: { [weak self] in self?.closeAiPanel() }
+        )
+        aiPanel = panel
+        keyboardView.accessibilityElementsHidden = true
+        container.addSubview(panel)
+        layoutAiPanel()
+        panel.open()
+    }
+
     private func updateKeyboardState() {
+        aiPanel?.editorChanged()
         keyboardView?.update(state: currentState)
         updateCloudBar()
     }
@@ -2521,9 +2605,9 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         let candidates = keyboardVisible && predictionAccess && inputAvailable
             && !hostTraits.bypassesRime && keyboardView.allowsCloudBar
             ? currentState.cloudCandidates : []
-        let postCommit = currentState.prediction && !candidates.isEmpty
-        let fused = !candidates.isEmpty && !currentState.nativeCandidates.isEmpty
-        let inset = fused ? KeyTaoIOSCloudBar.height : 0
+        let postCommit = aiLiveHeight == 0 && currentState.prediction && !candidates.isEmpty
+        let fused = aiLiveHeight == 0 && !candidates.isEmpty && !currentState.nativeCandidates.isEmpty
+        let inset = aiLiveHeight > 0 ? aiLiveHeight : (fused ? KeyTaoIOSCloudBar.height : 0)
         let delta = inset - keyboardCloudInset.constant
         let visible = postCommit || fused
         let animate = delta != 0 && keyboardVisible && !UIAccessibility.isReduceMotionEnabled
@@ -2951,6 +3035,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         currentThemeCacheKey = resolved.cacheKey
         applyInterfaceStyle(for: theme)
         keyboardView?.update(theme: theme)
+        aiPanel?.updateTheme(theme)
         updateCloudBar()
         updateLayoutAppearance()
         updateLayoutSideButton()

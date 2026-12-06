@@ -564,7 +564,7 @@ pub fn sanitize_toolbar_buttons(buttons: &mut Vec<MobileToolbarButton>) {
         }
         let is_builtin = matches!(
             button.id.as_str(),
-            "rime" | "language" | "editor" | "clipboard" | "emoji" | "layout" | "phrases"
+            "rime" | "language" | "ai" | "editor" | "clipboard" | "emoji" | "layout" | "phrases"
         );
         is_builtin || button.action.is_some()
     });
@@ -1296,7 +1296,7 @@ rows:
         let layout = resolve_mobile_layout_from_yaml(
             r#"
 toolbarButtons:
-  - id: rime
+  - id: ai
   - id: undo
     label: 撤销
     action: { type: edit, value: undo }
@@ -1313,7 +1313,7 @@ toolbarButtons:
 "#,
         );
         assert_eq!(layout.toolbar_buttons.len(), 3);
-        assert_eq!(layout.toolbar_buttons[0].id, "rime");
+        assert_eq!(layout.toolbar_buttons[0].id, "ai");
         assert!(layout.toolbar_buttons[0].enabled);
         assert_eq!(layout.toolbar_buttons[1].id, "undo");
         assert_eq!(layout.toolbar_buttons[1].label, "撤销");

@@ -88,6 +88,7 @@ private enum KeyTaoPanelItemStyle {
 }
 
 private enum KeyTaoToolbarIcon {
+    case ai
     case function
     case selection
     case clipboard
@@ -4981,6 +4982,11 @@ final class KeyTaoIOSKeyboardView: UIView {
     private func drawToolbarIcon(_ icon: KeyTaoToolbarIcon, in rect: CGRect, color: UIColor) {
         let glyph: String
         switch icon {
+        case .ai:
+            let size = min(18, rect.width, rect.height)
+            UIImage(systemName: "sparkles")?.withTintColor(color, renderingMode: .alwaysOriginal)
+                .draw(in: CGRect(x: rect.midX - size / 2, y: rect.midY - size / 2, width: size, height: size))
+            return
         case .function: glyph = "\u{edba}"
         case .selection: glyph = "\u{ee6d}"
         case .clipboard: glyph = "\u{ea6f}"
@@ -7328,6 +7334,7 @@ final class KeyTaoIOSKeyboardView: UIView {
 
     private func parseToolbarIcon(_ name: String?) -> KeyTaoToolbarIcon? {
         switch name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "ai": return .ai
         case "function", "rime": return .function
         case "selection", "editor": return .selection
         case "clipboard": return .clipboard
@@ -7410,6 +7417,7 @@ final class KeyTaoIOSKeyboardView: UIView {
         return [
             function,
             languageToggle,
+            ToolbarAction(label: "AI", command: .panel("ai"), icon: .ai, id: "ai"),
             ToolbarAction(label: "选择", command: KeyTaoKeyCommand(type: KeyTaoCommandType.keyboardMode, value: "editor", fallbackValue: nil), selected: layerMode.id == "editor", icon: .selection, id: "editor"),
             ToolbarAction(
                 label: "剪贴板",
@@ -7551,6 +7559,8 @@ final class KeyTaoIOSKeyboardView: UIView {
             case "rime":
                 openFunctionPanel(.rime)
                 delegate?.keyboardView(self, didTrigger: KeyTaoKeyCommand(type: KeyTaoCommandType.rimeMenu, value: nil, fallbackValue: nil))
+            case "ai":
+                delegate?.keyboardView(self, didTrigger: command)
             case "clipboard":
                 openFunctionPanel(.clipboard)
             case "pasteClipboardSuggestion":
