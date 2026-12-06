@@ -1,6 +1,7 @@
 import Cocoa
 import InputMethodKit
 import Carbon
+import ApplicationServices
 import CKeytaoCore
 import QuartzCore
 
@@ -757,7 +758,7 @@ final class KeyTaoInputController: IMKInputController {
         let host = NSWorkspace.shared.frontmostApplication
         let clientBundle = client.bundleIdentifier() ?? host?.bundleIdentifier ?? ""
         let isChromium = Self.isChromiumOrElectronHost(host, bundleID: clientBundle)
-        let postAccess = CGPreflightPostEventAccess()
+        let postAccess = AXIsProcessTrusted() || CGPreflightPostEventAccess()
 
         // In Chromium/Electron rich-text editors (Lexical/ProseMirror/TipTap/Slack/
         // Notion/Up.computer), IMKit `insertText(_:replacementRange:)` with a non-
