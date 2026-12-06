@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.util.Base64
 
 plugins {
     id("com.android.application")
@@ -35,10 +36,21 @@ val libjdAbis = providers.gradleProperty("target-platform")
 val libjdBundleDir = "generated/keytao/libjd-engine/${libjdAbis.joinToString("_")}"
 val libjdJniDir = layout.buildDirectory.dir("$libjdBundleDir/jniLibs")
 val libjdNoticesDir = layout.buildDirectory.dir("$libjdBundleDir/assets")
-val googlePlayDistribution = providers.gradleProperty("keytaoGooglePlayDistribution")
+val legacyGooglePlayDistribution = providers.gradleProperty("keytaoGooglePlayDistribution")
     .orElse("false")
     .get()
     .toBooleanStrict()
+val billingChannel = providers.gradleProperty("keytaoBillingChannel")
+    .orElse(if (legacyGooglePlayDistribution) "google_play" else "direct")
+    .get()
+require(billingChannel in setOf("direct", "google_play")) { "Invalid keytaoBillingChannel: $billingChannel" }
+val googlePlayDistribution = billingChannel == "google_play"
+val dartBillingChannel = providers.gradleProperty("dart-defines").orNull.orEmpty()
+    .split(",").filter { it.isNotEmpty() }
+    .map { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }
+    .lastOrNull { it.startsWith("KEYTAO_BILLING_CHANNEL=") }
+    ?.substringAfter("=") ?: "direct"
+require(dartBillingChannel == billingChannel) { "KEYTAO_BILLING_CHANNEL must match keytaoBillingChannel" }
 
 android {
     namespace = "ink.rea.keytao_app"
@@ -104,6 +116,9 @@ android {
 }
 
 kotlin {
+    sourceSets.getByName("main").kotlin.srcDir(
+        if (googlePlayDistribution) "src/play/kotlin" else "src/direct/kotlin",
+    )
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
@@ -114,6 +129,7 @@ flutter {
 }
 
 dependencies {
+    if (googlePlayDistribution) implementation("com.android.billingclient:billing:7.1.1")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.customview:customview:1.1.0")
     implementation("androidx.documentfile:documentfile:1.0.0")

@@ -133,6 +133,23 @@ enum KeyTaoIOSBundledData {
   }
 
   private var iosChannel: FlutterMethodChannel?
+  private var appLinkChannel: FlutterMethodChannel?
+  private var appleBillingChannel: FlutterMethodChannel?
+  private var appleBilling: AnyObject?
+  private var pendingAiUrl: String?
+  private var appLinksReady = false
+
+  func receiveAiUrl(_ url: URL) -> Bool {
+    guard url.scheme == "keytao", url.host == "ime", url.path == "/ai-subscribe" else {
+      return false
+    }
+    if appLinksReady {
+      appLinkChannel?.invokeMethod("openAppUrl", arguments: url.absoluteString)
+    } else {
+      pendingAiUrl = url.absoluteString
+    }
+    return true
+  }
   private let pathsQueue = DispatchQueue(label: "ink.rea.keytao-app.paths")
   private var preparedPaths: [String: String]?
   private var pendingDirectoryImport: FlutterResult?
@@ -149,6 +166,35 @@ enum KeyTaoIOSBundledData {
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let billingChannel = FlutterMethodChannel(
+      name: "keytao/billing/apple", binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    appleBillingChannel = billingChannel
+    if #available(iOS 15.0, *) {
+      let billing = KeyTaoStoreKitBilling(channel: billingChannel)
+      appleBilling = billing
+      billingChannel.setMethodCallHandler { [weak billing] call, result in
+        guard let billing else { return result(FlutterMethodNotImplemented) }
+        billing.handle(call, result: result)
+      }
+    } else {
+      billingChannel.setMethodCallHandler { _, result in
+        result(FlutterError(code: "storekit_unavailable", message: "StoreKit 2 requires iOS 15.", details: nil))
+      }
+    }
+    let links = FlutterMethodChannel(
+      name: "keytao/app-links", binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    appLinkChannel = links
+    links.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "takeAppUrl", let self else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self.appLinksReady = true
+      result(self.pendingAiUrl)
+      self.pendingAiUrl = nil
+    }
     let channel = FlutterMethodChannel(
       name: "keytao/ios",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()

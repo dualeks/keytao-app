@@ -39,6 +39,11 @@ pub use isolated_deploy::{package_build_ready, switch_ready_package};
 pub mod key_batch;
 pub mod learning_rime;
 pub mod package_store;
+mod prediction;
+pub use prediction::{
+    ComposingSnapshot, PredictionItem, PredictionKind, PredictionProvider, PredictionRequest,
+    PredictionSettings, PredictionTrigger,
+};
 mod preview;
 pub use preview::{CandidatePreview, PreviewCandidate, PreviewRequest};
 #[cfg(any(
@@ -298,11 +303,22 @@ pub struct ImeState {
     /// End of the selected range inside `preedit`, in Unicode scalars.
     pub sel_end: usize,
     pub candidates: Vec<Candidate>,
+    #[serde(default)]
+    pub prediction: bool,
+    /// Index of the first cloud candidate appended to page zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_start: Option<usize>,
+    #[serde(default)]
+    pub cloud_focused: bool,
     pub highlighted_candidate_index: usize,
     pub page_size: usize,
     pub page: usize,
     pub is_last_page: bool,
     pub committed: Option<String>,
+    #[serde(default)]
+    pub delete_before: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace_original: Option<String>,
     pub select_keys: Option<String>,
     pub ascii_mode: bool,
     /// Label of a Rime switch changed by this key, absent in ordinary snapshots.
@@ -338,6 +354,9 @@ pub struct InputContextPolicy {
     /// clipboard and commit-history stores. A third-party schema with a user
     /// dictionary can still learn while composition remains enabled.
     pub learning: bool,
+    /// Allow explicit dictionary edits when automatic learning is disabled.
+    #[serde(default)]
+    pub allow_explicit_word_actions: bool,
 }
 
 impl Default for InputContextPolicy {
@@ -345,6 +364,7 @@ impl Default for InputContextPolicy {
         Self {
             composing: true,
             learning: true,
+            allow_explicit_word_actions: false,
         }
     }
 }
@@ -355,16 +375,22 @@ impl InputContextPolicy {
         Self {
             composing: false,
             learning: false,
+            allow_explicit_word_actions: false,
         }
     }
 
     /// Policy for contexts that forbid personalization but still expect normal
-    /// input, such as incognito and no-suggestion fields.
+    /// input, such as incognito fields.
     pub fn private() -> Self {
         Self {
             composing: true,
             learning: false,
+            allow_explicit_word_actions: false,
         }
+    }
+
+    pub fn allows_candidate_word_actions(self) -> bool {
+        self.composing && (self.learning || self.allow_explicit_word_actions)
     }
 }
 
@@ -375,19 +401,23 @@ struct SessionInputPolicy(AtomicU8);
 
 impl SessionInputPolicy {
     const CLEAR: u8 = 4;
+    const EXPLICIT_WORD_ACTIONS: u8 = 8;
 
     fn new(policy: InputContextPolicy) -> Self {
         Self(AtomicU8::new(Self::encode(policy)))
     }
 
     fn encode(policy: InputContextPolicy) -> u8 {
-        u8::from(policy.composing) | (u8::from(policy.learning) << 1)
+        u8::from(policy.composing)
+            | (u8::from(policy.learning) << 1)
+            | (u8::from(policy.allow_explicit_word_actions) * Self::EXPLICIT_WORD_ACTIONS)
     }
 
     fn decode(bits: u8) -> InputContextPolicy {
         InputContextPolicy {
             composing: bits & 1 != 0,
             learning: bits & 2 != 0,
+            allow_explicit_word_actions: bits & Self::EXPLICIT_WORD_ACTIONS != 0,
         }
     }
 
@@ -477,10 +507,18 @@ impl EngineCapabilities {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Candidate {
     pub text: String,
     pub comment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_chars: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace_tail: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -577,11 +615,16 @@ impl ImeState {
             sel_start: 0,
             sel_end: 0,
             candidates: vec![],
+            prediction: false,
+            cloud_start: None,
+            cloud_focused: false,
             highlighted_candidate_index: 0,
             page_size: 0,
             page: 0,
             is_last_page: true,
             committed: None,
+            delete_before: 0,
+            replace_original: None,
             select_keys: None,
             ascii_mode: false,
             switch_hint: None,
@@ -1013,6 +1056,13 @@ pub use runtime_libjd::LIBJD_DICTIONARY_MISSING;
 pub(crate) trait ImeBackend: Send + Sync + english_mode::EnglishBackend {
     fn input_state(&self) -> global_input::InputState;
     fn process_key_result(&self, keycode: u32, mask: u32) -> KeyProcessResult;
+    fn process_key_result_with_raw(
+        &self,
+        keycode: u32,
+        mask: u32,
+    ) -> (KeyProcessResult, Option<std::ops::Range<usize>>) {
+        (self.process_key_result(keycode, mask), None)
+    }
     fn switcher_hotkeys(&self) -> &[SchemaShortcut] {
         &[]
     }
@@ -1027,6 +1077,9 @@ pub(crate) trait ImeBackend: Send + Sync + english_mode::EnglishBackend {
         key_batch::process_keys(keys, |keycode, mask| self.process_key_result(keycode, mask))
     }
     fn process_enter(&self) -> KeyProcessResult;
+    fn process_enter_with_raw(&self) -> (KeyProcessResult, Option<std::ops::Range<usize>>) {
+        (self.process_enter(), None)
+    }
     fn select_candidate_on_page(&self, index: usize) -> ImeState;
     fn select_candidate_global(&self, index: usize) -> ImeState;
     fn highlight_candidate_on_page(&self, index: usize) -> ImeState;
@@ -1039,6 +1092,11 @@ pub(crate) trait ImeBackend: Send + Sync + english_mode::EnglishBackend {
     fn commit_composition(&self) -> ImeState;
     fn raw_input(&self) -> Option<String>;
     fn commit_raw_input(&self) -> ImeState;
+    fn commit_raw_input_with_raw(&self) -> (ImeState, Option<std::ops::Range<usize>>) {
+        let state = self.commit_raw_input();
+        let raw = state.committed.as_ref().map(|text| 0..text.len());
+        (state, raw)
+    }
     fn list_schemas(&self) -> Vec<SchemaInfo>;
     fn active_switches(&self) -> Vec<SchemaSwitchSetting>;
     fn persist_switch_options(&self, options: &[(String, bool)]);
@@ -4444,6 +4502,24 @@ mod desktop {
             result
         }
 
+        fn process_key_result_with_raw(
+            &self,
+            keycode: u32,
+            mask: u32,
+        ) -> (KeyProcessResult, Option<std::ops::Range<usize>>) {
+            if !key_policy::is_enter_key(keycode) || mask & RIME_RELEASE_MASK != 0 {
+                return (self.process_key_result(keycode, mask), None);
+            }
+            let _rime = rime_api_lock();
+            let input = self.raw_input_locked().filter(|input| !input.is_empty());
+            let result = self.process_key_result(keycode, mask);
+            // Rime's editor can accept Enter by committing the typed code itself.
+            let raw = input
+                .filter(|input| result.state.committed.as_ref() == Some(input))
+                .map(|input| 0..input.len());
+            (result, raw)
+        }
+
         /// Pick the `index`-th candidate of the current page through librime's
         /// own API, so that selection does not depend on `menu/select_keys`
         /// being long enough or on the schema's alphabet.
@@ -4664,44 +4740,61 @@ mod desktop {
         /// editor passes the key back: the typed code must reach the client
         /// instead of being thrown away with the composition.
         fn commit_raw_input(&self) -> ImeState {
+            self.commit_raw_input_with_raw().0
+        }
+
+        fn commit_raw_input_with_raw(&self) -> (ImeState, Option<std::ops::Range<usize>>) {
             let _rime = rime_api_lock();
             let raw = self.raw_input_locked().unwrap_or_default();
             if raw.is_empty() {
-                return extract_state_with_commit(self);
+                return (extract_state_with_commit(self), None);
             }
             let mut state = self.clear_composition();
+            let raw_len = raw.len();
             let pending = state.committed.take();
+            let start = pending.as_ref().map_or(0, String::len);
             state.committed = Some(match pending {
                 Some(pending) => format!("{pending}{raw}"),
                 None => raw,
             });
-            state
+            (state, Some(start..start + raw_len))
         }
 
         /// `Return` handling shared by every frontend: librime decides first,
         /// and only when it passes the key while a composition exists does the
         /// raw input get committed (see [`RimeBackend::commit_raw_input`]).
         fn process_enter(&self) -> KeyProcessResult {
+            self.process_enter_with_raw().0
+        }
+
+        fn process_enter_with_raw(&self) -> (KeyProcessResult, Option<std::ops::Range<usize>>) {
             let _rime = rime_api_lock();
             let composing = !extract_state_readonly(self).preedit.is_empty();
-            let result = self.process_key_result(key_policy::XK_RETURN, 0);
+            let (result, raw) = self.process_key_result_with_raw(key_policy::XK_RETURN, 0);
             if result.accepted || !composing {
-                return result;
+                return (result, raw);
             }
-            let mut state = self.commit_raw_input();
+            let (mut state, mut raw_range) = self.commit_raw_input_with_raw();
             // Whatever librime had already produced still has to reach the
             // client, and it was produced before the raw input.
             if let Some(pending) = result.state.committed {
+                if let Some(raw) = raw_range.as_mut() {
+                    raw.start += pending.len();
+                    raw.end += pending.len();
+                }
                 let raw = state.committed.take();
                 state.committed = Some(match raw {
                     Some(raw) => format!("{pending}{raw}"),
                     None => pending,
                 });
             }
-            KeyProcessResult {
-                state,
-                accepted: true,
-            }
+            (
+                KeyProcessResult {
+                    state,
+                    accepted: true,
+                },
+                raw_range,
+            )
         }
 
         fn list_schemas(&self) -> Vec<SchemaInfo> {
@@ -5731,6 +5824,8 @@ mod desktop {
         let Some(ctx) = session.context() else {
             return ImeState {
                 committed,
+                delete_before: 0,
+                replace_original: None,
                 ascii_mode,
                 chord_composer,
                 schema_shortcuts,
@@ -5755,6 +5850,7 @@ mod desktop {
             .map(|c| Candidate {
                 text: c.text.to_string(),
                 comment: c.comment.map(|s: &str| s.to_string()),
+                ..Candidate::default()
             })
             .collect();
 
@@ -5765,11 +5861,16 @@ mod desktop {
             sel_start,
             sel_end,
             candidates,
+            prediction: false,
+            cloud_start: None,
+            cloud_focused: false,
             highlighted_candidate_index: menu.highlighted_candidate_index,
             page_size: menu.page_size,
             page: menu.page_no,
             is_last_page: menu.is_last_page,
             committed,
+            delete_before: 0,
+            replace_original: None,
             select_keys: menu.select_keys.map(|s: &str| s.to_string()),
             ascii_mode,
             switch_hint: None,
@@ -5813,7 +5914,11 @@ mod desktop {
                 let text = candidate_string(iterator.candidate.text);
                 let comment = candidate_optional_string(iterator.candidate.comment);
                 if !text.is_empty() {
-                    candidates.push(Candidate { text, comment });
+                    candidates.push(Candidate {
+                        text,
+                        comment,
+                        ..Candidate::default()
+                    });
                 }
                 if candidates.len() >= max_count {
                     break;
@@ -6125,6 +6230,9 @@ pub mod key_policy {
         state: &ImeState,
         panel: CandidatePanelLayout,
     ) -> u32 {
+        if state.prediction || state.cloud_start.is_some() {
+            return sym;
+        }
         candidate_arrow_action(sym, mods, state, panel).map_or(sym, CandidateArrowAction::keycode)
     }
 
@@ -6367,10 +6475,12 @@ mod ime_runtime_tests {
             Candidate {
                 text: "first".to_owned(),
                 comment: None,
+                ..Candidate::default()
             },
             Candidate {
                 text: "second".to_owned(),
                 comment: None,
+                ..Candidate::default()
             },
         ];
         state.select_keys = select_keys.map(str::to_owned);
@@ -6747,14 +6857,16 @@ mod ime_runtime_tests {
             InputContextPolicy::default(),
             InputContextPolicy {
                 composing: true,
-                learning: true
+                learning: true,
+                allow_explicit_word_actions: false,
             }
         );
         assert_eq!(
             InputContextPolicy::sensitive(),
             InputContextPolicy {
                 composing: false,
-                learning: false
+                learning: false,
+                allow_explicit_word_actions: false,
             }
         );
     }
@@ -6765,10 +6877,28 @@ mod ime_runtime_tests {
             InputContextPolicy::private(),
             InputContextPolicy {
                 composing: true,
-                learning: false
+                learning: false,
+                allow_explicit_word_actions: false,
             }
         );
         assert!(!InputContextPolicy::sensitive().composing);
+    }
+
+    #[test]
+    fn explicit_word_actions_are_independent_of_automatic_learning() {
+        let no_suggestions = InputContextPolicy {
+            allow_explicit_word_actions: true,
+            ..InputContextPolicy::private()
+        };
+        let session = crate::SessionInputPolicy::new(no_suggestions);
+        let policy = session.current();
+        assert!(!policy.learning);
+        assert!(policy.allows_candidate_word_actions());
+        session.set(InputContextPolicy::private());
+        assert!(!session.current().allows_candidate_word_actions());
+        session.set(InputContextPolicy::sensitive());
+        assert!(!session.current().allows_candidate_word_actions());
+        assert!(InputContextPolicy::default().allows_candidate_word_actions());
     }
 
     #[test]
@@ -6867,6 +6997,7 @@ pub struct ImeRuntimeSession {
     policy: Arc<SessionInputPolicy>,
     context_ascii_mode: Arc<AtomicU8>,
     pending: Arc<Mutex<PendingRuntimeInput>>,
+    prediction: Arc<prediction::PredictionRuntime>,
 }
 
 #[cfg(any(
@@ -6881,6 +7012,26 @@ struct PendingRuntimeInput {
     state_callback: Option<Arc<dyn Fn() + Send + Sync>>,
     package_menu: Option<switcher_model::Menu>,
     armed_modifier_tap: Option<(u32, Instant)>,
+    prediction: prediction::Context,
+}
+
+/// Offsets refer to the concatenated commit returned to the host.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android",
+    target_os = "ios"
+))]
+#[derive(Default)]
+struct PredictionCommits {
+    composing: Option<(u64, prediction::ComposingOverlay)>,
+    skip_composing_request: bool,
+    navigated_native_candidates: bool,
+    bytes: usize,
+    raw: Vec<std::ops::Range<usize>>,
+    edited_at: Option<usize>,
+    space: bool,
 }
 
 #[cfg(any(
@@ -6890,10 +7041,63 @@ struct PendingRuntimeInput {
     target_os = "android",
     target_os = "ios"
 ))]
-#[derive(Clone, Copy)]
-enum RuntimeKey {
-    Key(u32, u32),
-    Enter,
+struct PredictionEntry<'a>(&'a Mutex<PendingRuntimeInput>);
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android",
+    target_os = "ios"
+))]
+impl Drop for PredictionEntry<'_> {
+    fn drop(&mut self) {
+        lock_ignore_poison(self.0).prediction.active_entries -= 1;
+    }
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android",
+    target_os = "ios"
+))]
+impl PredictionCommits {
+    fn composing_candidate(&self, index: usize) -> Option<&Candidate> {
+        let (_, overlay) = self.composing.as_ref()?;
+        if index < overlay.state.cloud_start? {
+            return None;
+        }
+        overlay.state.candidates.get(index)
+    }
+
+    fn step(&mut self, state: &ImeState, raw: Option<std::ops::Range<usize>>) {
+        if let Some(raw) = raw {
+            self.raw.push(self.bytes + raw.start..self.bytes + raw.end);
+        }
+        self.bytes += state.committed.as_ref().map_or(0, String::len);
+    }
+
+    fn record(self, context: &mut prediction::Context, text: &str) -> bool {
+        let mut start = self.edited_at.unwrap_or(0);
+        let mut recorded = false;
+        for raw in self.raw {
+            if raw.end <= start {
+                continue;
+            }
+            if start < raw.start {
+                context.record(&text[start..raw.start]);
+                recorded = true;
+            }
+            start = raw.end;
+        }
+        if start < text.len() {
+            context.record(&text[start..]);
+            recorded = true;
+        }
+        recorded
+    }
 }
 
 #[cfg(any(
@@ -6909,6 +7113,7 @@ struct WeakRuntimeSession {
     policy: Weak<SessionInputPolicy>,
     context_ascii_mode: Weak<AtomicU8>,
     pending: Weak<Mutex<PendingRuntimeInput>>,
+    prediction: Weak<prediction::PredictionRuntime>,
 }
 
 #[cfg(any(
@@ -6926,6 +7131,7 @@ impl WeakRuntimeSession {
             policy: self.policy.upgrade()?,
             context_ascii_mode: self.context_ascii_mode.upgrade()?,
             pending: self.pending.upgrade()?,
+            prediction: self.prediction.upgrade()?,
         })
     }
 }
@@ -6942,6 +7148,7 @@ struct ImeRuntimeState {
     user_data_dir: Option<PathBuf>,
     shared_data_dir: Option<String>,
     ime_host: bool,
+    prediction: Arc<prediction::PredictionRuntime>,
     #[cfg(windows)]
     libjd_server: bool,
 }
@@ -7043,6 +7250,7 @@ impl ProcessRimeState {
                 let mut pending = lock_ignore_poison(&pending);
                 pending.package_menu = None;
                 pending.armed_modifier_tap = None;
+                pending.prediction.clear();
             }
             let Some(session) = session.inner.upgrade() else {
                 return false;
@@ -7066,7 +7274,23 @@ impl ProcessRimeState {
             policy: Arc::downgrade(&session.policy),
             context_ascii_mode: Arc::downgrade(&session.context_ascii_mode),
             pending: Arc::downgrade(&session.pending),
+            prediction: Arc::downgrade(&session.prediction),
         });
+    }
+
+    fn refresh_prediction_settings(&self, root: &Path) {
+        let settings = PredictionSettings::read(root);
+        for session in lock_ignore_poison(&self.sessions).iter() {
+            if session.dirs.user == root {
+                if let Some(pending) = session.pending.upgrade() {
+                    let mut pending = lock_ignore_poison(&pending);
+                    if pending.prediction.settings != settings {
+                        pending.prediction.clear();
+                        pending.prediction.settings = settings.clone();
+                    }
+                }
+            }
+        }
     }
 
     /// Callers hold the reload barrier; acknowledge only after every live
@@ -7115,7 +7339,7 @@ impl ProcessRimeState {
             if !inner.ime_host || inner.user_data_dir != root {
                 continue;
             }
-            ImeRuntimeSession::rebuild_engine(&mut inner, root)?;
+            ImeRuntimeSession::rebuild_engine(&mut inner, root, &session.pending)?;
             let ImeRuntimeSessionInner {
                 engine,
                 applied_input_version,
@@ -7349,9 +7573,25 @@ impl ImeRuntime {
             user_data_dir,
             shared_data_dir,
             ime_host: false,
+            prediction: Arc::new(prediction::PredictionRuntime::default()),
             #[cfg(windows)]
             libjd_server: false,
         }))
+    }
+
+    pub fn set_prediction_provider(&self, provider: Option<Arc<dyn PredictionProvider>>) {
+        self.0.prediction.set_provider(provider);
+        self.clear_prediction_context();
+    }
+
+    pub fn clear_prediction_context(&self) {
+        for session in lock_ignore_poison(&PROCESS_RIME.sessions).iter() {
+            if session.prediction.as_ptr() == Arc::as_ptr(&self.0.prediction) {
+                if let Some(pending) = session.pending.upgrade() {
+                    lock_ignore_poison(&pending).prediction.clear();
+                }
+            }
+        }
     }
 
     /// Allow only an IME host process to apply and acknowledge switch requests.
@@ -7680,6 +7920,7 @@ impl ImeRuntime {
             return Ok(true);
         }
         if self.activate_libjd(&dirs, true)? {
+            PROCESS_RIME.refresh_prediction_settings(&dirs.user);
             return Ok(true);
         }
         if deployment_in_progress(&dirs.user) {
@@ -7783,6 +8024,9 @@ impl ImeRuntime {
             drop(barrier);
             result.map(|()| true)
         })();
+        if result.is_ok() {
+            PROCESS_RIME.refresh_prediction_settings(&dirs.user);
+        }
         if let Some(started) = started {
             crate::rt_log!(
                 Level::Info,
@@ -7880,7 +8124,11 @@ impl ImeRuntime {
                         if deployment_in_progress(&dirs.user) {
                             return Err("Rime deployment is busy".into());
                         }
-                        ImeRuntimeSession::rebuild_engine(&mut inner, &dirs.user)?;
+                        ImeRuntimeSession::rebuild_engine(
+                            &mut inner,
+                            &dirs.user,
+                            &session.pending,
+                        )?;
                         drop(rime);
                         changed.push(session.clone());
                         worked = true;
@@ -8121,12 +8369,15 @@ impl ImeRuntime {
                 applied_input_version: 0,
                 last_input_state: None,
             }));
+            let mut pending = PendingRuntimeInput::default();
+            pending.prediction.settings = PredictionSettings::read(&dirs.user);
             let session = ImeRuntimeSession {
                 dirs,
                 inner,
                 policy: Arc::new(SessionInputPolicy::new(InputContextPolicy::default())),
                 context_ascii_mode: Arc::new(AtomicU8::new(0)),
-                pending: Arc::new(Mutex::new(PendingRuntimeInput::default())),
+                pending: Arc::new(Mutex::new(pending)),
+                prediction: self.0.prediction.clone(),
             };
             PROCESS_RIME.register(&session);
             drop(rime);
@@ -8169,14 +8420,247 @@ impl Default for ImeRuntime {
 impl ImeRuntimeSession {
     pub fn state(&self) -> ImeState {
         self.with_package_menu(|menu| menu.state())
+            .or_else(|| self.prediction_state())
             .or_else(|| {
-                self.with_engine_access(false, false, |engine, _, mode, _, _| {
+                self.with_engine_access(false, false, |engine, policy, mode, _, _| {
                     let mut state = engine.state();
                     mode.switch_key.apply_to_state(&mut state);
+                    self.append_composing_prediction(engine, policy, &mut state);
                     state
                 })
             })
             .unwrap_or_else(ImeState::empty)
+    }
+
+    fn prediction_state(&self) -> Option<ImeState> {
+        lock_ignore_poison(&self.pending).prediction.overlay.clone()
+    }
+
+    fn append_composing_prediction(
+        &self,
+        engine: &dyn ImeBackend,
+        policy: InputContextPolicy,
+        state: &mut ImeState,
+    ) {
+        let mut pending = lock_ignore_poison(&self.pending);
+        let Some(overlay) = &pending.prediction.composing else {
+            return;
+        };
+        if let Some(candidates) = overlay.candidates_for(state).filter(|_| {
+            policy.composing
+                && policy.learning
+                && engine.raw_input().as_deref() == Some(overlay.input.as_str())
+        }) {
+            overlay.append_to(state, candidates);
+        } else {
+            pending.prediction.composing = None;
+        }
+    }
+
+    fn observe<T>(
+        &self,
+        action: impl FnOnce(&mut PredictionCommits) -> T,
+        state: impl FnOnce(&T) -> Option<&ImeState>,
+    ) -> T {
+        self.observe_input(None, action, state)
+    }
+
+    fn observe_input<T>(
+        &self,
+        key_presses: Option<usize>,
+        action: impl FnOnce(&mut PredictionCommits) -> T,
+        state: impl FnOnce(&T) -> Option<&ImeState>,
+    ) -> T {
+        let (generation, overlapping, composing, navigated_native_candidates) = {
+            let mut pending = lock_ignore_poison(&self.pending);
+            let context = &mut pending.prediction;
+            let now = Instant::now();
+            for _ in 0..key_presses.unwrap_or(0).min(4) {
+                context.record_input(now);
+            }
+            // Releases can arrive in a separate batch after native candidate navigation.
+            let navigated_native_candidates =
+                std::mem::take(&mut context.navigated_native_candidates) && key_presses == Some(0);
+            self.prediction.cancel_queued(&self.pending);
+            context.active_entries += 1;
+            let composing = context.composing.take();
+            (
+                context.advance(),
+                context.active_entries > 1,
+                composing,
+                navigated_native_candidates,
+            )
+        };
+        let _entry = PredictionEntry(&self.pending);
+        let mut commits = PredictionCommits {
+            composing: composing.map(|overlay| (generation, overlay)),
+            navigated_native_candidates,
+            ..PredictionCommits::default()
+        };
+        let result = action(&mut commits);
+        let Some(state) = state(&result) else {
+            return result;
+        };
+        let mut pending = lock_ignore_poison(&self.pending);
+        let context = &mut pending.prediction;
+        if context.generation != generation {
+            return result;
+        }
+        let policy = self.input_policy();
+        if !policy.composing || !policy.learning || !context.settings.enabled {
+            return result;
+        }
+        let skip_composing_request = commits.skip_composing_request;
+        if skip_composing_request {
+            context.composing = commits.composing.take().map(|(_, overlay)| overlay);
+        }
+        if commits.edited_at.is_some() {
+            context.clear();
+        }
+        let idle = state.preedit.is_empty() && state.candidates.is_empty();
+        if !idle && !state.prediction {
+            context.armed = None;
+        }
+        let space = commits.space;
+        let navigated = commits.navigated_native_candidates;
+        let has_provider = self.prediction.has_provider();
+        let recorded = has_provider
+            && state
+                .committed
+                .as_deref()
+                .is_some_and(|text| commits.record(context, text));
+        if recorded && key_presses.unwrap_or(0) == 0 {
+            context.record_input(Instant::now());
+        }
+        // An earlier entry may reach the engine after this entry's snapshot.
+        if overlapping {
+            context.armed = None;
+        } else if !skip_composing_request
+            && context.settings.composing
+            && has_provider
+            && state.can_request_composing()
+        {
+            let generation = context.generation;
+            context.navigated_native_candidates = navigated;
+            drop(pending);
+            self.request_composing_prediction(generation, navigated);
+        } else if idle && space {
+            self.prediction.request(&self.pending, context, state, 0);
+        } else if idle && recorded {
+            match context.settings.trigger {
+                PredictionTrigger::Auto => {
+                    self.prediction.request(
+                        &self.pending,
+                        context,
+                        state,
+                        context.delay_ms(prediction::RequestKind::PostCommit),
+                    );
+                }
+                PredictionTrigger::Space => {
+                    let mut state = state.clone();
+                    state.committed = None;
+                    state.delete_before = 0;
+                    state.replace_original = None;
+                    state.switch_hint = None;
+                    context.armed = Some(state);
+                }
+            }
+        }
+        result
+    }
+
+    fn request_composing_prediction(&self, generation: u64, navigated: bool) {
+        let request = self
+            .with_engine_access_mode(false, false, false, |engine, policy, _, _, _| {
+                if !policy.composing || !policy.learning {
+                    return None;
+                }
+                let state = engine.state();
+                if !state.can_request_composing() {
+                    return None;
+                }
+                if PROCESS_RIME.using_libjd()
+                    && !(state.candidates.is_empty()
+                        && prediction::is_inline_english_composing(&state.preedit))
+                {
+                    return None;
+                }
+                let input = engine.raw_input()?;
+                if !navigated && input.chars().count() < 2 {
+                    return None;
+                }
+                let snapshot = state.composing_snapshot(input)?;
+                Some((state, snapshot))
+            })
+            .flatten();
+        if let Some((state, snapshot)) = request {
+            let pending = lock_ignore_poison(&self.pending);
+            let context = &pending.prediction;
+            if context.generation == generation {
+                let kind = if navigated {
+                    prediction::RequestKind::CandidateNavigation
+                } else {
+                    prediction::RequestKind::Composing
+                };
+                self.prediction
+                    .request_composing(&self.pending, context, state, snapshot, kind);
+            }
+        }
+    }
+
+    fn dismiss_prediction(&self) -> Option<ImeState> {
+        let mut pending = lock_ignore_poison(&self.pending);
+        pending.prediction.armed = None;
+        pending
+            .prediction
+            .overlay
+            .take()
+            .map(Self::without_prediction)
+    }
+
+    fn without_prediction(mut state: ImeState) -> ImeState {
+        state.prediction = false;
+        state.cloud_focused = false;
+        state.candidates.clear();
+        state.highlighted_candidate_index = 0;
+        state.page_size = 0;
+        state.select_keys = None;
+        state
+    }
+
+    fn is_prediction_edit_key(sym: u32) -> bool {
+        use key_policy::*;
+        matches!(sym, XK_BACK_SPACE | XK_DELETE | XK_HOME..=XK_END)
+    }
+
+    /// Apply empty-composition bypass and invalidate predictions when the host
+    /// owns the key. Use this at the point of forwarding the key to the host.
+    pub fn should_bypass_key(&self, sym: u32, mods: u32) -> bool {
+        if !key_policy::should_bypass_empty_composition(sym, mods, &self.state()) {
+            return false;
+        }
+        let mut pending = lock_ignore_poison(&self.pending);
+        let context = &mut pending.prediction;
+        if context.overlay.is_some()
+            || (sym == key_policy::XK_SPACE && mods == 0 && context.armed.is_some())
+        {
+            return false;
+        }
+        let pressed = mods & RIME_RELEASE_MASK == 0;
+        if pressed {
+            self.prediction.cancel_queued(&self.pending);
+            context.record_input(Instant::now());
+            context.navigated_native_candidates = false;
+        }
+        if pressed && Self::is_prediction_edit_key(sym) {
+            context.clear();
+        } else {
+            if pressed {
+                context.armed = None;
+            }
+            context.advance();
+        }
+        true
     }
 
     fn with_package_menu<T>(&self, action: impl FnOnce(&mut switcher_model::Menu) -> T) -> Option<T> {
@@ -8199,6 +8683,7 @@ impl ImeRuntimeSession {
     fn decide_package_menu(
         &self,
         decide: impl FnOnce(&mut switcher_model::Menu) -> switcher_model::Decision,
+        raw_commit: &mut Option<std::ops::Range<usize>>,
     ) -> Option<KeyProcessResult> {
         let decision = {
             let mut pending = lock_ignore_poison(&self.pending);
@@ -8213,7 +8698,7 @@ impl ImeRuntimeSession {
             }
             decision
         };
-        self.apply_package_decision(decision)
+        self.apply_package_decision(decision, raw_commit)
     }
 
     pub fn should_forward_consumed_shortcut(&self, key: u32, mask: u32) -> bool {
@@ -8238,7 +8723,7 @@ impl ImeRuntimeSession {
         }) && engine_choice::is_enabled(&self.dirs.user)
     }
 
-    /// Called on the prewarm worker, without engine locks. Frontends can post
+    /// Called on the prewarm or prediction worker, without engine locks. Frontends can post
     /// their existing reload notification to refresh candidates on the UI thread.
     pub fn set_state_callback(&self, callback: Option<Arc<dyn Fn() + Send + Sync>>) {
         lock_ignore_poison(&self.pending).state_callback = callback;
@@ -8249,11 +8734,16 @@ impl ImeRuntimeSession {
         if let Some(state) = self.with_package_menu(|menu| menu.state()) {
             return state;
         }
-        let state = self.with_engine_access_mode(false, false, false, |engine, _, mode, _, _| {
-            let mut state = engine.state();
-            mode.switch_key.apply_to_state(&mut state);
-            state
-        });
+        if let Some(state) = self.prediction_state() {
+            return state;
+        }
+        let state =
+            self.with_engine_access_mode(false, false, false, |engine, policy, mode, _, _| {
+                let mut state = engine.state();
+                mode.switch_key.apply_to_state(&mut state);
+                self.append_composing_prediction(engine, policy, &mut state);
+                state
+            });
         if state.is_none() && self.runtime_can_resume() {
             self.schedule_prewarm();
         }
@@ -8261,31 +8751,287 @@ impl ImeRuntimeSession {
     }
 
     pub fn process_key_result(&self, keycode: u32, mask: u32) -> Option<KeyProcessResult> {
-        self.process_runtime_key(RuntimeKey::Key(keycode, mask))
+        self.process_keys_result(&[(keycode, mask)])
     }
 
     /// Process one client batch under a single runtime/session access.
     pub fn process_keys_result(&self, keys: &[(u32, u32)]) -> Option<KeyProcessResult> {
-        if keys.is_empty() {
-            return None;
-        }
-        if !self.input_policy().composing {
-            return Some(KeyProcessResult {
-                state: ImeState::empty(),
-                accepted: false,
-            });
-        }
-        self.process_keys_now(keys)
+        let key_presses = keys
+            .iter()
+            .filter(|(_, mask)| mask & RIME_RELEASE_MASK == 0)
+            .count();
+        self.observe_input(
+            (!keys.is_empty()).then_some(key_presses),
+            |commits| {
+                if keys.is_empty() {
+                    None
+                } else if !self.input_policy().composing {
+                    Some(KeyProcessResult {
+                        state: ImeState::empty(),
+                        accepted: false,
+                    })
+                } else {
+                    self.process_prediction_keys(keys, commits)
+                }
+            },
+            |result| result.as_ref().map(|result| &result.state),
+        )
     }
 
-    fn process_runtime_key(&self, key: RuntimeKey) -> Option<KeyProcessResult> {
-        if !self.input_policy().composing {
-            return Some(KeyProcessResult {
-                state: ImeState::empty(),
-                accepted: false,
+    fn process_prediction_keys(
+        &self,
+        keys: &[(u32, u32)],
+        commits: &mut PredictionCommits,
+    ) -> Option<KeyProcessResult> {
+        let composing_visible = commits.composing.is_some();
+        let intercept = {
+            let mut pending = lock_ignore_poison(&self.pending);
+            let context = &mut pending.prediction;
+            // Only the first press can use the previous commit's Space trigger.
+            let first_press = context.armed.as_ref().and_then(|_| {
+                keys.iter()
+                    .copied()
+                    .find(|(_, mask)| mask & RIME_RELEASE_MASK == 0)
             });
+            let armed_space = first_press == Some((key_policy::XK_SPACE, 0));
+            if first_press.is_some() && !armed_space {
+                context.armed = None;
+            }
+            context.overlay.is_some() || armed_space
+        };
+        if !intercept && !composing_visible {
+            return self.process_keys_now(keys, commits);
         }
-        self.process_runtime_key_now(key)
+        if let [(key, mask)] = keys {
+            return self
+                .process_composing_cloud_key(*key, *mask, commits)
+                .or_else(|| self.process_prediction_key(*key, *mask, commits))
+                .or_else(|| self.process_keys_now(keys, commits));
+        }
+        key_batch::process_keys(keys, |key, mask| {
+            if mask & RIME_RELEASE_MASK == 0 {
+                commits.space = false;
+            }
+            if let Some(result) = self
+                .process_composing_cloud_key(key, mask, commits)
+                .or_else(|| self.process_prediction_key(key, mask, commits))
+            {
+                commits.step(&result.state, None);
+                return result;
+            }
+            let result = self
+                .process_keys_now(&[(key, mask)], commits)
+                .unwrap_or_else(|| KeyProcessResult {
+                    state: self.peek_state(),
+                    accepted: false,
+                });
+            if commits.edited_at.is_some()
+                || !result.state.preedit.is_empty()
+                || !result.state.candidates.is_empty()
+            {
+                lock_ignore_poison(&self.pending).prediction.armed = None;
+            }
+            result
+        })
+    }
+
+    fn process_composing_cloud_key(
+        &self,
+        key: u32,
+        mask: u32,
+        commits: &mut PredictionCommits,
+    ) -> Option<KeyProcessResult> {
+        use key_policy::*;
+        let release = mask == RIME_RELEASE_MASK;
+        if !release {
+            commits.skip_composing_request = false;
+            commits.navigated_native_candidates = false;
+        }
+        let (generation, mut overlay) = commits.composing.take()?;
+        let start = overlay.state.cloud_start?;
+        let focused = overlay.state.cloud_focused;
+        let highlighted = overlay.state.highlighted_candidate_index;
+        let count = overlay.state.candidates.len();
+        let digit_key = (0x31..=0x39).contains(&key);
+        let digit = (mask == 0 && digit_key).then(|| (key - 0x31) as usize);
+        let cloud_index = digit
+            .map(|index| if focused { start + index } else { index })
+            .filter(|index| (start..count).contains(index))
+            .or_else(|| {
+                (mask == 0 && start == 0 && key == XK_TAB)
+                    .then_some(if focused { highlighted } else { start })
+            })
+            .or_else(|| {
+                (mask == 0 && focused && (key == XK_SPACE || is_enter_key(key)))
+                    .then_some(highlighted)
+            });
+        if let Some(index) = cloud_index {
+            commits.composing = Some((generation, overlay));
+            return self
+                .select_composing_prediction(index, commits)
+                .map(|state| KeyProcessResult {
+                    state,
+                    accepted: true,
+                });
+        }
+
+        let keep_focus = focused && digit_key && (mask == 0 || release);
+        let navigation = matches!(key, XK_TAB | XK_LEFT | XK_RIGHT | XK_UP | XK_DOWN);
+        let dismiss = focused && key == XK_ESCAPE;
+        let native_digit = digit.filter(|index| !focused && *index < start);
+        if !(keep_focus
+            || navigation && (mask == 0 || release)
+            || mask == 0 && (dismiss || native_digit.is_some()))
+        {
+            return None;
+        }
+        let state = self
+            .with_engine_and_mode(|engine, policy, mode, _, _| {
+                let mut state = engine.state();
+                let pending = lock_ignore_poison(&self.pending);
+                if pending.prediction.generation != generation
+                    || !policy.composing
+                    || !policy.learning
+                    || engine.raw_input().as_deref() != Some(overlay.input.as_str())
+                    || overlay.candidates_for(&state).is_none()
+                {
+                    return None;
+                }
+
+                if !release {
+                    match key {
+                        XK_TAB => {
+                            overlay.state.cloud_focused = !focused;
+                            overlay.state.highlighted_candidate_index = start;
+                        }
+                        XK_LEFT | XK_RIGHT | XK_UP | XK_DOWN if start == 0 => {
+                            overlay.state.cloud_focused = true;
+                            overlay.state.highlighted_candidate_index = if !focused {
+                                0
+                            } else if matches!(key, XK_RIGHT | XK_DOWN) {
+                                (highlighted + 1) % count
+                            } else {
+                                (highlighted + count - 1) % count
+                            };
+                        }
+                        XK_UP if !focused => {
+                            overlay.state.cloud_focused = true;
+                            overlay.state.highlighted_candidate_index = start;
+                        }
+                        XK_DOWN if focused => {
+                            overlay.state.cloud_focused = false;
+                        }
+                        XK_LEFT | XK_RIGHT | XK_UP if focused => {
+                            let len = count - start;
+                            let step = if key == XK_RIGHT { 1 } else { len - 1 };
+                            overlay.state.highlighted_candidate_index =
+                                start + (highlighted - start + step) % len;
+                        }
+                        XK_LEFT | XK_RIGHT | XK_DOWN => {
+                            let step = if key == XK_LEFT { start - 1 } else { 1 };
+                            let index = (state.highlighted_candidate_index + step) % start;
+                            drop(pending);
+                            let previous = state.highlighted_candidate_index;
+                            state = engine.highlight_candidate_on_page(index);
+                            commits.navigated_native_candidates =
+                                state.highlighted_candidate_index != previous;
+                            mode.switch_key.apply_to_state(&mut state);
+                            return Some(state);
+                        }
+                        XK_ESCAPE if focused => {
+                            commits.skip_composing_request = true;
+                            mode.switch_key.apply_to_state(&mut state);
+                            return Some(state);
+                        }
+                        _ if keep_focus => {}
+                        _ => {
+                            drop(pending);
+                            state = engine.select_candidate_on_page(native_digit?);
+                            mode.switch_key.apply_to_state(&mut state);
+                            return Some(state);
+                        }
+                    }
+                }
+                mode.switch_key.apply_to_state(&mut state);
+                overlay.append_to(&mut state, &overlay.state.candidates[start..]);
+                commits.skip_composing_request = true;
+                commits.composing = Some((generation, overlay));
+                Some(state)
+            })
+            .flatten()?;
+        Some(KeyProcessResult {
+            state,
+            accepted: !release,
+        })
+    }
+
+    fn process_prediction_key(
+        &self,
+        key: u32,
+        mask: u32,
+        commits: &mut PredictionCommits,
+    ) -> Option<KeyProcessResult> {
+        use key_policy::*;
+        let mut pending = lock_ignore_poison(&self.pending);
+        let context = &mut pending.prediction;
+        let mut state = if let Some(state) = context.overlay.take() {
+            state
+        } else if key == XK_SPACE && mask == 0 && self.prediction.has_provider() {
+            let state = context.armed.take()?;
+            commits.space = true;
+            return Some(KeyProcessResult {
+                state,
+                accepted: true,
+            });
+        } else {
+            return None;
+        };
+        if cfg!(target_os = "android")
+            && key != XK_ESCAPE
+            && !(matches!(key, XK_TAB | 0x31) && state.candidates[0].replace.is_some())
+        {
+            return None;
+        }
+        let arrow = match (key, CandidateArrowAction::from_keycode(key)) {
+            (XK_UP | XK_LEFT, _)
+            | (
+                _,
+                Some(CandidateArrowAction::PreviousCandidate | CandidateArrowAction::PreviousPage),
+            ) => Some(false),
+            (XK_DOWN | XK_RIGHT, _)
+            | (_, Some(CandidateArrowAction::NextCandidate | CandidateArrowAction::NextPage)) => {
+                Some(true)
+            }
+            _ => None,
+        };
+        if let Some(forward) = arrow.filter(|_| mask & !RIME_RELEASE_MASK == 0) {
+            if mask == 0 {
+                let count = state.candidates.len();
+                let index = state.highlighted_candidate_index;
+                state.highlighted_candidate_index =
+                    (index + if forward { 1 } else { count - 1 }) % count;
+            }
+            context.overlay = Some(state.clone());
+        } else if mask == 0 {
+            let index = match key {
+                XK_TAB => state.highlighted_candidate_index,
+                0x31..=0x39 => (key - 0x31) as usize,
+                XK_ESCAPE => {
+                    return Some(KeyProcessResult {
+                        state: Self::without_prediction(state),
+                        accepted: true,
+                    });
+                }
+                _ => return None,
+            };
+            state = Self::commit_prediction(context, state, index)?;
+        } else {
+            return None;
+        }
+        Some(KeyProcessResult {
+            state,
+            accepted: true,
+        })
     }
 
     fn runtime_can_resume(&self) -> bool {
@@ -8320,36 +9066,38 @@ impl ImeRuntimeSession {
         });
     }
 
-    fn process_runtime_key_now(&self, key: RuntimeKey) -> Option<KeyProcessResult> {
-        match key {
-            RuntimeKey::Key(keycode, mask) => self.process_key_now(keycode, mask),
-            RuntimeKey::Enter => self.process_enter_now(),
-        }
-    }
-
-    fn process_key_now(&self, keycode: u32, mask: u32) -> Option<KeyProcessResult> {
-        self.process_keys_now(&[(keycode, mask)])
-    }
-
-    fn process_keys_now(&self, keys: &[(u32, u32)]) -> Option<KeyProcessResult> {
+    fn process_keys_now(
+        &self,
+        keys: &[(u32, u32)],
+        commits: &mut PredictionCommits,
+    ) -> Option<KeyProcessResult> {
         if self.with_package_menu(|_| ()).is_none() && !self.has_package_hotkey(keys) {
-            return self.process_native_keys(keys);
+            return self.process_native_keys(keys, commits);
         }
         if RuntimeDirs::needs_migration(&self.dirs.user) {
             self.close_package_menu();
             if keys.iter().all(|&(key, _)| key != switcher_model::OPEN_PACKAGE_MENU) {
-                return self.process_native_keys(keys);
+                return self.process_native_keys(keys, commits);
             }
         }
         key_batch::process_keys(keys, |key, mask| {
-            self.process_package_key(key, mask)
-                .or_else(|| self.process_native_keys(&[(key, mask)]))
+            let mut raw = None;
+            if let Some(result) = self.process_package_key(key, mask, &mut raw) {
+                commits.step(&result.state, raw);
+                return result;
+            }
+            self.process_native_keys(&[(key, mask)], commits)
                 .unwrap_or_else(|| KeyProcessResult { state: self.peek_state(), accepted: false })
         })
     }
 
-    fn process_package_key(&self, key: u32, mask: u32) -> Option<KeyProcessResult> {
-        if let Some(result) = self.decide_package_menu(|menu| menu.key(key, mask)) {
+    fn process_package_key(
+        &self,
+        key: u32,
+        mask: u32,
+        raw_commit: &mut Option<std::ops::Range<usize>>,
+    ) -> Option<KeyProcessResult> {
+        if let Some(result) = self.decide_package_menu(|menu| menu.key(key, mask), raw_commit) {
             return Some(result);
         }
         if self.has_package_hotkey(&[(key, mask)]) {
@@ -8384,7 +9132,11 @@ impl ImeRuntimeSession {
             .then(|| KeyProcessResult { state: self.peek_state(), accepted: false })
     }
 
-    fn apply_package_decision(&self, decision: switcher_model::Decision) -> Option<KeyProcessResult> {
+    fn apply_package_decision(
+        &self,
+        decision: switcher_model::Decision,
+        raw_commit: &mut Option<std::ops::Range<usize>>,
+    ) -> Option<KeyProcessResult> {
         use switcher_model::Decision;
         match decision {
             Decision::Pass => return None,
@@ -8395,10 +9147,14 @@ impl ImeRuntimeSession {
                             return None;
                         }
                         let raw = engine.raw_input().filter(|raw| !raw.is_empty());
-                        engine.commit_composition().committed.or(raw)
+                        let committed = engine.commit_composition().committed;
+                        if committed.is_none() {
+                            *raw_commit = raw.as_ref().map(|raw| 0..raw.len());
+                        }
+                        committed.or(raw)
                     })
                     .flatten();
-                let mut state = match self.select_schema(&schema_id) {
+                let mut state = match self.select_schema_now(&schema_id) {
                     Ok(state) => state,
                     Err(error) => {
                         crate::rt_log!(Level::Info, "error", "schema_switch", msg = error);
@@ -8420,7 +9176,8 @@ impl ImeRuntimeSession {
                 package_key,
                 schema_id,
             } => {
-                let mut result = self.switch_package_selection(&package_key, schema_id.as_deref());
+                let mut result =
+                    self.switch_package_selection(&package_key, schema_id.as_deref(), raw_commit);
                 // Once the desktop menu handles a key, even a rejected switch consumes it.
                 result.accepted = true;
                 return Some(result);
@@ -8433,9 +9190,9 @@ impl ImeRuntimeSession {
                 let state = if options.is_empty() {
                     let enabled = next_value != 0;
                     let state = if name == "ascii_mode" {
-                        self.set_ascii_mode(enabled)
+                        self.with_mode_change(|engine| engine.set_ascii_mode(enabled))
                     } else {
-                        self.set_option(&name, enabled)
+                        self.with_mode_change(|engine| engine.set_option(&name, enabled))
                     };
                     self.with_engine(|engine| {
                         engine.persist_switch_options(&[(name.clone(), enabled)]);
@@ -8449,7 +9206,7 @@ impl ImeRuntimeSession {
                         .collect();
                     let mut last = None;
                     for (opt, enabled) in &pairs {
-                        last = self.set_option(opt, *enabled);
+                        last = self.with_mode_change(|engine| engine.set_option(opt, *enabled));
                     }
                     self.with_engine(|engine| {
                         engine.persist_switch_options(&pairs);
@@ -8470,6 +9227,7 @@ impl ImeRuntimeSession {
         &self,
         package_key: &str,
         schema_id: Option<&str>,
+        raw_commit: &mut Option<std::ops::Range<usize>>,
     ) -> KeyProcessResult {
         let runtime = ImeRuntime::with_dirs(&self.dirs.user, &self.dirs.shared).with_ime_host();
         #[cfg(windows)]
@@ -8486,7 +9244,11 @@ impl ImeRuntimeSession {
                         return None;
                     }
                     let raw = engine.raw_input().filter(|raw| !raw.is_empty());
-                    engine.commit_composition().committed.or(raw)
+                    let committed = engine.commit_composition().committed;
+                    if committed.is_none() {
+                        *raw_commit = raw.as_ref().map(|raw| 0..raw.len());
+                    }
+                    committed.or(raw)
                 })
                 .flatten();
         });
@@ -8497,7 +9259,7 @@ impl ImeRuntimeSession {
                     if !PROCESS_RIME.using_libjd()
                         && self.current_schema().as_ref().map(|s| s.id.as_str()) != Some(id) =>
                 {
-                    self.select_schema(id).unwrap_or_else(|_| self.state())
+                    self.select_schema_now(id).unwrap_or_else(|_| self.state())
                 }
                 _ => self.state(),
             },
@@ -8515,7 +9277,11 @@ impl ImeRuntimeSession {
         KeyProcessResult { state, accepted }
     }
 
-    fn process_native_keys(&self, keys: &[(u32, u32)]) -> Option<KeyProcessResult> {
+    fn process_native_keys(
+        &self,
+        keys: &[(u32, u32)],
+        commits: &mut PredictionCommits,
+    ) -> Option<KeyProcessResult> {
         // Reading the policy and handling the key happen in one critical
         // section: a context that turns sensitive between the two would
         // otherwise still hand this key to librime.
@@ -8528,168 +9294,202 @@ impl ImeRuntimeSession {
         }
         self.with_engine_access_mode(!caps, caps, true, |engine, _, mode, ime_host, input| {
             key_batch::process_keys(keys, |keycode, mask| {
-                // TSF may pass an unshifted accept name from a declared binding.
-                let (keycode, mask) =
-                    if cfg!(windows) && mask != 0 && engine.has_declared_shortcut(keycode, mask) {
-                        (keycode, mask)
-                    } else {
-                        key_policy::normalize_key_for_modifiers(keycode, mask)
-                    };
-                let mask = rime_modifier_mask(mask) | (mask & RIME_MOD_LOCK);
-                let (policy, clear_composition) = self.policy.take_for_engine();
-                if clear_composition {
-                    engine.discard_composition();
+                use key_policy::{CandidateArrowAction, XK_DOWN, XK_LEFT, XK_RIGHT};
+                let navigation = mask & !RIME_MOD_LOCK == 0
+                    && (matches!(keycode, XK_LEFT | XK_RIGHT | XK_DOWN)
+                        || matches!(
+                            CandidateArrowAction::from_keycode(keycode),
+                            Some(
+                                CandidateArrowAction::PreviousCandidate
+                                    | CandidateArrowAction::NextCandidate
+                            )
+                        ));
+                let previous = navigation.then(|| engine.state());
+                let mut raw = None;
+                let result =
+                    self.process_native_key(engine, mode, ime_host, input, keycode, mask, &mut raw);
+                if mask & RIME_RELEASE_MASK == 0 {
+                    commits.navigated_native_candidates = previous.is_some_and(|state| {
+                        state.page == result.state.page
+                            && state.highlighted_candidate_index
+                                != result.state.highlighted_candidate_index
+                    });
                 }
-                if policy.composing {
-                    if cfg!(not(any(target_os = "android", target_os = "ios")))
-                        && !mode.switch_key.is_schema()
-                    {
-                        if let Some(mut intercepted) = self.intercept_custom_english_switch_key(
-                            engine,
-                            mode,
-                            keycode,
-                            mask,
-                            ime_host,
-                            input,
-                        ) {
-                            mode.switch_key.apply_to_state(&mut intercepted.state);
-                            return intercepted;
-                        }
-                    }
-                    let desktop_dictionary =
-                        cfg!(not(any(target_os = "android", target_os = "ios")))
-                            && mode.mode == english_mode::EnglishMode::Schema
-                            && keycode != 0xffe5;
-                    if desktop_dictionary
-                        && matches!(keycode, 0xffe1 | 0xffe2)
-                        && rime_modifier_mask(mask) & !(RIME_MOD_SHIFT | RIME_RELEASE_MASK) == 0
-                        && mode.is_english(engine)
-                        && mode
-                            .chinese_schema()
-                            .is_some_and(|schema| engine.shift_switch_disabled(schema, keycode))
-                    {
-                        return KeyProcessResult {
-                            state: engine.state(),
-                            accepted: false,
-                        };
-                    }
-                    if keycode == key_policy::XK_KP_DECIMAL
-                        && mask & !(RIME_MOD_LOCK | RIME_MOD_SHIFT) == 0
-                    {
-                        let current = engine.state();
-                        if current.preedit.is_empty() && current.candidates.is_empty() {
-                            return KeyProcessResult {
-                                state: current,
-                                accepted: false,
-                            };
-                        }
-                        let raw = engine.raw_input().filter(|raw| !raw.is_empty());
-                        let mut committed_state = engine.commit_composition();
-                        let mut text = committed_state
-                            .committed
-                            .take()
-                            .or(raw)
-                            .unwrap_or_default();
-                        text.push('.');
-                        committed_state.committed = Some(text);
-                        mode.switch_key.apply_to_state(&mut committed_state);
-                        return KeyProcessResult {
-                            state: committed_state,
-                            accepted: true,
-                        };
-                    }
-                    let before = engine.is_ascii_mode();
-                    let mut result = if mask & !RIME_MOD_LOCK == 0 {
-                        key_policy::CandidateArrowAction::from_keycode(keycode)
-                            .map(|action| {
-                                use key_policy::CandidateArrowAction::*;
-                                let state = engine.state();
-                                let Some(index) = key_policy::highlighted_candidate_index(&state)
-                                else {
-                                    return KeyProcessResult {
-                                        state,
-                                        accepted: false,
-                                    };
-                                };
-                                let state = match action {
-                                    PreviousCandidate if index > 0 => {
-                                        engine.highlight_candidate_on_page(index - 1)
-                                    }
-                                    NextCandidate if index + 1 < state.candidates.len() => {
-                                        engine.highlight_candidate_on_page(index + 1)
-                                    }
-                                    PreviousCandidate | NextCandidate
-                                        if (action == PreviousCandidate && state.page > 0)
-                                            || (action == NextCandidate && !state.is_last_page) =>
-                                    {
-                                        let backward = action == PreviousCandidate;
-                                        let page = engine.change_page(backward);
-                                        let target = if backward {
-                                            page.candidates.len().saturating_sub(1)
-                                        } else {
-                                            0
-                                        };
-                                        // Native paging may preserve the page-local offset.
-                                        if page.page != state.page
-                                            && page.committed.is_none()
-                                            && !page.candidates.is_empty()
-                                            && page.highlighted_candidate_index != target
-                                        {
-                                            engine.highlight_candidate_on_page(target)
-                                        } else {
-                                            page
-                                        }
-                                    }
-                                    PreviousPage if state.page > 0 => engine.change_page(true),
-                                    NextPage if !state.is_last_page => engine.change_page(false),
-                                    _ => state,
-                                };
-                                KeyProcessResult {
-                                    state,
-                                    accepted: true,
-                                }
-                            })
-                            .unwrap_or_else(|| engine.process_key_result(keycode, mask))
-                    } else {
-                        engine.process_key_result(keycode, mask)
-                    };
-                    if before != result.state.ascii_mode {
-                        self.context_ascii_mode.store(0, Ordering::Release);
-                    }
-                    // Mobile keyboards already select schemas themselves. Desktop
-                    // ascii_composer toggles become dictionary-mode switches only
-                    // when the user explicitly selected the schema preference.
-                    if desktop_dictionary {
-                        if let Err(error) = mode.reconcile_ascii_toggle(engine, before, &mut result)
-                        {
-                            crate::rt_log!(
-                                Level::Info,
-                                "error",
-                                "english_mode_switch",
-                                msg = error
-                            );
-                        }
-                    }
-                    if let Err(error) =
-                        self.apply_reset_switch_request(engine, ime_host, input, &mut result.state)
-                    {
-                        crate::rt_log!(Level::Info, "error", "schema_switch_reset", msg = error);
-                    }
-                    mode.switch_key.apply_to_state(&mut result.state);
-                    result
-                } else {
-                    // A sensitive context never reaches librime: no composition, no
-                    // candidates and nothing for the user dictionary to learn.
-                    let mut state = engine.state();
-                    mode.switch_key.apply_to_state(&mut state);
-                    KeyProcessResult {
-                        state,
-                        accepted: false,
-                    }
+                commits.step(&result.state, raw);
+                if !result.accepted
+                    && result.state.preedit.is_empty()
+                    && result.state.candidates.is_empty()
+                    && mask & RIME_RELEASE_MASK == 0
+                    && Self::is_prediction_edit_key(keycode)
+                {
+                    commits.edited_at = Some(commits.bytes);
                 }
+                result
             })
         })
         .flatten()
+    }
+
+    fn process_native_key(
+        &self,
+        engine: &dyn ImeBackend,
+        mode: &mut english_mode::EnglishModeController,
+        ime_host: bool,
+        input: Option<&global_input::InputState>,
+        keycode: u32,
+        mask: u32,
+        raw_commit: &mut Option<std::ops::Range<usize>>,
+    ) -> KeyProcessResult {
+        // TSF may pass an unshifted accept name from a declared binding.
+        let (keycode, mask) =
+            if cfg!(windows) && mask != 0 && engine.has_declared_shortcut(keycode, mask) {
+                (keycode, mask)
+            } else {
+                key_policy::normalize_key_for_modifiers(keycode, mask)
+            };
+        let mask = rime_modifier_mask(mask) | (mask & RIME_MOD_LOCK);
+        let (policy, clear_composition) = self.policy.take_for_engine();
+        if clear_composition {
+            engine.discard_composition();
+        }
+        if policy.composing {
+            if cfg!(not(any(target_os = "android", target_os = "ios")))
+                && !mode.switch_key.is_schema()
+            {
+                if let Some(mut intercepted) = self.intercept_custom_english_switch_key(
+                    engine, mode, keycode, mask, ime_host, input,
+                ) {
+                    mode.switch_key.apply_to_state(&mut intercepted.state);
+                    return intercepted;
+                }
+            }
+            let desktop_dictionary = cfg!(not(any(target_os = "android", target_os = "ios")))
+                && mode.mode == english_mode::EnglishMode::Schema
+                && keycode != 0xffe5;
+            if desktop_dictionary
+                && matches!(keycode, 0xffe1 | 0xffe2)
+                && rime_modifier_mask(mask) & !(RIME_MOD_SHIFT | RIME_RELEASE_MASK) == 0
+                && mode.is_english(engine)
+                && mode
+                    .chinese_schema()
+                    .is_some_and(|schema| engine.shift_switch_disabled(schema, keycode))
+            {
+                return KeyProcessResult {
+                    state: engine.state(),
+                    accepted: false,
+                };
+            }
+            if keycode == key_policy::XK_KP_DECIMAL && mask & !(RIME_MOD_LOCK | RIME_MOD_SHIFT) == 0
+            {
+                let current = engine.state();
+                if current.preedit.is_empty() && current.candidates.is_empty() {
+                    return KeyProcessResult {
+                        state: current,
+                        accepted: false,
+                    };
+                }
+                let raw = engine.raw_input().filter(|raw| !raw.is_empty());
+                let mut committed_state = engine.commit_composition();
+                if committed_state.committed.is_none() {
+                    *raw_commit = raw.as_ref().map(|raw| 0..raw.len());
+                }
+                let mut text = committed_state.committed.take().or(raw).unwrap_or_default();
+                text.push('.');
+                committed_state.committed = Some(text);
+                mode.switch_key.apply_to_state(&mut committed_state);
+                return KeyProcessResult {
+                    state: committed_state,
+                    accepted: true,
+                };
+            }
+            let before = engine.is_ascii_mode();
+            let mut result = if mask & !RIME_MOD_LOCK == 0 {
+                key_policy::CandidateArrowAction::from_keycode(keycode)
+                    .map(|action| {
+                        use key_policy::CandidateArrowAction::*;
+                        let state = engine.state();
+                        let Some(index) = key_policy::highlighted_candidate_index(&state) else {
+                            return KeyProcessResult {
+                                state,
+                                accepted: false,
+                            };
+                        };
+                        let state = match action {
+                            PreviousCandidate if index > 0 => {
+                                engine.highlight_candidate_on_page(index - 1)
+                            }
+                            NextCandidate if index + 1 < state.candidates.len() => {
+                                engine.highlight_candidate_on_page(index + 1)
+                            }
+                            PreviousCandidate | NextCandidate
+                                if (action == PreviousCandidate && state.page > 0)
+                                    || (action == NextCandidate && !state.is_last_page) =>
+                            {
+                                let backward = action == PreviousCandidate;
+                                let page = engine.change_page(backward);
+                                let target = if backward {
+                                    page.candidates.len().saturating_sub(1)
+                                } else {
+                                    0
+                                };
+                                // Native paging may preserve the page-local offset.
+                                if page.page != state.page
+                                    && page.committed.is_none()
+                                    && !page.candidates.is_empty()
+                                    && page.highlighted_candidate_index != target
+                                {
+                                    engine.highlight_candidate_on_page(target)
+                                } else {
+                                    page
+                                }
+                            }
+                            PreviousPage if state.page > 0 => engine.change_page(true),
+                            NextPage if !state.is_last_page => engine.change_page(false),
+                            _ => state,
+                        };
+                        KeyProcessResult {
+                            state,
+                            accepted: true,
+                        }
+                    })
+                    .unwrap_or_else(|| {
+                        let (result, raw) = engine.process_key_result_with_raw(keycode, mask);
+                        *raw_commit = raw;
+                        result
+                    })
+            } else {
+                let (result, raw) = engine.process_key_result_with_raw(keycode, mask);
+                *raw_commit = raw;
+                result
+            };
+            if before != result.state.ascii_mode {
+                self.context_ascii_mode.store(0, Ordering::Release);
+            }
+            // Mobile keyboards already select schemas themselves. Desktop
+            // ascii_composer toggles become dictionary-mode switches only
+            // when the user explicitly selected the schema preference.
+            if desktop_dictionary {
+                if let Err(error) = mode.reconcile_ascii_toggle(engine, before, &mut result) {
+                    crate::rt_log!(Level::Info, "error", "english_mode_switch", msg = error);
+                }
+            }
+            if let Err(error) =
+                self.apply_reset_switch_request(engine, ime_host, input, &mut result.state)
+            {
+                crate::rt_log!(Level::Info, "error", "schema_switch_reset", msg = error);
+            }
+            mode.switch_key.apply_to_state(&mut result.state);
+            result
+        } else {
+            // A sensitive context never reaches librime: no composition, no
+            // candidates and nothing for the user dictionary to learn.
+            let mut state = engine.state();
+            mode.switch_key.apply_to_state(&mut state);
+            KeyProcessResult {
+                state,
+                accepted: false,
+            }
+        }
     }
 
     fn trigger_custom_english_toggle(
@@ -8821,37 +9621,52 @@ impl ImeRuntimeSession {
 
     /// `Return` handling shared by every frontend, see [`RimeBackend::process_enter`].
     pub fn process_enter(&self) -> Option<KeyProcessResult> {
-        self.process_runtime_key(RuntimeKey::Enter)
+        self.observe(
+            |commits| {
+                self.dismiss_prediction();
+                self.process_composing_cloud_key(key_policy::XK_RETURN, 0, commits)
+                    .or_else(|| self.process_enter_now(commits))
+            },
+            |result| result.as_ref().map(|result| &result.state),
+        )
     }
 
-    fn process_enter_now(&self) -> Option<KeyProcessResult> {
+    fn process_enter_now(&self, commits: &mut PredictionCommits) -> Option<KeyProcessResult> {
         if !self.input_policy().composing {
             return Some(KeyProcessResult {
                 state: ImeState::empty(),
                 accepted: false,
             });
         }
-        if let Some(result) = self.process_package_key(key_policy::XK_RETURN, 0) {
+        let mut raw = None;
+        if let Some(result) = self.process_package_key(key_policy::XK_RETURN, 0, &mut raw) {
+            commits.step(&result.state, raw);
             return Some(result);
         }
-        self.with_engine_access_mode(true, false, true, |engine, policy, mode, ime_host, before| {
-            let mut result = if policy.composing {
-                let mut result = engine.process_enter();
-                if let Err(error) =
-                    self.apply_reset_switch_request(engine, ime_host, before, &mut result.state)
-                {
-                    crate::rt_log!(Level::Info, "error", "schema_switch_reset", msg = error);
-                }
+        self.with_engine_access_mode(
+            true,
+            false,
+            true,
+            |engine, policy, mode, ime_host, before| {
+                let mut result = if policy.composing {
+                    let (mut result, raw) = engine.process_enter_with_raw();
+                    if let Err(error) =
+                        self.apply_reset_switch_request(engine, ime_host, before, &mut result.state)
+                    {
+                        crate::rt_log!(Level::Info, "error", "schema_switch_reset", msg = error);
+                    }
+                    commits.step(&result.state, raw);
+                    result
+                } else {
+                    KeyProcessResult {
+                        state: engine.state(),
+                        accepted: false,
+                    }
+                };
+                mode.switch_key.apply_to_state(&mut result.state);
                 result
-            } else {
-                KeyProcessResult {
-                    state: engine.state(),
-                    accepted: false,
-                }
-            };
-            mode.switch_key.apply_to_state(&mut result.state);
-            result
-        })
+            },
+        )
     }
 
     /// What the current input context allows.
@@ -8870,10 +9685,24 @@ impl ImeRuntimeSession {
     /// context that turned sensitive while librime was down would come back as
     /// a composing one.
     pub fn set_input_policy(&self, policy: InputContextPolicy) -> Option<ImeState> {
-        self.policy.set(policy);
+        {
+            let mut pending = lock_ignore_poison(&self.pending);
+            if self.input_policy() != policy {
+                pending.prediction.clear();
+            } else if pending.prediction.settings.enabled
+                && pending.prediction.settings.composing
+                && self.prediction.has_provider()
+            {
+                pending.prediction.advance();
+            }
+            self.policy.set(policy);
+        }
         if !policy.composing {
             self.close_package_menu();
-        } else if let Some(state) = self.with_package_menu(|menu| menu.state()) {
+        } else if let Some(state) = self
+            .with_package_menu(|menu| menu.state())
+            .or_else(|| self.prediction_state())
+        {
             return Some(state);
         }
         self.with_engine_access_mode(false, false, false, |engine, policy, mode, _, _| {
@@ -8887,14 +9716,120 @@ impl ImeRuntimeSession {
         })
     }
 
+    fn select_prediction(&self, index: usize) -> Option<ImeState> {
+        let mut pending = lock_ignore_poison(&self.pending);
+        let state = pending.prediction.overlay.as_ref()?;
+        if state.candidates.get(index).is_none() {
+            return Some(state.clone());
+        }
+        let state = pending.prediction.overlay.take()?;
+        Self::commit_prediction(&mut pending.prediction, state, index)
+    }
+
+    fn commit_prediction(
+        context: &mut prediction::Context,
+        mut state: ImeState,
+        index: usize,
+    ) -> Option<ImeState> {
+        if index >= state.candidates.len() {
+            return None;
+        }
+        let candidate = state.candidates.swap_remove(index);
+        let mut state = Self::without_prediction(state);
+        if let (Some(count), Some(tail), Some(commit)) = (
+            candidate.delete_chars,
+            candidate.replace_tail,
+            candidate.commit_text,
+        ) {
+            if context.remove_tail(&tail, count) {
+                state.delete_before = count;
+                state.replace_original = Some(tail);
+                state.committed = Some(commit);
+            }
+        } else {
+            state.committed = Some(candidate.text);
+        }
+        Some(state)
+    }
+
+    fn select_composing_prediction(
+        &self,
+        index: usize,
+        commits: &mut PredictionCommits,
+    ) -> Option<ImeState> {
+        let (generation, overlay) = commits.composing.take()?;
+        let candidate = overlay.state.candidates.get(index)?;
+        self.with_engine_and_mode(|engine, policy, mode, _, _| {
+            let pending = lock_ignore_poison(&self.pending);
+            if pending.prediction.generation != generation
+                || !policy.composing
+                || !policy.learning
+                || engine.raw_input().as_deref() != Some(overlay.input.as_str())
+                || overlay.candidates_for(&engine.state()).is_none()
+            {
+                return None;
+            }
+            let mut state = engine.clear_composition();
+            state.committed = Some(candidate.text.clone());
+            mode.switch_key.apply_to_state(&mut state);
+            Some(state)
+        })
+        .flatten()
+    }
+
     pub fn select_candidate_on_page(&self, index: usize) -> Option<ImeState> {
-        if let Some(result) = self.decide_package_menu(|menu| {
-            menu.page_index(index).map_or(switcher_model::Decision::Stay, |index| menu.select(index))
-        }) {
+        self.observe(
+            |commits| self.select_candidate(index, false, commits),
+            Option::as_ref,
+        )
+    }
+
+    pub fn select_candidate_global(&self, index: usize) -> Option<ImeState> {
+        self.observe(
+            |commits| self.select_candidate(index, true, commits),
+            Option::as_ref,
+        )
+    }
+
+    fn select_candidate(
+        &self,
+        index: usize,
+        global: bool,
+        commits: &mut PredictionCommits,
+    ) -> Option<ImeState> {
+        // iOS uses page indices for cloud chips and global indices for expanded native candidates.
+        let select_cloud = !cfg!(target_os = "ios") || !global;
+        if select_cloud && commits.composing_candidate(index).is_some() {
+            commits.space = cfg!(target_os = "ios");
+            return self.select_composing_prediction(index, commits);
+        }
+        if select_cloud {
+            if let Some(state) = self.select_prediction(index) {
+                commits.space = cfg!(target_os = "ios");
+                return Some(state);
+            }
+        }
+        let mut raw = None;
+        if let Some(result) = self.decide_package_menu(
+            |menu| {
+                if global {
+                    menu.select(index)
+                } else {
+                    menu.page_index(index)
+                        .map_or(switcher_model::Decision::Stay, |index| menu.select(index))
+                }
+            },
+            &mut raw,
+        ) {
+            commits.step(&result.state, raw);
             return Some(result.state);
         }
         self.with_engine_and_mode(|engine, _, _, ime_host, before| {
-            let mut state = engine.select_candidate_on_page(index);
+            let mut state = if global {
+                engine.select_candidate_global(index)
+            } else {
+                engine.select_candidate_on_page(index)
+            };
             if let Err(error) =
                 self.apply_reset_switch_request(engine, ime_host, before, &mut state)
             {
@@ -8904,59 +9839,122 @@ impl ImeRuntimeSession {
         })
     }
 
-    pub fn highlight_candidate_on_page(&self, index: usize) -> Option<ImeState> {
-        if let Some(state) = self.with_package_menu(|menu| {
-            menu.highlight(index);
-            menu.state()
-        }) {
-            return Some(state);
+    /// Expanded panels use native global indices, which can overlap cloud page indices.
+    #[cfg(target_os = "android")]
+    pub fn select_native_candidate_global(&self, index: usize) -> Option<ImeState> {
+        self.observe(
+            |commits| {
+                commits.composing = None;
+                self.dismiss_prediction();
+                self.select_candidate(index, true, commits)
+            },
+            Option::as_ref,
+        )
+    }
+
+    /// A soft Space key can trigger an armed prediction before falling back to editor input.
+    #[cfg(target_os = "android")]
+    pub fn trigger_armed_prediction(&self) -> bool {
+        let mut pending = lock_ignore_poison(&self.pending);
+        let policy = self.input_policy();
+        let context = &mut pending.prediction;
+        if !policy.composing || !policy.learning || !self.prediction.has_provider() {
+            return false;
         }
-        self.with_engine(|engine| engine.highlight_candidate_on_page(index))
+        let Some(state) = context.armed.take() else {
+            return false;
+        };
+        self.prediction.request(&self.pending, context, &state, 0);
+        true
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn invalidate_prediction_context(&self) {
+        let mut pending = lock_ignore_poison(&self.pending);
+        self.prediction.cancel_queued(&self.pending);
+        pending.prediction.clear();
+    }
+
+    pub fn highlight_candidate_on_page(&self, index: usize) -> Option<ImeState> {
+        self.observe(
+            |_| {
+                {
+                    let mut pending = lock_ignore_poison(&self.pending);
+                    if let Some(state) = pending.prediction.overlay.as_mut() {
+                        if index < state.candidates.len() {
+                            state.highlighted_candidate_index = index;
+                        }
+                        return Some(state.clone());
+                    }
+                }
+                self.with_package_menu(|menu| {
+                    menu.highlight(index);
+                    menu.state()
+                })
+                .or_else(|| self.with_engine(|engine| engine.highlight_candidate_on_page(index)))
+            },
+            Option::as_ref,
+        )
     }
 
     pub fn candidate_is_user_phrase_on_page(&self, index: usize) -> Option<bool> {
-        if self.with_package_menu(|_| ()).is_some() {
+        if self.with_package_menu(|_| ()).is_some() || self.prediction_state().is_some() {
             return Some(false);
         }
         self.with_engine(|engine| engine.candidate_is_user_phrase_on_page(index))
     }
 
     pub fn delete_candidate_on_page_result(&self, index: usize) -> Option<(ImeState, bool)> {
-        if let Some(state) = self.with_package_menu(|menu| menu.state()) {
-            return Some((state, false));
-        }
-        self.with_engine(|engine| engine.delete_candidate_on_page_result(index))
-    }
-
-    pub fn select_candidate_global(&self, index: usize) -> Option<ImeState> {
-        if let Some(result) = self.decide_package_menu(|menu| menu.select(index)) {
-            return Some(result.state);
-        }
-        self.with_engine_and_mode(|engine, _, _, ime_host, before| {
-            let mut state = engine.select_candidate_global(index);
-            if let Err(error) =
-                self.apply_reset_switch_request(engine, ime_host, before, &mut state)
-            {
-                crate::rt_log!(Level::Info, "error", "schema_switch_reset", msg = error);
-            }
-            state
-        })
+        self.observe(
+            |_| {
+                self.with_package_menu(|menu| menu.state())
+                    .or_else(|| self.prediction_state())
+                    .map(|state| (state, false))
+                    .or_else(|| {
+                        self.with_engine(|engine| engine.delete_candidate_on_page_result(index))
+                    })
+            },
+            |result| result.as_ref().map(|(state, _)| state),
+        )
     }
 
     /// Commit whatever is being composed; the path a frontend takes when the
     /// input context ends and the composition must not be lost.
     pub fn commit_composition(&self) -> Option<ImeState> {
-        self.with_input_change(|engine| engine.commit_composition())
+        self.observe(
+            |_| {
+                self.dismiss_prediction()
+                    .or_else(|| self.with_input_change(|engine| engine.commit_composition()))
+            },
+            Option::as_ref,
+        )
     }
 
     /// Discard whatever is being composed; the path a frontend takes when the
     /// input context ends and the composition must not reach the client.
     pub fn clear_composition(&self) -> Option<ImeState> {
-        self.with_input_change(|engine| engine.clear_composition())
+        self.observe(
+            |_| {
+                self.dismiss_prediction()
+                    .or_else(|| self.with_input_change(|engine| engine.clear_composition()))
+            },
+            Option::as_ref,
+        )
     }
 
     pub fn commit_raw_input(&self) -> Option<ImeState> {
-        self.with_input_change(|engine| engine.commit_raw_input())
+        self.observe(
+            |commits| {
+                self.dismiss_prediction().or_else(|| {
+                    self.with_input_change(|engine| {
+                        let (state, raw) = engine.commit_raw_input_with_raw();
+                        commits.step(&state, raw);
+                        state
+                    })
+                })
+            },
+            Option::as_ref,
+        )
     }
 
     pub fn raw_input(&self) -> Option<String> {
@@ -8987,11 +9985,11 @@ impl ImeRuntimeSession {
     }
 
     fn capture_candidate_word_action(&self, index: usize, global: bool) -> Option<lua_action::LuaActionRequest> {
-        if self.with_package_menu(|_| ()).is_some() {
+        if self.with_package_menu(|_| ()).is_some() || self.prediction_state().is_some() {
             return None;
         }
         self.with_engine_access_mode(false, false, false, |engine, policy, _, _, _| {
-            if !policy.composing || !policy.learning {
+            if !policy.allows_candidate_word_actions() {
                 return None;
             }
             let state = engine.state();
@@ -9027,6 +10025,10 @@ impl ImeRuntimeSession {
         if let Some(candidates) = self.with_package_menu(|menu| menu.candidates(max_count)) {
             return Some(candidates);
         }
+        if let Some(mut state) = self.prediction_state() {
+            state.candidates.truncate(max_count);
+            return Some(state.candidates);
+        }
         self.with_engine(|engine| engine.all_candidates_limited(max_count))
     }
 
@@ -9050,11 +10052,20 @@ impl ImeRuntimeSession {
         package_key: &str,
         schema_id: &str,
     ) -> Option<KeyProcessResult> {
-        if schema_id.is_empty() || !self.can_use_mobile_package_switcher() {
-            return None;
-        }
-        self.close_package_menu();
-        Some(self.switch_package_selection(package_key, Some(schema_id)))
+        self.observe(
+            |commits| {
+                if schema_id.is_empty() || !self.can_use_mobile_package_switcher() {
+                    return None;
+                }
+                self.dismiss_prediction();
+                self.close_package_menu();
+                let mut raw = None;
+                let result = self.switch_package_selection(package_key, Some(schema_id), &mut raw);
+                commits.step(&result.state, raw);
+                Some(result)
+            },
+            |result| result.as_ref().map(|result| &result.state),
+        )
     }
 
     fn can_use_mobile_package_switcher(&self) -> bool {
@@ -9072,6 +10083,16 @@ impl ImeRuntimeSession {
     }
 
     pub fn select_schema(&self, schema_id: &str) -> Result<ImeState, String> {
+        self.observe(
+            |_| {
+                self.dismiss_prediction();
+                self.select_schema_now(schema_id)
+            },
+            |result| result.as_ref().ok(),
+        )
+    }
+
+    fn select_schema_now(&self, schema_id: &str) -> Result<ImeState, String> {
         self.close_package_menu();
         self.context_ascii_mode.store(0, Ordering::Release);
         self.with_engine_and_mode(|engine, _, mode, ime_host, before| {
@@ -9102,18 +10123,28 @@ impl ImeRuntimeSession {
     }
 
     pub fn change_page(&self, backward: bool) -> Option<ImeState> {
-        if let Some(state) = self.with_package_menu(|menu| {
-            menu.change_page(backward);
-            menu.state()
-        }) {
-            return Some(state);
-        }
-        self.with_input_change(|engine| engine.change_page(backward))
+        self.observe(
+            |_| {
+                self.with_package_menu(|menu| {
+                    menu.change_page(backward);
+                    menu.state()
+                })
+                .or_else(|| self.prediction_state())
+                .or_else(|| self.with_input_change(|engine| engine.change_page(backward)))
+            },
+            Option::as_ref,
+        )
     }
 
     pub fn reset(&self) -> Option<ImeState> {
-        lock_ignore_poison(&self.pending).armed_modifier_tap = None;
-        self.with_input_change(|engine| engine.reset())
+        self.observe(
+            |_| {
+                lock_ignore_poison(&self.pending).armed_modifier_tap = None;
+                let overlay = self.dismiss_prediction();
+                self.with_input_change(|engine| engine.reset()).or(overlay)
+            },
+            Option::as_ref,
+        )
     }
 
     pub fn is_ascii_mode(&self) -> bool {
@@ -9121,19 +10152,30 @@ impl ImeRuntimeSession {
     }
 
     pub fn set_ascii_mode(&self, enabled: bool) -> Option<ImeState> {
-        self.context_ascii_mode.store(0, Ordering::Release);
-        self.with_input_change(|engine| engine.set_ascii_mode(enabled))
+        self.observe(
+            |_| {
+                self.dismiss_prediction();
+                self.with_mode_change(|engine| engine.set_ascii_mode(enabled))
+            },
+            Option::as_ref,
+        )
     }
 
     /// Host conversion compartments are local to a context, until its next focus.
     pub fn set_context_ascii_mode(&self, enabled: Option<bool>) -> Option<ImeState> {
-        self.context_ascii_mode.store(
-            enabled.map_or(0, |enabled| 1 + u8::from(enabled)),
-            Ordering::Release,
-        );
-        self.with_engine(|engine| {
-            enabled.map_or_else(|| engine.state(), |enabled| engine.set_ascii_mode(enabled))
-        })
+        self.observe(
+            |_| {
+                self.dismiss_prediction();
+                self.context_ascii_mode.store(
+                    enabled.map_or(0, |enabled| 1 + u8::from(enabled)),
+                    Ordering::Release,
+                );
+                self.with_engine(|engine| {
+                    enabled.map_or_else(|| engine.state(), |enabled| engine.set_ascii_mode(enabled))
+                })
+            },
+            Option::as_ref,
+        )
     }
 
     /// Logical English mode, including a dictionary schema with ASCII off.
@@ -9148,14 +10190,20 @@ impl ImeRuntimeSession {
     /// Switch desktop input using the saved ASCII/dictionary preference.
     /// Mobile clients that manage schemas themselves keep using set_ascii_mode.
     pub fn set_english_mode(&self, enabled: bool) -> Result<ImeState, String> {
-        self.context_ascii_mode.store(0, Ordering::Release);
-        self.with_engine_and_mode(|engine, _, mode, ime_host, before| {
-            let mut state = mode.switch(engine, enabled)?;
-            self.apply_reset_switch_request(engine, ime_host, before, &mut state)?;
-            mode.switch_key.apply_to_state(&mut state);
-            Ok(state)
-        })
-        .ok_or_else(|| "Rime session is unavailable".to_string())?
+        self.observe(
+            |_| {
+                self.dismiss_prediction();
+                self.context_ascii_mode.store(0, Ordering::Release);
+                self.with_engine_and_mode(|engine, _, mode, ime_host, before| {
+                    let mut state = mode.switch(engine, enabled)?;
+                    self.apply_reset_switch_request(engine, ime_host, before, &mut state)?;
+                    mode.switch_key.apply_to_state(&mut state);
+                    Ok(state)
+                })
+                .ok_or_else(|| "Rime session is unavailable".to_string())?
+            },
+            |result| result.as_ref().ok(),
+        )
     }
 
     fn apply_reset_switch_request(
@@ -9183,8 +10231,21 @@ impl ImeRuntimeSession {
     }
 
     pub fn set_option(&self, option_name: &str, enabled: bool) -> Option<ImeState> {
+        self.observe(
+            |_| {
+                self.dismiss_prediction();
+                self.with_mode_change(|engine| engine.set_option(option_name, enabled))
+            },
+            Option::as_ref,
+        )
+    }
+
+    fn with_mode_change(
+        &self,
+        action: impl FnOnce(&dyn ImeBackend) -> ImeState,
+    ) -> Option<ImeState> {
         self.context_ascii_mode.store(0, Ordering::Release);
-        self.with_input_change(|engine| engine.set_option(option_name, enabled))
+        self.with_input_change(action)
     }
 
     /// What the linked librime can do natively, see [`EngineCapabilities`].
@@ -9645,10 +10706,14 @@ impl ImeRuntimeSession {
     }
 
     fn refresh_if_needed(&self, inner: &mut ImeRuntimeSessionInner) -> Result<(), String> {
-        Self::rebuild_engine(inner, &self.dirs.user)
+        Self::rebuild_engine(inner, &self.dirs.user, &self.pending)
     }
 
-    fn rebuild_engine(inner: &mut ImeRuntimeSessionInner, root: &Path) -> Result<(), String> {
+    fn rebuild_engine(
+        inner: &mut ImeRuntimeSessionInner,
+        root: &Path,
+        pending: &Mutex<PendingRuntimeInput>,
+    ) -> Result<(), String> {
         let current = PROCESS_RIME.generation.load(Ordering::SeqCst);
         if inner.generation == current && inner.engine.is_some() {
             return Ok(());
@@ -9667,6 +10732,14 @@ impl ImeRuntimeSession {
             let schema_root = PROCESS_RIME.schema_root(root);
             let mode = english_mode::read_english_mode(root);
             let switch_key = english_mode::read_english_switch_key(root);
+            let settings = PredictionSettings::read(root);
+            {
+                let mut pending = lock_ignore_poison(pending);
+                if pending.prediction.settings != settings {
+                    pending.prediction.clear();
+                    pending.prediction.settings = settings;
+                }
+            }
             let schemas = engine.list_schemas();
             inner
                 .english_mode

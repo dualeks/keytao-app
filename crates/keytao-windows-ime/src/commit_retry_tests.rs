@@ -371,6 +371,8 @@ fn queue(context: &ITfContext, state: &SharedState) {
         state,
         &ImeState {
             committed: Some("retry".into()),
+            prediction: false,
+            cloud_start: None,
             ..ImeState::empty()
         },
         &Cell::new(false),
@@ -435,6 +437,8 @@ fn multiline_commits_keep_the_full_utf16_text_and_end_in_the_same_session() {
         let (host, context, state) = fixture();
         let frame = ImeState {
             committed: Some(text.into()),
+            prediction: false,
+            cloud_start: None,
             ..ImeState::empty()
         };
         apply_ime_state(&context, 1, &state, frame, false, false, None).unwrap();
@@ -460,6 +464,8 @@ fn a_committed_composition_ends_before_new_input_is_cached() {
     let (host, context, state) = fixture();
     let frame = ImeState {
         committed: Some("甲\n乙😀".into()),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     apply_ime_state(&context, 1, &state, frame, false, false, None).unwrap();
@@ -467,6 +473,8 @@ fn a_committed_composition_ends_before_new_input_is_cached() {
     assert!(host.queued.borrow().is_empty());
     state.borrow_mut().ime_state = Some(ImeState {
         preedit: "new input".into(),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     });
     host.run_queued();
@@ -483,6 +491,8 @@ fn losing_thread_focus_preserves_the_synchronously_ended_commit() {
     let (host, context, state) = fixture();
     let frame = ImeState {
         committed: Some("甲\n乙😀".into()),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     apply_ime_state(&context, 1, &state, frame, false, false, None).unwrap();
@@ -501,6 +511,8 @@ fn a_written_commit_survives_a_later_selection_failure_without_retrying() {
     host.fail_selection.set(Some(1)); // Commit SetText succeeds; positioning its caret fails.
     let frame = ImeState {
         committed: Some("甲".into()),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     assert!(apply_ime_state(&context, 1, &state, frame, false, false, None).is_err());
@@ -517,6 +529,8 @@ fn a_committed_frame_is_not_replayed_when_its_following_preedit_cannot_start() {
     let frame = ImeState {
         committed: Some("甲".into()),
         preedit: "a".into(),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     assert!(apply_ime_state(&context, 1, &state, frame, false, false, None).is_err());
@@ -539,6 +553,8 @@ fn a_following_preedit_starts_after_the_old_composition_ends() {
     let frame = ImeState {
         committed: Some("甲\n乙😀".into()),
         preedit: "a".into(),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     apply_ime_state(&context, 1, &state, frame, false, false, None).unwrap();
@@ -561,6 +577,8 @@ fn a_deferred_preedit_never_overwrites_a_newer_input_frame() {
         let frame = ImeState {
             committed: Some("甲".into()),
             preedit: "a".into(),
+            prediction: false,
+            cloud_start: None,
             ..ImeState::empty()
         };
         apply_ime_state(&context, 1, &state, frame, false, false, None).unwrap();
@@ -570,6 +588,8 @@ fn a_deferred_preedit_never_overwrites_a_newer_input_frame() {
         }
         let newer = ImeState {
             preedit: "ab".into(),
+            prediction: false,
+            cloud_start: None,
             ..ImeState::empty()
         };
         if !run_pending_first {
@@ -593,6 +613,8 @@ fn a_commit_does_not_need_an_async_end_request() {
     host.fail_async_request.set(true);
     let frame = ImeState {
         committed: Some("甲\n乙😀".into()),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     apply_ime_state(&context, 1, &state, frame, false, false, None).unwrap();
@@ -631,6 +653,8 @@ fn a_failed_request_still_retries_a_commit_that_never_reached_the_document() {
     host.fail_start.set(Some(1));
     let frame = ImeState {
         committed: Some("甲".into()),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     assert!(apply_ime_state(&context, 1, &state, frame, false, false, None).is_err());
@@ -649,6 +673,8 @@ fn an_inline_async_failure_finishes_its_request_before_retrying_the_commit() {
     host.fail_start.set(Some(1));
     let frame = ImeState {
         committed: Some("甲".into()),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     assert!(apply_ime_state(&context, 1, &state, frame, false, true, None).is_err());
@@ -667,12 +693,16 @@ fn an_error_after_reentrant_focus_change_does_not_clear_the_new_input_state() {
         reset_input_for_focus_change(&reentered);
         reentered.borrow_mut().ime_state = Some(ImeState {
             preedit: "new input".into(),
+            prediction: false,
+            cloud_start: None,
             ..ImeState::empty()
         });
     }));
     host.fail_selection.set(Some(1));
     let frame = ImeState {
         committed: Some("old input".into()),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     assert!(apply_ime_state(&context, 1, &state, frame, false, false, None).is_err());
@@ -694,17 +724,23 @@ fn a_reentrant_get_range_cannot_insert_a_commit_or_preedit_into_the_old_editor()
             reset_input_for_focus_change(&reentered);
             reentered.borrow_mut().ime_state = Some(ImeState {
                 preedit: "new input".into(),
+                prediction: false,
+                cloud_start: None,
                 ..ImeState::empty()
             });
         }));
         let frame = if preedit {
             ImeState {
                 preedit: "old preedit".into(),
+                prediction: false,
+                cloud_start: None,
                 ..ImeState::empty()
             }
         } else {
             ImeState {
                 committed: Some("old commit".into()),
+                prediction: false,
+                cloud_start: None,
                 ..ImeState::empty()
             }
         };
@@ -739,6 +775,8 @@ fn a_failed_first_text_write_does_not_erase_the_original_selection() {
     host.fail_text.set(true);
     let frame = ImeState {
         committed: Some("new commit".into()),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     assert!(apply_ime_state(&context, 1, &state, frame, false, false, None).is_err());
@@ -759,6 +797,8 @@ fn a_failed_new_preedit_is_ended_and_cleared_instead_of_leaking_its_composition(
     host.fail_selection.set(Some(1));
     let frame = ImeState {
         preedit: "a".into(),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     assert!(apply_ime_state(&context, 1, &state, frame, false, false, None).is_err());
@@ -775,6 +815,8 @@ fn failed_end_and_terminate_keep_the_handle_until_a_due_end_retry_succeeds() {
     host.fail_terminate.set(true);
     let frame = ImeState {
         committed: Some("甲".into()),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     assert!(apply_ime_state(&context, 1, &state, frame, false, false, None).is_err());
@@ -798,6 +840,8 @@ fn failed_end_and_terminate_keep_the_handle_until_a_due_end_retry_succeeds() {
     );
     state.borrow_mut().ime_state = Some(ImeState {
         preedit: "new input".into(),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     });
     host.fail_end.set(false);
@@ -826,11 +870,15 @@ fn a_late_termination_from_a_failed_old_end_does_not_clear_new_input() {
     host.fail_terminate.set(true);
     let frame = ImeState {
         committed: Some("甲".into()),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     assert!(apply_ime_state(&context, 1, &state, frame, false, false, None).is_err());
     state.borrow_mut().ime_state = Some(ImeState {
         preedit: "new input".into(),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     });
     let sink = host.last_sink.borrow().clone().unwrap();
@@ -865,6 +913,8 @@ fn refused_sync_composition_end_queues_async_immediately_without_timer_backoff()
     state.borrow_mut().thread_mgr_flags = TF_TMF_UIELEMENTENABLEDONLY;
     let preedit = ImeState {
         preedit: "y".into(),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     apply_ime_state(&context, 1, &state, preedit, false, false, None).unwrap();
@@ -887,6 +937,8 @@ fn five_refused_ends_release_apply_and_clean_up_raw_preedit_on_next_write_sessio
     host.reject_overlapping_compositions.set(true);
     let preedit = ImeState {
         preedit: "y".into(),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     apply_ime_state(&context, 1, &state, preedit, false, false, None).unwrap();
@@ -907,6 +959,8 @@ fn five_refused_ends_release_apply_and_clean_up_raw_preedit_on_next_write_sessio
     host.fail_async_request.set(false);
     let next = ImeState {
         committed: Some("字".into()),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     };
     apply_ime_state(&context, 1, &state, next, false, false, None).unwrap();

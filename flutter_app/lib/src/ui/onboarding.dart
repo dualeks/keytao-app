@@ -10,6 +10,51 @@ import 'app_icons.dart';
 import 'scheme_page.dart';
 import 'widgets.dart';
 
+class AiSetupGuide extends StatelessWidget {
+  const AiSetupGuide({
+    super.key,
+    required this.controller,
+    required this.enablePrediction,
+    this.accessibility,
+  });
+
+  final AppController controller;
+  final VoidCallback? enablePrediction;
+  final Widget? accessibility;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = controller.aiEntitlement?.active == true;
+    final prediction = controller.cloudPredictionSettings?.enabled == true;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 6,
+      children: [
+        const Text('AI 完整使用引导'),
+        if (active)
+          const Text('✓ 登录并开通 AI 服务')
+        else
+          const Text('1. 在上方当前计划卡片登录或开启试用'),
+        if (prediction)
+          const Text('✓ 已开启云端联想')
+        else
+          ActionButton('2. 开启云端联想', onPress: enablePrediction),
+        if (accessibility case final permission?) ...[
+          const Text('3. 授予辅助功能权限'),
+          permission,
+          const Text('4. 在编辑器选中文字，按 ⌃⌥A 体验 AI 润色与翻译。'),
+        ] else
+          const Text('3. 在编辑器切换到 KeyTao，点击工具栏的 AI 按钮体验润色与翻译。'),
+        const FTextField(
+          label: Text('练习输入'),
+          hint: '在这里输入一句话，然后试用 AI 润色或翻译',
+          maxLines: 2,
+        ),
+      ],
+    );
+  }
+}
+
 class OnboardingPage extends StatefulWidget {
   const OnboardingPage({
     super.key,

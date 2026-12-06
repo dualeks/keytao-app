@@ -25,6 +25,7 @@ public enum KeyTaoCommandType {
     public static let edit = "edit"
     public static let panel = "panel"
     public static let floating = "floating"
+    public static let oneHanded = "oneHanded"
     public static let setting = "setting"
 }
 
@@ -1280,7 +1281,7 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
     private static let keyboardHeightScaleStep = 5
     private static let keyboardHeightScaleDefault = 100
     private static func normalizeToolbarButtons(_ buttons: [KeyTaoToolbarButtonSpec]) -> [KeyTaoToolbarButtonSpec] {
-        let builtInIDs: Set<String> = ["rime", "language", "editor", "clipboard", "emoji", "layout", "phrases"]
+        let builtInIDs: Set<String> = ["rime", "language", "ai", "editor", "clipboard", "emoji", "layout", "phrases"]
         var seen = Set<String>()
         var result: [KeyTaoToolbarButtonSpec] = []
         for button in buttons {
@@ -1333,10 +1334,14 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
 
     private static func normalizeToolbarActionOrder(_ value: [String]) -> [String] {
         var seen: Set<String> = []
-        return value.compactMap { raw in
+        var order: [String] = value.compactMap { raw in
             let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             return !id.isEmpty && id != excludedToolbarActionID && seen.insert(id).inserted ? id : nil
         }
+        if !order.isEmpty && !seen.contains("ai") {
+            order.insert("ai", at: min(2, order.count))
+        }
+        return order
     }
 
     public static let fallback = KeyTaoIOSImeConfig(

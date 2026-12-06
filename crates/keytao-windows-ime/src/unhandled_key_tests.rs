@@ -23,6 +23,8 @@ fn declined(state: ImeState) -> KeyProcessResult {
 fn preedit() -> ImeState {
     ImeState {
         preedit: "aa".into(),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     }
 }
@@ -32,7 +34,10 @@ fn candidates() -> ImeState {
         candidates: vec![Candidate {
             text: "甲".into(),
             comment: None,
+            ..Candidate::default()
         }],
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     }
 }
@@ -115,6 +120,8 @@ fn schema_handled_digits_and_full_width_commits_are_preserved() {
             accepted: true,
             state: ImeState {
                 committed: Some("甲".into()),
+                prediction: false,
+                cloud_start: None,
                 ..ImeState::empty()
             },
         },
@@ -122,6 +129,8 @@ fn schema_handled_digits_and_full_width_commits_are_preserved() {
             accepted: true,
             state: ImeState {
                 committed: Some("１".into()),
+                prediction: false,
+                cloud_start: None,
                 ..ImeState::empty()
             },
         },
@@ -168,6 +177,8 @@ fn ongoing_compositions_do_not_gain_a_raw_character() {
 fn declined_printable_key_follows_the_previous_composition_commit() {
     let mut result = declined(ImeState {
         committed: Some("甲".into()),
+        prediction: false,
+        cloud_start: None,
         ..ImeState::empty()
     });
     complete_unhandled_key('!' as u32, RIME_MOD_SHIFT, &mut result);

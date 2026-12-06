@@ -1,6 +1,7 @@
 import Cocoa
 import InputMethodKit
 import Carbon
+import ApplicationServices
 import CKeytaoCore
 import QuartzCore
 
@@ -20,17 +21,23 @@ private let chordModifiers: NSEvent.ModifierFlags = [.command, .control, .option
 /// macOS creates one controller per client context and routes key events here.
 final class KeyTaoInputController: IMKInputController {
 
+    private static let syntheticCorrectionEventTag: Int64 = 0x4B544352 // "KTCR"
+    private static var chromiumHostCache: [String: Bool] = [:]
     private static let controllers = NSHashTable<KeyTaoInputController>.weakObjects()
+    private static weak var focusedController: KeyTaoInputController?
+    private static weak var aiAssistantController: KeyTaoInputController?
     private static var keyHandlingDepth = 0
     private static var shuttingDown = false
 
     private var session: UnsafeMutableRawPointer?
     private var candidatePanel: CandidatePanel?
+    private static var aiAssistantPanel: AiAssistantPanel?
     private var modeIndicatorPanel: ModeIndicatorPanel?
     private var lastModifierFlags: NSEvent.ModifierFlags = []
     private var modifierTap = KeyTaoModifierTap()
     private var hasComposition = false
     private var isActive = false
+    private weak var activeClient: IMKTextInput?
     private var englishMode = false
     private var asciiMode = false
     private var chordComposer = false
@@ -43,6 +50,7 @@ final class KeyTaoInputController: IMKInputController {
     private var keyPanelQueries: PanelQueries?
     private var panelQueryRevision: UInt64 = 0
     private var reloadObserver: NSObjectProtocol?
+    private var stateObserver: NSObjectProtocol?
     private var deploymentObserver: NSObjectProtocol?
     private var showingDeploymentHint = false
     private var normalCandidateModel: KeyTaoPanelModel?
@@ -73,6 +81,8 @@ final class KeyTaoInputController: IMKInputController {
 
     // MARK: Lifecycle
 
+    static var canTerminateForRelaunch: Bool { keyHandlingDepth == 0 }
+
     static func prepareForShutdown() {
         shuttingDown = true
         for controller in controllers.allObjects {
@@ -100,6 +110,13 @@ final class KeyTaoInputController: IMKInputController {
         ) { [weak self] _ in
             self?.runtimeDidReload()
         }
+        stateObserver = NotificationCenter.default.addObserver(
+            forName: KeyTaoRuntime.stateDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.predictionDidArrive()
+        }
         deploymentObserver = NotificationCenter.default.addObserver(
             forName: KeyTaoRuntime.deploymentDidChangeNotification,
             object: nil,
@@ -114,6 +131,9 @@ final class KeyTaoInputController: IMKInputController {
         chordReleaseTimer?.invalidate()
         if let reloadObserver {
             NotificationCenter.default.removeObserver(reloadObserver)
+        }
+        if let stateObserver {
+            NotificationCenter.default.removeObserver(stateObserver)
         }
         if let deploymentObserver {
             NotificationCenter.default.removeObserver(deploymentObserver)
@@ -134,10 +154,13 @@ final class KeyTaoInputController: IMKInputController {
     }
 
     override func activateServer(_ sender: Any!) {
+        keytao_clear_prediction_context()
         invalidateInputContext()
         resetDeploymentInput()
         clearPendingChordReleases()
-        let client = sender as? IMKTextInput
+        let client = (sender as? IMKTextInput) ?? self.client()
+        Self.focusedController = self
+        activeClient = client
         isActive = true
         lastModifierFlags = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
         modifierTap.clear()
@@ -153,14 +176,18 @@ final class KeyTaoInputController: IMKInputController {
         let generation = invalidateInputContext()
         clearPendingChordReleases()
         isActive = false
+        if Self.focusedController === self { Self.focusedController = nil }
+        let client = (sender as? IMKTextInput) ?? activeClient
+        activeClient = nil
         resetDeploymentInput()
         // The composition belongs to the client that is going away, so it has to
         // be handed back before the session is dropped; otherwise the client
         // keeps underlined marked text nobody owns any more.
-        if hasComposition {
-            endComposition(commit: true, client: sender as? IMKTextInput)
+        if hasComposition || hasMarkedText || normalCandidateModel?.isPrediction == true {
+            endComposition(commit: true, client: client)
         }
         guard inputContextGeneration.isCurrent(generation) else { return }
+        keytao_clear_prediction_context()
         hideCandidates()
         hideModeIndicator()
         lastModifierFlags = []
@@ -195,6 +222,15 @@ final class KeyTaoInputController: IMKInputController {
         Self.keyHandlingDepth += 1
         defer { Self.keyHandlingDepth -= 1 }
         guard let event else { return false }
+        if event.type == .keyDown || event.type == .keyUp,
+           event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Self.syntheticCorrectionEventTag {
+            // Let our own inline-correction Backspaces pass directly to the host
+            // without clearing the freshly corrected prediction context.
+            return false
+        }
+        if isActive {
+            updatePredictionClient(sender as? IMKTextInput)
+        }
 
         let previousPanelQueries = keyPanelQueries
         let previousKeyTiming = keyTiming
@@ -226,6 +262,17 @@ final class KeyTaoInputController: IMKInputController {
             return state.accepted
         }
         guard event.type == .keyDown else { return false }
+        if AiAssistantPanel.isToggle(event) {
+            if !IsSecureEventInputEnabled(), let client = sender as? IMKTextInput {
+                modifierTap.clear()
+                if !event.isARepeat { toggleAiAssistant(client: client) }
+                return true
+            }
+        } else if Self.aiAssistantController === self, Self.aiAssistantPanel?.isVisible == true,
+                  !IsSecureEventInputEnabled(),
+                  Self.aiAssistantPanel?.handleShortcut(event) == true {
+            return true
+        }
         let generation = inputContextGeneration.current
         let deploymentTheme = deploymentKeyPressed(client: sender as? IMKTextInput)
         guard inputContextGeneration.isCurrent(generation) else { return false }
@@ -236,7 +283,16 @@ final class KeyTaoInputController: IMKInputController {
         let modifiers = rimeModifiers(from: event.modifierFlags)
         if modifiers & rimeModifierSuper != 0 {
             // Command chords are reserved by the window system; librime never
-            // binds them on macOS.
+            // binds them on macOS. Clear prediction context so Cmd+A/V/X/Z/Enter
+            // cannot leave stale history or late ghost suggestions behind.
+            if hasMarkedText && !hasComposition { commitComposition(sender) }
+            if !hasComposition {
+                keytao_clear_prediction_context()
+                if normalCandidateModel?.isPrediction == true {
+                    normalCandidateModel = nil
+                    hideCandidates()
+                }
+            }
             return false
         }
         guard !keytao_deployment_blocks_input() else {
@@ -253,15 +309,23 @@ final class KeyTaoInputController: IMKInputController {
             // Nothing librime can be told about this key. Handing it to the app
             // while marked text is still on screen would interleave the two, so
             // the composition is closed first.
-            if hasComposition {
+            if hasComposition || hasMarkedText || normalCandidateModel?.isPrediction == true {
                 commitComposition(sender)
             }
             return false
         }
         // The key set lives in keytao-core::key_policy, not here. The cached
-        // flag only skips the call in the case the shared rule already answers
-        // "never bypass while something is composing".
+        // flag skips the call only during real composition. Core routes
+        // prediction keys even while the placeholder owns marked text.
         if !hasComposition, keytao_key_policy_should_bypass(session, keyval, modifiers) {
+            if hasMarkedText { commitComposition(sender) }
+            // Bypassed submit/edit/navigation keys (Enter, Backspace, Delete,
+            // Escape, Tab, arrows, Home/End/PageUp/PageDown) change or leave
+            // the committed tail, so clear cached prediction history and cancel
+            // any in-flight request before it can pop up a stale card.
+            if Self.clearsPredictionContextOnBypass(keyval) {
+                keytao_clear_prediction_context()
+            }
             return false
         }
 
@@ -274,7 +338,8 @@ final class KeyTaoInputController: IMKInputController {
             : keytao_session_process_key_with_panel_json(
                 session, keyval, modifiers,
                 candidatePanel?.isVisible == true
-                    && (!theme.ui.hideCandidatePanel || normalCandidateModel?.isPackageSwitcher == true),
+                    && (!theme.ui.hideCandidatePanel || normalCandidateModel?.isPackageSwitcher == true
+                        || normalCandidateModel?.isPrediction == true),
                 theme.panel.orientation == .vertical
             )
         let decodeStarted = recordsTiming ? DispatchTime.now().uptimeNanoseconds : 0
@@ -356,15 +421,16 @@ final class KeyTaoInputController: IMKInputController {
     // MARK: Commit / cancel
 
     override func commitComposition(_ sender: Any!) {
+        let shouldEndComposition = hasComposition || hasMarkedText || normalCandidateModel?.isPrediction == true
         let generation = invalidateInputContext()
         resetDeploymentInput()
         clearPendingChordReleases()
-        guard hasComposition else {
+        guard shouldEndComposition else {
             hideCandidates()
             hideModeIndicator()
             return
         }
-        endComposition(commit: true, client: sender as? IMKTextInput)
+        endComposition(commit: true, client: (sender as? IMKTextInput) ?? activeClient)
         guard inputContextGeneration.isCurrent(generation) else { return }
         hideCandidates()
         hideModeIndicator()
@@ -402,8 +468,8 @@ final class KeyTaoInputController: IMKInputController {
             if let state = KeyTaoImeState.consuming(keytao_session_clear_composition_json(session)) {
                 englishMode = state.englishMode
             }
-            clearMarkedText(client: client)
         }
+        if hasComposition || hasMarkedText { clearMarkedText(client: client) }
     }
 
     // MARK: State application
@@ -418,30 +484,38 @@ final class KeyTaoInputController: IMKInputController {
         if didCommit {
             invalidatePanelQueries()
             inputContextGeneration.prepareForCommit(hasComposition: state.hasComposition)
-            if hasMarkedText {
+            if state.deleteBefore > 0 {
                 guard inputContextGeneration.perform(generation, {
-                    clearMarkedText(client: client, preserveCursorRect: true)
+                    defer { invalidatePanelQueries() }
+                    measureKeyStage(\.clientIPC) {
+                        if !applyCorrection(state, to: client, generation: generation) {
+                            keytao_clear_prediction_context()
+                        }
+                    }
+                }) else { return }
+            } else {
+                if hasMarkedText {
+                    guard inputContextGeneration.perform(generation, {
+                        clearMarkedText(client: client, preserveCursorRect: true)
+                    }) else { return }
+                }
+                guard inputContextGeneration.perform(generation, {
+                    defer { invalidatePanelQueries() }
+                    measureKeyStage(\.clientIPC) {
+                        client?.insertText(state.committed, replacementRange: NSRange(location: NSNotFound, length: 0))
+                    }
                 }) else { return }
             }
-            guard inputContextGeneration.perform(generation, {
-                defer { invalidatePanelQueries() }
-                measureKeyStage(\.clientIPC) {
-                    _ = client?.insertText(
-                        state.committed,
-                        replacementRange: NSRange(location: NSNotFound, length: 0)
-                    )
-                }
-            }) else { return }
         }
 
         // Publish ownership before the host call, so a reentrant commit/cancel
         // sees the composition being installed and can end it immediately.
         hasComposition = state.hasComposition
-        if hasComposition, !hasMarkedText {
+        if (hasComposition || state.hasPredictionCandidates), !hasMarkedText {
             // Some clients return invalid caret geometry once marked text is installed.
             invalidatePanelQueries()
             let rect = measureKeyStage(\.clientIPC) {
-                cursorRect(for: client, refreshAnchor: didCommit)
+                cursorRect(for: client, refreshAnchor: didCommit, installingMarkedText: true)
             }
             guard rect != nil, inputContextGeneration.isCurrent(generation) else { return }
         }
@@ -490,13 +564,17 @@ final class KeyTaoInputController: IMKInputController {
     }
 
     private func updateMarkedText(_ state: KeyTaoImeState, client: IMKTextInput?, theme: ImeTheme) {
-        let selectedRange = !hasMarkedText && state.hasComposition && state.preedit.isEmpty
+        let generation = inputContextGeneration.current
+        let needsInsertionRange = state.hasPredictionCandidates || (state.hasComposition && state.preedit.isEmpty)
+        let selectedRange = !hasMarkedText && needsInsertionRange
             ? measureKeyStage(\.clientIPC) { client?.selectedRange() ?? NSRange(location: NSNotFound, length: 0) }
             : NSRange(location: NSNotFound, length: 0)
+        guard inputContextGeneration.isCurrent(generation) else { return }
         let decision = KeyTaoMarkedTextPolicy.decide(
             preedit: state.preedit,
             commitPreview: state.commitPreview,
             hasComposition: state.hasComposition,
+            hasPredictionCandidates: state.hasPredictionCandidates,
             isPackageSwitcher: state.isPackageSwitcher,
             embeddedComposition: theme.ui.effectiveEmbeddedComposition,
             hideCandidatePanel: theme.ui.hideCandidatePanel,
@@ -593,6 +671,9 @@ final class KeyTaoInputController: IMKInputController {
     private func panelModel(for state: KeyTaoImeState, theme: ImeTheme) -> KeyTaoPanelModel {
         var model = state.candidatePanel
         model.isPackageSwitcher = state.isPackageSwitcher
+        model.isPrediction = state.prediction
+        model.cloudStart = state.cloudStart
+        model.cloudFocused = state.cloudFocused
         model.schemaID = state.schemaId
         if theme.ui.effectiveEmbeddedComposition || state.preedit.isEmpty {
             model.preedit = nil
@@ -610,16 +691,269 @@ final class KeyTaoInputController: IMKInputController {
         return model
     }
 
+    private static func clearsPredictionContextOnBypass(_ keyval: UInt32) -> Bool {
+        switch keyval {
+        case rimeKeyReturn, rimeKeyKeypadEnter, 0xff08, 0xff09, 0xff1b, 0xffff, 0xff50...0xff57:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isChromiumOrElectronHost(_ host: NSRunningApplication?, bundleID: String?) -> Bool {
+        if let bundleID, let cached = chromiumHostCache[bundleID] {
+            return cached
+        }
+        var detected = false
+        if let bundleID {
+            let lower = bundleID.lowercased()
+            if lower.contains("chrome") || lower.contains("chromium") || lower.contains("electron")
+                || lower.contains("vscode") || lower.contains("cursor") || lower.contains("slack")
+                || lower.contains("discord") || lower.contains("notion") || lower.contains("brave")
+                || lower.contains("edge") || lower.contains("vivaldi") || lower.contains("arc")
+                || lower.contains("upcomputer") || lower.contains("todesktop") || lower.contains("lark")
+                || lower.contains("feishu")
+            {
+                detected = true
+            }
+        }
+        if !detected, let bundleURL = host?.bundleURL {
+            let frameworks = bundleURL.appendingPathComponent("Contents/Frameworks")
+            let markers = [
+                "Electron Framework.framework",
+                "Chromium Embedded Framework.framework",
+                "Google Chrome Framework.framework",
+                "Microsoft Edge Framework.framework",
+                "Brave Browser Framework.framework",
+                "Arc Framework.framework",
+                "Vivaldi Framework.framework",
+            ]
+            for marker in markers {
+                if FileManager.default.fileExists(atPath: frameworks.appendingPathComponent(marker).path) {
+                    detected = true
+                    break
+                }
+            }
+        }
+        if let bundleID {
+            chromiumHostCache[bundleID] = detected
+        }
+        return detected
+    }
+
+    private static func logCorrectionEvent(
+        bundle: String,
+        chromium: Bool,
+        postAccess: Bool,
+        marked: NSRange,
+        selection: NSRange,
+        reqLen: Int,
+        path: String
+    ) {
+        guard keytao_log_enabled(1) else { return }
+        let logURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/keytao/log/inline-correction.jsonl")
+        let entry = "{\"ts\":\(Int(Date().timeIntervalSince1970)),\"bundle\":\"\(bundle)\",\"chromium\":\(chromium),\"postAccess\":\(postAccess),\"markedLoc\":\(marked.location == NSNotFound ? -1 : marked.location),\"markedLen\":\(marked.length),\"selLoc\":\(selection.location == NSNotFound ? -1 : selection.location),\"selLen\":\(selection.length),\"reqLen\":\(reqLen),\"path\":\"\(path)\"}\n"
+        guard let data = entry.data(using: .utf8) else { return }
+        if FileManager.default.fileExists(atPath: logURL.path),
+           let handle = try? FileHandle(forWritingTo: logURL) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+            try? handle.close()
+        } else {
+            try? FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: logURL)
+        }
+    }
+
+    private func applyCorrection(_ state: KeyTaoImeState, to client: IMKTextInput?, generation: UInt64) -> Bool {
+        guard let client else { return false }
+        let length = state.replaceOriginal?.utf16.count ?? state.deleteBefore
+        let marked = hasMarkedText ? client.markedRange() : NSRange(location: NSNotFound, length: 0)
+        let host = NSWorkspace.shared.frontmostApplication
+        let clientBundle = client.bundleIdentifier() ?? host?.bundleIdentifier ?? ""
+        let isChromium = Self.isChromiumOrElectronHost(host, bundleID: clientBundle)
+        let postAccess = CGPreflightPostEventAccess()
+
+        // In Chromium/Electron rich-text editors (Lexical/ProseMirror/TipTap/Slack/
+        // Notion/Up.computer), IMKit `insertText(_:replacementRange:)` with a non-
+        // NSNotFound range either appends when composing or wipes the entire
+        // paragraph when non-composing. Use real Backspace keystrokes + plain
+        // `insertText` when PostEvent access is granted, and never run destructive
+        // `replacementRange` on Chromium/Electron hosts.
+        if isChromium {
+            if hasMarkedText {
+                clearMarkedText(client: client, preserveCursorRect: true)
+                guard inputContextGeneration.isCurrent(generation) else { return false }
+            }
+            let selection = client.selectedRange()
+            guard state.deleteBefore <= 24,
+                  let host,
+                  host.bundleIdentifier == nil || clientBundle.isEmpty || host.bundleIdentifier == clientBundle
+            else {
+                Self.logCorrectionEvent(bundle: clientBundle, chromium: true, postAccess: postAccess,
+                                        marked: marked, selection: selection, reqLen: length, path: "chromium_guard_skip")
+                return false
+            }
+            if !postAccess {
+                AccessibilityPermissionHelper.shared.correctionNeedsAccess()
+                Self.logCorrectionEvent(bundle: clientBundle, chromium: true, postAccess: false,
+                                        marked: marked, selection: selection, reqLen: length, path: "chromium_need_permission")
+                return false
+            }
+            guard inputContextGeneration.isCurrent(generation),
+                  Self.postHostKey(kVK_Delete, count: state.deleteBefore, to: host) else { return false }
+            let committed = state.committed
+            Self.logCorrectionEvent(bundle: clientBundle, chromium: true, postAccess: true,
+                                    marked: marked, selection: selection, reqLen: length, path: "chromium_backspace_insert")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.020) { [weak self, weak client] in
+                guard let self, let client, self.inputContextGeneration.isCurrent(generation) else { return }
+                client.insertText(committed, replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+            return true
+        }
+
+        // Native macOS AppKit / WebKit path: verify before clearing placeholder,
+        // clear marked text, then replace the exact range atomically.
+        var preVerifiedRange: NSRange?
+        if hasMarkedText, let atomic = InlineCorrection.atomicRange(before: marked, length: length) {
+            let resolved = InlineCorrection.resolveReplacement(
+                verifyRange: atomic.verify,
+                replaceRange: atomic.verify,
+                expected: state.replaceOriginal
+            ) { range in
+                client.attributedSubstring(from: range)?.string
+            }
+            guard inputContextGeneration.isCurrent(generation) else { return false }
+            if let verified = resolved {
+                preVerifiedRange = verified
+            } else {
+                clearMarkedText(client: client, preserveCursorRect: true)
+                Self.logCorrectionEvent(bundle: clientBundle, chromium: false, postAccess: postAccess,
+                                        marked: marked, selection: NSRange(location: NSNotFound, length: 0),
+                                        reqLen: length, path: "native_marked_mismatch")
+                return false
+            }
+        }
+
+        if hasMarkedText {
+            clearMarkedText(client: client, preserveCursorRect: true)
+            guard inputContextGeneration.isCurrent(generation) else { return false }
+        }
+
+        if let replaceRange = preVerifiedRange {
+            client.insertText(state.committed, replacementRange: replaceRange)
+            Self.logCorrectionEvent(bundle: clientBundle, chromium: false, postAccess: postAccess,
+                                    marked: marked, selection: replaceRange, reqLen: length, path: "native_marked_replace")
+            return true
+        }
+
+        let selection = client.selectedRange()
+        if let range = InlineCorrection.range(before: selection, length: length) {
+            let resolved = InlineCorrection.resolveReplacement(
+                verifyRange: range,
+                replaceRange: range,
+                expected: state.replaceOriginal
+            ) { probe in
+                client.attributedSubstring(from: probe)?.string
+            }
+            guard inputContextGeneration.isCurrent(generation) else { return false }
+            if let replaceRange = resolved {
+                client.insertText(state.committed, replacementRange: replaceRange)
+                Self.logCorrectionEvent(bundle: clientBundle, chromium: false, postAccess: postAccess,
+                                        marked: marked, selection: selection, reqLen: length, path: "native_sel_replace")
+                return true
+            }
+            Self.logCorrectionEvent(bundle: clientBundle, chromium: false, postAccess: postAccess,
+                                    marked: marked, selection: selection, reqLen: length, path: "native_sel_mismatch")
+            return false
+        }
+
+        let canFallback = selection.length == 0
+            && (selection.location == NSNotFound || selection.location < length)
+            && state.deleteBefore <= 24
+            && (state.replaceOriginal.map({ $0.count == state.deleteBefore }) ?? true)
+        guard canFallback,
+              let host,
+              let bundle = host.bundleIdentifier, bundle == client.bundleIdentifier(),
+              postAccess,
+              let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: false),
+              inputContextGeneration.isCurrent(generation) else {
+            Self.logCorrectionEvent(bundle: clientBundle, chromium: false, postAccess: postAccess,
+                                    marked: marked, selection: selection, reqLen: length, path: "native_skipped")
+            return false
+        }
+        down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticCorrectionEventTag)
+        up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticCorrectionEventTag)
+        for _ in 0..<state.deleteBefore {
+            down.postToPid(host.processIdentifier)
+            up.postToPid(host.processIdentifier)
+        }
+        let committed = state.committed
+        Self.logCorrectionEvent(bundle: clientBundle, chromium: false, postAccess: true,
+                                marked: marked, selection: selection, reqLen: length, path: "native_backspace_insert")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.020) { [weak self, weak client] in
+            guard let self, let client, self.inputContextGeneration.isCurrent(generation) else { return }
+            client.insertText(committed, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        return true
+    }
+
     private func showCandidates(_ model: KeyTaoPanelModel, client: IMKTextInput?, theme: ImeTheme) {
         let generation = inputContextGeneration.current
-        guard isActive, !theme.ui.hideCandidatePanel || model.isPackageSwitcher || showingDeploymentHint else {
+        guard isActive,
+              !theme.ui.hideCandidatePanel || model.isPackageSwitcher || model.isPrediction || showingDeploymentHint else {
             hideCandidates()
             return
         }
         guard let windowLevel = measureKeyStage(\.clientIPC, { panelLevel(for: client) }),
               inputContextGeneration.isCurrent(generation), isActive else { return }
-        guard let rect = measureKeyStage(\.clientIPC, { cursorRect(for: client) }),
-              inputContextGeneration.isCurrent(generation), isActive else { return }
+        let selectedCorrection = model.isPrediction
+            ? model.candidates.first(where: { $0.selected && $0.replace != nil })
+            : nil
+        let correction = selectedCorrection ?? (model.isPrediction ? model.candidates.first : nil)
+        let preferAboveAnchor = correction?.replace != nil
+        var staleCorrection = false
+        let anchor: NSRect? = measureKeyStage(\.clientIPC) {
+            let caret = cursorRect(for: client)
+            if let client, let wrong = correction?.replace, let tail = correction?.replaceTail {
+                let cursor = hasMarkedText ? client.markedRange().location : client.selectedRange().location
+                if let tailRange = InlineCorrection.range(before: NSRange(location: cursor, length: 0),
+                                                          length: tail.utf16.count) {
+                    let liveTail = client.attributedSubstring(from: tailRange)?.string
+                    if !InlineCorrection.matches(actual: liveTail, expected: tail) {
+                        staleCorrection = true
+                        return nil
+                    }
+                    var actualRange = NSRange(location: NSNotFound, length: 0)
+                    let word = NSRange(location: tailRange.location, length: wrong.utf16.count)
+                    let rect = client.firstRect(forCharacterRange: word, actualRange: &actualRange)
+                    if let normalized = normalizeTextInputRect(rect),
+                       actualRange.location == word.location
+                        || (caret.map { normalized.minX < $0.minX - 2 } ?? false) {
+                        return normalized
+                    }
+                }
+                // Fallback when Electron/Chromium returns caret X or zero rect for
+                // earlier character ranges: shift left by the estimated tail width
+                // so the correction card still floats directly above the wrong word.
+                if let caret, caret.isUsableTextInputRect {
+                    let shift = InlineCorrection.estimatedAdvance(of: tail, lineHeight: caret.height)
+                    let wordWidth = InlineCorrection.estimatedAdvance(of: wrong, lineHeight: caret.height)
+                    return NSRect(x: caret.minX - shift, y: caret.minY, width: wordWidth, height: caret.height)
+                }
+            }
+            return caret
+        }
+        if staleCorrection {
+            if hasMarkedText && !hasComposition { clearMarkedText(client: client) }
+            keytao_clear_prediction_context()
+            normalCandidateModel = nil
+            hideCandidates()
+            return
+        }
+        guard let rect = anchor, inputContextGeneration.isCurrent(generation), isActive else { return }
         let panel = candidatePanel ?? CandidatePanel()
         candidatePanel = panel
 
@@ -641,7 +975,8 @@ final class KeyTaoInputController: IMKInputController {
         }
 
         measureKeyStage(\.panelUpdate) {
-            panel.update(model: model, theme: theme, windowLevel: windowLevel, near: rect)
+            panel.update(model: model, theme: theme, windowLevel: windowLevel, near: rect,
+                         preferAboveAnchor: preferAboveAnchor)
         }
     }
 
@@ -759,11 +1094,15 @@ final class KeyTaoInputController: IMKInputController {
         apply(state, to: client)
     }
 
-    private func cursorRect(for client: IMKTextInput?, refreshAnchor: Bool = false) -> NSRect? {
+    private func cursorRect(for client: IMKTextInput?, refreshAnchor: Bool = false,
+                            installingMarkedText: Bool = false) -> NSRect? {
         let queries = panelQueries(for: client)
         if let rect = queries?.caret { return rect }
         let revision = panelQueryRevision
-        let rect = inputContextGeneration.cursorRect(isComposing: hasComposition, refreshAnchor: refreshAnchor) {
+        let rect = inputContextGeneration.cursorRect(
+            isComposing: hasComposition || hasMarkedText || installingMarkedText,
+            refreshAnchor: refreshAnchor
+        ) {
             let rect = resolveCursorRect(for: client)
             // A synchronous client callback may have moved on to another composition.
             return panelQueryRevision == revision ? rect : nil
@@ -883,6 +1222,30 @@ final class KeyTaoInputController: IMKInputController {
         apply(state, to: client())
     }
 
+    private func predictionDidArrive() {
+        guard !Self.shuttingDown, isActive, Self.focusedController === self, let session else { return }
+        let generation = inputContextGeneration.current
+        let client = client()
+        guard inputContextGeneration.isCurrent(generation), Self.focusedController === self,
+              !updatePredictionClient(client), let client,
+              let state = KeyTaoImeState.consuming(keytao_session_state_json(session)) else { return }
+        apply(state, to: client)
+    }
+
+    @discardableResult
+    private func updatePredictionClient(_ client: IMKTextInput?) -> Bool {
+        guard activeClient !== client else { return false }
+        let previousClient = activeClient
+        activeClient = client
+        keytao_clear_prediction_context()
+        if normalCandidateModel?.isPrediction == true || (hasMarkedText && !hasComposition) {
+            normalCandidateModel = nil
+            hideCandidates()
+            clearMarkedText(client: previousClient)
+        }
+        return true
+    }
+
     private func refreshSessionState(from client: IMKTextInput?) {
         guard let session = ensureSession() else {
             if KeyTaoRuntime.shared.deploymentHint != nil {
@@ -939,8 +1302,190 @@ final class KeyTaoInputController: IMKInputController {
 
     // MARK: Input menu
 
+    private enum AiSource {
+        case selection(NSRange)
+        case beforeCursor(NSRange, characterCount: Int)
+
+        var range: NSRange {
+            switch self {
+            case .selection(let range), .beforeCursor(let range, _): return range
+            }
+        }
+    }
+
+    private static func postHostKey(_ key: Int, count: Int, to host: NSRunningApplication) -> Bool {
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: false) else { return false }
+        for event in [down, up] {
+            event.flags = []
+            event.setIntegerValueField(.eventSourceUserData, value: syntheticCorrectionEventTag)
+        }
+        for _ in 0..<count {
+            down.postToPid(host.processIdentifier)
+            up.postToPid(host.processIdentifier)
+        }
+        return true
+    }
+
+    private static func aiSubstring(_ range: NSRange, client: IMKTextInput) -> String? {
+        if let modernClient = client as? NSTextInputClient {
+            var actual = NSRange(location: NSNotFound, length: 0)
+            if let text = modernClient.attributedSubstring(forProposedRange: range, actualRange: &actual),
+               actual == range, text.length == range.length {
+                return text.string
+            }
+        }
+        guard let text = client.attributedSubstring(from: range), text.length == range.length else { return nil }
+        return text.string
+    }
+
+    private static func aiSource(client: IMKTextInput, selection: NSRange) -> (String, AiSource?) {
+        guard selection.location != NSNotFound else { return ("", nil) }
+        if selection.length > 0 {
+            guard let text = aiSubstring(selection, client: client) else { return ("", nil) }
+            return (text, .selection(selection))
+        }
+        let length = min(160, selection.location)
+        guard length > 0 else { return ("", nil) }
+        let range = NSRange(location: selection.location - length, length: length)
+        guard let context = aiSubstring(range, client: client) else { return ("", nil) }
+        let candidate = context[...]
+        let boundaries = "。！？!?；;."
+        let contentEnd = candidate.lastIndex(where: { !$0.isWhitespace && !boundaries.contains($0) })
+        let lineBreak = candidate.lastIndex(where: { $0.isNewline })
+        let sentenceBreak = contentEnd.flatMap { end in
+            candidate[..<end].lastIndex(where: { boundaries.contains($0) })
+        }
+        let start = [lineBreak, sentenceBreak].compactMap { $0 }.max()
+        let suffix = start.map { candidate[candidate.index(after: $0)...] } ?? candidate
+        let text = String(suffix.drop(while: { $0.isWhitespace }))
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return ("", nil) }
+        let sourceRange = NSRange(location: selection.location - text.utf16.count, length: text.utf16.count)
+        return (text, .beforeCursor(sourceRange, characterCount: text.count))
+    }
+
+    private func toggleAiAssistant(client: IMKTextInput) {
+        guard !IsSecureEventInputEnabled(), Self.aiAssistantPanel?.isApplying != true else { return }
+        if let panel = Self.aiAssistantPanel, panel.isVisible {
+            panel.dismiss()
+            return
+        }
+        guard let host = NSWorkspace.shared.frontmostApplication,
+              host.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              client.bundleIdentifier() == host.bundleIdentifier else { return }
+        if hasComposition || hasMarkedText || normalCandidateModel?.isPrediction == true {
+            commitComposition(client)
+        }
+        guard isActive, activeClient === client, !hasMarkedText else { return }
+        let selection = client.selectedRange()
+        let (text, source) = Self.aiSource(client: client, selection: selection)
+        let panel = Self.aiAssistantPanel ?? AiAssistantPanel()
+        Self.aiAssistantPanel = panel
+        Self.aiAssistantController = self
+        panel.show(text: text, canReplace: source != nil, canInsert: true,
+                   theme: ImeThemeManager.shared.theme(), near: cursorRect(for: client) ?? .zero) {
+            [weak self, weak client] result, replacing, wasKey, completion in
+            guard let self, let client else {
+                completion("原输入框已关闭。")
+                return
+            }
+            if wasKey { host.activate(options: []) }
+            let write = {
+                self.applyAiResult(result, replacing: replacing, source: source, original: text,
+                                   selection: selection, client: client, host: host, completion: completion)
+            }
+            if wasKey {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.040, execute: write)
+            } else {
+                write()
+            }
+        }
+    }
+
+    private func canWriteAiResult(to client: IMKTextInput, host: NSRunningApplication) -> Bool {
+        !IsSecureEventInputEnabled() && isActive && activeClient === client && !hasMarkedText &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == host.processIdentifier
+    }
+
+    private func applyAiResult(_ result: String, replacing: Bool, source: AiSource?, original: String,
+                               selection: NSRange, client: IMKTextInput, host: NSRunningApplication,
+                               completion: @escaping (String?) -> Void) {
+        let changed = "原输入位置或文本已变化。可复制结果，或重新打开助手。"
+        guard canWriteAiResult(to: client, host: host), client.selectedRange() == selection else {
+            completion(changed)
+            return
+        }
+        let chromium = Self.isChromiumOrElectronHost(host, bundleID: client.bundleIdentifier())
+        let plain = NSRange(location: NSNotFound, length: 0)
+        var event: (Int, Int)?
+        var replacement = plain
+        if replacing {
+            guard let source, Self.aiSubstring(source.range, client: client) == original else {
+                completion(changed)
+                return
+            }
+            if chromium {
+                if case .beforeCursor(_, let count) = source { event = (kVK_Delete, count) }
+            } else {
+                replacement = source.range
+            }
+        } else if selection.length > 0 {
+            guard selection.location != NSNotFound, selection.location <= Int.max - selection.length else {
+                completion(changed)
+                return
+            }
+            if chromium {
+                event = (kVK_RightArrow, 1)
+            } else {
+                replacement = NSRange(location: NSMaxRange(selection), length: 0)
+            }
+        }
+        guard canWriteAiResult(to: client, host: host), client.selectedRange() == selection else {
+            completion(changed)
+            return
+        }
+        keytao_clear_prediction_context()
+        if let (key, count) = event {
+            guard CGPreflightPostEventAccess() else {
+                AccessibilityPermissionHelper.shared.correctionNeedsAccess()
+                completion("请授权辅助功能后重试。")
+                return
+            }
+            let generation = inputContextGeneration.current
+            guard Self.postHostKey(key, count: count, to: host) else {
+                completion("无法向原输入框发送按键。")
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.020) {
+                let expected = replacing ? source?.range.location : NSMaxRange(selection)
+                guard self.canWriteAiResult(to: client, host: host),
+                      self.inputContextGeneration.isCurrent(generation),
+                      let expected,
+                      client.selectedRange() == NSRange(location: expected, length: 0) else {
+                    completion(changed)
+                    return
+                }
+                client.insertText(result, replacementRange: plain)
+                completion(nil)
+            }
+        } else {
+            client.insertText(result, replacementRange: replacement)
+            completion(nil)
+        }
+    }
+
+    @objc private func openAiAssistant() {
+        if let client = activeClient ?? client() {
+            toggleAiAssistant(client: client)
+        }
+    }
+
     override func menu() -> NSMenu! {
         let menu = NSMenu()
+
+        let assistant = NSMenuItem(title: "AI 润色与翻译 (⌃⌥A)", action: #selector(openAiAssistant), keyEquivalent: "")
+        assistant.target = self
+        menu.addItem(assistant)
 
         let redeploy = NSMenuItem(
             title: NSLocalizedString("Redeploy KeyTao", comment: "Input menu item"),

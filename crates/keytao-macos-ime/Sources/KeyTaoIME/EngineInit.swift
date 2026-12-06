@@ -83,6 +83,7 @@ final class KeyTaoRuntime {
 
     /// Posted on the main queue after the runtime became usable or reloaded.
     static let didReloadNotification = Notification.Name("ink.rea.keytao.runtimeDidReload")
+    static let stateDidChangeNotification = Notification.Name("ink.rea.keytao.runtimeStateDidChange")
     static let deploymentDidChangeNotification = Notification.Name("ink.rea.keytao.deploymentDidChange")
 
     private(set) var deploymentHint: String?
@@ -125,6 +126,11 @@ final class KeyTaoRuntime {
         startLock.unlock()
         guard !alreadyStarted else { return }
 
+        keytao_set_state_callback({ _ in
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: KeyTaoRuntime.stateDidChangeNotification, object: nil)
+            }
+        }, nil)
         declareUiCapabilities()
         ImeThemeManager.shared.installThemeSources()
 

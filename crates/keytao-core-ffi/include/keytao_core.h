@@ -200,6 +200,51 @@ void keytao_deployment_reset_input(void);
 void keytao_set_focused_session(void *session);
 
 /**
+ * Register a process-wide notification for prewarm and prediction state changes.
+ * The worker callback must enqueue work and return. Its context must outlive
+ * any in-flight callbacks.
+ */
+void keytao_set_state_callback(void (*cb)(void*), void *ctx);
+
+/**
+ * Register async prediction notifications using the same slot as keytao_set_state_callback.
+ */
+void keytao_set_prediction_callback(void (*cb)(void*), void *ctx);
+
+/**
+ * Install a process-wide provider, or clear it with a null predict function.
+ * Both functions run on the prediction worker. The request is borrowed for
+ * the duration of the call. Return null or a JSON array string.
+ *
+ * # Safety
+ * The callbacks and context must remain valid for any in-flight calls after
+ * replacement. Each non-null response must be a NUL-terminated string owned
+ * by the provider and valid until freed with `free`.
+ */
+void keytao_set_custom_prediction_provider(char *(*predict)(const char*, void*),
+                                           void (*free)(char*),
+                                           void *ctx);
+
+/**
+ * Run an AI transform on a background thread. Free the response with keytao_string_free.
+ *
+ * # Safety
+ * A non-null request must point to a valid NUL-terminated string.
+ */
+char *keytao_ai_transform_json(const char *request_json);
+
+/**
+ * # Safety
+ * The pointer must be null or an owned string returned by KeyTao FFI.
+ */
+void keytao_string_free(char *ptr);
+
+/**
+ * Clear prediction history and invalidate any visible or pending predictions.
+ */
+void keytao_clear_prediction_context(void);
+
+/**
  * Rebuild sessions in focused-first order. Call on a background worker after reload.
  * Returns true only when at least one session was rebuilt.
  */

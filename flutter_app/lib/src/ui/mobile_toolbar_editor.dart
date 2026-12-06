@@ -86,6 +86,7 @@ const _toolbarLayerTargets = <(String, String)>[
 const _builtInToolbarLabels = <String, String>{
   'rime': '方案菜单 (Rime)',
   'language': '中英切换',
+  'ai': 'AI',
   'editor': '光标记选面板',
   'clipboard': '剪贴板',
   'emoji': '表情 Emoji',
@@ -94,7 +95,8 @@ const _builtInToolbarLabels = <String, String>{
 };
 
 const _toolbarQuickPresets =
-    <({String id, String label, Map<String, dynamic> action})>[
+    <({String id, String label, Map<String, dynamic>? action})>[
+      (id: 'ai', label: 'AI', action: null),
       (id: 'undo', label: '撤销', action: {'type': 'edit', 'value': 'undo'}),
       (id: 'redo', label: '重做', action: {'type': 'edit', 'value': 'redo'}),
       (
@@ -131,6 +133,7 @@ List<Map<String, dynamic>> defaultMobileToolbarButtons() => [
   for (final id in const [
     'rime',
     'language',
+    'ai',
     'editor',
     'clipboard',
     'emoji',
@@ -140,7 +143,7 @@ List<Map<String, dynamic>> defaultMobileToolbarButtons() => [
 ];
 
 String mobileToolbarSummary(List<Map<String, dynamic>> buttons) {
-  if (buttons.isEmpty) return '默认（方案、中英、选择、剪贴板、表情、布局）';
+  if (buttons.isEmpty) return '默认（方案、中英、AI、选择、剪贴板、表情、布局）';
   final enabled = buttons.where((b) => b['enabled'] != false).toList();
   final names = [
     for (final b in enabled.take(5))
@@ -198,7 +201,7 @@ class _MobileToolbarEditorPageState extends State<MobileToolbarEditorPage> {
   }
 
   void _addPreset(
-    ({String id, String label, Map<String, dynamic> action}) preset,
+    ({String id, String label, Map<String, dynamic>? action}) preset,
   ) {
     final next = _buttons.isEmpty
         ? defaultMobileToolbarButtons()
@@ -207,10 +210,11 @@ class _MobileToolbarEditorPageState extends State<MobileToolbarEditorPage> {
       setState(() => _expandedId = preset.id);
       return;
     }
+    final action = preset.action;
     next.add(<String, dynamic>{
       'id': preset.id,
-      'label': preset.label,
-      'action': Map<String, dynamic>.from(preset.action),
+      if (action != null) 'label': preset.label,
+      if (action != null) 'action': Map<String, dynamic>.from(action),
       'enabled': true,
     });
     _updateButtons(next);
@@ -572,6 +576,8 @@ class _MobileToolbarEditorPageState extends State<MobileToolbarEditorPage> {
                     Row(
                       spacing: 6,
                       children: [
+                        if (isBuiltIn && id == 'ai')
+                          const Icon(Icons.auto_awesome, size: 14),
                         Flexible(
                           child: Text(
                             title,
@@ -608,6 +614,8 @@ class _MobileToolbarEditorPageState extends State<MobileToolbarEditorPage> {
                     Text(
                       action != null
                           ? 'id: $id · ${action['type']}${action['value'] != null ? ':${action['value']}' : ''}'
+                          : id == 'ai'
+                          ? 'AI 润色与翻译'
                           : 'id: $id · 系统内置行为',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

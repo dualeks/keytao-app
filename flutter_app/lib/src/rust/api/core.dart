@@ -375,6 +375,52 @@ Future<String?> repairSchemePackage({
 Future<AccountUserDto?> accountSession() =>
     RustLib.instance.api.crateApiCoreAccountSession();
 
+Future<String> fetchAiEntitlement() =>
+    RustLib.instance.api.crateApiCoreFetchAiEntitlement();
+
+Future<String> claimAiTrial() =>
+    RustLib.instance.api.crateApiCoreClaimAiTrial();
+
+Future<String> createBillingCheckout({
+  required String planSlug,
+  required String channel,
+}) => RustLib.instance.api.crateApiCoreCreateBillingCheckout(
+  planSlug: planSlug,
+  channel: channel,
+);
+
+Future<String> queryBillingOrder({required String orderNo}) =>
+    RustLib.instance.api.crateApiCoreQueryBillingOrder(orderNo: orderNo);
+
+Future<void> redeemBillingCode({required String code}) =>
+    RustLib.instance.api.crateApiCoreRedeemBillingCode(code: code);
+
+Future<void> submitBillingPayerNote({
+  required String orderNo,
+  required String note,
+}) => RustLib.instance.api.crateApiCoreSubmitBillingPayerNote(
+  orderNo: orderNo,
+  note: note,
+);
+
+Future<void> verifyAppleIap({
+  required String signedTransaction,
+  required String planSlug,
+}) => RustLib.instance.api.crateApiCoreVerifyAppleIap(
+  signedTransaction: signedTransaction,
+  planSlug: planSlug,
+);
+
+Future<void> verifyGooglePlayPurchase({
+  required String purchaseToken,
+  required String productId,
+  required String planSlug,
+}) => RustLib.instance.api.crateApiCoreVerifyGooglePlayPurchase(
+  purchaseToken: purchaseToken,
+  productId: productId,
+  planSlug: planSlug,
+);
+
 Future<AccountStatsDto> getAccountStats() =>
     RustLib.instance.api.crateApiCoreGetAccountStats();
 
@@ -397,6 +443,10 @@ Future<AccountUserDto> accountLogin({
 /// Refreshes an aging token at startup without prompting for credentials.
 Future<AccountUserDto?> accountRefresh() =>
     RustLib.instance.api.crateApiCoreAccountRefresh();
+
+/// Fetches the latest account profile (nickname, level, badges) from `/api/auth/me`.
+Future<AccountUserDto?> accountRefreshProfile() =>
+    RustLib.instance.api.crateApiCoreAccountRefreshProfile();
 
 Future<void> accountLogout() =>
     RustLib.instance.api.crateApiCoreAccountLogout();
@@ -930,6 +980,15 @@ Future<DesktopEnglishSwitchKeyDto> setDesktopEnglishSwitchKey({
 
 Future<int?> getCandidatePageSize() =>
     RustLib.instance.api.crateApiCoreGetCandidatePageSize();
+
+Future<CloudPredictionSettingsDto> getCloudPredictionSettings() =>
+    RustLib.instance.api.crateApiCoreGetCloudPredictionSettings();
+
+Future<CloudPredictionSettingsDto> setCloudPredictionSettings({
+  required CloudPredictionSettingsDto settings,
+}) => RustLib.instance.api.crateApiCoreSetCloudPredictionSettings(
+  settings: settings,
+);
 
 Future<String> previewCandidates({int? size}) =>
     RustLib.instance.api.crateApiCorePreviewCandidates(size: size);

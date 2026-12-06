@@ -937,6 +937,75 @@ pub fn account_session() -> Result<Option<AccountUserDto>, String> {
     }
 }
 
+pub async fn fetch_ai_entitlement() -> Result<String, String> {
+    let value = keytao_app_core::billing::fetch_ai_entitlement(&runtime::state()?.core)
+        .await
+        .map_err(|error| error.to_string())?;
+    serde_json::to_string(&value).map_err(|error| error.to_string())
+}
+
+pub async fn claim_ai_trial() -> Result<String, String> {
+    let value = keytao_app_core::billing::claim_ai_trial(&runtime::state()?.core)
+        .await
+        .map_err(|error| error.to_string())?;
+    serde_json::to_string(&value).map_err(|error| error.to_string())
+}
+
+pub async fn create_billing_checkout(plan_slug: String, channel: String) -> Result<String, String> {
+    let value = keytao_app_core::billing::create_billing_checkout(
+        &runtime::state()?.core,
+        &plan_slug,
+        &channel,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    serde_json::to_string(&value).map_err(|error| error.to_string())
+}
+
+pub async fn query_billing_order(order_no: String) -> Result<String, String> {
+    let value = keytao_app_core::billing::query_billing_order(&runtime::state()?.core, &order_no)
+        .await
+        .map_err(|error| error.to_string())?;
+    serde_json::to_string(&value).map_err(|error| error.to_string())
+}
+
+pub async fn redeem_billing_code(code: String) -> Result<(), String> {
+    keytao_app_core::billing::redeem_billing_code(&runtime::state()?.core, &code)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+pub async fn submit_billing_payer_note(order_no: String, note: String) -> Result<(), String> {
+    keytao_app_core::billing::submit_billing_payer_note(&runtime::state()?.core, &order_no, &note)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+pub async fn verify_apple_iap(signed_transaction: String, plan_slug: String) -> Result<(), String> {
+    keytao_app_core::billing::verify_apple_iap(
+        &runtime::state()?.core,
+        &signed_transaction,
+        &plan_slug,
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+pub async fn verify_google_play_purchase(
+    purchase_token: String,
+    product_id: String,
+    plan_slug: String,
+) -> Result<(), String> {
+    keytao_app_core::billing::verify_google_play_purchase(
+        &runtime::state()?.core,
+        &purchase_token,
+        &product_id,
+        &plan_slug,
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
 pub async fn get_account_stats() -> Result<AccountStatsDto, String> {
     runtime::dto(
         keytao_app_core::account::get_account_stats(&runtime::state()?.core)
@@ -968,6 +1037,19 @@ pub async fn account_refresh() -> Result<Option<AccountUserDto>, String> {
         .await
         .map_err(|error| error.to_string())?;
     account_session()
+}
+
+/// Fetches the latest account profile (nickname, level, badges) from `/api/auth/me`.
+pub async fn account_refresh_profile() -> Result<Option<AccountUserDto>, String> {
+    let state = runtime::state()?;
+    let _guard = state.install_lock.lock().await;
+    match keytao_app_core::account::refresh_profile(&state.core)
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        Some(user) => Ok(Some(runtime::dto(user)?)),
+        None => Ok(None),
+    }
 }
 
 pub async fn account_logout() -> Result<(), String> {
@@ -2288,6 +2370,23 @@ pub fn get_candidate_page_size() -> Result<Option<u8>, String> {
     Ok(keytao_app_core::ime_settings::read_candidate_page_size(
         &runtime::state()?.host.user_root()?,
     ))
+}
+
+pub fn get_cloud_prediction_settings() -> Result<CloudPredictionSettingsDto, String> {
+    runtime::dto(keytao_app_core::ime_settings::get_cloud_prediction_settings(
+        runtime::state()?.host.clone(),
+    )?)
+}
+
+pub async fn set_cloud_prediction_settings(
+    settings: CloudPredictionSettingsDto,
+) -> Result<CloudPredictionSettingsDto, String> {
+    let state = runtime::state()?;
+    let _guard = state.install_lock.lock().await;
+    runtime::dto(keytao_app_core::ime_settings::set_cloud_prediction_settings(
+        state.host.clone(),
+        runtime::dto(settings)?,
+    )?)
 }
 
 pub async fn preview_candidates(size: Option<u8>) -> Result<String, String> {

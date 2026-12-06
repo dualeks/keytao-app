@@ -248,7 +248,7 @@ class KeytaoAndroidChannel(
         KeytaoNativeBridge.configureLibjd(activity.dataDir.absolutePath)
         // These are path lookups only; never resolve or probe the shared directory.
         reply.success(mapOf(
-            "dataDir" to activity.dataDir.absolutePath,
+            "dataDir" to KeytaoAndroidPaths.appDataDir(activity).absolutePath,
             "cacheDir" to activity.cacheDir.absolutePath,
             "keytaoRoot" to KeytaoAndroidPaths.sharedRoot().absolutePath,
         ))

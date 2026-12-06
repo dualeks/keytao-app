@@ -527,10 +527,13 @@ pub struct CandidatePanelInput {
     pub select_keys: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ThemeCandidate {
     pub text: String,
     pub comment: Option<String>,
+    pub replace: Option<String>,
+    pub delete_chars: Option<usize>,
+    pub replace_tail: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -543,7 +546,7 @@ pub struct CandidatePanelModel {
     pub capabilities: ResolvedCapabilities,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CandidateOptionModel {
     pub index: usize,
@@ -551,6 +554,12 @@ pub struct CandidateOptionModel {
     pub text: String,
     pub comment: Option<String>,
     pub selected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delete_chars: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replace_tail: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1282,6 +1291,9 @@ impl ResolvedImeTheme {
                     text: candidate.text,
                     comment: candidate.comment.filter(|comment| !comment.is_empty()),
                     selected: index == selected,
+                    replace: candidate.replace,
+                    delete_chars: candidate.delete_chars,
+                    replace_tail: candidate.replace_tail,
                 }
             })
             .collect();
@@ -3191,6 +3203,7 @@ mod tests {
                 candidates: vec![ThemeCandidate {
                     text: "这".to_string(),
                     comment: Some("~a".to_string()),
+                    ..ThemeCandidate::default()
                 }],
                 highlighted_candidate_index: 0,
                 page: 1,
@@ -3230,6 +3243,7 @@ mod tests {
                         candidates: vec![ThemeCandidate {
                             text: "这".into(),
                             comment: None,
+                            ..ThemeCandidate::default()
                         }],
                         highlighted_candidate_index: 0,
                         page: 1,

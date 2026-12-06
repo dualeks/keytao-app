@@ -95,6 +95,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AccountBadgeDto dco_decode_account_badge_dto(dynamic raw);
+
+  @protected
+  AccountLevelDto dco_decode_account_level_dto(dynamic raw);
+
+  @protected
   AccountStatsDto dco_decode_account_stats_dto(dynamic raw);
 
   @protected
@@ -127,6 +133,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AccountLevelDto dco_decode_box_autoadd_account_level_dto(dynamic raw);
+
+  @protected
   AccountUserDto dco_decode_box_autoadd_account_user_dto(dynamic raw);
 
   @protected
@@ -138,6 +147,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeConfig dco_decode_box_autoadd_bridge_config(dynamic raw);
+
+  @protected
+  CloudPredictionSettingsDto
+  dco_decode_box_autoadd_cloud_prediction_settings_dto(dynamic raw);
 
   @protected
   CloudTransferProgressDto dco_decode_box_autoadd_cloud_transfer_progress_dto(
@@ -206,6 +219,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgePlatform dco_decode_bridge_platform(dynamic raw);
+
+  @protected
+  CloudPredictionSettingsDto dco_decode_cloud_prediction_settings_dto(
+    dynamic raw,
+  );
+
+  @protected
+  CloudPredictionTriggerDto dco_decode_cloud_prediction_trigger_dto(
+    dynamic raw,
+  );
 
   @protected
   CloudTransferProgressDto dco_decode_cloud_transfer_progress_dto(dynamic raw);
@@ -313,6 +336,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<AccountBadgeDto> dco_decode_list_account_badge_dto(dynamic raw);
 
   @protected
   List<DictionaryRowDto> dco_decode_list_dictionary_row_dto(dynamic raw);
@@ -477,6 +503,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAppOperationSpan(
     dynamic raw,
   );
+
+  @protected
+  AccountLevelDto? dco_decode_opt_box_autoadd_account_level_dto(dynamic raw);
 
   @protected
   AccountUserDto? dco_decode_opt_box_autoadd_account_user_dto(dynamic raw);
@@ -782,6 +811,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AccountBadgeDto sse_decode_account_badge_dto(SseDeserializer deserializer);
+
+  @protected
+  AccountLevelDto sse_decode_account_level_dto(SseDeserializer deserializer);
+
+  @protected
   AccountStatsDto sse_decode_account_stats_dto(SseDeserializer deserializer);
 
   @protected
@@ -816,6 +851,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AccountLevelDto sse_decode_box_autoadd_account_level_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AccountUserDto sse_decode_box_autoadd_account_user_dto(
     SseDeserializer deserializer,
   );
@@ -831,6 +871,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeConfig sse_decode_box_autoadd_bridge_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CloudPredictionSettingsDto
+  sse_decode_box_autoadd_cloud_prediction_settings_dto(
     SseDeserializer deserializer,
   );
 
@@ -919,6 +965,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgePlatform sse_decode_bridge_platform(SseDeserializer deserializer);
+
+  @protected
+  CloudPredictionSettingsDto sse_decode_cloud_prediction_settings_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CloudPredictionTriggerDto sse_decode_cloud_prediction_trigger_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   CloudTransferProgressDto sse_decode_cloud_transfer_progress_dto(
@@ -1064,6 +1120,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AccountBadgeDto> sse_decode_list_account_badge_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<DictionaryRowDto> sse_decode_list_dictionary_row_dto(
@@ -1270,6 +1331,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   AppOperationSpan?
   sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAppOperationSpan(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AccountLevelDto? sse_decode_opt_box_autoadd_account_level_dto(
     SseDeserializer deserializer,
   );
 
@@ -1658,6 +1724,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_account_badge_dto(
+    AccountBadgeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_account_level_dto(
+    AccountLevelDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_account_stats_dto(
     AccountStatsDto self,
     SseSerializer serializer,
@@ -1707,6 +1785,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_account_level_dto(
+    AccountLevelDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_account_user_dto(
     AccountUserDto self,
     SseSerializer serializer,
@@ -1724,6 +1808,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_bridge_config(
     BridgeConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_cloud_prediction_settings_dto(
+    CloudPredictionSettingsDto self,
     SseSerializer serializer,
   );
 
@@ -1829,6 +1919,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_bridge_platform(
     BridgePlatform self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_cloud_prediction_settings_dto(
+    CloudPredictionSettingsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_cloud_prediction_trigger_dto(
+    CloudPredictionTriggerDto self,
     SseSerializer serializer,
   );
 
@@ -2020,6 +2122,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_account_badge_dto(
+    List<AccountBadgeDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_dictionary_row_dto(
@@ -2270,6 +2378,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAppOperationSpan(
     AppOperationSpan? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_account_level_dto(
+    AccountLevelDto? self,
     SseSerializer serializer,
   );
 

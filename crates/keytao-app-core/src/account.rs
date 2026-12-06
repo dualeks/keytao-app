@@ -26,12 +26,31 @@ mod account_tests;
 #[path = "account_sync_tests.rs"]
 mod account_sync_tests;
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppAuthUserLevel {
+    pub value: u32,
+    pub name: String,
+    #[serde(default)]
+    pub approved_count: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AppAuthUserBadge {
+    pub key: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct AppAuthUser {
     pub id: i64,
     pub name: Option<String>,
     pub nickname: Option<String>,
     pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<AppAuthUserLevel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub badges: Vec<AppAuthUserBadge>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -75,7 +94,59 @@ pub struct UserDictionaryDeletionConfirmation {
     pub server_deletions: Vec<UserDictionaryDeletion>,
 }
 
-pub(crate) const API_BASE: &str = "https://keytao.rea.ink";
+pub(crate) const API_BASE: &'static str = match option_env!("KEYTAO_DEV_API_BASE") {
+    Some(base) => {
+        assert!(
+            is_loopback_api_base(base),
+            "KEYTAO_DEV_API_BASE must use http://127.0.0.1:<port> or http://localhost:<port>"
+        );
+        base
+    }
+    None => "https://keytao.rea.ink",
+};
+
+pub(crate) fn sync_prediction_auth(root: &Path, token: Option<&str>) {
+    let path = root.join("cloud-prediction-auth.json");
+    let write = |token| -> Result<(), CoreError> {
+        let mut temporary = tempfile::NamedTempFile::new_in(root)?;
+        serde_json::to_writer(
+            temporary.as_file_mut(),
+            &serde_json::json!({"auth_token": token, "api_base": API_BASE}),
+        )?;
+        temporary.as_file().sync_all()?;
+        temporary.persist(&path).map_err(|error| error.error)?;
+        Ok(())
+    };
+    if token.is_none_or(|token| write(token).is_err()) {
+        // Fail closed if a new credential cannot replace the previous one.
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+const fn is_loopback_api_base(base: &str) -> bool {
+    let Some((b"http://127.0.0.1:" | b"http://localhost:", mut rest)) =
+        base.as_bytes().split_at_checked("http://localhost:".len())
+    else {
+        return false;
+    };
+
+    // Check the port so a URL with userinfo cannot move the request off loopback.
+    let mut port = 0u32;
+    while let [digit, tail @ ..] = rest {
+        if *digit == b'/' {
+            break;
+        }
+        if !digit.is_ascii_digit() {
+            return false;
+        }
+        port = port * 10 + (*digit - b'0') as u32;
+        if port > u16::MAX as u32 {
+            return false;
+        }
+        rest = tail;
+    }
+    port > 0
+}
 
 async fn throttle(api_base: &str) {
     static REQUESTS: OnceLock<tokio::sync::Mutex<HashMap<String, Instant>>> = OnceLock::new();
@@ -635,6 +706,17 @@ pub async fn keytao_me(core: &Core, token: String) -> Result<AppAuthUser, CoreEr
         return Ok(user);
     }
     keytao_me_at(core, token, API_BASE).await
+}
+
+pub async fn refresh_profile(core: &Core) -> Result<Option<AppAuthUser>, CoreError> {
+    let Some(token) = core.state().auth_token else {
+        return Ok(None);
+    };
+    match keytao_me(core, token).await {
+        Ok(user) => Ok(Some(user)),
+        Err(CoreError::Permission(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub async fn get_account_stats(core: &Core) -> Result<AccountStats, CoreError> {

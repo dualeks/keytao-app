@@ -11,6 +11,21 @@ import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
 
 void main() {
+  final devApiBase = Platform.environment['CARGO_KEYTAO_DEV_API_BASE'];
+  test(
+    'macOS bridge embeds the development API base from the Flutter hook',
+    () async {
+      final bridge = File('build/native_assets/macos/libkeytao_app_bridge.dylib');
+      final contents = latin1.decode(await bridge.readAsBytes());
+      expect(
+        contents.contains(devApiBase!),
+        isTrue,
+        reason: 'The Flutter-built bridge must contain $devApiBase',
+      );
+    },
+    skip: !Platform.isMacOS || devApiBase == null,
+  );
+
   test('native bridge uses an empty isolated root and streams an offline action', () async {
     final root = await Directory.systemTemp.createTemp('keytao-bridge-test-');
     addTearDown(() => root.delete(recursive: true));

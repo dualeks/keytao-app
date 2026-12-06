@@ -1541,6 +1541,7 @@ mod tests {
                 text: "candidate".to_owned(),
                 comment: None,
                 selected: true,
+                ..CandidateOptionModel::default()
             }],
             navigation: PageNavigationModel {
                 can_go_previous: false,

@@ -157,6 +157,13 @@ final class CADisplayLink: NSObject {
     func invalidate() {}
 }
 struct HarnessConfig { var swipeThresholdDp: CGFloat = 34 }
+struct HarnessTheme {
+    struct Mobile {
+        struct Keyboard { let resolvedKeyPressDuration = KeyTaoMotion.keyPressDuration }
+        let keyboard = Keyboard()
+    }
+    let mobile = Mobile()
+}
 enum TouchNavigationDestination { case reset(String?) }
 final class TouchDelegate {
     var events: [KeyTaoChordKeyEvent] = []
@@ -181,6 +188,7 @@ final class KeyTaoIOSKeyboardView: NSObject {
     var stackOffsets: [Int: CGFloat] = [:]
     var hasActiveComposition = false
     var config = HarnessConfig()
+    let theme = HarnessTheme()
     let keyHitLayout = KeyTaoImmediateHitLayout<KeyRect>()
     var keyRects: [KeyRect] {
         get { keyHitLayout.items }
@@ -265,6 +273,9 @@ final class ContextResetHarness {
     var inputDocumentIdentifier: UUID?
     var queuedCommands: [Int] = []
     var backspaceRestoreStack: [Int] = []
+    var editUndoStack: [Int] = []
+    var editRedoStack: [Int] = []
+    func closeAiPanel() {}
     var doubleSpacePeriodTracker = ContextResetTracker()
     var lastCommittedText: String?
     var textDocumentProxy = 0
@@ -275,7 +286,13 @@ final class ContextResetHarness {
     func cancelBackspaceSelection() {}
     func resetClipboardState() {}
     func clearHostMarkedText() {}
+    func invalidateCloudPredictionContext() {}
+    func updateKeyboardState() { keyboardView?.update(state: currentState) }
 }
+
+expect(KeyTaoIOSAiSource.latestSentence("上一句。  这一句！  ") == "这一句！  ", "AI replacement must keep exact suffix")
+expect(KeyTaoIOSAiSource.latestSentence("First.\n👩‍💻 ok?") == "👩‍💻 ok?", "AI replacement must keep grapheme clusters")
+expect(KeyTaoIOSAiSource.latestSentence("\n  ").isEmpty, "AI must skip whitespace-only input")
 
 for resetNavigation in [false, true] {
     let view = KeyTaoIOSKeyboardView()

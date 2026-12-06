@@ -22,6 +22,10 @@ struct KeyTaoIOSAppGroup {
         container.appendingPathComponent("keytao", isDirectory: true)
     }
 
+    var predictionAuthFile: URL {
+        userRoot.appendingPathComponent("cloud-prediction-auth.json", isDirectory: false)
+    }
+
     var defaults: UserDefaults? {
         UserDefaults(suiteName: identifier)
     }

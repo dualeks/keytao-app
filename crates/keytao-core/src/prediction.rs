@@ -1,0 +1,766 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PredictionKind {
+    Word,
+    Phrase,
+    Sentence,
+    Emoji,
+    Correction,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PredictionItem {
+    pub text: String,
+    pub kind: PredictionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace: Option<String>,
+    #[serde(
+        default,
+        rename = "deleteChars",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub delete_chars: Option<usize>,
+    #[serde(
+        default,
+        rename = "commitText",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub commit_text: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComposingSnapshot {
+    pub input: String,
+    pub candidates: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PredictionRequest {
+    pub context: String,
+    pub composing: Option<ComposingSnapshot>,
+}
+
+/// Blocking; core calls it on its own background thread with no engine/Rime lock held.
+/// The provider enforces its own network timeout.
+pub trait PredictionProvider: Send + Sync {
+    fn predict(&self, request: &PredictionRequest) -> Result<Vec<PredictionItem>, String>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PredictionTrigger {
+    Auto,
+    Space,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PredictionSettings {
+    pub enabled: bool,
+    pub composing: bool,
+    pub trigger: PredictionTrigger,
+    pub delay_ms: u32,
+    pub digit_select: bool,
+    pub context_chars: u32,
+}
+
+impl Default for PredictionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            composing: true,
+            trigger: PredictionTrigger::Auto,
+            delay_ms: 250,
+            digit_select: false,
+            context_chars: 24,
+        }
+    }
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android",
+    target_os = "ios"
+))]
+pub(crate) use runtime::{
+    is_inline_english_composing, ComposingOverlay, Context, PredictionRuntime, RequestKind,
+};
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android",
+    target_os = "ios"
+))]
+mod runtime {
+    use super::{
+        ComposingSnapshot, PredictionItem, PredictionKind, PredictionProvider, PredictionRequest,
+        PredictionSettings,
+    };
+    use crate::{english_mode, lock_ignore_poison, Candidate, ImeState, PendingRuntimeInput};
+    use std::{
+        collections::VecDeque,
+        panic::{catch_unwind, AssertUnwindSafe},
+        path::Path,
+        sync::{Arc, Condvar, Mutex, PoisonError, Weak},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    const HISTORY_CHARS: usize = 64;
+    const MAX_ITEMS: usize = 8;
+    const MAX_COMPOSING_ITEMS: usize = 3;
+
+    pub(crate) enum RequestKind {
+        PostCommit,
+        Composing,
+        CandidateNavigation,
+    }
+
+    fn effective_delay_ms(base_delay_ms: u32, kind: RequestKind, fast_typing: bool) -> u32 {
+        if base_delay_ms < 50 {
+            return base_delay_ms;
+        }
+        match kind {
+            RequestKind::PostCommit if fast_typing => base_delay_ms.max(380),
+            RequestKind::PostCommit => base_delay_ms,
+            RequestKind::Composing if fast_typing => {
+                base_delay_ms.saturating_add(150).clamp(420, 2000)
+            }
+            RequestKind::Composing => base_delay_ms,
+            RequestKind::CandidateNavigation => base_delay_ms.min(200),
+        }
+    }
+
+    pub(crate) fn is_inline_english_composing(preedit: &str) -> bool {
+        if !(3..=32).contains(&preedit.len()) {
+            return false;
+        }
+        let first = preedit.as_bytes()[0];
+        (first.is_ascii_alphabetic() || matches!(first, b';' | b'\''))
+            && preedit.bytes().filter(u8::is_ascii_alphabetic).count() >= 3
+            && preedit.bytes().skip(1).all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-')
+            })
+    }
+
+    impl ImeState {
+        pub(crate) fn can_request_composing(&self) -> bool {
+            self.page == 0
+                && self.schema_id != ".default"
+                && !self.is_package_switcher()
+                && (!self.candidates.is_empty()
+                    || (!self.ascii_mode && is_inline_english_composing(&self.preedit)))
+        }
+
+        pub(crate) fn composing_snapshot(&self, input: String) -> Option<ComposingSnapshot> {
+            if input.is_empty() || input.chars().nth(32).is_some() {
+                return None;
+            }
+            let mut candidates = Vec::new();
+            let native = &self.candidates[..self.cloud_start.unwrap_or(self.candidates.len())];
+            if native.is_empty() && is_inline_english_composing(&input) {
+                candidates.push(input[..input.len().min(16)].to_owned());
+            }
+            for candidate in native
+                .get(self.highlighted_candidate_index)
+                .into_iter()
+                .chain(native)
+            {
+                if candidate.text.chars().nth(16).is_none() && !candidates.contains(&candidate.text)
+                {
+                    candidates.push(candidate.text.clone());
+                    if candidates.len() == 5 {
+                        break;
+                    }
+                }
+            }
+            (!candidates.is_empty()).then_some(ComposingSnapshot { input, candidates })
+        }
+    }
+
+    impl PredictionSettings {
+        pub(crate) fn read(root: &Path) -> Self {
+            let settings: Option<Self> =
+                crate::runtime_dirs::read_regular_file(&root.join(english_mode::SETTINGS_FILE))
+                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                    .and_then(|mut value| {
+                        let settings = value.get_mut("cloudPrediction")?;
+                        settings.is_object().then_some(())?;
+                        serde_json::from_value(settings.take()).ok()
+                    });
+            let mut settings = settings.unwrap_or_default();
+            settings.delay_ms = settings.delay_ms.min(2000);
+            settings.context_chars = settings.context_chars.clamp(4, HISTORY_CHARS as u32);
+            settings
+        }
+    }
+
+    #[derive(Default)]
+    pub(crate) struct Context {
+        pub(crate) settings: PredictionSettings,
+        pub(crate) generation: u64,
+        pub(crate) active_entries: usize,
+        pub(crate) armed: Option<ImeState>,
+        pub(crate) overlay: Option<ImeState>,
+        pub(crate) composing: Option<ComposingOverlay>,
+        pub(crate) navigated_native_candidates: bool,
+        history: VecDeque<char>,
+        recent_input: VecDeque<Instant>,
+    }
+
+    pub(crate) struct ComposingOverlay {
+        pub(crate) input: String,
+        pub(crate) state: ImeState,
+    }
+
+    impl ComposingOverlay {
+        pub(crate) fn candidates_for(&self, state: &ImeState) -> Option<&[Candidate]> {
+            let start = self.state.cloud_start?;
+            let (native, cloud) = self.state.candidates.split_at(start);
+            // Keep the published cloud indices and select keys aligned with the live page.
+            (state.can_request_composing()
+                && (native.is_empty() || state.select_keys == self.state.select_keys)
+                && state
+                    .candidates
+                    .iter()
+                    .map(|candidate| &candidate.text)
+                    .eq(native.iter().map(|candidate| &candidate.text)))
+            .then_some(cloud)
+        }
+
+        pub(crate) fn append_to(&self, state: &mut ImeState, candidates: &[Candidate]) {
+            state.cloud_start = self.state.cloud_start;
+            state.candidates.extend_from_slice(candidates);
+            state.cloud_focused = self.state.cloud_focused;
+            if state.cloud_start == Some(0) {
+                state.page_size = self.state.page_size;
+                state.select_keys.clone_from(&self.state.select_keys);
+            }
+            if state.cloud_focused {
+                state.highlighted_candidate_index = self.state.highlighted_candidate_index;
+            }
+        }
+    }
+
+    impl Context {
+        pub(crate) fn advance(&mut self) -> u64 {
+            self.composing = None;
+            self.generation = self.generation.wrapping_add(1);
+            self.generation
+        }
+
+        pub(crate) fn clear(&mut self) {
+            self.advance();
+            self.history.clear();
+            self.recent_input.clear();
+            self.navigated_native_candidates = false;
+            self.armed = None;
+            self.overlay = None;
+        }
+
+        pub(crate) fn record_input(&mut self, now: Instant) {
+            if self.recent_input.len() == 4 {
+                self.recent_input.pop_front();
+            }
+            self.recent_input.push_back(now);
+        }
+
+        fn is_fast_typing(&self, now: Instant) -> bool {
+            self.recent_input.iter().rev().nth(3).is_some_and(|fourth| {
+                now.saturating_duration_since(*fourth) <= Duration::from_millis(450)
+            })
+        }
+
+        pub(crate) fn delay_ms(&self, kind: RequestKind) -> u32 {
+            effective_delay_ms(
+                self.settings.delay_ms,
+                kind,
+                self.is_fast_typing(Instant::now()),
+            )
+        }
+
+        pub(crate) fn record(&mut self, text: &str) {
+            let start = text
+                .char_indices()
+                .rev()
+                .nth(HISTORY_CHARS - 1)
+                .map_or(0, |(index, _)| index);
+            for ch in text[start..].chars() {
+                if self.history.len() == HISTORY_CHARS {
+                    self.history.pop_front();
+                }
+                self.history.push_back(ch);
+            }
+        }
+
+        pub(crate) fn remove_tail(&mut self, tail: &str, count: usize) -> bool {
+            if tail.chars().count() != count
+                || !self
+                    .history
+                    .iter()
+                    .rev()
+                    .take(count)
+                    .copied()
+                    .eq(tail.chars().rev())
+            {
+                return false;
+            }
+            self.history.truncate(self.history.len() - count);
+            true
+        }
+
+        fn text(&self) -> String {
+            let skip = self
+                .history
+                .len()
+                .saturating_sub(self.settings.context_chars as usize);
+            self.history.iter().skip(skip).collect()
+        }
+    }
+
+    #[derive(Default)]
+    pub(crate) struct PredictionRuntime {
+        worker: Arc<Worker>,
+    }
+
+    impl PredictionRuntime {
+        pub(crate) fn set_provider(&self, provider: Option<Arc<dyn PredictionProvider>>) {
+            let previous = {
+                let mut input = lock_ignore_poison(&self.worker.input);
+                input.provider_generation = input.provider_generation.wrapping_add(1);
+                input.request = None;
+                std::mem::replace(&mut input.provider, provider)
+            };
+            self.worker.ready.notify_one();
+            drop(previous);
+        }
+
+        pub(crate) fn has_provider(&self) -> bool {
+            lock_ignore_poison(&self.worker.input).provider.is_some()
+        }
+
+        pub(crate) fn cancel_queued(&self, pending: &Arc<Mutex<PendingRuntimeInput>>) {
+            let mut input = lock_ignore_poison(&self.worker.input);
+            if input.request.as_ref().is_some_and(|request| {
+                request.pending.ptr_eq(&Arc::downgrade(pending))
+            }) {
+                input.request = None;
+                self.worker.ready.notify_one();
+            }
+        }
+
+        pub(crate) fn request(
+            &self,
+            pending: &Arc<Mutex<PendingRuntimeInput>>,
+            context: &Context,
+            state: &ImeState,
+            delay_ms: u32,
+        ) {
+            if !context.settings.enabled
+                || context.history.is_empty()
+                || !state.preedit.is_empty()
+                || !state.candidates.is_empty()
+            {
+                return;
+            }
+            self.enqueue(
+                pending,
+                context,
+                delay_ms,
+                Target::PostCommit(ImeState {
+                    ascii_mode: state.ascii_mode,
+                    chord_composer: state.chord_composer,
+                    schema_shortcuts: state.schema_shortcuts.clone(),
+                    modifier_taps: state.modifier_taps.clone(),
+                    schema_id: state.schema_id.clone(),
+                    schema_name: state.schema_name.clone(),
+                    cloud_focused: true,
+                    ..ImeState::empty()
+                }),
+            );
+        }
+
+        pub(crate) fn request_composing(
+            &self,
+            pending: &Arc<Mutex<PendingRuntimeInput>>,
+            context: &Context,
+            state: ImeState,
+            snapshot: ComposingSnapshot,
+            kind: RequestKind,
+        ) {
+            self.enqueue(
+                pending,
+                context,
+                context.delay_ms(kind),
+                Target::Composing(state, snapshot),
+            );
+        }
+
+        fn enqueue(
+            &self,
+            pending: &Arc<Mutex<PendingRuntimeInput>>,
+            context: &Context,
+            delay_ms: u32,
+            target: Target,
+        ) {
+            let mut input = lock_ignore_poison(&self.worker.input);
+            if input.provider.is_none() {
+                return;
+            }
+            if !input.started {
+                let worker = Arc::clone(&self.worker);
+                if thread::Builder::new()
+                    .name("keytao-prediction".into())
+                    .spawn(move || worker.run())
+                    .is_err()
+                {
+                    return;
+                }
+                input.started = true;
+            }
+            input.request = Some(Request {
+                pending: Arc::downgrade(pending),
+                generation: context.generation,
+                provider_generation: input.provider_generation,
+                ready_at: Instant::now() + Duration::from_millis(u64::from(delay_ms)),
+                target,
+            });
+            self.worker.ready.notify_one();
+        }
+    }
+
+    impl Drop for PredictionRuntime {
+        fn drop(&mut self) {
+            let mut input = lock_ignore_poison(&self.worker.input);
+            input.shutdown = true;
+            input.request = None;
+            self.worker.ready.notify_one();
+        }
+    }
+
+    struct Request {
+        pending: Weak<Mutex<PendingRuntimeInput>>,
+        generation: u64,
+        provider_generation: u64,
+        ready_at: Instant,
+        target: Target,
+    }
+
+    enum Target {
+        PostCommit(ImeState),
+        Composing(ImeState, ComposingSnapshot),
+    }
+
+    impl Request {
+        fn context_text(&self, worker: &Worker) -> Option<String> {
+            let pending = self.pending.upgrade()?;
+            let pending = lock_ignore_poison(&pending);
+            let context = &pending.prediction;
+            (context.generation == self.generation
+                && worker.current_provider(self.provider_generation))
+            .then(|| context.text())
+        }
+    }
+
+    #[derive(Default)]
+    struct WorkerInput {
+        provider: Option<Arc<dyn PredictionProvider>>,
+        provider_generation: u64,
+        request: Option<Request>,
+        started: bool,
+        shutdown: bool,
+    }
+
+    #[derive(Default)]
+    struct Worker {
+        input: Mutex<WorkerInput>,
+        ready: Condvar,
+    }
+
+    impl Worker {
+        fn next_request(&self) -> Option<(Request, Arc<dyn PredictionProvider>)> {
+            let mut input = lock_ignore_poison(&self.input);
+            while !input.shutdown {
+                if let Some(request) = &input.request {
+                    let remaining = request.ready_at.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        let provider = Arc::clone(input.provider.as_ref()?);
+                        return Some((input.request.take()?, provider));
+                    }
+                    (input, _) = self
+                        .ready
+                        .wait_timeout(input, remaining)
+                        .unwrap_or_else(PoisonError::into_inner);
+                } else {
+                    input = self
+                        .ready
+                        .wait(input)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            }
+            None
+        }
+
+        fn current_provider(&self, generation: u64) -> bool {
+            let input = lock_ignore_poison(&self.input);
+            !input.shutdown && input.provider_generation == generation
+        }
+
+        fn run(&self) {
+            while let Some((request, provider)) = self.next_request() {
+                let Some(context) = request.context_text(self) else {
+                    continue;
+                };
+                let input = PredictionRequest {
+                    context,
+                    composing: match &request.target {
+                        Target::PostCommit(_) => None,
+                        Target::Composing(_, snapshot) => Some(snapshot.clone()),
+                    },
+                };
+                let Ok(Ok(items)) = catch_unwind(AssertUnwindSafe(|| provider.predict(&input)))
+                else {
+                    continue;
+                };
+                if items.is_empty() {
+                    continue;
+                }
+                let Some(pending) = request.pending.upgrade() else {
+                    continue;
+                };
+                let publish = |state, composing_input| {
+                    let mut pending = lock_ignore_poison(&pending);
+                    if pending.prediction.generation != request.generation
+                        || !self.current_provider(request.provider_generation)
+                    {
+                        return None;
+                    }
+                    if let Some(input) = composing_input {
+                        pending.prediction.composing = Some(ComposingOverlay { input, state });
+                    } else {
+                        pending.prediction.overlay = Some(state);
+                    }
+                    pending.state_callback.clone()
+                };
+                let callback = match request.target {
+                    Target::PostCommit(mut state) => {
+                        state.candidates = items
+                            .into_iter()
+                            .filter_map(|item| post_commit_item(item, &input.context))
+                            .take(MAX_ITEMS)
+                            .collect();
+                        if state.candidates.is_empty() {
+                            continue;
+                        }
+                        state.page_size = state.candidates.len();
+                        state.prediction = true;
+                        state.select_keys = Some("123456789"[..state.page_size].into());
+                        publish(state, None)
+                    }
+                    Target::Composing(mut state, snapshot) => {
+                        let candidates: Vec<_> = items
+                            .into_iter()
+                            .filter(|item| item.kind != PredictionKind::Correction)
+                            .filter(|item| {
+                                !state
+                                    .candidates
+                                    .iter()
+                                    .any(|candidate| candidate.text == item.text)
+                            })
+                            .take(MAX_COMPOSING_ITEMS)
+                            .map(cloud_item)
+                            .collect();
+                        if candidates.is_empty() {
+                            continue;
+                        }
+                        state.cloud_start = Some(state.candidates.len());
+                        state.candidates.extend(candidates);
+                        if state.cloud_start == Some(0) {
+                            state.page_size = state.candidates.len();
+                            if state.select_keys.as_deref().is_none_or(str::is_empty) {
+                                state.select_keys = Some("123456789"[..state.page_size].into());
+                            }
+                        }
+                        publish(state, Some(snapshot.input))
+                    }
+                };
+                if let Some(callback) = callback {
+                    let _ = catch_unwind(AssertUnwindSafe(|| callback()));
+                }
+            }
+        }
+    }
+
+    fn post_commit_item(item: PredictionItem, context: &str) -> Option<Candidate> {
+        if item.kind != PredictionKind::Correction {
+            return Some(cloud_item(item));
+        }
+        let count = item.delete_chars.filter(|count| (1..=32).contains(count))?;
+        let replace = item.replace.filter(|text| !text.is_empty())?;
+        let start = context.char_indices().rev().nth(count - 1)?.0;
+        let tail = &context[start..];
+        let suffix = tail.strip_prefix(&replace)?;
+        let commit = item.commit_text.unwrap_or_else(|| item.text.clone());
+        if item.text.is_empty() || commit.strip_prefix(&item.text) != Some(suffix) {
+            return None;
+        }
+        Some(Candidate {
+            text: item.text,
+            replace: Some(replace),
+            delete_chars: Some(count),
+            commit_text: Some(commit),
+            replace_tail: Some(tail.into()),
+            ..Candidate::default()
+        })
+    }
+
+    fn cloud_item(item: PredictionItem) -> Candidate {
+        Candidate {
+            text: item.text,
+            comment: None,
+            ..Candidate::default()
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn stale_correction_dismisses_without_a_replacement() {
+        let mut context = Context::default();
+        context.record("我今天去吃肉");
+        let item = serde_json::from_str(
+            r#"{"text":"吃饭","kind":"correction","replace":"吃反","deleteChars":2}"#,
+        )
+        .unwrap();
+        let candidate = post_commit_item(item, "我今天去吃反").unwrap();
+        let mut state = ImeState::empty();
+        state.prediction = true;
+        state.candidates.push(candidate);
+        let state = crate::ImeRuntimeSession::commit_prediction(&mut context, state, 0).unwrap();
+        assert!(!state.prediction);
+        assert_eq!(state.delete_before, 0);
+        assert!(state.committed.is_none() && state.replace_original.is_none());
+        assert_eq!(context.text(), "我今天去吃肉");
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn correction_preserves_the_suffix_after_the_wrong_span() {
+        let item: PredictionItem = serde_json::from_str(
+            r#"{"text":"格式","kind":"correction","replace":"格试","deleteChars":3,"commitText":"格式🙂"}"#,
+        )
+        .unwrap();
+        let candidate = post_commit_item(item.clone(), "格试🙂").unwrap();
+        assert_eq!(candidate.replace_tail.as_deref(), Some("格试🙂"));
+        assert!(post_commit_item(item.clone(), "格式🙂").is_none());
+        let missing_commit = PredictionItem {
+            commit_text: None,
+            ..item
+        };
+        assert!(post_commit_item(missing_commit, "格试🙂").is_none());
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn prediction_delay_adapts_to_request_kind_and_cadence() {
+        use RequestKind::*;
+        assert_eq!(effective_delay_ms(250, PostCommit, false), 250);
+        assert_eq!(effective_delay_ms(250, PostCommit, true), 380);
+        assert_eq!(effective_delay_ms(900, PostCommit, true), 900);
+        assert_eq!(effective_delay_ms(250, Composing, false), 250);
+        assert_eq!(effective_delay_ms(250, Composing, true), 420);
+        assert_eq!(effective_delay_ms(700, Composing, true), 850);
+        assert_eq!(effective_delay_ms(1900, Composing, false), 1900);
+        assert_eq!(effective_delay_ms(1900, Composing, true), 2000);
+        assert_eq!(effective_delay_ms(250, CandidateNavigation, true), 200);
+        assert_eq!(effective_delay_ms(150, CandidateNavigation, false), 150);
+        assert_eq!(effective_delay_ms(0, PostCommit, true), 0);
+        assert_eq!(effective_delay_ms(20, Composing, true), 20);
+        assert_eq!(effective_delay_ms(20, CandidateNavigation, true), 20);
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn prediction_cadence_counts_four_recent_events_and_resets() {
+        let mut context = Context::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        context.record_input(at(0));
+        context.record_input(at(150));
+        context.record_input(at(300));
+        assert!(!context.is_fast_typing(at(300)));
+        context.record_input(at(450));
+        assert!(context.is_fast_typing(at(450)));
+        assert!(!context.is_fast_typing(at(451)));
+        context.record_input(at(500));
+        context.record_input(at(550));
+        assert_eq!(context.recent_input.len(), 4);
+        assert!(context.is_fast_typing(at(550)));
+        context.clear();
+        assert!(!context.is_fast_typing(at(550)));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn composing_snapshot_uses_inline_english_without_native_candidates() {
+        let mut state = ImeState::empty();
+        state.schema_id = "keytao".into();
+        for word in ["Documetn", "Chrom", "'JavaScrpt", ";Web-API_2.+"] {
+            state.preedit = word.into();
+            assert!(state.can_request_composing());
+            assert_eq!(
+                state.composing_snapshot(word.into()),
+                Some(ComposingSnapshot {
+                    input: word.into(),
+                    candidates: vec![word.into()],
+                })
+            );
+        }
+        for input in ["ab", "a12", "1abc", "你好", "abc def", "abc!"] {
+            state.preedit = input.into();
+            assert!(!state.can_request_composing());
+            assert!(state.composing_snapshot(input.into()).is_none());
+        }
+        let input = "a".repeat(32);
+        assert_eq!(
+            state.composing_snapshot(input.clone()),
+            Some(ComposingSnapshot {
+                candidates: vec!["a".repeat(16)],
+                input,
+            })
+        );
+        assert!(state.composing_snapshot("a".repeat(33)).is_none());
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn composing_snapshot_limits_input_and_the_first_five_candidates() {
+        let long = "字".repeat(17);
+        let fits = "字".repeat(16);
+        let mut state = ImeState::empty();
+        state.candidates = [long.as_str(), &fits, "乙", &long, "丙", "丁"]
+            .into_iter()
+            .map(|text| Candidate {
+                text: text.into(),
+                comment: None,
+                ..Candidate::default()
+            })
+            .collect();
+        state.highlighted_candidate_index = 4;
+        assert_eq!(
+            state
+                .composing_snapshot("字".repeat(32))
+                .unwrap()
+                .candidates,
+            ["丙".into(), fits, "乙".into(), "丁".into()],
+        );
+        assert!(state.composing_snapshot("字".repeat(33)).is_none());
+        state.candidates.truncate(1);
+        assert!(state.composing_snapshot("a".into()).is_none());
+    }
+}

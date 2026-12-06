@@ -478,6 +478,24 @@ pub enum EnglishModeDto {
     Schema,
 }
 
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CloudPredictionTriggerDto {
+    Auto,
+    Space,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudPredictionSettingsDto {
+    pub enabled: bool,
+    pub composing: bool,
+    pub trigger: CloudPredictionTriggerDto,
+    pub delay_ms: u32,
+    pub digit_select: bool,
+    pub context_chars: u32,
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemePreviewColorsDto {
@@ -738,11 +756,32 @@ pub struct KeyboardImportResultDto {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountLevelDto {
+    pub value: u32,
+    pub name: String,
+    #[serde(default)]
+    pub approved_count: u32,
+}
+
+#[derive(serde::Deserialize)]
+pub struct AccountBadgeDto {
+    pub key: String,
+    pub name: String,
+}
+
+#[flutter_rust_bridge::frb]
+#[derive(serde::Deserialize)]
 pub struct AccountUserDto {
     pub id: i64,
     pub name: Option<String>,
     pub nickname: Option<String>,
     pub email: Option<String>,
+    #[serde(default)]
+    pub level: Option<AccountLevelDto>,
+    #[serde(default)]
+    #[frb(default = "const []")]
+    pub badges: Vec<AccountBadgeDto>,
 }
 
 #[derive(serde::Deserialize)]

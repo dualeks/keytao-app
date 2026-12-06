@@ -56,6 +56,9 @@ internal data class InputPrivacyMode(
     /** Whether Rime may record what was typed into the user dictionary. */
     val allowsLearning: Boolean get() = !password && !noLearning && !noSuggestions
 
+    /** Whether the user may explicitly edit a candidate's dictionary entry. */
+    val allowsCandidateWordActions: Boolean get() = !password && !noLearning
+
     /** Whether clipboard contents may be remembered or previewed on the keyboard. */
     val allowsClipboard: Boolean get() = !password && !noLearning
 

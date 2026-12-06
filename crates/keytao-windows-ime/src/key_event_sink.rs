@@ -1836,6 +1836,8 @@ fn queue_lost_commit_once(
             ascii_mode: ime_state.ascii_mode,
             schema_id: ime_state.schema_id.clone(),
             schema_name: ime_state.schema_name.clone(),
+            prediction: false,
+            cloud_start: None,
             ..ImeState::empty()
         },
     });
@@ -3791,6 +3793,7 @@ mod tests {
         state.candidates.push(Candidate {
             text: text.to_string(),
             comment: None,
+            ..Candidate::default()
         });
         state
     }
@@ -4088,6 +4091,8 @@ mod tests {
     fn passes_first_key_after_focus_reset_when_only_no_menu_metadata_changes() {
         let no_menu_state = ImeState {
             is_last_page: false,
+            prediction: false,
+            cloud_start: None,
             ..ImeState::empty()
         };
         assert!(!should_consume_processed_state(

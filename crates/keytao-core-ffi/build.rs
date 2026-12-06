@@ -3,6 +3,7 @@ extern crate cbindgen;
 use std::{env, path::PathBuf};
 
 fn main() {
+    println!("cargo:rerun-if-changed=src");
     let crate_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
     let out_dir = PathBuf::from(&crate_dir).join("include");
     std::fs::create_dir_all(&out_dir).unwrap();

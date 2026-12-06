@@ -303,6 +303,22 @@ fn runtime_uses_bundled_engine_only_for_converted_schemes_in_ime_jd_mode() {
         );
         let typed = session.process_key_result(b'a'.into(), 0).unwrap().state;
         assert_eq!(typed.candidates[0].text, "converted");
+        session.set_input_policy(InputContextPolicy {
+            allow_explicit_word_actions: true,
+            ..InputContextPolicy::private()
+        });
+        let target = session.candidate_word_action(0).unwrap();
+        assert_eq!(target.package_key.as_deref(), Some("keytao"));
+        assert_eq!(target.schema.as_deref(), Some("converted_fixture"));
+        assert_eq!(target.code.as_deref(), Some("a"));
+        assert_eq!(target.word.as_deref(), Some("converted"));
+        assert_eq!(
+            session.candidate_word_action_global(2).unwrap().word.as_deref(),
+            Some("converted3")
+        );
+        session.set_input_policy(InputContextPolicy::private());
+        assert!(session.candidate_word_action_global(0).is_none());
+        session.set_input_policy(InputContextPolicy::default());
         for (panel, previous, next) in [(Vertical, XK_UP, XK_DOWN), (Horizontal, XK_LEFT, XK_RIGHT)] {
             session.highlight_candidate_on_page(1).unwrap();
             let press = |key| {

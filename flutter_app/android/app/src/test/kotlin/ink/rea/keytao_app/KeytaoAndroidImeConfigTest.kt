@@ -352,9 +352,9 @@ class KeytaoAndroidImeConfigTest {
     fun `unseen toolbar actions enter their default position without reordering known actions`() {
         val saved = listOf("emoji", "rime", "clipboard", "language", "layout")
         val (order, pinned) = KeytaoAndroidImeConfig.mergeToolbarCustomization(saved, 3, saved.toSet())
-        assertEquals(listOf("emoji", "rime", "editor", "clipboard", "language", "layout"), order)
-        assertEquals(saved, order.filterNot { it == "editor" })
-        assertEquals(4, pinned)
+        assertEquals(listOf("emoji", "rime", "ai", "editor", "clipboard", "language", "layout"), order)
+        assertEquals(saved, order.filterNot { it == "ai" || it == "editor" })
+        assertEquals(5, pinned)
         assertEquals(order to pinned, KeytaoAndroidImeConfig.mergeToolbarCustomization(order, pinned, order.toSet()))
     }
 
@@ -384,13 +384,13 @@ class KeytaoAndroidImeConfigTest {
             val migrated = KeytaoAndroidImeConfig.migrateToolbarCustomization(
                 file, file.readText(), KeytaoAndroidImeConfig.parse(file.readText()),
             )
-            assertEquals(listOf("emoji", "rime", "editor", "clipboard", "language", "layout"), migrated.toolbarActionOrder)
-            assertEquals(4, migrated.toolbarPinnedCount)
+            assertEquals(listOf("emoji", "rime", "ai", "editor", "clipboard", "language", "layout"), migrated.toolbarActionOrder)
+            assertEquals(5, migrated.toolbarPinnedCount)
             assertEquals(KeytaoAndroidImeConfig.defaultSymbolToolbarActionOrder, migrated.toolbarSymbolActionOrder)
             assertEquals(6, migrated.toolbarSymbolPinnedCount)
             val persisted = JSONObject(file.readText())
             val seen = persisted.getJSONArray("toolbarSeenActionIds")
-            assertEquals(10, seen.length())
+            assertEquals(11, seen.length())
             val reloaded = KeytaoAndroidImeConfig.migrateToolbarCustomization(
                 file, file.readText(), KeytaoAndroidImeConfig.parse(file.readText()),
             )
@@ -410,8 +410,8 @@ class KeytaoAndroidImeConfigTest {
           "toolbarPinnedCount": 3
         }"""
         val migrated = KeytaoAndroidImeConfig.migrateToolbarCustomization(null, json, KeytaoAndroidImeConfig.parse(json))
-        assertEquals(listOf("rime", "layout", "editor", "language", "clipboard", "emoji"), migrated.toolbarActionOrder)
-        assertEquals(4, migrated.toolbarPinnedCount)
+        assertEquals(listOf("rime", "layout", "ai", "editor", "language", "clipboard", "emoji"), migrated.toolbarActionOrder)
+        assertEquals(5, migrated.toolbarPinnedCount)
         assertEquals(KeytaoAndroidImeConfig.defaultSymbolToolbarActionOrder, migrated.toolbarSymbolActionOrder)
         assertEquals(3, migrated.toolbarSymbolPinnedCount)
     }
@@ -570,7 +570,7 @@ class KeytaoAndroidImeConfigTest {
                   { "label": "、", "rimeValue": ";d" }
                 ],
                 "asciiAlternates": [
-                  { "label": "!", "value": "!" }
+                  { "label": "!", "action": { "type": "input", "value": "1", "fallbackValue": "!" } }
                 ]
               }]]
             }
@@ -595,6 +595,11 @@ class KeytaoAndroidImeConfigTest {
         assertEquals(";d", key.alternates[2].action.value)
         assertEquals("、", key.alternates[2].action.fallbackValue)
         assertEquals(listOf("!"), key.asciiAlternates.map { it.label })
+        val asciiAlternate = key.asciiAlternates.single()
+        assertEquals(true, asciiAlternate.hasExplicitAction)
+        assertEquals(KeyCommandTypes.INPUT, asciiAlternate.action.type)
+        assertEquals("1", asciiAlternate.action.value)
+        assertEquals("!", asciiAlternate.action.fallbackValue)
     }
 
     @Test

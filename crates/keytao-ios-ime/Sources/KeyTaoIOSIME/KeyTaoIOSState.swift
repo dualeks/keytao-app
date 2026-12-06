@@ -25,6 +25,15 @@ public struct KeyTaoCandidate: Codable, Equatable {
     public var text: String
     public var comment: String?
     public var index: Int?
+    public var replace: String?
+    public var deleteChars: Int?
+    public var replaceTail: String?
+
+    enum CodingKeys: String, CodingKey {
+        case text, comment, index, replace
+        case deleteChars = "delete_chars"
+        case replaceTail = "replace_tail"
+    }
 
     public init(text: String, comment: String?, index: Int? = nil) {
         self.text = text
@@ -39,6 +48,9 @@ public struct KeyTaoPanelCandidate: Codable, Equatable {
     public var text: String
     public var comment: String?
     public var selected: Bool
+    public var replace: String? = nil
+    public var deleteChars: Int? = nil
+    public var replaceTail: String? = nil
 }
 
 public struct KeyTaoPanelNavigation: Codable, Equatable {
@@ -72,6 +84,8 @@ public struct KeyTaoImeState: Codable, Equatable {
     public var page: Int
     public var isLastPage: Bool
     public var committed: String
+    public var deleteBefore = 0
+    public var replaceOriginal: String? = nil
     public var selectKeys: String
     public var asciiMode: Bool
     public var switchHint: String?
@@ -80,9 +94,24 @@ public struct KeyTaoImeState: Codable, Equatable {
     public var schemaName: String
     public var accepted: Bool
     public var candidatePanel: KeyTaoPanelModel
+    public var prediction = false
+    public var cloudStart: Int?
+    public var cloudFocused = false
 
     public var hasComposition: Bool {
-        !preedit.isEmpty || !candidates.isEmpty || !candidatePanel.candidates.isEmpty
+        !prediction && (!preedit.isEmpty || !candidates.isEmpty || !candidatePanel.candidates.isEmpty)
+    }
+
+    var nativeCandidates: ArraySlice<KeyTaoCandidate> {
+        candidates.prefix(prediction ? 0 : cloudStart ?? candidates.count)
+    }
+
+    var cloudCandidates: [KeyTaoCandidate] {
+        guard let start = prediction ? 0 : cloudStart,
+              candidates.indices.contains(start) else { return [] }
+        return candidates[start...].enumerated().map { offset, candidate in
+            KeyTaoCandidate(text: candidate.text, comment: nil, index: start + offset)
+        }
     }
 
     var isPackageSwitcher: Bool {
@@ -92,6 +121,8 @@ public struct KeyTaoImeState: Codable, Equatable {
     public func withoutTransientCommit() -> KeyTaoImeState {
         var next = self
         next.committed = ""
+        next.deleteBefore = 0
+        next.replaceOriginal = nil
         next.accepted = false
         next.switchHint = nil
         return next
@@ -126,6 +157,8 @@ public struct KeyTaoImeState: Codable, Equatable {
         case page
         case isLastPage
         case committed
+        case deleteBefore = "delete_before"
+        case replaceOriginal = "replace_original"
         case selectKeys
         case asciiMode
         case switchHint
@@ -134,6 +167,9 @@ public struct KeyTaoImeState: Codable, Equatable {
         case schemaName
         case accepted
         case candidatePanel
+        case prediction
+        case cloudStart = "cloud_start"
+        case cloudFocused = "cloud_focused"
     }
 
     // Decoded field by field so that a runtime that adds or drops a key in the
@@ -152,6 +188,8 @@ public struct KeyTaoImeState: Codable, Equatable {
         page = Self.field(container, .page, empty.page)
         isLastPage = Self.field(container, .isLastPage, empty.isLastPage)
         committed = Self.field(container, .committed, empty.committed)
+        deleteBefore = Self.field(container, .deleteBefore, 0)
+        replaceOriginal = Self.field(container, .replaceOriginal, nil)
         selectKeys = Self.field(container, .selectKeys, empty.selectKeys)
         asciiMode = Self.field(container, .asciiMode, empty.asciiMode)
         switchHint = Self.field(container, .switchHint, empty.switchHint)
@@ -160,6 +198,15 @@ public struct KeyTaoImeState: Codable, Equatable {
         schemaName = Self.field(container, .schemaName, empty.schemaName)
         accepted = Self.field(container, .accepted, empty.accepted)
         candidatePanel = Self.field(container, .candidatePanel, empty.candidatePanel)
+        prediction = Self.field(container, .prediction, false)
+        cloudStart = (try? container.decodeIfPresent(Int.self, forKey: .cloudStart))
+            .flatMap { $0 >= 0 && $0 < candidates.count ? $0 : nil }
+        cloudFocused = Self.field(container, .cloudFocused, false)
+        if prediction {
+            candidatePanel = .empty
+        } else if let cloudStart {
+            candidatePanel.candidates.removeAll { $0.index >= cloudStart }
+        }
     }
 
     private static func field<Value: Decodable>(

@@ -1177,6 +1177,8 @@ mod tests {
             },
             &Response::State(Some(ImeState {
                 schema_id: "xmjd6".into(),
+                prediction: false,
+                cloud_start: None,
                 ..ImeState::empty()
             })),
         );
@@ -1192,6 +1194,8 @@ mod tests {
                 state: ImeState {
                     schema_id: "xmjd6".into(),
                     ascii_mode: true,
+                    prediction: false,
+                    cloud_start: None,
                     ..ImeState::empty()
                 },
                 accepted: true,

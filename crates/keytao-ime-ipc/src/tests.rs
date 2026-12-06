@@ -17,10 +17,12 @@ fn state() -> ImeState {
             Candidate {
                 text: "键道".into(),
                 comment: Some("输入法 🐱".into()),
+                ..Candidate::default()
             },
             Candidate {
                 text: "键盘".into(),
                 comment: None,
+                ..Candidate::default()
             },
         ],
         highlighted_candidate_index: 1,
@@ -28,6 +30,8 @@ fn state() -> ImeState {
         page: 2,
         is_last_page: false,
         committed: Some("提交🐱".into()),
+        delete_before: 0,
+        replace_original: None,
         select_keys: Some("12345".into()),
         ascii_mode: false,
         switch_hint: Some("等号上屏".into()),
@@ -41,6 +45,9 @@ fn state() -> ImeState {
         modifier_taps: vec![0xffe3],
         schema_id: "xmjd6".into(),
         schema_name: "星猫键道".into(),
+        prediction: false,
+        cloud_start: None,
+        cloud_focused: false,
     }
 }
 

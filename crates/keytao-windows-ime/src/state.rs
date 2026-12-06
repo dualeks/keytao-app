@@ -1656,6 +1656,7 @@ pub(crate) fn update_ime_windows(
         state.candidates.push(keytao_core::Candidate {
             text: hint.to_string(),
             comment: None,
+            ..keytao_core::Candidate::default()
         });
         state
     });

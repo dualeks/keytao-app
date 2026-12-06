@@ -183,6 +183,38 @@ expect(
     "F4 menu preserves an active document selection"
 )
 
+for embedded in [true, false] {
+    for hidePanel in [true, false] {
+        let prediction = KeyTaoMarkedTextPolicy.decide(
+            preedit: "",
+            commitPreview: "unused preview",
+            hasComposition: false,
+            hasPredictionCandidates: true,
+            isPackageSwitcher: false,
+            embeddedComposition: embedded,
+            hideCandidatePanel: hidePanel,
+            hadMarkedText: false,
+            selectedRange: NSRange(location: 4, length: 5)
+        )
+        expect(
+            prediction,
+            .placeholder(replacementRange: NSRange(location: 9, length: 0)),
+            "post-commit prediction owns a marked range and preserves selected text"
+        )
+        let dismissed = KeyTaoMarkedTextPolicy.decide(
+            preedit: "",
+            commitPreview: "",
+            hasComposition: false,
+            hasPredictionCandidates: false,
+            isPackageSwitcher: false,
+            embeddedComposition: embedded,
+            hideCandidatePanel: hidePanel,
+            hadMarkedText: true
+        )
+        expect(dismissed, .clear, "dismissing prediction clears its marked range")
+    }
+}
+
 // Normal inline composition still uses inline text and commitPreview when hidden.
 expect(
     KeyTaoMarkedTextPolicy.decide(

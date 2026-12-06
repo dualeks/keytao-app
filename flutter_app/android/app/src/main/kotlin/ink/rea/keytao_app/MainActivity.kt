@@ -1,6 +1,7 @@
 package ink.rea.keytao_app
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -8,9 +9,38 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var androidChannel: KeytaoAndroidChannel? = null
+    private var appLinkChannel: MethodChannel? = null
+    private var playBilling: KeytaoPlayBilling? = null
+
+    private fun takeAppUrl(intent: Intent?): String? {
+        if (intent?.getStringExtra("keytao_page") != "ai-subscribe") return null
+        val reason = intent.getStringExtra("keytao_ai_reason")
+        intent.removeExtra("keytao_page")
+        intent.removeExtra("keytao_ai_reason")
+        val url = Uri.parse("keytao://ime/ai-subscribe").buildUpon()
+        if (reason != null) url.appendQueryParameter("reason", reason)
+        return url.toString()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        appLinkChannel?.let { channel ->
+            takeAppUrl(intent)?.let { channel.invokeMethod("openAppUrl", it) }
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        playBilling?.dispose()
+        playBilling = KeytaoPlayBilling(this, flutterEngine.dartExecutor.binaryMessenger)
+        appLinkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "keytao/app-links")
+            .apply {
+                setMethodCallHandler { call, result ->
+                    if (call.method == "takeAppUrl") result.success(takeAppUrl(intent))
+                    else result.notImplemented()
+                }
+            }
         val methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "keytao/android")
         val channel = KeytaoAndroidChannel(this, methodChannel)
         androidChannel = channel
@@ -47,11 +77,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        playBilling?.resume()
         KeytaoAndroidPaths.retryResolution()
         KeytaoRuntimeLog.adoptAppLoggerIfEnabled()
     }
 
     override fun onDestroy() {
+        playBilling?.dispose()
         androidChannel?.dispose()
         super.onDestroy()
     }

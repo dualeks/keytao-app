@@ -101,6 +101,7 @@ impl WordMenu {
             .map(|&(label, _)| keytao_core::Candidate {
                 text: label.to_owned(),
                 comment: None,
+                ..keytao_core::Candidate::default()
             })
             .collect();
         display
@@ -484,6 +485,7 @@ mod tests {
         state.candidates.push(keytao_core::Candidate {
             text: "Rime".into(),
             comment: None,
+            ..keytao_core::Candidate::default()
         });
         assert!(panel_has_composition(&state, &ui));
         assert_eq!(client_preedit(&state, &ui, true), ("", 0));

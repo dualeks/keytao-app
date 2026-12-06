@@ -868,6 +868,7 @@ mod tests {
             runtime: crate::AppRuntime::Flutter,
             sink: Arc::new(Sink),
             state: Mutex::new(AppState::default()),
+            prediction_auth_root: Mutex::default(),
             download_cancel: tokio::sync::watch::channel(0).0,
             app_update_package: tokio::sync::Mutex::new(None),
             recovered_state_file: None,

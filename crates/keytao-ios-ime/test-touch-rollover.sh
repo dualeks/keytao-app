@@ -54,6 +54,7 @@ fi
     sed -n '/^    private func resetInputContextCaches(/,/^    }/p' \
         "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoKeyboardViewController.swift" | sed 's/^    private func /    func /'
     printf '}\n'
+    sed -n '/^struct KeyTaoIOSAiSource:/,/^}/p' "$IOS_IME_DIR/Sources/KeyTaoIOSIME/KeyTaoIOSAiPanel.swift"
 } > "$BUILD_DIR/TouchEntry.swift"
 
 # shellcheck disable=SC2086

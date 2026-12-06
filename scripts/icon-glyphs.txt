@@ -51,6 +51,7 @@ git-branch
 grid-dots
 grip-horizontal
 grip-vertical
+heart-filled
 info-circle
 keyboard
 keyboard-show
@@ -82,6 +83,7 @@ search
 selector
 settings
 share
+shield-check
 star
 tools
 trash

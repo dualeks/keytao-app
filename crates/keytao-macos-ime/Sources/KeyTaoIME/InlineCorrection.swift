@@ -1,0 +1,145 @@
+import Foundation
+
+enum InlineCorrection {
+    private static let placeholderScalar = "\u{200B}"
+
+    enum DiffPiece: Equatable {
+        case context(String)
+        case change(wrong: String, fixed: String, isWholeWord: Bool)
+    }
+
+    /// Computes multi-span character-level diff pieces for CJK phrases/clauses
+    /// (e.g. "我门明天去吃反" -> "我们明天去吃饭" becomes
+    /// `context("我"), change("门","们"), context("明天去吃"), change("反","饭")`),
+    /// while keeping pure ASCII English words whole-word for readability.
+    static func diffPieces(replace: String, text: String) -> [DiffPiece] {
+        let hasCjk = replace.unicodeScalars.contains(where: isCjkScalar)
+            || text.unicodeScalars.contains(where: isCjkScalar)
+        guard hasCjk else {
+            return [.change(wrong: replace, fixed: text, isWholeWord: true)]
+        }
+        let a = Array(replace)
+        let b = Array(text)
+        let m = a.count
+        let n = b.count
+        guard m > 0, n > 0, m <= 40, n <= 40 else {
+            return [.change(wrong: replace, fixed: text, isWholeWord: true)]
+        }
+
+        // Standard DP LCS table on Unicode characters (tiny: <= 40x40).
+        var dp = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
+        for i in stride(from: m - 1, through: 0, by: -1) {
+            for j in stride(from: n - 1, through: 0, by: -1) {
+                if a[i] == b[j] {
+                    dp[i][j] = dp[i + 1][j + 1] + 1
+                } else {
+                    dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+                }
+            }
+        }
+        if dp[0][0] == 0 {
+            return [.change(wrong: replace, fixed: text, isWholeWord: true)]
+        }
+
+        var pieces: [DiffPiece] = []
+        var i = 0
+        var j = 0
+        var ctxBuf = ""
+        var wrongBuf = ""
+        var fixedBuf = ""
+
+        func flushContext() {
+            if !ctxBuf.isEmpty {
+                pieces.append(.context(ctxBuf))
+                ctxBuf = ""
+            }
+        }
+        func flushChange() {
+            if !wrongBuf.isEmpty || !fixedBuf.isEmpty {
+                pieces.append(.change(wrong: wrongBuf, fixed: fixedBuf, isWholeWord: false))
+                wrongBuf = ""
+                fixedBuf = ""
+            }
+        }
+
+        while i < m || j < n {
+            if i < m && j < n && a[i] == b[j] {
+                flushChange()
+                ctxBuf.append(a[i])
+                i += 1
+                j += 1
+            } else if i < m && (j == n || dp[i + 1][j] >= dp[i][j + 1]) {
+                flushContext()
+                wrongBuf.append(a[i])
+                i += 1
+            } else {
+                flushContext()
+                fixedBuf.append(b[j])
+                j += 1
+            }
+        }
+        flushChange()
+        flushContext()
+        return pieces.isEmpty ? [.change(wrong: replace, fixed: text, isWholeWord: true)] : pieces
+    }
+
+    static func estimatedAdvance(of text: String, lineHeight: CGFloat) -> CGFloat {
+        let base = max(12, min(lineHeight, 36))
+        var total: CGFloat = 0
+        for scalar in text.unicodeScalars {
+            total += isCjkScalar(scalar) ? base * 0.90 : base * 0.52
+        }
+        return total
+    }
+
+    private static func isCjkScalar(_ scalar: UnicodeScalar) -> Bool {
+        switch scalar.value {
+        case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x2FA1F,
+             0x3000...0x303F, 0xFF00...0xFFEF:
+            return true
+        default:
+            return false
+        }
+    }
+
+    static func range(before selection: NSRange, length: Int) -> NSRange? {
+        guard selection.location != NSNotFound, selection.length == 0,
+              length > 0, selection.location >= length else { return nil }
+        return NSRange(location: selection.location - length, length: length)
+    }
+
+    static func atomicRange(before marked: NSRange, length: Int) -> (verify: NSRange, replace: NSRange)? {
+        guard marked.location != NSNotFound, length > 0, marked.location >= length else { return nil }
+        let start = marked.location - length
+        return (
+            verify: NSRange(location: start, length: length),
+            replace: NSRange(location: start, length: length + marked.length)
+        )
+    }
+
+    static func matches(actual: String?, expected: String?) -> Bool {
+        guard let actual, let expected else { return true }
+        let cleaned = actual.replacingOccurrences(of: placeholderScalar, with: "")
+        guard !cleaned.isEmpty else { return true }
+        return cleaned.utf16.elementsEqual(expected.utf16)
+    }
+
+    static func resolveReplacement(
+        verifyRange: NSRange,
+        replaceRange: NSRange,
+        expected: String?,
+        read: (NSRange) -> String?
+    ) -> NSRange? {
+        let actual = read(verifyRange)
+        if matches(actual: actual, expected: expected) {
+            return replaceRange
+        }
+        if let actual, actual.contains(placeholderScalar), verifyRange.location >= 1 {
+            let shiftedVerify = NSRange(location: verifyRange.location - 1, length: verifyRange.length)
+            if matches(actual: read(shiftedVerify), expected: expected) {
+                return NSRange(location: replaceRange.location - 1, length: replaceRange.length + 1)
+            }
+        }
+        return nil
+    }
+}

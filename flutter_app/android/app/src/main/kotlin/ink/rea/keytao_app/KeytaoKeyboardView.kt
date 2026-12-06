@@ -223,7 +223,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
     private enum class ToolbarIcon(val glyph: String) {
         FUNCTION("\uedba"), SELECTION("\uee6d"), CLIPBOARD("\uea6f"), EMOJI("\ueaf7"),
         GLOBE("\ueb54"), ONE_HANDED("\ueada"), FLOATING("\ued35"), BACK("\uea19"),
-        FORWARD("\uea1f"), EDIT("\ueb04"), SETTINGS("\ueb20"),
+        FORWARD("\uea1f"), EDIT("\ueb04"), SETTINGS("\ueb20"), AI(""),
     }
     private enum class PanelItemStyle {
         DEFAULT, SECTION, SCHEMA, OPTION, SLIDER, SWATCHES, EMPTY, MEDIA,
@@ -564,7 +564,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         if (candidateDragging || expandedDragging) return@Runnable
         val candidate = pressedInlineCandidate ?: pressedExpandedCandidate ?: return@Runnable
         val target = pendingLongPressTarget?.takeIf { it == listener?.candidateWordTarget(candidate.index) }
-        showCandidateMenu(candidate, target)
+        candidateLongPressConsumed = showCandidateMenu(candidate, target)
     }
 
     private fun showCandidateMenu(candidate: CandidateRect, pressedTarget: CandidateWordTarget?): Boolean {
@@ -576,7 +576,6 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             it.word == candidate.label && it.schema == state.schemaId &&
                 (!fromExpandedList || it.hasSameSource(expandedCandidateSource))
         }
-        candidateLongPressConsumed = true
         val menu = CandidateMenuState(
             globalIndex = candidate.index,
             pageIndex = pageIndex,
@@ -972,7 +971,16 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun updateState(next: KeytaoImeState) {
+    var onCloudStateChanged: ((KeytaoImeState) -> Unit)? = null
+
+    fun updateState(fullState: KeytaoImeState) {
+        onCloudStateChanged?.invoke(fullState)
+        val next = if (fullState.prediction || fullState.cloudStart != null) {
+            fullState.copy(
+                candidates = fullState.nativeCandidates,
+                candidatePanel = fullState.nativeCandidatePanel,
+            )
+        } else fullState
         val wasEnglish = isEnglishMode
         if (next.isPackageSwitcher && functionPanelActive) closeCandidatePanel()
         val started = if (candidatePanelExpanded) System.nanoTime() else 0L
@@ -4605,7 +4613,28 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun drawToolbarIcon(canvas: Canvas, icon: ToolbarIcon, rect: RectF, color: Int) {
         val size = minOf(dp(21f), rect.width() - dp(16f), rect.height() - dp(11f)).coerceAtLeast(dp(14f))
-        drawIcon(canvas, icon.glyph, rect.centerX(), rect.centerY(), size, color)
+        if (icon == ToolbarIcon.AI) {
+            val x = rect.centerX()
+            val y = rect.centerY()
+            val radius = size * 0.45f
+            val inset = radius * 0.3f
+            val sparkle = Path().apply {
+                moveTo(x, y - radius)
+                lineTo(x + inset, y - inset)
+                lineTo(x + radius, y)
+                lineTo(x + inset, y + inset)
+                lineTo(x, y + radius)
+                lineTo(x - inset, y + inset)
+                lineTo(x - radius, y)
+                lineTo(x - inset, y - inset)
+                close()
+            }
+            paint.style = Paint.Style.FILL
+            paint.color = color
+            canvas.drawPath(sparkle, paint)
+        } else {
+            drawIcon(canvas, icon.glyph, rect.centerX(), rect.centerY(), size, color)
+        }
     }
 
     private fun drawKeytaoLogo(canvas: Canvas, barHeight: Float, leftPadding: Float, size: Float = dp(30f)) {
@@ -5798,10 +5827,12 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             )
         }
         return source.map { alternate ->
-            val command = if (keyboardLayer.isSymbolLayer() && alternate.action.type == KeyCommandTypes.INPUT) {
-                KeyCommand.directInput(alternate.value ?: alternate.rimeValue ?: alternate.label)
-            } else {
-                alternate.action
+            val text = alternate.value ?: alternate.rimeValue ?: alternate.label
+            val command = when {
+                alternate.hasExplicitAction -> alternate.action
+                !isEnglishMode && alternate.rimeValue != null -> alternate.action
+                keyboardLayer.isSymbolLayer() -> KeyCommand.directInput(text)
+                else -> KeyCommand.input(text)
             }
             AlternateOption(alternate.label, applyShift(command))
         }
@@ -6394,6 +6425,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
 
     private fun parseToolbarIcon(name: String?): ToolbarIcon? {
         return when (name?.trim()?.lowercase(Locale.ROOT)) {
+            "ai" -> ToolbarIcon.AI
             "function", "rime" -> ToolbarIcon.FUNCTION
             "selection", "editor" -> ToolbarIcon.SELECTION
             "clipboard" -> ToolbarIcon.CLIPBOARD
@@ -6490,6 +6522,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                 addAll(listOf(
                 function,
                 languageToggle,
+                ToolbarAction("AI", KeyCommand.panel("ai"), icon = ToolbarIcon.AI, id = "ai"),
                 ToolbarAction("选择", KeyCommand(KeyCommandTypes.KEYBOARD_MODE, "editor"),
                     selected = keyboardLayer == "editor", icon = ToolbarIcon.SELECTION, id = "editor"),
                 ToolbarAction(
@@ -6810,6 +6843,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
                     openFunctionPanel(FunctionPanelMode.RIME)
                     listener?.onKeyCommand(KeyCommand(KeyCommandTypes.RIME_MENU))
                 }
+                "ai" -> listener?.onKeyCommand(command)
                 "clipboard" -> openFunctionPanel(FunctionPanelMode.CLIPBOARD)
                 "phrases" -> openFunctionPanel(FunctionPanelMode.PHRASES)
                 "settings" -> openFunctionPanel(FunctionPanelMode.SETTINGS)

@@ -301,10 +301,10 @@ object KeytaoNativeBridge {
     fun rawInput(session: Long): String? =
         if (loaded && session != 0L) runCatching { nativeRawInput(session) }.getOrNull() else null
 
-    fun selectCandidateGlobal(session: Long, index: Int): KeytaoImeState? {
+    fun selectCandidateGlobal(session: Long, index: Int, nativeOnly: Boolean = false): KeytaoImeState? {
         if (!loaded || session == 0L) return null
         return KeytaoImeState.fromJson(
-            runCatching { nativeSelectCandidateGlobal(session, index) }.getOrNull()
+            runCatching { nativeSelectCandidateGlobal(session, index, nativeOnly) }.getOrNull()
         )
     }
 
@@ -391,10 +391,10 @@ object KeytaoNativeBridge {
      * Sensitive editors turn composing off so keys never reach librime, which is
      * also what keeps them out of the user dictionary.
      */
-    fun setInputPolicy(session: Long, composing: Boolean, learning: Boolean): KeytaoImeState? {
+    fun setInputPolicy(session: Long, composing: Boolean, learning: Boolean, candidateWordActions: Boolean): KeytaoImeState? {
         if (!loaded || session == 0L) return null
         return KeytaoImeState.fromJson(
-            runCatching { nativeSetInputPolicy(session, composing, learning) }.getOrNull()
+            runCatching { nativeSetEditorPolicy(session, composing, learning, candidateWordActions) }.getOrNull()
         )
     }
 
@@ -571,6 +571,15 @@ object KeytaoNativeBridge {
 
     external fun nativeCreateSession(): Long
 
+    external fun nativeConfigurePrediction(session: Long, dataDir: String, callback: Runnable)
+
+    // Performs a network request. Call from a background thread.
+    external fun nativeAiTransform(dataDir: String, requestJson: String): String?
+
+    external fun nativeTriggerArmedPrediction(session: Long): Boolean
+
+    external fun nativeInvalidatePredictionContext(session: Long)
+
     external fun nativeDestroySession(session: Long)
 
     external fun nativeSessionState(session: Long): String?
@@ -593,7 +602,7 @@ object KeytaoNativeBridge {
 
     external fun nativeLoadedPackageKey(session: Long): String?
 
-    external fun nativeSelectCandidateGlobal(session: Long, index: Int): String?
+    external fun nativeSelectCandidateGlobal(session: Long, index: Int, nativeOnly: Boolean): String?
 
     external fun nativeAllCandidates(session: Long, limit: Int): String?
 
@@ -621,7 +630,7 @@ object KeytaoNativeBridge {
 
     external fun nativeClearComposition(session: Long): String?
 
-    external fun nativeSetInputPolicy(session: Long, composing: Boolean, learning: Boolean): String?
+    private external fun nativeSetEditorPolicy(session: Long, composing: Boolean, learning: Boolean, candidateWordActions: Boolean): String?
 
     external fun nativeInputPolicyComposing(session: Long): Boolean
 

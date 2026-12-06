@@ -338,6 +338,7 @@ mod tests {
         before.candidates.push(Candidate {
             text: "candidate".into(),
             comment: None,
+            ..Candidate::default()
         });
         let changes: [fn(&mut ImeState); 7] = [
             |state| state.cursor += 1,

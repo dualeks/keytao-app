@@ -71,6 +71,7 @@ data class KeyAlternate(
     val value: String? = null,
     val rimeValue: String? = null,
     val action: KeyCommand = KeyCommand.input(value ?: label),
+    val hasExplicitAction: Boolean = false,
 )
 
 data class KeyGroupStyle(
@@ -386,7 +387,7 @@ data class KeytaoAndroidImeConfig(
         internal const val defaultKeyAreaHeightDp = 238
         internal const val defaultCandidateBarHeightDp = 50
         private const val excludedToolbarActionId = "settings"
-        internal val defaultToolbarActionOrder = listOf("rime", "language", "editor", "clipboard", "emoji", "layout")
+        internal val defaultToolbarActionOrder = listOf("rime", "language", "ai", "editor", "clipboard", "emoji", "layout")
         internal val defaultSymbolToolbarActionOrder = listOf("rime", "chinese", "english", "numbers", "letters", "layout")
         // All versions of crates/keytao-theme/default-keyboard.yaml in Git history.
         internal val historicalDefaultKeyboardHashes = setOf(
@@ -1493,10 +1494,11 @@ data class KeytaoAndroidImeConfig(
                     val label = alternate.optString("label").takeIf { it.isNotBlank() } ?: continue
                     val value = alternate.optString("value").takeIf { it.isNotBlank() }
                     val rimeValue = alternate.optString("rimeValue").takeIf { it.isNotBlank() }
-                    val action = parseOptionalCommand(alternate.opt("action"))
+                    val explicitAction = parseOptionalCommand(alternate.opt("action"))
+                    val action = explicitAction
                         ?: rimeValue?.let { KeyCommand.rimeInput(it, value ?: label) }
                         ?: KeyCommand.input(value ?: label)
-                    add(KeyAlternate(label = label, value = value, rimeValue = rimeValue, action = action))
+                    add(KeyAlternate(label, value, rimeValue, action, hasExplicitAction = explicitAction != null))
                 }
             }
         }
@@ -1525,7 +1527,7 @@ data class KeytaoAndroidImeConfig(
 
         private fun parseToolbarButtons(buttons: JSONArray?): List<ToolbarButtonSpec> {
             if (buttons == null) return emptyList()
-            val builtInIds = setOf("rime", "language", "editor", "clipboard", "emoji", "layout", "phrases")
+            val builtInIds = setOf("rime", "language", "ai", "editor", "clipboard", "emoji", "layout", "phrases")
             val seen = mutableSetOf<String>()
             return buildList {
                 for (index in 0 until buttons.length()) {

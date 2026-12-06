@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -6,12 +7,15 @@ import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
 import '../app/options.dart';
+import '../platform/ime_accessibility.dart';
 import '../rust/api/types.dart';
+import 'ai_subscription_dialog.dart';
 import 'candidate_panel_preview.dart';
 import 'color_picker.dart';
 import 'keyboard_library.dart';
 import 'login.dart';
 import 'mobile_toolbar_editor.dart';
+import 'onboarding.dart' show AiSetupGuide;
 import 'app_icons.dart';
 import 'rime_sync_dialog.dart';
 import 'system_font_picker.dart';
@@ -581,8 +585,113 @@ class _SettingsCardState extends State<SettingsCard> {
               _candidateSettings(),
             if (c.isMobile) ..._mobile(context),
             ...widget.inputCells,
+            if (c.info.platform == BridgePlatform.macOs || c.isMobile)
+              HairlineGridCell(child: _cloudPrediction(context)),
           ],
         ),
+      ],
+    );
+  }
+
+  Widget _cloudPrediction(BuildContext context) {
+    const title = '云端联想';
+    final c = controller;
+
+    final settings = c.cloudPredictionSettings;
+    final editable = settings != null && c.accountUser != null && !c.busy;
+    final reason =
+        c.aiEntitlement?.exhaustionReason ?? AiSubscriptionEntryReason.general;
+    final exhaustion = switch (reason) {
+      AiSubscriptionEntryReason.trialExhausted => '体验用量已用完',
+      AiSubscriptionEntryReason.trialExpired => '3 天免费体验已结束',
+      AiSubscriptionEntryReason.dailyQuotaExceeded => '今日 AI 用量已用完',
+      AiSubscriptionEntryReason.monthlyQuotaExceeded => '本月 AI 用量已用完',
+      _ => null,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        Text('KeyTao AI 智能服务', style: context.theme.typography.display.sm),
+        AiCurrentPlanCard(controller: c, showUsage: true),
+        if (exhaustion != null)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFB300).withValues(alpha: .14),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(exhaustion),
+                ActionButton(
+                  c.aiEntitlement!.trial || c.aiEntitlement!.expired
+                      ? '继续订阅使用'
+                      : '升级额度',
+                  primary: true,
+                  onPress: () =>
+                      showAiSubscriptionDialog(context, c, reason: reason),
+                ),
+              ],
+            ),
+          ),
+        if (c.isMobile || Platform.isMacOS)
+          AiSetupGuide(
+            controller: c,
+            enablePrediction: editable
+                ? () => c.saveCloudPrediction(enabled: true)
+                : null,
+            accessibility: Platform.isMacOS
+                ? const _ImeAccessibilityCard()
+                : null,
+          ),
+        SwitchSetting(
+          title,
+          value: settings?.enabled ?? false,
+          onChanged: editable
+              ? (value) => c.saveCloudPrediction(enabled: value)
+              : null,
+        ),
+        Text(
+          '开启后，最近上屏的文字（以及开启输入中联想时的编码与本地候选）会发送到 KeyTao 服务器生成联想。',
+          style: context.theme.typography.body.xs.copyWith(
+            color: context.theme.colors.mutedForeground,
+          ),
+        ),
+        if (settings != null && settings.enabled) ...[
+          SwitchSetting(
+            '输入中也联想',
+            value: settings.composing,
+            onChanged: editable
+                ? (value) => c.saveCloudPrediction(composing: value)
+                : null,
+          ),
+          ChoiceSetting<CloudPredictionTriggerDto>(
+            label: '触发方式',
+            value: settings.trigger,
+            options: const {
+              CloudPredictionTriggerDto.auto: '自动',
+              CloudPredictionTriggerDto.space: '空格',
+            },
+            onChanged: editable
+                ? (value) => c.saveCloudPrediction(trigger: value)
+                : null,
+          ),
+          SliderSetting(
+            label: '延迟',
+            value: settings.delayMs.toDouble(),
+            min: 200,
+            max: 1000,
+            divisions: 16,
+            unit: ' ms',
+            onChanged: editable
+                ? (value) => c.saveCloudPrediction(delayMs: value.round())
+                : null,
+          ),
+        ],
       ],
     );
   }
@@ -2080,6 +2189,168 @@ class _SettingsCardState extends State<SettingsCard> {
   }
 }
 
+class _ImeAccessibilityCard extends StatefulWidget {
+  const _ImeAccessibilityCard();
+
+  @override
+  State<_ImeAccessibilityCard> createState() => _ImeAccessibilityCardState();
+}
+
+class _ImeAccessibilityCardState extends State<_ImeAccessibilityCard>
+    with WidgetsBindingObserver {
+  ImeAccessibilityState? _status;
+  bool _busy = false;
+  bool _failed = false;
+  bool _refreshPending = false;
+  Timer? _restartCheck;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _restartCheck?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_refresh());
+  }
+
+  Future<void> _refresh({int remainingChecks = 3}) async {
+    if (_busy) {
+      _refreshPending = true;
+      return;
+    }
+    await _run(ImeAccessibility.check);
+    if (mounted &&
+        !_busy &&
+        !_failed &&
+        _status == ImeAccessibilityState.needsRestart &&
+        remainingChecks > 0) {
+      _restartCheck = Timer(
+        const Duration(seconds: 1),
+        () => unawaited(_refresh(remainingChecks: remainingChecks - 1)),
+      );
+    }
+  }
+
+  Future<void> _run(Future<ImeAccessibilityState> Function() action) async {
+    _restartCheck?.cancel();
+    setState(() {
+      _busy = true;
+      _failed = false;
+    });
+    try {
+      final status = await action();
+      if (mounted) setState(() => _status = status);
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+        if (_refreshPending) {
+          _refreshPending = false;
+          unawaited(_refresh());
+        }
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final status = _failed ? null : _status;
+    final (label, description, color) = switch (status) {
+      ImeAccessibilityState.effective => (
+        '已生效',
+        '已在浏览器、Electron 等应用中启用 Tab 一键纠错',
+        palette.success,
+      ),
+      ImeAccessibilityState.needsRestart => (
+        '已授权，等待输入法重启生效',
+        null,
+        Colors.amber.shade700,
+      ),
+      ImeAccessibilityState.denied => (
+        '未授权',
+        '用于在浏览器、Electron 等富文本应用中按 Tab 原地纠错',
+        Colors.amber.shade700,
+      ),
+      ImeAccessibilityState.notInstalled => (
+        '未安装 KeyTao 输入法',
+        null,
+        palette.muted,
+      ),
+      null => (_failed ? '无法获取权限状态' : '正在检查…', null, palette.muted),
+    };
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border.all(color: palette.hairline),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 8,
+          children: [
+            const Text('跨应用一键纠错权限（辅助功能）'),
+            StatusPill(label, color: color),
+            if (description != null)
+              Text(
+                description,
+                style: context.theme.typography.body.xs.copyWith(
+                  color: palette.muted,
+                ),
+              ),
+            ActionRow(
+              children: [
+                if (status == ImeAccessibilityState.denied)
+                  ActionButton(
+                    '前往授权',
+                    compact: true,
+                    onPress: _busy
+                        ? null
+                        : () => _run(() async {
+                            await ImeAccessibility.request();
+                            return ImeAccessibility.check();
+                          }),
+                  ),
+                if (status == ImeAccessibilityState.needsRestart)
+                  ActionButton(
+                    '立即重启输入法',
+                    compact: true,
+                    onPress: _busy
+                        ? null
+                        : () => _run(ImeAccessibility.restart),
+                  ),
+                ActionButton(
+                  '检查状态',
+                  compact: true,
+                  icon: AppIcons.refresh,
+                  iconOnly:
+                      status == ImeAccessibilityState.effective ||
+                      status == ImeAccessibilityState.needsRestart,
+                  tooltip: '检查状态',
+                  onPress: _busy ? null : _refresh,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _PreviewDots extends CustomPainter {
   const _PreviewDots(this.color);
   final Color color;
@@ -2133,7 +2404,13 @@ class AccountCard extends StatelessWidget {
                 ),
               ],
             ),
-          if (c.accountUser != null) ...[
+          if (c.accountUser case final user?) ...[
+            if (AccountBadges.hasAny(user))
+              ValueRow(
+                user.nickname == null ? '账号' : '昵称',
+                c.accountName ?? '未设置',
+                trailing: AccountBadges(user: user),
+              ),
             if (c.accountMessage case final message?) StatusMessage(message),
             if (c.accountError case final error?) ErrorMessage(error),
             ActionRow(

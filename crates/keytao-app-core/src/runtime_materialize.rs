@@ -2986,6 +2986,16 @@ mod tests {
         assert_eq!(session.candidate_word_action_global(page_size).unwrap().word.as_deref(),
             Some(expanded[page_size].text.as_str()));
         assert_eq!(session.state().page, 0);
+        session.set_input_policy(keytao_core::InputContextPolicy {
+            allow_explicit_word_actions: true,
+            ..keytao_core::InputContextPolicy::private()
+        });
+        assert!(!session.input_policy().learning);
+        assert_eq!(session.candidate_word_action(1), Some(target));
+        assert_eq!(
+            session.candidate_word_action_global(page_size).unwrap().word.as_deref(),
+            Some(expanded[page_size].text.as_str())
+        );
         assert!(!candidates("aa").contains(&"丙".into()));
         assert_eq!(candidates("bc"), ["丙改"]);
         assert_eq!(crate::dictionary_editor::candidate_codes(root, key, id, "丙改").unwrap(), ["bc"]);
@@ -2994,6 +3004,7 @@ mod tests {
         assert_eq!(candidates("ef"), ["升级"]);
         session.set_input_policy(keytao_core::InputContextPolicy::private());
         assert!(session.candidate_word_action(0).is_none());
+        assert!(session.candidate_word_action_global(0).is_none());
         assert!(run.join(format!("{id}.userdb")).is_dir());
     }
 

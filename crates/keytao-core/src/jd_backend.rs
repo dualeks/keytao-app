@@ -10,6 +10,7 @@ use std::{
     fs::File,
     io::Read,
     mem::size_of,
+    ops::Range,
     path::Path,
     ptr::{self, NonNull},
     sync::{Arc, Mutex},
@@ -641,6 +642,7 @@ impl Session {
                     text: string_from_jd(option.value),
                     comment: (hint_len != 0)
                         .then(|| String::from_utf8_lossy(&option.hint[..hint_len]).into_owned()),
+                    ..Candidate::default()
                 }
             })
             .collect()
@@ -663,11 +665,16 @@ impl Session {
             sel_start: caret,
             sel_end: caret,
             candidates,
+            prediction: false,
+            cloud_start: None,
+            cloud_focused: false,
             highlighted_candidate_index: index,
             page_size: self.page_size,
             page,
             is_last_page: start + self.page_size >= self.candidate_count(),
             committed,
+            delete_before: 0,
+            replace_original: None,
             select_keys: self.select_keys().map(str::to_owned),
             ascii_mode: self.ascii_mode,
             chord_composer: false,
@@ -933,8 +940,27 @@ impl ImeBackend for JdBackend {
         process_printable(&mut session, keycode)
     }
 
+    fn process_key_result_with_raw(
+        &self,
+        keycode: u32,
+        mask: u32,
+    ) -> (KeyProcessResult, Option<Range<usize>>) {
+        let result = self.process_key_result(keycode, mask);
+        // These keys can only commit through Session::commit_raw_input.
+        let raw = if matches!(keycode, XK_RETURN | XK_KP_ENTER | XK_SHIFT_L | XK_SHIFT_R) {
+            result.state.committed.as_ref().map(|text| 0..text.len())
+        } else {
+            None
+        };
+        (result, raw)
+    }
+
     fn process_enter(&self) -> KeyProcessResult {
         self.process_key_result(XK_RETURN, 0)
+    }
+
+    fn process_enter_with_raw(&self) -> (KeyProcessResult, Option<Range<usize>>) {
+        self.process_key_result_with_raw(XK_RETURN, 0)
     }
 
     fn select_candidate_on_page(&self, index: usize) -> ImeState {
@@ -1338,6 +1364,50 @@ mod tests {
         let punct = backend.process_key_result(b'!'.into(), RIME_MOD_SHIFT);
         assert_eq!(punct.state.committed.as_deref(), Some("Go一二!"));
         assert!(!backend.is_composing());
+    }
+
+    #[test]
+    fn wrapped_jd_backend_identifies_raw_code_without_marking_ordinary_text() {
+        let backend = crate::inline_ascii::wrap_if_needed(Box::new(
+            JdBackend::from_api(fake_api(), None, 2).unwrap(),
+        ));
+
+        let (idle, raw) = backend.process_enter_with_raw();
+        assert!(!idle.accepted);
+        assert_eq!(raw, None);
+
+        backend.process_key_result(b'a'.into(), 0);
+        let (enter, raw) = backend.process_enter_with_raw();
+        assert_eq!(enter.state.committed.as_deref(), Some("a"));
+        assert_eq!(raw, Some(0..1));
+
+        backend.process_key_result(b'a'.into(), 0);
+        let (keypad, raw) = backend.process_key_result_with_raw(XK_KP_ENTER, 0);
+        assert_eq!(keypad.state.committed.as_deref(), Some("a"));
+        assert_eq!(raw, Some(0..1));
+
+        backend.process_key_result(b'a'.into(), 0);
+        let (explicit, raw) = backend.commit_raw_input_with_raw();
+        assert_eq!(explicit.committed.as_deref(), Some("a"));
+        assert_eq!(raw, Some(0..1));
+
+        backend.process_key_result(b'a'.into(), 0);
+        backend.process_key_result(XK_SHIFT_L, 0);
+        let (shift, raw) = backend.process_key_result_with_raw(XK_SHIFT_L, RIME_RELEASE_MASK);
+        assert_eq!(shift.state.committed.as_deref(), Some("a"));
+        assert_eq!(raw, Some(0..1));
+        assert!(shift.state.ascii_mode);
+
+        backend.set_ascii_mode(false);
+        backend.process_key_result(b'A'.into(), 0);
+        let (inline, raw) = backend.process_enter_with_raw();
+        assert_eq!(inline.state.committed.as_deref(), Some("A"));
+        assert_eq!(raw, None);
+
+        backend.process_key_result(b'A'.into(), 0);
+        let (explicit_inline, raw) = backend.commit_raw_input_with_raw();
+        assert_eq!(explicit_inline.committed.as_deref(), Some("A"));
+        assert_eq!(raw, Some(0..1));
     }
 
     #[cfg(target_os = "macos")]

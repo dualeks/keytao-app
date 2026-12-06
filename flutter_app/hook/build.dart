@@ -31,6 +31,9 @@ void main(List<String> args) async {
       cratePath: '../crates/keytao-app-bridge',
       extraCargoEnvironmentVariables: {
         ...rime.cargoEnvironment,
+        // Flutter forwards CARGO_ variables to hooks through its allowlist.
+        'KEYTAO_DEV_API_BASE':
+            ?Platform.environment['CARGO_KEYTAO_DEV_API_BASE'],
         // Rust links for iOS 10 by default; the static Rime libraries need the
         // app's deployment target (___chkstk_darwin is missing before iOS 12).
         if (code.targetOS == OS.iOS)

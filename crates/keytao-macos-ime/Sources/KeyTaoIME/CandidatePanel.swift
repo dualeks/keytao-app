@@ -13,6 +13,15 @@ class CandidatePanel: NSPanel {
     private let containerView = NSView()
     private let panelContent = NSView()
     private let backdrop = PanelBackdrop()
+    private let cloudCard = NSView()
+    private let cloudContent = NSView()
+    private let cloudBackdrop = PanelBackdrop()
+    private let cloudIcon = NSImageView()
+    private let cloudGlyph = NSTextField(labelWithString: "☁")
+    private let cloudTabKeycap = NSView()
+    private let cloudTabHint = NSTextField(labelWithString: "Tab")
+    private let cloudDivider = NSView()
+    private var cloudOptions: [CandidateOptionView] = []
     private let shadowHost = CALayer()
     private let shadowLayer = CAShapeLayer()
     private let exteriorMask = CAShapeLayer()
@@ -68,6 +77,21 @@ class CandidatePanel: NSPanel {
         preeditField.lineBreakMode = .byTruncatingTail
 
         rootView.addSubview(containerView)
+        cloudCard.wantsLayer = true
+        cloudCard.isHidden = true
+        cloudBackdrop.attach(to: cloudCard, content: cloudContent)
+        cloudIcon.image = NSImage(systemSymbolName: "cloud.fill", accessibilityDescription: "Cloud prediction")
+        cloudContent.addSubview(cloudIcon)
+        cloudContent.addSubview(cloudGlyph)
+        cloudTabHint.alignment = .center
+        cloudTabKeycap.wantsLayer = true
+        cloudTabKeycap.layer?.cornerRadius = 5
+        cloudTabKeycap.layer?.borderWidth = 0.5
+        cloudTabKeycap.addSubview(cloudTabHint)
+        cloudContent.addSubview(cloudTabKeycap)
+        cloudDivider.wantsLayer = true
+        cloudContent.addSubview(cloudDivider)
+        rootView.addSubview(cloudCard)
         panelContent.addSubview(preeditField)
         panelContent.addSubview(candidateContent)
         previousButton.target = self
@@ -84,7 +108,18 @@ class CandidatePanel: NSPanel {
     /// Renders the panel model keytao-theme already built: labels, highlight and
     /// page availability are decided there, so every frontend shows the same
     /// candidate list.
-    func update(model: KeyTaoPanelModel, theme: ImeTheme, windowLevel: NSWindow.Level, near cursorRect: NSRect) {
+    func update(model: KeyTaoPanelModel, theme: ImeTheme, windowLevel: NSWindow.Level, near cursorRect: NSRect,
+                preferAboveAnchor: Bool = false) {
+        var model = model
+        let cloudStart = model.isPrediction ? 0 : model.cloudStart
+        let cloudCandidates = cloudStart.map { start in
+            model.candidates.filter { $0.index >= start }
+        } ?? []
+        if let cloudStart {
+            model.candidates.removeAll { $0.index >= cloudStart }
+        }
+        let showNative = !model.isPrediction
+        containerView.isHidden = !showNative
         if level != windowLevel { level = windowLevel }
         apply(theme)
         let fonts: CandidatePanelFonts
@@ -98,7 +133,14 @@ class CandidatePanel: NSPanel {
         let visibleFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let screenMaxWidth = max(1, visibleFrame.width - theme.panel.screenMargin * 2 - chromeInset * 2)
         let maxWidth = min(screenMaxWidth, max(1, theme.ui.candidatePanelMaxWidth ?? 640))
-        let maxHeight = min(theme.panel.maxHeight, max(60, visibleFrame.height - theme.panel.screenMargin * 2 - chromeInset * 2))
+        let showsCloud = !cloudCandidates.isEmpty
+        candidateContent.alphaValue = showNative && model.cloudFocused ? 0.65 : 1
+        let cloudSize = layoutCloud(cloudCandidates, start: cloudStart ?? 0,
+                                    focused: model.isPrediction || model.cloudFocused, tabInHeader: showNative,
+                                    maxWidth: maxWidth, theme: theme)
+        let cloudGap: CGFloat = showsCloud && showNative ? 4 : 0
+        let maxHeight = min(theme.panel.maxHeight, max(1, visibleFrame.height - theme.panel.screenMargin * 2
+                            - chromeInset * 2 - cloudSize.height - cloudGap))
         let horizontal = model.orientation == .horizontal
         let gap = theme.panel.gap
         let horizontalPadding = theme.panel.paddingLeft + theme.panel.paddingRight
@@ -149,7 +191,12 @@ class CandidatePanel: NSPanel {
         let alignsFirstRow = horizontal && theme.candidate.commentPosition == .below
             && model.candidates.contains { !($0.comment ?? "").isEmpty }
         let active = options.prefix(model.candidates.count)
-        for (option, candidate) in zip(active, model.candidates) {
+        for (option, item) in zip(active, model.candidates) {
+            var candidate = item
+            if showsCloud {
+                let number = candidate.index + 1
+                candidate.label = !model.cloudFocused && (1...9).contains(number) ? String(number) : ""
+            }
             option.update(candidate, style: theme.candidate, fonts: fonts, usesNativeGlass: backdrop.usesNativeGlass)
         }
         for option in options.dropFirst(model.candidates.count) {
@@ -224,18 +271,27 @@ class CandidatePanel: NSPanel {
             width: min(max(max(headerMinWidth, candidateSize.width) + horizontalPadding, theme.panel.minWidth), maxWidth),
             height: min(naturalHeight, maxHeight)
         )
-        let windowSize = NSSize(
-            width: panelSize.width + chromeInset * 2,
-            height: panelSize.height + chromeInset * 2
-        )
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let animateCloud = showsCloud && showNative && (cloudCard.isHidden || !isVisible) && !reduceMotion
+        let nativeHeight = showNative ? panelSize.height : 0
+        let nativeWidth = showNative ? panelSize.width : 0
+        let contentWidth = max(nativeWidth, cloudSize.width)
+        let contentHeight = nativeHeight + cloudGap + cloudSize.height
+        let windowSize = NSSize(width: contentWidth + chromeInset * 2,
+                                height: contentHeight + chromeInset * 2)
         let anchor = cursorRect.isUsableTextInputRect
             ? cursorRect
             : NSRect(origin: NSEvent.mouseLocation, size: .zero)
 
         let margin = theme.panel.screenMargin
-        var origin = NSPoint(x: anchor.minX - chromeInset, y: anchor.minY - panelSize.height - margin / 2 - chromeInset)
-        if origin.y < visibleFrame.minY + margin {
-            origin.y = anchor.maxY + margin / 2 - chromeInset
+        var origin = NSPoint(
+            x: anchor.minX - chromeInset - (showNative ? contentWidth - nativeWidth : 0),
+            y: anchor.minY - contentHeight - margin / 2 - chromeInset
+        )
+        let aboveY = anchor.maxY + margin / 2 - chromeInset
+        if preferAboveAnchor ? aboveY + windowSize.height <= visibleFrame.maxY - margin
+            : origin.y < visibleFrame.minY + margin {
+            origin.y = aboveY
         }
         origin.x = min(max(origin.x, visibleFrame.minX + margin), visibleFrame.maxX - windowSize.width - margin)
         origin.y = min(max(origin.y, visibleFrame.minY + margin), visibleFrame.maxY - windowSize.height - margin)
@@ -244,8 +300,10 @@ class CandidatePanel: NSPanel {
             setFrame(windowFrame, display: false, animate: false)
         }
 
-        let chromeFrame = NSRect(x: chromeInset, y: chromeInset, width: panelSize.width, height: panelSize.height)
-        if containerView.frame != chromeFrame || shadowCornerRadius != theme.panel.cornerRadius {
+        let chromeFrame = NSRect(x: chromeInset + contentWidth - nativeWidth, y: chromeInset,
+                                 width: panelSize.width, height: panelSize.height)
+        if containerView.frame != chromeFrame || shadowHost.frame.size != windowSize
+            || shadowCornerRadius != theme.panel.cornerRadius {
             containerView.frame = chromeFrame
             shadowCornerRadius = theme.panel.cornerRadius
             let shape = CGPath(roundedRect: chromeFrame, cornerWidth: theme.panel.cornerRadius,
@@ -318,8 +376,128 @@ class CandidatePanel: NSPanel {
             }
         }
 
+        shadowHost.isHidden = !showNative || !theme.panel.shadow
+        cloudCard.isHidden = !showsCloud
+        cloudCard.frame = NSRect(x: chromeInset + contentWidth - cloudSize.width,
+                                 y: chromeInset + nativeHeight + cloudGap,
+                                 width: cloudSize.width, height: cloudSize.height)
+        if animateCloud {
+            let slide = CABasicAnimation(keyPath: "transform.translation.y")
+            slide.fromValue = -12
+            slide.toValue = 0
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            let entrance = CAAnimationGroup()
+            entrance.animations = [slide, fade]
+            entrance.duration = 0.18
+            entrance.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            cloudCard.layer?.add(entrance, forKey: "cloudEntrance")
+        } else if !showsCloud || reduceMotion {
+            cloudCard.layer?.removeAnimation(forKey: "cloudEntrance")
+        }
+
         // The text client stays active while IMKit presents this nonactivating panel.
         orderFrontRegardless()
+    }
+
+    private func layoutCloud(_ candidates: [KeyTaoPanelCandidate], start: Int, focused: Bool, tabInHeader: Bool,
+                             maxWidth: CGFloat, theme: ImeTheme) -> NSSize {
+        guard !candidates.isEmpty else { return .zero }
+        let ink = theme.candidate.foreground
+
+        var font = theme.font
+        font.size *= 0.84
+        font.labelSize *= 0.85
+        let fonts = CandidatePanelFonts(font)
+        var style = theme.candidate
+        style.minHeight = max(24, style.minHeight * 0.78)
+        style.paddingX = 8
+        style.paddingY = 3
+        while cloudOptions.count < candidates.count {
+            let option = CandidateOptionView(style: style)
+            option.target = self
+            option.action = #selector(candidateClicked(_:))
+            cloudContent.addSubview(option)
+            cloudOptions.append(option)
+        }
+        for (index, option) in cloudOptions.enumerated() {
+            option.isHidden = index >= candidates.count
+            guard !option.isHidden else { continue }
+            var candidate = candidates[index]
+            let number = (focused ? candidate.index - start : candidate.index) + 1
+            candidate.label = (1...9).contains(number) ? String(number) : ""
+            candidate.selected = focused && candidate.selected
+            option.update(candidate, style: style, fonts: fonts, usesNativeGlass: cloudBackdrop.usesNativeGlass)
+        }
+
+        let active = cloudOptions.prefix(candidates.count)
+        let iconWidth: CGFloat = max(14, min(font.size, 24))
+        let foreground = ink.nsColor
+        let tint = foreground.withAlphaComponent(0.65)
+        cloudTabHint.font = .systemFont(ofSize: max(9, font.labelSize))
+        cloudTabHint.textColor = tint
+        cloudTabKeycap.layer?.backgroundColor = foreground.withAlphaComponent(0.08).cgColor
+        cloudTabKeycap.layer?.borderColor = foreground.withAlphaComponent(0.18).cgColor
+        cloudDivider.layer?.backgroundColor = foreground.withAlphaComponent(0.14).cgColor
+        let hintSize = cloudTabHint.intrinsicContentSize
+        let hintWidth = ceil(hintSize.width) + 10
+        let hintHeight = ceil(hintSize.height) + 4
+        let tabBeforeFirst = !tabInHeader && candidates.first?.replace != nil
+        let innerWidth = min(maxWidth, CloudCardLayout.maximumWidth) - 2 * CloudCardLayout.padX
+        let hintReservation = hintWidth + CloudCardLayout.candidateTabGap
+        for (index, option) in active.enumerated() where candidates[index].replace != nil {
+            let maxOptionWidth = index == 0 && tabBeforeFirst
+                ? innerWidth - (hintReservation < innerWidth ? hintReservation : 0)
+                : innerWidth
+            option.wrapCorrection(to: maxOptionWidth)
+        }
+        let rowHeight = ceil(max(iconWidth, hintHeight,
+                                 active.map { $0.naturalHeight(alignsFirstRow: false) }.max() ?? 0))
+        let layout = CloudCardLayout(widths: active.map(\.naturalWidth), maxWidth: maxWidth,
+                                     iconWidth: iconWidth, tabWidth: hintWidth,
+                                     tabInHeader: tabInHeader, tabBeforeFirst: tabBeforeFirst,
+                                     rowHeight: rowHeight)
+        let radius = min(theme.panel.cornerRadius, layout.rowCount == 1 ? layout.size.height / 2 : 14)
+        let needsDarkGlass = theme.panel.material == .liquid && theme.ui.effectiveColorScheme == .light
+            && min(ink.red, ink.green, ink.blue) >= 208
+        cloudBackdrop.apply(theme.panel.backgroundImage, fill: theme.panel.background,
+                            material: theme.panel.material, radius: radius,
+                            scheme: needsDarkGlass ? .dark : theme.ui.effectiveColorScheme,
+                            showsGlassRim: theme.panel.borderWidth == 0, strongGlassTint: needsDarkGlass)
+        cloudCard.layer?.cornerRadius = radius
+        cloudCard.layer?.masksToBounds = !cloudBackdrop.usesNativeGlass
+        cloudCard.layer?.borderColor = theme.panel.borderColor.cgColor
+        cloudCard.layer?.borderWidth = theme.panel.borderWidth
+        let chipRadius = max(5, min(style.cornerRadius, radius - CloudCardLayout.padY))
+        let rowY = layout.topRowY
+        let iconFrame = NSRect(x: CloudCardLayout.padX, y: rowY + (rowHeight - iconWidth) / 2,
+                               width: iconWidth, height: iconWidth)
+        cloudIcon.isHidden = cloudIcon.image == nil
+        cloudGlyph.isHidden = !cloudIcon.isHidden
+        cloudIcon.contentTintColor = tint
+        cloudIcon.frame = iconFrame
+        cloudGlyph.textColor = tint
+        cloudGlyph.font = fonts.label
+        cloudGlyph.frame = iconFrame
+        cloudTabKeycap.isHidden = layout.tabOrigin == nil
+        if let origin = layout.tabOrigin {
+            cloudTabKeycap.frame = NSRect(x: origin.x, y: origin.y + (rowHeight - hintHeight) / 2,
+                                          width: hintWidth, height: hintHeight)
+        }
+        cloudTabHint.frame = cloudTabHint.frame(forAlignmentRect: NSRect(
+            x: (hintWidth - hintSize.width) / 2, y: (hintHeight - hintSize.height) / 2,
+            width: hintSize.width, height: hintSize.height
+        ))
+        let dividerHeight = (rowHeight * 0.52).rounded()
+        cloudDivider.frame = NSRect(x: layout.dividerX, y: rowY + (rowHeight - dividerHeight) / 2,
+                                     width: 1, height: dividerHeight)
+        for (option, frame) in zip(active, layout.frames) {
+            option.frame = frame
+            option.applyCloudAppearance(cornerRadius: chipRadius, usesNativeGlass: cloudBackdrop.usesNativeGlass)
+            option.placeFields(alignsFirstRow: false)
+        }
+        return layout.size
     }
 
     private func apply(_ theme: ImeTheme) {
@@ -349,7 +527,9 @@ class CandidatePanel: NSPanel {
     }
 
     @objc private func candidateClicked(_ sender: NSControl) {
-        guard isVisible, !sender.isHidden, sender.window === self, sender.isDescendant(of: candidateContent) else { return }
+        guard isVisible, !sender.isHidden, sender.window === self,
+              sender.isDescendant(of: candidateContent)
+                || (!cloudCard.isHidden && sender.isDescendant(of: cloudContent)) else { return }
         onSelect?(sender.tag)
     }
 
@@ -443,7 +623,19 @@ private final class CandidateOptionView: NSControl {
         self.usesNativeGlass = usesNativeGlass
         isSelectedOption = candidate.selected
         labelSize = setText(candidate.label, font: fonts.label, field: labelField, previous: labelSize)
-        textSize = setText(candidate.text, font: fonts.text, field: textField, previous: textSize)
+        let wasCorrection = replacedText != nil
+        correctionTextWidth = nil
+        textField.preferredMaxLayoutWidth = 0
+        textField.maximumNumberOfLines = 1
+        textField.lineBreakMode = .byTruncatingTail
+        replacedText = candidate.replace
+        correctedText = candidate.text
+        if replacedText != nil {
+            textField.font = fonts.text
+        } else {
+            if wasCorrection { textField.stringValue = "" }
+            textSize = setText(candidate.text, font: fonts.text, field: textField, previous: textSize)
+        }
         let comment = candidate.comment ?? ""
         commentField.isHidden = comment.isEmpty
         if !comment.isEmpty {
@@ -453,12 +645,32 @@ private final class CandidateOptionView: NSControl {
         applyState()
     }
 
+    private var replacedText: String?
+    private var correctedText = ""
+    private var correctionTextWidth: CGFloat?
+
+    func wrapCorrection(to optionWidth: CGFloat) {
+        guard replacedText != nil, naturalWidth > optionWidth else { return }
+        let width = max(1, optionWidth - labelSize.width - style.inlineGap - style.paddingX * 2)
+        correctionTextWidth = width
+        textField.maximumNumberOfLines = 0
+        textField.lineBreakMode = .byCharWrapping
+        textField.preferredMaxLayoutWidth = width
+        applyState()
+    }
+
     private func setText(_ text: String, font: NSFont, field: NSTextField, previous: NSSize) -> NSSize {
         let fontChanged = field.font != font
         guard fontChanged || field.stringValue != text else { return previous }
         if fontChanged { field.font = font }
         field.stringValue = text
         return field.intrinsicContentSize
+    }
+
+    func applyCloudAppearance(cornerRadius: CGFloat, usesNativeGlass: Bool) {
+        style.cornerRadius = cornerRadius
+        self.usesNativeGlass = usesNativeGlass
+        applyState()
     }
 
     var naturalWidth: CGFloat {
@@ -614,7 +826,49 @@ private final class CandidateOptionView: NSControl {
         layer?.borderWidth = showsGlassRim ? 0 : style.borderWidth
         layer?.borderColor = (isSelectedOption ? style.selectedBorderColor : style.borderColor).cgColor
         labelField.textColor = (isSelectedOption ? style.selectedLabelColor : style.labelColor).nsColor
-        textField.textColor = (pressed ? style.pressedForeground : isSelectedOption ? style.selectedForeground : style.foreground).nsColor
+        let foreground = (pressed ? style.pressedForeground : isSelectedOption ? style.selectedForeground : style.foreground).nsColor
+        textField.textColor = foreground
+        if let replacedText, let font = textField.font {
+            let pieces = InlineCorrection.diffPieces(replace: replacedText, text: correctedText)
+            let diff = NSMutableAttributedString()
+            let contextAttributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: foreground.withAlphaComponent(0.88),
+            ]
+            let wrongAttributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: foreground.withAlphaComponent(0.58),
+                .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                .strikethroughColor: NSColor.systemRed.withAlphaComponent(0.88),
+            ]
+            let fixedAttributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: foreground,
+            ]
+            for piece in pieces {
+                switch piece {
+                case let .context(text):
+                    diff.append(NSAttributedString(string: text, attributes: contextAttributes))
+                case let .change(wrong, fixed, isWholeWord):
+                    if !wrong.isEmpty {
+                        diff.append(NSAttributedString(string: wrong, attributes: wrongAttributes))
+                    }
+                    if !fixed.isEmpty {
+                        let separator = wrong.isEmpty ? "" : (isWholeWord ? " " : "\u{2009}")
+                        diff.append(NSAttributedString(string: separator + fixed, attributes: fixedAttributes))
+                    }
+                }
+            }
+            textField.attributedStringValue = diff
+            textSize = textField.intrinsicContentSize
+            if let width = correctionTextWidth {
+                textSize.width = width
+                let measured = textField.cell?.cellSize(forBounds: NSRect(
+                    x: 0, y: 0, width: width, height: .greatestFiniteMagnitude
+                )).height ?? 0
+                textSize.height = ceil(max(textSize.height, measured))
+            }
+        }
         commentField.textColor = (isSelectedOption ? style.selectedCommentColor : style.commentColor).nsColor
         needsDisplay = true
     }

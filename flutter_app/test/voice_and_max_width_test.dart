@@ -287,6 +287,7 @@ void main() {
       voiceCheck.complete(ready);
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(choose);
       await tester.tap(choose);
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FTile, 'Muse'));
@@ -295,6 +296,7 @@ void main() {
         controller.voiceInput?['preferredEngineComponent'],
         'muse/muse.Recognizer',
       );
+      await tester.ensureVisible(settings);
       await tester.tap(settings);
       await tester.pumpAndSettle();
       expect(calls, [

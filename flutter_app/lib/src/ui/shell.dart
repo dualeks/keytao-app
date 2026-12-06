@@ -12,6 +12,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../app/options.dart';
 import 'about_page.dart';
+import 'ai_subscription_dialog.dart';
 import 'input_page.dart';
 import 'keyboard_library.dart';
 import 'library_page.dart';
@@ -82,6 +83,7 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
+  bool _aiDialogScheduled = false;
   bool _cloudDialogOpen = false;
   bool _recommendedKeyboardDialogOpen = false;
   late AppPage _chromePage = widget.controller.activePage;
@@ -123,11 +125,21 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _controllerChanged() {
     final c = widget.controller;
+    final reason = _aiDialogScheduled ? null : c.takeAiSubscriptionRequest();
+    if (reason != null) {
+      _aiDialogScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (mounted) await showAiSubscriptionDialog(context, c, reason: reason);
+        _aiDialogScheduled = false;
+        if (mounted) _controllerChanged();
+      });
+    }
     if (_chromePage != c.activePage) {
       _chromePage = c.activePage;
       _mobileChrome.value = 1;
       _scrollAnchor = null;
     }
+    if (_aiDialogScheduled) return;
     if (c.isMobile &&
         !_recommendedKeyboardDialogOpen &&
         !_cloudDialogOpen &&
@@ -903,9 +915,24 @@ class _AccountButton extends StatelessWidget {
           prefix: const Icon(AppIcons.user, size: 18),
           child: showName
               ? Flexible(
-                  child: Text(
-                    controller.accountName ?? label,
-                    overflow: TextOverflow.ellipsis,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 5,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          controller.accountName ?? label,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (controller.accountUser case final user?
+                          when AccountBadges.hasIcons(user))
+                        AccountBadges(
+                          user: user,
+                          showLevel: false,
+                          iconSize: 14,
+                        ),
+                    ],
                   ),
                 )
               : const SizedBox.shrink(),

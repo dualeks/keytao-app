@@ -6,13 +6,14 @@ use crate::{
     CoreError, ime_host::ImeHost, ime_paths::*,
     scheme_files::write_file_atomic,
 };
+use keytao_core::{PredictionSettings, english_mode::SETTINGS_FILE};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::path::PathBuf;
 
 pub fn read_candidate_page_size(root: &Path) -> Option<u8> {
     let config: serde_json::Value =
-        std::fs::read(root.join(keytao_core::english_mode::SETTINGS_FILE))
+        std::fs::read(root.join(SETTINGS_FILE))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())?;
     config["candidatePageSize"]
@@ -25,7 +26,16 @@ pub fn set_candidate_page_size(root: &Path, size: Option<u8>) -> Result<Option<u
     if size.is_some_and(|size| !(1..=10).contains(&size)) {
         return Err("Candidate page size must be between 1 and 10".into());
     }
-    let path = crate::packages::safe_path(root, keytao_core::english_mode::SETTINGS_FILE)?;
+    update_ime_settings(root, "candidatePageSize", size.map(Into::into))?;
+    Ok(size)
+}
+
+fn update_ime_settings(
+    root: &Path,
+    key: &str,
+    value: Option<serde_json::Value>,
+) -> Result<(), String> {
+    let path = crate::packages::safe_path(root, SETTINGS_FILE)?;
     let mut config: serde_json::Value = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string())?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
@@ -34,18 +44,56 @@ pub fn set_candidate_page_size(root: &Path, size: Option<u8>) -> Result<Option<u
     let object = config
         .as_object_mut()
         .ok_or("IME settings must be an object")?;
-    if let Some(size) = size {
-        object.insert("candidatePageSize".into(), size.into());
+    if let Some(value) = value {
+        object.insert(key.into(), value);
     } else {
-        object.remove("candidatePageSize");
+        object.remove(key);
     }
     std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
     write_file_atomic(
         &path,
         &serde_json::to_vec_pretty(&config).map_err(|error| error.to_string())?,
     )
-    .map_err(|error| error.to_string())?;
-    Ok(size)
+    .map_err(|error| error.to_string())
+}
+
+const CLOUD_PREDICTION_SETTING: &str = "cloudPrediction";
+
+fn normalize_cloud_prediction_settings(mut settings: PredictionSettings) -> PredictionSettings {
+    settings.delay_ms = settings.delay_ms.clamp(200, 2_000);
+    settings.context_chars = settings.context_chars.clamp(4, 64);
+    settings
+}
+
+fn read_cloud_prediction_settings(root: &Path) -> PredictionSettings {
+    let path = root.join(SETTINGS_FILE);
+    let settings = std::fs::symlink_metadata(&path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .and_then(|_| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|mut config| {
+            let value = config.get_mut(CLOUD_PREDICTION_SETTING)?;
+            value.is_object().then_some(())?;
+            serde_json::from_value(value.take()).ok()
+        });
+    normalize_cloud_prediction_settings(settings.unwrap_or_default())
+}
+
+pub fn get_cloud_prediction_settings(host: impl ImeHost) -> Result<PredictionSettings, String> {
+    Ok(read_cloud_prediction_settings(&host.user_root()?))
+}
+
+pub fn set_cloud_prediction_settings(
+    host: impl ImeHost,
+    settings: PredictionSettings,
+) -> Result<PredictionSettings, String> {
+    let root = host.user_root()?;
+    let settings = normalize_cloud_prediction_settings(settings);
+    let value = serde_json::to_value(&settings).map_err(|error| error.to_string())?;
+    update_ime_settings(&root, CLOUD_PREDICTION_SETTING, Some(value))?;
+    host.write_reload_stamp(&root)?;
+    Ok(settings)
 }
 
 #[derive(Serialize, Clone)]
@@ -2868,6 +2916,70 @@ mod tests {
         }
         assert!(set_candidate_page_size(dir.path(), Some(0)).is_err());
         assert!(set_candidate_page_size(dir.path(), Some(11)).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cloud_prediction_settings_preserve_unrelated_data_and_signal_reload() {
+        struct Host(PathBuf);
+
+        impl ImeHost for Host {
+            fn user_root(&self) -> Result<PathBuf, String> {
+                Ok(self.0.clone())
+            }
+
+            fn write_reload_stamp(&self, root: &Path) -> Result<Option<PathBuf>, String> {
+                keytao_core::ReloadStamp::write(root).map(Some)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let host = || Host(root.to_path_buf());
+        assert_eq!(
+            get_cloud_prediction_settings(host()).unwrap(),
+            PredictionSettings::default()
+        );
+        assert!(PredictionSettings::default().composing);
+        assert_eq!(get_cloud_prediction_settings(host()).unwrap().delay_ms, 250);
+        let path = root.join(SETTINGS_FILE);
+        std::fs::write(&path, br#"{"candidatePageSize":8,"cloudPrediction":[]}"#).unwrap();
+        assert!(!get_cloud_prediction_settings(host()).unwrap().enabled);
+        std::fs::write(
+            &path,
+            br#"{"candidatePageSize":8,"cloudPrediction":{"enabled":true,"digitSelect":false}}"#,
+        )
+        .unwrap();
+        let legacy = get_cloud_prediction_settings(host()).unwrap();
+        assert!(legacy.enabled && legacy.composing);
+        assert!(!legacy.digit_select);
+
+        let clamped = set_cloud_prediction_settings(
+            host(),
+            PredictionSettings {
+                enabled: true,
+                delay_ms: 0,
+                ..PredictionSettings::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(clamped.delay_ms, 200);
+
+        let settings = PredictionSettings {
+            enabled: true,
+            composing: false,
+            trigger: keytao_core::PredictionTrigger::Space,
+            delay_ms: 300,
+            digit_select: true,
+            context_chars: 30,
+        };
+        assert_eq!(
+            set_cloud_prediction_settings(host(), settings.clone()).unwrap(),
+            settings
+        );
+        assert_eq!(get_cloud_prediction_settings(host()).unwrap(), settings);
+        assert_eq!(read_candidate_page_size(root), Some(8));
+        assert!(keytao_core::ReloadStamp::path(root).is_file());
     }
 
     #[test]

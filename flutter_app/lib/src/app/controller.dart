@@ -8,6 +8,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../billing/billing_service.dart';
 import '../platform/android_host.dart';
 import '../platform/ios_host.dart';
 import '../rust/api/core.dart' as core;
@@ -28,6 +29,61 @@ import 'options.dart'
         schemes,
         xmjdVariantSchemes;
 import 'strings.dart';
+
+export '../billing/billing_service.dart' show BillingChannel;
+
+enum AiSubscriptionEntryReason {
+  general,
+  trialExhausted,
+  trialExpired,
+  dailyQuotaExceeded,
+  monthlyQuotaExceeded,
+  subscriptionRequired;
+
+  static AiSubscriptionEntryReason fromLink(String? value) => switch (value) {
+    'TRIAL_EXHAUSTED' || 'trialExhausted' => trialExhausted,
+    'TRIAL_EXPIRED' || 'trialExpired' => trialExpired,
+    'DAILY_QUOTA_EXCEEDED' || 'dailyQuotaExceeded' => dailyQuotaExceeded,
+    'MONTHLY_QUOTA_EXCEEDED' || 'monthlyQuotaExceeded' => monthlyQuotaExceeded,
+    'SUBSCRIPTION_REQUIRED' || 'subscriptionRequired' => subscriptionRequired,
+    _ => general,
+  };
+}
+
+class AiEntitlementState {
+  AiEntitlementState(String response)
+    : data = jsonDecode(response) as Map<String, dynamic>;
+
+  final Map<String, dynamic> data;
+  bool get canClaimTrial => data['canClaimTrial'] == true;
+  bool get unlimited => data['isUnlimited'] == true;
+  bool get trial => data['status'] == 'TRIAL';
+  bool get active => trial || data['status'] == 'ACTIVE' || unlimited;
+  bool get expired => data['status'] == 'EXPIRED';
+  AiSubscriptionEntryReason get exhaustionReason {
+    if (unlimited) return AiSubscriptionEntryReason.general;
+    if (expired) return AiSubscriptionEntryReason.trialExpired;
+    if (!active) return AiSubscriptionEntryReason.general;
+    final remaining = usage['remaining'] as Map<String, dynamic>;
+    final bonus = usage['bonus'] as Map<String, dynamic>;
+    bool exhausted(String period) =>
+        (remaining['${period}Predict'] == 0 && bonus['predict'] == 0) ||
+        (remaining['${period}Transform'] == 0 && bonus['transform'] == 0);
+    if (exhausted('monthly')) {
+      return trial
+          ? AiSubscriptionEntryReason.trialExhausted
+          : AiSubscriptionEntryReason.monthlyQuotaExceeded;
+    }
+    return exhausted('daily')
+        ? AiSubscriptionEntryReason.dailyQuotaExceeded
+        : AiSubscriptionEntryReason.general;
+  }
+
+  Map<String, dynamic> get usage => data['usage'] as Map<String, dynamic>;
+  Map<String, dynamic> get channels => data['channels'] as Map<String, dynamic>;
+  List<Map<String, dynamic>> get plans =>
+      (data['plans'] as List).cast<Map<String, dynamic>>();
+}
 
 // Keep in sync with is_gnome in crates/keytao-linux-ime/src/main.rs.
 // ponytail: Desktop-name heuristic. An IBus session without a panel or with
@@ -336,6 +392,7 @@ class AppController extends ChangeNotifier {
   bool _managingWindowsIme = false;
   static const _windowsChannel = MethodChannel('keytao/windows');
   static const _windowChannel = MethodChannel('ink.rea.keytao/window');
+  static const _mobileAppLinkChannel = MethodChannel('keytao/app-links');
   bool _disposed = false;
   final _pendingLuaActions = Queue<core.LuaActionDto>();
   bool _luaActionPollInFlight = false;
@@ -357,6 +414,14 @@ class AppController extends ChangeNotifier {
       return false;
     }
     final normalizedPath = uri.path.replaceAll(RegExp(r'^/+|/+$'), '');
+    if (normalizedPath == 'ai-subscribe') {
+      requestAiSubscription(
+        reason: AiSubscriptionEntryReason.fromLink(
+          uri.queryParameters['reason'],
+        ),
+      );
+      return true;
+    }
     if (normalizedPath == 'open') {
       unawaited(pollPendingLuaAction());
       return false;
@@ -725,6 +790,7 @@ class AppController extends ChangeNotifier {
   List<KeyboardSummaryDto> recommendedKeyboards = [];
   List<KeyboardSummaryDto> pendingRecommendedKeyboards = [];
   ImeUiSettingsDto? uiSettings;
+  CloudPredictionSettingsDto? cloudPredictionSettings;
   int? candidatePageSize;
   List<({String text, String comment})> candidatePreviewCandidates = [];
   String? candidatePreviewPreedit;
@@ -1956,6 +2022,24 @@ class AppController extends ChangeNotifier {
       );
     }
     final ready = Completer<void>();
+    if (isMobile) {
+      void receive(Object? url) {
+        if (url is String && !_disposed) handleLuaActionUrl(url);
+      }
+      _mobileAppLinkChannel.setMethodCallHandler((call) async {
+        if (call.method != 'openAppUrl') throw MissingPluginException();
+        receive(call.arguments);
+      });
+      unawaited(() async {
+        try {
+          receive(await _mobileAppLinkChannel.invokeMethod<String>('takeAppUrl'));
+        } on MissingPluginException {
+          // Older platform hosts do not expose app links.
+        } on PlatformException catch (failure) {
+          debugPrint('App link failed: ${errorText(failure)}');
+        }
+      }());
+    }
     if (info.platform == BridgePlatform.macOs || isLinux) {
       _windowChannel.setMethodCallHandler((call) async {
         if (call.method == 'openAppUrl') {
@@ -2235,6 +2319,7 @@ class AppController extends ChangeNotifier {
   }
 
   void selectPage(AppPage page) {
+    if (page == AppPage.settings) unawaited(refreshAiEntitlement());
     if (!bridgeReady) return;
     if (page == AppPage.scheme) {
       page = AppPage.input;
@@ -2704,6 +2789,16 @@ class AppController extends ChangeNotifier {
       if (!isAndroid || storageReady)
         read(() async {
           candidatePageSize = await core.getCandidatePageSize();
+        }),
+      if (info.platform == BridgePlatform.macOs ||
+          isIos ||
+          (isAndroid && storageReady))
+        read(() async {
+          final previous = cloudPredictionSettings;
+          final settings = await core.getCloudPredictionSettings();
+          if (identical(previous, cloudPredictionSettings)) {
+            cloudPredictionSettings = settings;
+          }
         }),
       if (isIos || (isAndroid && storageReady))
         read(() async {
@@ -4572,6 +4667,10 @@ class AppController extends ChangeNotifier {
     final previous = accountUser?.id;
     accountUser = value;
     if (previous == value?.id) return;
+    aiEntitlement = null;
+    aiEntitlementError = null;
+    _aiRefreshGeneration++;
+    if (value != null) unawaited(refreshAiEntitlement());
     _dictionaryPullCooldown?.cancel();
     _schemeSyncDebounce?.cancel();
     _readySchemeSyncAccount = null;
@@ -4594,12 +4693,103 @@ class AppController extends ChangeNotifier {
       _setAccountUser(await core.accountSession());
       _changed();
       await core.accountRefresh();
+      await _refreshAccountProfileSilently();
     } catch (failure) {
       debugPrint('Account refresh failed: ${errorText(failure)}');
     } finally {
       await reloadAccountSession();
       _startUserDictionaryPull();
     }
+  }
+
+  AiEntitlementState? aiEntitlement;
+  String? aiEntitlementError;
+  int _aiRefreshGeneration = 0;
+  AiSubscriptionEntryReason? _aiSubscriptionRequested;
+
+  BillingChannel get billingChannel => BillingChannel.resolve(
+    const String.fromEnvironment('KEYTAO_BILLING_CHANNEL', defaultValue: 'direct'),
+    isIos: isIos,
+    isAndroid: isAndroid,
+  );
+
+  late final BillingService billingService = switch (billingChannel) {
+    BillingChannel.direct => DirectBillingService(this),
+    BillingChannel.appStore => AppleStoreKitBillingService(this),
+    BillingChannel.googlePlay => GooglePlayBillingService(this),
+  };
+
+  void requestAiSubscription({
+    AiSubscriptionEntryReason reason = AiSubscriptionEntryReason.general,
+  }) {
+    _aiSubscriptionRequested = reason;
+    _changed();
+  }
+
+  AiSubscriptionEntryReason? takeAiSubscriptionRequest() {
+    final requested = _aiSubscriptionRequested;
+    _aiSubscriptionRequested = null;
+    return requested;
+  }
+
+  Future<void> refreshAiEntitlement() async {
+    if (accountUser == null || _disposed) return;
+    final generation = ++_aiRefreshGeneration;
+    try {
+      final state = AiEntitlementState(await core.fetchAiEntitlement());
+      if (generation != _aiRefreshGeneration || _disposed) return;
+      aiEntitlement = state;
+      billingService.listenForUpdates();
+      aiEntitlementError = null;
+    } catch (failure) {
+      if (generation != _aiRefreshGeneration || _disposed) return;
+      aiEntitlementError = errorText(failure);
+    }
+    _changed();
+  }
+
+  Future<void> claimAiTrial() async {
+    await core.claimAiTrial();
+    await refreshAiEntitlement();
+  }
+
+  Future<void> redeemAiCode(String code) async {
+    await core.redeemBillingCode(code: code);
+    await refreshAiEntitlement();
+  }
+
+  Future<Map<String, dynamic>> createAiCheckout(String plan, String channel) async =>
+      jsonDecode(await core.createBillingCheckout(planSlug: plan, channel: channel))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> queryAiOrder(String orderNo) async =>
+      jsonDecode(await core.queryBillingOrder(orderNo: orderNo))
+          as Map<String, dynamic>;
+
+  Future<void> submitAiPayerNote(String orderNo, String note) =>
+      core.submitBillingPayerNote(orderNo: orderNo, note: note);
+
+  Future<void> verifyApplePurchase(String signedTransaction, String plan) =>
+      core.verifyAppleIap(signedTransaction: signedTransaction, planSlug: plan);
+
+  Future<void> verifyGooglePurchase(String token, String productId, String plan) =>
+      core.verifyGooglePlayPurchase(purchaseToken: token, productId: productId, planSlug: plan);
+
+  Future<void> _refreshAccountProfileSilently() async {
+    if (accountUser == null) return;
+    try {
+      final refreshed = await core.accountRefreshProfile();
+      if (refreshed != null) {
+        _setAccountUser(refreshed);
+        _changed();
+      }
+    } catch (failure) {
+      debugPrint('Account profile refresh failed: ${errorText(failure)}');
+    }
+  }
+
+  Future<void> refreshAccountProfile() async {
+    await _refreshAccountProfileSilently();
   }
 
   Future<void> reloadAccountSession({bool checkSchemeProfile = true}) async {
@@ -6524,6 +6714,29 @@ class AppController extends ChangeNotifier {
     }
   });
 
+  Future<bool> saveCloudPrediction({
+    bool? enabled,
+    bool? composing,
+    CloudPredictionTriggerDto? trigger,
+    int? delayMs,
+    bool? digitSelect,
+  }) async {
+    final current = cloudPredictionSettings;
+    if (accountUser == null || current == null) return false;
+    return run(() async {
+      cloudPredictionSettings = await core.setCloudPredictionSettings(
+        settings: CloudPredictionSettingsDto(
+          enabled: enabled ?? current.enabled,
+          composing: composing ?? current.composing,
+          trigger: trigger ?? current.trigger,
+          delayMs: delayMs ?? current.delayMs,
+          digitSelect: digitSelect ?? current.digitSelect,
+          contextChars: current.contextChars,
+        ),
+      );
+    });
+  }
+
   (String, String, String?) get _activePreviewTarget =>
       (inputEngine, activeSchemeKey, currentSchemaId);
 
@@ -7294,6 +7507,7 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    billingService.dispose();
     _disposed = true;
     _reduceMotion.dispose();
     _dictionarySyncDebounce?.cancel();
@@ -7312,6 +7526,9 @@ class AppController extends ChangeNotifier {
     }
     if (isWindows && _events != null) {
       _windowsChannel.setMethodCallHandler(null);
+    }
+    if (isMobile && _events != null) {
+      _mobileAppLinkChannel.setMethodCallHandler(null);
     }
     unawaited(_events?.cancel());
     unawaited(_androidProgress?.cancel());

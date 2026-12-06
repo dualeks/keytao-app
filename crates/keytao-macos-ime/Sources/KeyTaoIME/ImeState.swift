@@ -9,6 +9,9 @@ struct KeyTaoPanelCandidate: Decodable {
     var text: String
     var comment: String?
     var selected: Bool
+    var replace: String? = nil
+    var deleteChars: Int? = nil
+    var replaceTail: String? = nil
 }
 
 struct KeyTaoPanelNavigation: Decodable {
@@ -22,6 +25,9 @@ struct KeyTaoPanelModel: Decodable {
     var preedit: String?
     var preeditCaretRange: NSRange? = nil
     var isPackageSwitcher: Bool = false
+    var isPrediction: Bool = false
+    var cloudStart: Int? = nil
+    var cloudFocused: Bool = false
     var schemaID: String = ""
     var orientation: CandidatePanelOrientation
     var candidates: [KeyTaoPanelCandidate]
@@ -61,6 +67,8 @@ struct KeyTaoImeState: Decodable {
     var selStart: Int
     var selEnd: Int
     var committed: String
+    var deleteBefore = 0
+    var replaceOriginal: String? = nil
     var asciiMode: Bool
     var englishMode: Bool
     var chordComposer: Bool
@@ -69,9 +77,16 @@ struct KeyTaoImeState: Decodable {
     var candidatePanel: KeyTaoPanelModel
     var modeHint: KeyTaoModeHintModel
     var switchHint: String? = nil
+    var prediction = false
+    var cloudStart: Int? = nil
+    var cloudFocused: Bool = false
 
     var hasComposition: Bool {
-        !preedit.isEmpty || !candidatePanel.candidates.isEmpty
+        !prediction && (!preedit.isEmpty || !candidatePanel.candidates.isEmpty)
+    }
+
+    var hasPredictionCandidates: Bool {
+        prediction && !candidatePanel.candidates.isEmpty
     }
 
     var isPackageSwitcher: Bool {
@@ -101,6 +116,8 @@ struct KeyTaoImeState: Decodable {
         case selStart
         case selEnd
         case committed
+        case deleteBefore = "delete_before"
+        case replaceOriginal = "replace_original"
         case asciiMode
         case englishMode
         case chordComposer
@@ -109,6 +126,10 @@ struct KeyTaoImeState: Decodable {
         case candidatePanel
         case modeHint
         case switchHint
+        case prediction
+        case cloudStart = "cloud_start"
+        case cloudFocused = "cloud_focused"
+        case selectKeys
     }
 
     // Decoded field by field so that a runtime which adds or drops a key
@@ -123,6 +144,8 @@ struct KeyTaoImeState: Decodable {
         selStart = Self.decode(container, .selStart, empty.selStart)
         selEnd = Self.decode(container, .selEnd, empty.selEnd)
         committed = Self.decode(container, .committed, empty.committed)
+        deleteBefore = Self.decode(container, .deleteBefore, 0)
+        replaceOriginal = Self.decode(container, .replaceOriginal, nil)
         asciiMode = Self.decode(container, .asciiMode, empty.asciiMode)
         englishMode = Self.decode(container, .englishMode, asciiMode)
         chordComposer = Self.decode(container, .chordComposer, empty.chordComposer)
@@ -131,6 +154,15 @@ struct KeyTaoImeState: Decodable {
         candidatePanel = Self.decode(container, .candidatePanel, empty.candidatePanel)
         modeHint = Self.decode(container, .modeHint, empty.modeHint)
         switchHint = Self.decode(container, .switchHint, empty.switchHint)
+        prediction = Self.decode(container, .prediction, empty.prediction)
+        cloudStart = Self.decode(container, .cloudStart, empty.cloudStart)
+        cloudFocused = Self.decode(container, .cloudFocused, empty.cloudFocused)
+
+        let selectKeys = Self.decode(container, .selectKeys, "")
+        let labelCount = selectKeys.isEmpty && !prediction ? 10 : selectKeys.unicodeScalars.count
+        for index in candidatePanel.candidates.indices where candidatePanel.candidates[index].index >= labelCount {
+            candidatePanel.candidates[index].label = ""
+        }
     }
 
     init(
