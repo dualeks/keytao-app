@@ -1,4 +1,4 @@
-// KeyTao Alpha v6.0.0-alpha.4 — Unified 5-Tab Cross-Platform Exact App (Zero JS / Pure Rust).
+// KeyTao Alpha v6.0.0-alpha.5 — Unified 5-Tab Cross-Platform Exact App (Zero JS / Pure Rust).
 // Aligned 1:1 with Flutter's 5 top-level tabs: 输入 / 外观 / 词库 / 设置 / 关于.
 // macOS sidebar icons dynamically follow the active theme's accent color via `KeyTaoMacModule` (`data-accent`).
 
