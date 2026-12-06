@@ -166,7 +166,7 @@ impl PredictionProvider for HttpPredictionProvider {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "mode", rename_all = "lowercase")]
 pub enum AiTransformRequest {
     Polish {
@@ -179,6 +179,17 @@ pub enum AiTransformRequest {
         #[serde(rename = "targetLang", default = "english_target")]
         target_lang: String,
     },
+}
+
+fn sanitize_transform_text(text: &str) -> String {
+    text.chars()
+        .filter_map(|ch| match ch {
+            '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{2060}' | '\u{FEFF}' | '\u{00AD}'
+            | '\u{FFFC}' => None,
+            '\u{2028}' | '\u{2029}' => Some('\n'),
+            other => Some(other),
+        })
+        .collect()
 }
 
 fn natural_style() -> String {
@@ -234,7 +245,17 @@ impl HttpAiTransformClient {
     }
 
     pub fn transform(&self, req: &AiTransformRequest) -> Result<AiTransformResponse, String> {
-        let text = match req {
+        let sanitized = match req {
+            AiTransformRequest::Polish { text, style } => AiTransformRequest::Polish {
+                text: sanitize_transform_text(text),
+                style: style.clone(),
+            },
+            AiTransformRequest::Translate { text, target_lang } => AiTransformRequest::Translate {
+                text: sanitize_transform_text(text),
+                target_lang: target_lang.clone(),
+            },
+        };
+        let text = match &sanitized {
             AiTransformRequest::Polish { text, .. }
             | AiTransformRequest::Translate { text, .. } => text,
         };
@@ -254,7 +275,7 @@ impl HttpAiTransformClient {
                     let response = client
                         .post(&self.endpoint)
                         .bearer_auth(token)
-                        .json(req)
+                        .json(&sanitized)
                         .send()
                         .await
                         .map_err(transform_network_error)?;
@@ -269,6 +290,20 @@ impl HttpAiTransformClient {
                             Err("无法处理这段文本，请检查文本和选项。".into())
                         }
                         StatusCode::TOO_MANY_REQUESTS => Err("请求过于频繁，请稍后重试。".into()),
+                        StatusCode::BAD_REQUEST => {
+                            #[derive(Deserialize)]
+                            struct ServerError {
+                                error: Option<String>,
+                            }
+                            let server_msg = response
+                                .json::<ServerError>()
+                                .await
+                                .ok()
+                                .and_then(|body| body.error)
+                                .map(|msg| msg.trim().to_owned())
+                                .filter(|msg| !msg.is_empty());
+                            Err(server_msg.unwrap_or_else(|| "AI 请求失败，请检查文本后重试。".into()))
+                        }
                         status if status.is_server_error() => {
                             Err("AI 服务暂时不可用，请稍后重试。".into())
                         }

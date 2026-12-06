@@ -154,6 +154,34 @@ fn transform_validates_text_and_maps_http_errors() {
             json!({"mode":"polish","text":"你好","style":"formal"})
         );
     }
+    let server = respond(&listener, "400 Bad Request", r#"{"error":"不支持的目标语言"}"#);
+    assert_eq!(client.transform(&request).err().unwrap(), "不支持的目标语言");
+    server.join().unwrap();
+}
+
+#[test]
+fn transform_strips_harmless_editor_invisible_characters() {
+    let (_state, listener, provider) = fixture();
+    let client = HttpAiTransformClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        provider.state_file.clone(),
+    );
+    write_token(&provider, Some("test-token"), 1);
+    let server = respond(
+        &listener,
+        "200 OK",
+        r#"{"result":"Go implement it","mode":"translate","detectedLang":"zh","targetLang":"en"}"#,
+    );
+    let request = AiTransformRequest::Translate {
+        text: "\u{FEFF}去实现\u{200B}\u{FFFC}\u{200E}".into(),
+        target_lang: "en".into(),
+    };
+    let response = client.transform(&request).unwrap();
+    assert_eq!(response.result, "Go implement it");
+    assert_eq!(
+        server.join().unwrap().1,
+        json!({"mode":"translate","text":"去实现","targetLang":"en"})
+    );
 }
 
 #[test]
