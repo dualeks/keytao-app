@@ -5914,6 +5914,50 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<Map<String, dynamic>> planLearningSentence(
+    String text, {
+    String? schemeKey,
+  }) async {
+    final targetScheme = schemeKey ?? activeSchemeKey;
+    final raw = await core.planLearningSentence(
+      schemeKey: targetScheme,
+      text: text,
+    );
+    return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+  }
+
+  Future<Map<String, dynamic>> learningRuntimeInfo() async {
+    final raw = await core.learningRuntimeInfo();
+    return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+  }
+
+  Future<Map<String, dynamic>> learningProcessKey(
+    int keycode, {
+    String? schemaId,
+    int mask = 0,
+  }) async {
+    final raw = await core.learningProcessKey(
+      schemaId: schemaId,
+      keycode: keycode,
+      mask: mask,
+    );
+    return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+  }
+
+  Future<Map<String, dynamic>> learningResetSession({String? schemaId}) async {
+    final raw = await core.learningResetSession(schemaId: schemaId);
+    return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+  }
+
+  Future<void> learningCloseSession() => core.learningCloseSession();
+
+  Future<Map<String, dynamic>> fetchLearningSentences({
+    bool refresh = false,
+  }) async {
+    final raw = await core.fetchLearningSentences(refresh: refresh);
+    return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+  }
+
   Future<bool> saveMobileToolbarButtons(
     List<Map<String, dynamic>> buttons,
   ) async {

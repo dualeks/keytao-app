@@ -6,6 +6,7 @@ import '../app/options.dart';
 import '../rust/api/types.dart';
 import 'about_page.dart';
 import 'english_switch_key_picker.dart';
+import 'learning_page.dart';
 import 'package_orphans.dart';
 import 'app_icons.dart';
 import 'scheme_page.dart' show SchemeLibrarySections;
@@ -87,6 +88,13 @@ class InputPage extends StatelessWidget {
                   '自造词与词典',
                   icon: AppIcons.book,
                   onPress: () => controller.selectPage(AppPage.library),
+                ),
+                ActionButton(
+                  '键位学习',
+                  key: const ValueKey('open-learning-page'),
+                  icon: AppIcons.keyboard,
+                  onPress: () =>
+                      showLearningPage(context, controller: controller),
                 ),
                 OperationLogButton(controller: controller),
               ],

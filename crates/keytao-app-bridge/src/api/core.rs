@@ -1574,6 +1574,61 @@ pub async fn get_android_ime_input_settings() -> Result<AndroidImeInputSettingsD
     )
 }
 
+pub async fn plan_learning_sentence(scheme_key: String, text: String) -> Result<String, String> {
+    let state = runtime::state()?;
+    let plan = keytao_app_core::learning::plan_learning_sentence(
+        &state.core,
+        &state.host,
+        &scheme_key,
+        &text,
+    )
+    .map_err(|error| error.to_string())?;
+    serde_json::to_string(&plan).map_err(|error| error.to_string())
+}
+
+pub async fn learning_runtime_info() -> Result<String, String> {
+    let state = runtime::state()?;
+    let info = keytao_app_core::learning::inspect_learning_runtime(&state.host)
+        .map_err(|error| error.to_string())?;
+    serde_json::to_string(&info).map_err(|error| error.to_string())
+}
+
+pub async fn learning_process_key(
+    schema_id: Option<String>,
+    keycode: u32,
+    mask: u32,
+) -> Result<String, String> {
+    let state = runtime::state()?;
+    let step = keytao_app_core::learning::learning_process_key(
+        &state.host,
+        schema_id.as_deref(),
+        keycode,
+        mask,
+    )
+    .map_err(|error| error.to_string())?;
+    serde_json::to_string(&step).map_err(|error| error.to_string())
+}
+
+pub async fn learning_reset_session(schema_id: Option<String>) -> Result<String, String> {
+    let state = runtime::state()?;
+    let step = keytao_app_core::learning::learning_reset_session(
+        &state.host,
+        schema_id.as_deref(),
+    )
+    .map_err(|error| error.to_string())?;
+    serde_json::to_string(&step).map_err(|error| error.to_string())
+}
+
+pub async fn learning_close_session() -> Result<(), String> {
+    keytao_app_core::learning::learning_close_session();
+    Ok(())
+}
+
+pub async fn fetch_learning_sentences(refresh: bool) -> Result<String, String> {
+    let catalog = keytao_app_core::learning::fetch_learning_sentences(refresh).await;
+    serde_json::to_string(&catalog).map_err(|error| error.to_string())
+}
+
 pub async fn get_mobile_toolbar_buttons() -> Result<String, String> {
     keytao_app_core::ime_settings::get_mobile_toolbar_buttons(runtime::state()?.host.clone())
         .await

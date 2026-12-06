@@ -604,6 +604,36 @@ Future<DeployResultDto> deployActivePackage({
 Future<AndroidImeInputSettingsDto> getAndroidImeInputSettings() =>
     RustLib.instance.api.crateApiCoreGetAndroidImeInputSettings();
 
+Future<String> planLearningSentence({
+  required String schemeKey,
+  required String text,
+}) => RustLib.instance.api.crateApiCorePlanLearningSentence(
+  schemeKey: schemeKey,
+  text: text,
+);
+
+Future<String> learningRuntimeInfo() =>
+    RustLib.instance.api.crateApiCoreLearningRuntimeInfo();
+
+Future<String> learningProcessKey({
+  String? schemaId,
+  required int keycode,
+  required int mask,
+}) => RustLib.instance.api.crateApiCoreLearningProcessKey(
+  schemaId: schemaId,
+  keycode: keycode,
+  mask: mask,
+);
+
+Future<String> learningResetSession({String? schemaId}) =>
+    RustLib.instance.api.crateApiCoreLearningResetSession(schemaId: schemaId);
+
+Future<void> learningCloseSession() =>
+    RustLib.instance.api.crateApiCoreLearningCloseSession();
+
+Future<String> fetchLearningSentences({required bool refresh}) =>
+    RustLib.instance.api.crateApiCoreFetchLearningSentences(refresh: refresh);
+
 Future<String> getMobileToolbarButtons() =>
     RustLib.instance.api.crateApiCoreGetMobileToolbarButtons();
 
