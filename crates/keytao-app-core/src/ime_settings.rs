@@ -2941,7 +2941,7 @@ mod tests {
             PredictionSettings::default()
         );
         assert!(PredictionSettings::default().composing);
-        assert_eq!(get_cloud_prediction_settings(host()).unwrap().delay_ms, 350);
+        assert_eq!(get_cloud_prediction_settings(host()).unwrap().delay_ms, 250);
         let path = root.join(SETTINGS_FILE);
         std::fs::write(&path, br#"{"candidatePageSize":8,"cloudPrediction":[]}"#).unwrap();
         assert!(!get_cloud_prediction_settings(host()).unwrap().enabled);

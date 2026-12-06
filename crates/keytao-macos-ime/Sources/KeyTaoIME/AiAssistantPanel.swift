@@ -184,11 +184,24 @@ final class AiAssistantPanel: NSPanel, NSTextViewDelegate {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, firstResponder === source,
-           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command],
-           event.keyCode == kVK_ANSI_V {
-            source.paste(nil)
-            return
+        if event.type == .keyDown,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command] {
+            if firstResponder === source {
+                switch Int(event.keyCode) {
+                case kVK_ANSI_V: source.paste(nil); return
+                case kVK_ANSI_C: source.copy(nil); return
+                case kVK_ANSI_X: source.cut(nil); return
+                case kVK_ANSI_A: source.selectAll(nil); return
+                case kVK_ANSI_Z: source.undoManager?.undo(); return
+                default: break
+                }
+            } else if firstResponder === preview {
+                switch Int(event.keyCode) {
+                case kVK_ANSI_C: preview.copy(nil); return
+                case kVK_ANSI_A: preview.selectAll(nil); return
+                default: break
+                }
+            }
         }
         if !handleShortcut(event) { super.sendEvent(event) }
     }
