@@ -550,6 +550,9 @@ object KeytaoNativeBridge {
 
     external fun nativeConfigurePrediction(session: Long, dataDir: String, callback: Runnable)
 
+    // Performs a network request. Call from a background thread.
+    external fun nativeAiTransform(dataDir: String, requestJson: String): String?
+
     external fun nativeTriggerArmedPrediction(session: Long): Boolean
 
     external fun nativeInvalidatePredictionContext(session: Long)

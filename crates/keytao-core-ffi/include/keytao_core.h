@@ -226,6 +226,20 @@ void keytao_set_custom_prediction_provider(char *(*predict)(const char*, void*),
                                            void *ctx);
 
 /**
+ * Run an AI transform on a background thread. Free the response with keytao_string_free.
+ *
+ * # Safety
+ * A non-null request must point to a valid NUL-terminated string.
+ */
+char *keytao_ai_transform_json(const char *request_json);
+
+/**
+ * # Safety
+ * The pointer must be null or an owned string returned by KeyTao FFI.
+ */
+void keytao_string_free(char *ptr);
+
+/**
  * Clear prediction history and invalidate any visible or pending predictions.
  */
 void keytao_clear_prediction_context(void);

@@ -85,6 +85,78 @@ fn assert_no_request(listener: &TcpListener) {
 }
 
 #[test]
+fn transform_posts_authenticated_translation_with_default_target() {
+    let (_state, listener, provider) = fixture();
+    let client = HttpAiTransformClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        provider.state_file.clone(),
+    );
+    let request = r#"{"mode":"translate","text":"你好","style":"formal"}"#;
+    assert_eq!(
+        serde_json::from_str::<Value>(&ai_transform_json(Some(&client), Some(request))).unwrap(),
+        json!({"ok": false, "error": "请先登录 KeyTao App。"}),
+    );
+    write_token(&provider, Some("test-token"), 1);
+    let server = respond(
+        &listener,
+        "200 OK",
+        r#"{"result":"Hello","mode":"translate","detectedLang":"zh","targetLang":"en"}"#,
+    );
+    let response: Value =
+        serde_json::from_str(&ai_transform_json(Some(&client), Some(request))).unwrap();
+    let (headers, body) = server.join().unwrap();
+    assert!(headers.starts_with("POST /api/ai/transform HTTP/1.1"));
+    assert!(headers.contains("authorization: Bearer test-token\r\n"));
+    assert_eq!(
+        body,
+        json!({"mode":"translate","text":"你好","targetLang":"en"})
+    );
+    assert_eq!(
+        response,
+        json!({"ok":true,"data":{"result":"Hello","mode":"translate","detectedLang":"zh","targetLang":"en"}})
+    );
+}
+
+#[test]
+fn transform_validates_text_and_maps_http_errors() {
+    let (_state, listener, provider) = fixture();
+    let client = HttpAiTransformClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        provider.state_file.clone(),
+    );
+    write_token(&provider, Some("test-token"), 1);
+    let mut request = AiTransformRequest::Polish {
+        text: "你".repeat(501),
+        style: "formal".into(),
+    };
+    assert_eq!(
+        client.transform(&request).err().unwrap(),
+        "请输入 1–500 个字符。"
+    );
+    assert_no_request(&listener);
+    if let AiTransformRequest::Polish { text, .. } = &mut request {
+        *text = "你好".into();
+    }
+    for (status, expected) in [
+        ("401 Unauthorized", "登录已过期，请重新登录 KeyTao App。"),
+        ("403 Forbidden", "当前账号没有权限使用 AI 服务。"),
+        (
+            "422 Unprocessable Entity",
+            "无法处理这段文本，请检查文本和选项。",
+        ),
+        ("429 Too Many Requests", "请求过于频繁，请稍后重试。"),
+        ("503 Service Unavailable", "AI 服务暂时不可用，请稍后重试。"),
+    ] {
+        let server = respond(&listener, status, r#"{"error":"server error"}"#);
+        assert_eq!(client.transform(&request).err().unwrap(), expected);
+        assert_eq!(
+            server.join().unwrap().1,
+            json!({"mode":"polish","text":"你好","style":"formal"})
+        );
+    }
+}
+
+#[test]
 fn parses_success_and_omits_unknown_kinds() {
     let (_state, listener, provider) = fixture();
     write_token(&provider, Some("test-token"), 1);

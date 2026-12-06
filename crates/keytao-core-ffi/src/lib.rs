@@ -1064,6 +1064,40 @@ pub unsafe extern "C" fn keytao_set_custom_prediction_provider(
     });
 }
 
+/// Run an AI transform on a background thread. Free the response with keytao_string_free.
+///
+/// # Safety
+/// A non-null request must point to a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn keytao_ai_transform_json(request_json: *const c_char) -> *mut c_char {
+    guard("keytao_ai_transform_json", std::ptr::null_mut(), || {
+        #[cfg(target_os = "macos")]
+        let response = {
+            use keytao_app_core::prediction::{ai_transform_json, HttpAiTransformClient};
+            static CLIENT: std::sync::OnceLock<Option<HttpAiTransformClient>> =
+                std::sync::OnceLock::new();
+            let request = c_string_arg(request_json, "request_json").ok();
+            ai_transform_json(
+                CLIENT.get_or_init(HttpAiTransformClient::for_macos).as_ref(),
+                request.as_deref(),
+            )
+        };
+        #[cfg(not(target_os = "macos"))]
+        let response = {
+            let _ = request_json;
+            r#"{"ok":false,"error":"此平台暂不支持通过 C 接口调用 AI 服务。"}"#.to_owned()
+        };
+        CString::new(response).map_or(std::ptr::null_mut(), CString::into_raw)
+    })
+}
+
+/// # Safety
+/// The pointer must be null or an owned string returned by KeyTao FFI.
+#[no_mangle]
+pub unsafe extern "C" fn keytao_string_free(ptr: *mut c_char) {
+    unsafe { keytao_free_string(ptr) };
+}
+
 /// Clear prediction history and invalidate any visible or pending predictions.
 #[no_mangle]
 pub extern "C" fn keytao_clear_prediction_context() {

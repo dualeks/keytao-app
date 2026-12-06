@@ -6,7 +6,7 @@ use reqwest::{Client, StatusCode, header::HeaderMap, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Mutex, OnceLock, PoisonError},
     time::{Duration, Instant, SystemTime},
 };
@@ -46,50 +46,13 @@ impl HttpPredictionProvider {
     }
 
     fn auth_token(&self) -> Option<String> {
-        #[derive(Deserialize)]
-        struct AuthState {
-            auth_token: Option<String>,
-        }
-
-        let mut cached = self
-            .cached_token
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let modified = fs::metadata(&self.state_file)
-            .ok()
-            .filter(|metadata| metadata.is_file())
-            .and_then(|metadata| metadata.modified().ok());
-        let Some(modified) = modified else {
-            *cached = None;
-            return None;
-        };
-        if !cached.as_ref().is_some_and(|(mtime, _)| *mtime == modified) {
-            *cached = fs::read(&self.state_file)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<AuthState>(&bytes).ok())
-                .map(|state| {
-                    (
-                        modified,
-                        state.auth_token.filter(|token| !token.trim().is_empty()),
-                    )
-                });
-        }
-        cached.as_ref()?.1.clone()
+        load_token(&self.state_file, &self.cached_token)
     }
 
     async fn request(&self, body: RequestBody<'_>, token: &str) -> Vec<PredictionItem> {
-        let client = self.client.get_or_init(|| {
-            let builder = Client::builder()
-                .connect_timeout(REQUEST_TIMEOUT)
-                .timeout(REQUEST_TIMEOUT)
-                .redirect(Policy::none());
-            let builder = if self.endpoint.starts_with("http://") {
-                builder.no_proxy()
-            } else {
-                builder
-            };
-            builder.build().ok()
-        });
+        let client = self
+            .client
+            .get_or_init(|| http_client(&self.endpoint, REQUEST_TIMEOUT));
         let Some(client) = client else {
             return Vec::new();
         };
@@ -141,6 +104,51 @@ impl HttpPredictionProvider {
     }
 }
 
+fn load_token(
+    state_file: &Path,
+    cached_token: &Mutex<Option<(SystemTime, Option<String>)>>,
+) -> Option<String> {
+    #[derive(Deserialize)]
+    struct AuthState {
+        auth_token: Option<String>,
+    }
+
+    let mut cached = cached_token.lock().unwrap_or_else(PoisonError::into_inner);
+    let modified = fs::metadata(state_file)
+        .ok()
+        .filter(|metadata| metadata.is_file())
+        .and_then(|metadata| metadata.modified().ok());
+    let Some(modified) = modified else {
+        *cached = None;
+        return None;
+    };
+    if !cached.as_ref().is_some_and(|(mtime, _)| *mtime == modified) {
+        *cached = fs::read(state_file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<AuthState>(&bytes).ok())
+            .map(|state| {
+                (
+                    modified,
+                    state.auth_token.filter(|token| !token.trim().is_empty()),
+                )
+            });
+    }
+    cached.as_ref()?.1.clone()
+}
+
+fn http_client(endpoint: &str, timeout: Duration) -> Option<Client> {
+    let builder = Client::builder()
+        .connect_timeout(timeout)
+        .timeout(timeout)
+        .redirect(Policy::none());
+    let builder = if endpoint.starts_with("http://") {
+        builder.no_proxy()
+    } else {
+        builder
+    };
+    builder.build().ok()
+}
+
 impl PredictionProvider for HttpPredictionProvider {
     fn predict(&self, request: &PredictionRequest) -> Result<Vec<PredictionItem>, String> {
         let Some(body) = RequestBody::new(request) else {
@@ -155,6 +163,144 @@ impl PredictionProvider for HttpPredictionProvider {
             })
         });
         Ok(items)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum AiTransformRequest {
+    Polish {
+        text: String,
+        #[serde(default = "natural_style")]
+        style: String,
+    },
+    Translate {
+        text: String,
+        #[serde(rename = "targetLang", default = "english_target")]
+        target_lang: String,
+    },
+}
+
+fn natural_style() -> String {
+    "natural".into()
+}
+
+fn english_target() -> String {
+    "en".into()
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiTransformResponse {
+    pub result: String,
+    pub mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detected_lang: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_lang: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct AiTransformError {
+    ok: bool,
+    error: String,
+}
+
+pub struct HttpAiTransformClient {
+    endpoint: String,
+    state_file: PathBuf,
+    cached_token: Mutex<Option<(SystemTime, Option<String>)>>,
+}
+
+impl HttpAiTransformClient {
+    pub fn for_macos() -> Option<Self> {
+        Some(Self::for_data_dir(
+            dirs::data_local_dir()?.join("ink.rea.keytao-app"),
+        ))
+    }
+
+    pub fn for_data_dir(data_dir: PathBuf) -> Self {
+        Self::new(API_BASE, data_dir.join(STATE_FILE))
+    }
+
+    fn new(api_base: &str, state_file: PathBuf) -> Self {
+        Self {
+            endpoint: format!("{api_base}/api/ai/transform"),
+            state_file,
+            cached_token: Mutex::default(),
+        }
+    }
+
+    pub fn transform(&self, req: &AiTransformRequest) -> Result<AiTransformResponse, String> {
+        let text = match req {
+            AiTransformRequest::Polish { text, .. }
+            | AiTransformRequest::Translate { text, .. } => text,
+        };
+        if text.trim().is_empty() || text.chars().nth(500).is_some() {
+            return Err("请输入 1–500 个字符。".into());
+        }
+        let token =
+            load_token(&self.state_file, &self.cached_token).ok_or("请先登录 KeyTao App。")?;
+        // The caller may use a different thread-local runtime for each transform.
+        let client =
+            http_client(&self.endpoint, Duration::from_secs(12)).ok_or("无法连接 AI 服务。")?;
+        PREDICTION_RUNTIME.with(|runtime| {
+            runtime
+                .as_ref()
+                .ok_or("无法启动 AI 请求。")?
+                .block_on(async {
+                    let response = client
+                        .post(&self.endpoint)
+                        .bearer_auth(token)
+                        .json(req)
+                        .send()
+                        .await
+                        .map_err(transform_network_error)?;
+                    let status = response.status();
+                    match status {
+                        StatusCode::OK => response.json().await.map_err(transform_network_error),
+                        StatusCode::UNAUTHORIZED => {
+                            Err("登录已过期，请重新登录 KeyTao App。".into())
+                        }
+                        StatusCode::FORBIDDEN => Err("当前账号没有权限使用 AI 服务。".into()),
+                        StatusCode::UNPROCESSABLE_ENTITY => {
+                            Err("无法处理这段文本，请检查文本和选项。".into())
+                        }
+                        StatusCode::TOO_MANY_REQUESTS => Err("请求过于频繁，请稍后重试。".into()),
+                        status if status.is_server_error() => {
+                            Err("AI 服务暂时不可用，请稍后重试。".into())
+                        }
+                        _ => Err("AI 请求失败，请检查文本后重试。".into()),
+                    }
+                })
+        })
+    }
+}
+
+fn transform_network_error(error: reqwest::Error) -> String {
+    if error.is_timeout() {
+        "AI 请求超时，请重试。".into()
+    } else if error.is_decode() {
+        "AI 服务返回了无法读取的结果。".into()
+    } else {
+        "无法连接 AI 服务，请检查网络后重试。".into()
+    }
+}
+
+pub fn ai_transform_json(client: Option<&HttpAiTransformClient>, request: Option<&str>) -> String {
+    let result = (|| {
+        let req = request
+            .and_then(|value| serde_json::from_str(value).ok())
+            .ok_or("无法读取 AI 请求。")?;
+        client
+            .ok_or("无法找到 KeyTao App 登录状态。")?
+            .transform(&req)
+    })();
+    match result {
+        Ok(data) => serde_json::json!({"ok": true, "data": data}).to_string(),
+        Err(error) => serde_json::json!(AiTransformError { ok: false, error }).to_string(),
     }
 }
 

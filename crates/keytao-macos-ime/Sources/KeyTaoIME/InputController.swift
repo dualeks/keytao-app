@@ -25,11 +25,13 @@ final class KeyTaoInputController: IMKInputController {
     private static var chromiumHostCache: [String: Bool] = [:]
     private static let controllers = NSHashTable<KeyTaoInputController>.weakObjects()
     private static weak var focusedController: KeyTaoInputController?
+    private static weak var aiAssistantController: KeyTaoInputController?
     private static var keyHandlingDepth = 0
     private static var shuttingDown = false
 
     private var session: UnsafeMutableRawPointer?
     private var candidatePanel: CandidatePanel?
+    private static var aiAssistantPanel: AiAssistantPanel?
     private var modeIndicatorPanel: ModeIndicatorPanel?
     private var lastModifierFlags: NSEvent.ModifierFlags = []
     private var modifierTap = KeyTaoModifierTap()
@@ -260,6 +262,17 @@ final class KeyTaoInputController: IMKInputController {
             return state.accepted
         }
         guard event.type == .keyDown else { return false }
+        if AiAssistantPanel.isToggle(event) {
+            if !IsSecureEventInputEnabled(), let client = sender as? IMKTextInput {
+                modifierTap.clear()
+                if !event.isARepeat { toggleAiAssistant(client: client) }
+                return true
+            }
+        } else if Self.aiAssistantController === self, Self.aiAssistantPanel?.isVisible == true,
+                  !IsSecureEventInputEnabled(),
+                  Self.aiAssistantPanel?.handleShortcut(event) == true {
+            return true
+        }
         let generation = inputContextGeneration.current
         let deploymentTheme = deploymentKeyPressed(client: sender as? IMKTextInput)
         guard inputContextGeneration.isCurrent(generation) else { return false }
@@ -788,15 +801,8 @@ final class KeyTaoInputController: IMKInputController {
                                         marked: marked, selection: selection, reqLen: length, path: "chromium_need_permission")
                 return false
             }
-            guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: true),
-                  let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: false),
-                  inputContextGeneration.isCurrent(generation) else { return false }
-            down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticCorrectionEventTag)
-            up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticCorrectionEventTag)
-            for _ in 0..<state.deleteBefore {
-                down.postToPid(host.processIdentifier)
-                up.postToPid(host.processIdentifier)
-            }
+            guard inputContextGeneration.isCurrent(generation),
+                  Self.postHostKey(kVK_Delete, count: state.deleteBefore, to: host) else { return false }
             let committed = state.committed
             Self.logCorrectionEvent(bundle: clientBundle, chromium: true, postAccess: true,
                                     marked: marked, selection: selection, reqLen: length, path: "chromium_backspace_insert")
@@ -1296,8 +1302,190 @@ final class KeyTaoInputController: IMKInputController {
 
     // MARK: Input menu
 
+    private enum AiSource {
+        case selection(NSRange)
+        case beforeCursor(NSRange, characterCount: Int)
+
+        var range: NSRange {
+            switch self {
+            case .selection(let range), .beforeCursor(let range, _): return range
+            }
+        }
+    }
+
+    private static func postHostKey(_ key: Int, count: Int, to host: NSRunningApplication) -> Bool {
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: false) else { return false }
+        for event in [down, up] {
+            event.flags = []
+            event.setIntegerValueField(.eventSourceUserData, value: syntheticCorrectionEventTag)
+        }
+        for _ in 0..<count {
+            down.postToPid(host.processIdentifier)
+            up.postToPid(host.processIdentifier)
+        }
+        return true
+    }
+
+    private static func aiSubstring(_ range: NSRange, client: IMKTextInput) -> String? {
+        if let modernClient = client as? NSTextInputClient {
+            var actual = NSRange(location: NSNotFound, length: 0)
+            if let text = modernClient.attributedSubstring(forProposedRange: range, actualRange: &actual),
+               actual == range, text.length == range.length {
+                return text.string
+            }
+        }
+        guard let text = client.attributedSubstring(from: range), text.length == range.length else { return nil }
+        return text.string
+    }
+
+    private static func aiSource(client: IMKTextInput, selection: NSRange) -> (String, AiSource?) {
+        guard selection.location != NSNotFound else { return ("", nil) }
+        if selection.length > 0 {
+            guard let text = aiSubstring(selection, client: client) else { return ("", nil) }
+            return (text, .selection(selection))
+        }
+        let length = min(160, selection.location)
+        guard length > 0 else { return ("", nil) }
+        let range = NSRange(location: selection.location - length, length: length)
+        guard let context = aiSubstring(range, client: client) else { return ("", nil) }
+        let candidate = context[...]
+        let boundaries = "。！？!?；;."
+        let contentEnd = candidate.lastIndex(where: { !$0.isWhitespace && !boundaries.contains($0) })
+        let lineBreak = candidate.lastIndex(where: { $0.isNewline })
+        let sentenceBreak = contentEnd.flatMap { end in
+            candidate[..<end].lastIndex(where: { boundaries.contains($0) })
+        }
+        let start = [lineBreak, sentenceBreak].compactMap { $0 }.max()
+        let suffix = start.map { candidate[candidate.index(after: $0)...] } ?? candidate
+        let text = String(suffix.drop(while: { $0.isWhitespace }))
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return ("", nil) }
+        let sourceRange = NSRange(location: selection.location - text.utf16.count, length: text.utf16.count)
+        return (text, .beforeCursor(sourceRange, characterCount: text.count))
+    }
+
+    private func toggleAiAssistant(client: IMKTextInput) {
+        guard !IsSecureEventInputEnabled(), Self.aiAssistantPanel?.isApplying != true else { return }
+        if let panel = Self.aiAssistantPanel, panel.isVisible {
+            panel.dismiss()
+            return
+        }
+        guard let host = NSWorkspace.shared.frontmostApplication,
+              host.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              client.bundleIdentifier() == host.bundleIdentifier else { return }
+        if hasComposition || hasMarkedText || normalCandidateModel?.isPrediction == true {
+            commitComposition(client)
+        }
+        guard isActive, activeClient === client, !hasMarkedText else { return }
+        let selection = client.selectedRange()
+        let (text, source) = Self.aiSource(client: client, selection: selection)
+        let panel = Self.aiAssistantPanel ?? AiAssistantPanel()
+        Self.aiAssistantPanel = panel
+        Self.aiAssistantController = self
+        panel.show(text: text, canReplace: source != nil, canInsert: true,
+                   theme: ImeThemeManager.shared.theme(), near: cursorRect(for: client) ?? .zero) {
+            [weak self, weak client] result, replacing, wasKey, completion in
+            guard let self, let client else {
+                completion("原输入框已关闭。")
+                return
+            }
+            if wasKey { host.activate(options: []) }
+            let write = {
+                self.applyAiResult(result, replacing: replacing, source: source, original: text,
+                                   selection: selection, client: client, host: host, completion: completion)
+            }
+            if wasKey {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.040, execute: write)
+            } else {
+                write()
+            }
+        }
+    }
+
+    private func canWriteAiResult(to client: IMKTextInput, host: NSRunningApplication) -> Bool {
+        !IsSecureEventInputEnabled() && isActive && activeClient === client && !hasMarkedText &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == host.processIdentifier
+    }
+
+    private func applyAiResult(_ result: String, replacing: Bool, source: AiSource?, original: String,
+                               selection: NSRange, client: IMKTextInput, host: NSRunningApplication,
+                               completion: @escaping (String?) -> Void) {
+        let changed = "原输入位置或文本已变化。可复制结果，或重新打开助手。"
+        guard canWriteAiResult(to: client, host: host), client.selectedRange() == selection else {
+            completion(changed)
+            return
+        }
+        let chromium = Self.isChromiumOrElectronHost(host, bundleID: client.bundleIdentifier())
+        let plain = NSRange(location: NSNotFound, length: 0)
+        var event: (Int, Int)?
+        var replacement = plain
+        if replacing {
+            guard let source, Self.aiSubstring(source.range, client: client) == original else {
+                completion(changed)
+                return
+            }
+            if chromium {
+                if case .beforeCursor(_, let count) = source { event = (kVK_Delete, count) }
+            } else {
+                replacement = source.range
+            }
+        } else if selection.length > 0 {
+            guard selection.location != NSNotFound, selection.location <= Int.max - selection.length else {
+                completion(changed)
+                return
+            }
+            if chromium {
+                event = (kVK_RightArrow, 1)
+            } else {
+                replacement = NSRange(location: NSMaxRange(selection), length: 0)
+            }
+        }
+        guard canWriteAiResult(to: client, host: host), client.selectedRange() == selection else {
+            completion(changed)
+            return
+        }
+        keytao_clear_prediction_context()
+        if let (key, count) = event {
+            guard CGPreflightPostEventAccess() else {
+                AccessibilityPermissionHelper.shared.correctionNeedsAccess()
+                completion("请授权辅助功能后重试。")
+                return
+            }
+            let generation = inputContextGeneration.current
+            guard Self.postHostKey(key, count: count, to: host) else {
+                completion("无法向原输入框发送按键。")
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.020) {
+                let expected = replacing ? source?.range.location : NSMaxRange(selection)
+                guard self.canWriteAiResult(to: client, host: host),
+                      self.inputContextGeneration.isCurrent(generation),
+                      let expected,
+                      client.selectedRange() == NSRange(location: expected, length: 0) else {
+                    completion(changed)
+                    return
+                }
+                client.insertText(result, replacementRange: plain)
+                completion(nil)
+            }
+        } else {
+            client.insertText(result, replacementRange: replacement)
+            completion(nil)
+        }
+    }
+
+    @objc private func openAiAssistant() {
+        if let client = activeClient ?? client() {
+            toggleAiAssistant(client: client)
+        }
+    }
+
     override func menu() -> NSMenu! {
         let menu = NSMenu()
+
+        let assistant = NSMenuItem(title: "AI 润色与翻译 (⌃⌥A)", action: #selector(openAiAssistant), keyEquivalent: "")
+        assistant.target = self
+        menu.addItem(assistant)
 
         let redeploy = NSMenuItem(
             title: NSLocalizedString("Redeploy KeyTao", comment: "Input menu item"),

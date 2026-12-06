@@ -98,6 +98,25 @@ fn jni_string(env: &mut JNIEnv<'_>, value: &str) -> jstring {
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeAiTransform(
+    mut env: JNIEnv<'_>,
+    _receiver: JObject<'_>,
+    data_dir: JString<'_>,
+    request_json: JString<'_>,
+) -> jstring {
+    use crate::prediction::{HttpAiTransformClient, ai_transform_json};
+    android_jni_guard("nativeAiTransform", std::ptr::null_mut(), || {
+        let client = optional_jni_path(&mut env, data_dir)
+            .filter(|path| path.is_absolute())
+            .map(HttpAiTransformClient::for_data_dir);
+        let request = optional_jni_raw_text(&mut env, request_json);
+        let response = ai_transform_json(client.as_ref(), request.as_deref());
+        jni_string(&mut env, &response)
+    })
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeClaimLuaAction(
     mut env: JNIEnv<'_>,
     _receiver: JObject<'_>,
