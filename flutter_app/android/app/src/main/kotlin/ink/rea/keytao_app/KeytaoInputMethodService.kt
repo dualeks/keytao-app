@@ -1372,7 +1372,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         }, {
             host.updateAiAccessibility()
             host.requestLayout()
-        }, ::closeAiPanel)
+        }, { openAppPage("ai-subscribe") }, ::closeAiPanel)
         panel.updateTheme(resolvePresentationTheme())
         host.showAiPanel(panel)
         panel.open()

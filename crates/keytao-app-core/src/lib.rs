@@ -23,6 +23,7 @@ pub mod ime_status;
 mod http_client;
 #[cfg(any(target_os = "macos", target_os = "android", test))]
 pub mod prediction;
+pub mod billing;
 pub mod download;
 pub mod libjd;
 mod libjd_dictionary;

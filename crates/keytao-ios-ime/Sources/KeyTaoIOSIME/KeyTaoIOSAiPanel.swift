@@ -25,6 +25,7 @@ final class KeyTaoIOSAiPanel: UIView {
     private let write: (KeyTaoIOSAiSource, String, Bool) -> Bool
     private let hasFullAccess: () -> Bool
     private let modeChanged: () -> Void
+    private let openSubscription: () -> Void
     private let close: () -> Void
     private var theme: KeyTaoImeTheme
     private let languages = [
@@ -38,6 +39,7 @@ final class KeyTaoIOSAiPanel: UIView {
     private var source: KeyTaoIOSAiSource?
     private var result: AiTransformResult?
     private var status = ""
+    private var subscriptionLabel: String?
     private var request: URLSessionDataTask?
     private var pendingRefresh: DispatchWorkItem?
     private var generation = 0
@@ -49,6 +51,7 @@ final class KeyTaoIOSAiPanel: UIView {
         write: @escaping (KeyTaoIOSAiSource, String, Bool) -> Bool,
         hasFullAccess: @escaping () -> Bool,
         modeChanged: @escaping () -> Void,
+        openSubscription: @escaping () -> Void,
         close: @escaping () -> Void
     ) {
         self.theme = theme
@@ -56,6 +59,7 @@ final class KeyTaoIOSAiPanel: UIView {
         self.write = write
         self.hasFullAccess = hasFullAccess
         self.modeChanged = modeChanged
+        self.openSubscription = openSubscription
         self.close = close
         super.init(frame: .zero)
         clipsToBounds = true
@@ -98,6 +102,7 @@ final class KeyTaoIOSAiPanel: UIView {
         cancel()
         source = next
         result = nil
+        subscriptionLabel = nil
         status = hasFullAccess()
             ? (next == nil ? "请选择文字或输入一句话" : "处理中…")
             : "请在系统设置中允许 KeyTao 完全访问"
@@ -117,7 +122,8 @@ final class KeyTaoIOSAiPanel: UIView {
                 result = value
                 status = ""
             case .failure(let error):
-                status = error.message
+                status = error.guidance?.message ?? error.message
+                subscriptionLabel = error.guidance?.action
             }
             render()
         }
@@ -162,9 +168,9 @@ final class KeyTaoIOSAiPanel: UIView {
             preview.lineBreakMode = .byTruncatingTail
             preview.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             stack.addArrangedSubview(preview)
-            let action = result == nil
+            let action = subscriptionLabel.map { button($0, action: openSubscription) } ?? (result == nil
                 ? button("翻译") { [weak self] in self?.load() }
-                : button("替换上屏") { [weak self] in self?.apply(replace: true) }
+                : button("替换上屏") { [weak self] in self?.apply(replace: true) })
             stack.addArrangedSubview(action)
             return
         }
@@ -208,7 +214,8 @@ final class KeyTaoIOSAiPanel: UIView {
         addRow([
             button("替换原文", enabled: result != nil) { [weak self] in self?.apply(replace: true) },
             button("插入", enabled: result != nil) { [weak self] in self?.apply(replace: false) },
-            button("重试") { [weak self] in self?.load() },
+            subscriptionLabel.map { button($0, action: openSubscription) }
+                ?? button("重试") { [weak self] in self?.load() },
         ])
     }
 

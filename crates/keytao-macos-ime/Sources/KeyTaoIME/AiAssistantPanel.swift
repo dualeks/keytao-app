@@ -12,6 +12,8 @@ final class AiAssistantPanel: NSPanel, NSTextViewDelegate {
         let ok: Bool
         let data: Data?
         let error: String?
+        let code: String?
+        let resetAt: String?
     }
 
     private static let styles = ["natural", "formal", "concise", "friendly"]
@@ -31,6 +33,7 @@ final class AiAssistantPanel: NSPanel, NSTextViewDelegate {
     private lazy var replaceButton = button("替换原文", #selector(replace))
     private lazy var insertButton = button("插入", #selector(insert))
     private lazy var copyButton = button("复制", #selector(copyResult))
+    private lazy var subscriptionButton = button("订阅", #selector(openSubscription))
     private var requestID = UUID()
     private var result: String?
     private var canReplace = false
@@ -85,7 +88,8 @@ final class AiAssistantPanel: NSPanel, NSTextViewDelegate {
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         let header = row([title, NSView(), close])
         let options = row([style, language, detected, NSView(), spinner])
-        let actions = row([runButton, NSView(), copyButton, insertButton, replaceButton])
+        let actions = row([runButton, subscriptionButton, NSView(), copyButton, insertButton, replaceButton])
+        subscriptionButton.isHidden = true
         let sourceCard = textCard(source, height: 70)
         let resultCard = textCard(preview, height: 88)
         let stack = NSStackView(views: [header, mode, sourceCard, options, resultCard, actions])
@@ -236,6 +240,7 @@ final class AiAssistantPanel: NSPanel, NSTextViewDelegate {
     }
 
     private func clearResult(prompt: String) {
+        subscriptionButton.isHidden = true
         requestID = UUID()
         result = nil
         detected.stringValue = ""
@@ -282,11 +287,39 @@ final class AiAssistantPanel: NSPanel, NSTextViewDelegate {
                         self.detected.stringValue = "自动检测：\(name)"
                     }
                 } else {
-                    self.preview.string = reply?.error ?? "无法读取 AI 结果，请重试。"
+                    self.showFailure(reply)
                     self.runButton.title = "重试"
                 }
                 self.updateActions()
             }
+        }
+    }
+
+    private func showFailure(_ reply: Reply?) {
+        let guidance: (String, String)? = switch reply?.code {
+        case "AUTH_REQUIRED": ("请登录 KeyTao App 后开启 AI 服务。", "登录并试用")
+        case "TRIAL_AVAILABLE": ("先领取 3 天免费 AI 试用。", "领取试用")
+        case "SUBSCRIPTION_REQUIRED": ("AI 订阅未开通或已到期。", "前往订阅")
+        case "DAILY_QUOTA_EXCEEDED": ("今日 AI 额度已用完。", "升级额度")
+        case "MONTHLY_QUOTA_EXCEEDED": ("当前周期 AI 额度已用完。", "升级额度")
+        default: nil
+        }
+        preview.string = guidance?.0 ?? reply?.error ?? "无法读取 AI 结果，请重试。"
+        if let value = reply?.resetAt {
+            let parser = ISO8601DateFormatter()
+            parser.formatOptions.insert(.withFractionalSeconds)
+            if let date = parser.date(from: value) ?? ISO8601DateFormatter().date(from: value) {
+                preview.string += " 重置时间：\(date.formatted(date: .abbreviated, time: .shortened))"
+            }
+        }
+        subscriptionButton.isHidden = guidance == nil
+        if let guidance { subscriptionButton.title = guidance.1 }
+    }
+
+    @objc private func openSubscription() {
+        dismiss()
+        if let url = URL(string: "keytao://ime/ai-subscribe") {
+            KeyTaoRuntime.openAppAction(url)
         }
     }
 

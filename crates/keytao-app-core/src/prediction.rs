@@ -200,7 +200,7 @@ fn english_target() -> String {
     "en".into()
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiTransformResponse {
     pub result: String,
@@ -213,10 +213,79 @@ pub struct AiTransformResponse {
     pub style: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AiTransformError {
     ok: bool,
     error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reset_at: Option<String>,
+}
+
+impl From<String> for AiTransformError {
+    fn from(error: String) -> Self {
+        Self {
+            ok: false,
+            error,
+            code: None,
+            reset_at: None,
+        }
+    }
+}
+
+impl From<&str> for AiTransformError {
+    fn from(error: &str) -> Self {
+        error.to_owned().into()
+    }
+}
+
+impl AiTransformError {
+    fn auth(error: &str) -> Self {
+        Self {
+            code: Some("AUTH_REQUIRED".into()),
+            ..error.into()
+        }
+    }
+
+    async fn from_response(response: reqwest::Response) -> Self {
+        let status = response.status();
+        let mut failure: Self = match status {
+            StatusCode::UNAUTHORIZED => return Self::auth("登录已过期，请重新登录 KeyTao App。"),
+            StatusCode::FORBIDDEN => "当前账号没有权限使用 AI 服务。".into(),
+            StatusCode::UNPROCESSABLE_ENTITY => "无法处理这段文本，请检查文本和选项。".into(),
+            StatusCode::TOO_MANY_REQUESTS => "请求过于频繁，请稍后重试。".into(),
+            status if status.is_server_error() => "AI 服务暂时不可用，请稍后重试。".into(),
+            _ => "AI 请求失败，请检查文本后重试。".into(),
+        };
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ServerError {
+            error: Option<String>,
+            code: Option<String>,
+            reset_at: Option<String>,
+        }
+        if let Ok(body) = response.json::<ServerError>().await {
+            failure.code = body.code.filter(|code| {
+                matches!(
+                    code.as_str(),
+                    "AUTH_REQUIRED"
+                        | "TRIAL_AVAILABLE"
+                        | "SUBSCRIPTION_REQUIRED"
+                        | "DAILY_QUOTA_EXCEEDED"
+                        | "MONTHLY_QUOTA_EXCEEDED"
+                )
+            });
+            if failure.code.is_some() || status == StatusCode::BAD_REQUEST {
+                failure.reset_at = body.reset_at;
+                if let Some(message) = body.error.filter(|message| !message.trim().is_empty()) {
+                    failure.error = message;
+                }
+            }
+        }
+        failure
+    }
 }
 
 pub struct HttpAiTransformClient {
@@ -244,7 +313,10 @@ impl HttpAiTransformClient {
         }
     }
 
-    pub fn transform(&self, req: &AiTransformRequest) -> Result<AiTransformResponse, String> {
+    pub fn transform(
+        &self,
+        req: &AiTransformRequest,
+    ) -> Result<AiTransformResponse, AiTransformError> {
         let sanitized = match req {
             AiTransformRequest::Polish { text, style } => AiTransformRequest::Polish {
                 text: sanitize_transform_text(text),
@@ -262,8 +334,8 @@ impl HttpAiTransformClient {
         if text.trim().is_empty() || text.chars().nth(500).is_some() {
             return Err("请输入 1–500 个字符。".into());
         }
-        let token =
-            load_token(&self.state_file, &self.cached_token).ok_or("请先登录 KeyTao App。")?;
+        let token = load_token(&self.state_file, &self.cached_token)
+            .ok_or_else(|| AiTransformError::auth("请先登录 KeyTao App。"))?;
         // The caller may use a different thread-local runtime for each transform.
         let client =
             http_client(&self.endpoint, Duration::from_secs(12)).ok_or("无法连接 AI 服务。")?;
@@ -279,35 +351,10 @@ impl HttpAiTransformClient {
                         .send()
                         .await
                         .map_err(transform_network_error)?;
-                    let status = response.status();
-                    match status {
-                        StatusCode::OK => response.json().await.map_err(transform_network_error),
-                        StatusCode::UNAUTHORIZED => {
-                            Err("登录已过期，请重新登录 KeyTao App。".into())
-                        }
-                        StatusCode::FORBIDDEN => Err("当前账号没有权限使用 AI 服务。".into()),
-                        StatusCode::UNPROCESSABLE_ENTITY => {
-                            Err("无法处理这段文本，请检查文本和选项。".into())
-                        }
-                        StatusCode::TOO_MANY_REQUESTS => Err("请求过于频繁，请稍后重试。".into()),
-                        StatusCode::BAD_REQUEST => {
-                            #[derive(Deserialize)]
-                            struct ServerError {
-                                error: Option<String>,
-                            }
-                            let server_msg = response
-                                .json::<ServerError>()
-                                .await
-                                .ok()
-                                .and_then(|body| body.error)
-                                .map(|msg| msg.trim().to_owned())
-                                .filter(|msg| !msg.is_empty());
-                            Err(server_msg.unwrap_or_else(|| "AI 请求失败，请检查文本后重试。".into()))
-                        }
-                        status if status.is_server_error() => {
-                            Err("AI 服务暂时不可用，请稍后重试。".into())
-                        }
-                        _ => Err("AI 请求失败，请检查文本后重试。".into()),
+                    if response.status() == StatusCode::OK {
+                        Ok(response.json().await.map_err(transform_network_error)?)
+                    } else {
+                        Err(AiTransformError::from_response(response).await)
                     }
                 })
         })
@@ -335,7 +382,7 @@ pub fn ai_transform_json(client: Option<&HttpAiTransformClient>, request: Option
     })();
     match result {
         Ok(data) => serde_json::json!({"ok": true, "data": data}).to_string(),
-        Err(error) => serde_json::json!(AiTransformError { ok: false, error }).to_string(),
+        Err(error) => serde_json::json!(error).to_string(),
     }
 }
 

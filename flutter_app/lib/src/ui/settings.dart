@@ -9,11 +9,13 @@ import '../app/controller.dart';
 import '../app/options.dart';
 import '../platform/ime_accessibility.dart';
 import '../rust/api/types.dart';
+import 'ai_subscription_dialog.dart';
 import 'candidate_panel_preview.dart';
 import 'color_picker.dart';
 import 'keyboard_library.dart';
 import 'login.dart';
 import 'mobile_toolbar_editor.dart';
+import 'onboarding.dart' show AiSetupGuide;
 import 'app_icons.dart';
 import 'rime_sync_dialog.dart';
 import 'system_font_picker.dart';
@@ -592,16 +594,32 @@ class _SettingsCardState extends State<SettingsCard> {
   }
 
   Widget _cloudPrediction(BuildContext context) {
-    const title = '云联想（测试）';
+    const title = '云端联想';
     final c = controller;
-    if (c.accountUser == null) return const ValueRow(title, '需要登录');
 
     final settings = c.cloudPredictionSettings;
-    final editable = settings != null && !c.busy;
+    final editable = settings != null && c.accountUser != null && !c.busy;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
       children: [
+        Text('KeyTao AI 智能服务', style: context.theme.typography.display.sm),
+        AiUsageSummary(controller: c),
+        ActionButton(
+          c.accountUser == null || c.aiEntitlement?.canClaimTrial == true
+              ? '开启 3 天试用'
+              : c.aiEntitlement?.active == true
+              ? '查看用量与升级'
+              : '订阅 AI 会员',
+          primary: true,
+          onPress: () => showAiSubscriptionDialog(context, c),
+        ),
+        if (c.isMobile || Platform.isMacOS)
+          AiSetupGuide(
+            controller: c,
+            enablePrediction: editable ? () => c.saveCloudPrediction(enabled: true) : null,
+            accessibility: Platform.isMacOS ? const _ImeAccessibilityCard() : null,
+          ),
         SwitchSetting(
           title,
           value: settings?.enabled ?? false,
@@ -645,7 +663,6 @@ class _SettingsCardState extends State<SettingsCard> {
                 ? (value) => c.saveCloudPrediction(delayMs: value.round())
                 : null,
           ),
-          if (Platform.isMacOS) const _ImeAccessibilityCard(),
         ],
       ],
     );

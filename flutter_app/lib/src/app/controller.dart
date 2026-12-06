@@ -29,6 +29,24 @@ import 'options.dart'
         xmjdVariantSchemes;
 import 'strings.dart';
 
+enum BillingChannel { direct, appStore, googlePlay }
+
+class AiEntitlementState {
+  AiEntitlementState(String response)
+    : data = jsonDecode(response) as Map<String, dynamic>;
+
+  final Map<String, dynamic> data;
+  bool get canClaimTrial => data['canClaimTrial'] == true;
+  bool get unlimited => data['isUnlimited'] == true;
+  bool get trial => data['status'] == 'TRIAL';
+  bool get active => trial || data['status'] == 'ACTIVE' || unlimited;
+  bool get expired => data['status'] == 'EXPIRED';
+  Map<String, dynamic> get usage => data['usage'] as Map<String, dynamic>;
+  Map<String, dynamic> get channels => data['channels'] as Map<String, dynamic>;
+  List<Map<String, dynamic>> get plans =>
+      (data['plans'] as List).cast<Map<String, dynamic>>();
+}
+
 // Keep in sync with is_gnome in crates/keytao-linux-ime/src/main.rs.
 // ponytail: Desktop-name heuristic. An IBus session without a panel or with
 // KEYTAO_IME_FORCE_OVERLAY can draw KeyTao themes. Upgrade when the IME publishes
@@ -336,6 +354,7 @@ class AppController extends ChangeNotifier {
   bool _managingWindowsIme = false;
   static const _windowsChannel = MethodChannel('keytao/windows');
   static const _windowChannel = MethodChannel('ink.rea.keytao/window');
+  static const _mobileAppLinkChannel = MethodChannel('keytao/app-links');
   bool _disposed = false;
   final _pendingLuaActions = Queue<core.LuaActionDto>();
   bool _luaActionPollInFlight = false;
@@ -357,6 +376,11 @@ class AppController extends ChangeNotifier {
       return false;
     }
     final normalizedPath = uri.path.replaceAll(RegExp(r'^/+|/+$'), '');
+    if (normalizedPath == 'ai-subscribe') {
+      _aiSubscriptionRequested = true;
+      _changed();
+      return true;
+    }
     if (normalizedPath == 'open') {
       unawaited(pollPendingLuaAction());
       return false;
@@ -1957,6 +1981,24 @@ class AppController extends ChangeNotifier {
       );
     }
     final ready = Completer<void>();
+    if (isMobile) {
+      void receive(Object? url) {
+        if (url is String && !_disposed) handleLuaActionUrl(url);
+      }
+      _mobileAppLinkChannel.setMethodCallHandler((call) async {
+        if (call.method != 'openAppUrl') throw MissingPluginException();
+        receive(call.arguments);
+      });
+      unawaited(() async {
+        try {
+          receive(await _mobileAppLinkChannel.invokeMethod<String>('takeAppUrl'));
+        } on MissingPluginException {
+          // Older platform hosts do not expose app links.
+        } on PlatformException catch (failure) {
+          debugPrint('App link failed: ${errorText(failure)}');
+        }
+      }());
+    }
     if (info.platform == BridgePlatform.macOs || isLinux) {
       _windowChannel.setMethodCallHandler((call) async {
         if (call.method == 'openAppUrl') {
@@ -2236,6 +2278,7 @@ class AppController extends ChangeNotifier {
   }
 
   void selectPage(AppPage page) {
+    if (page == AppPage.settings) unawaited(refreshAiEntitlement());
     if (!bridgeReady) return;
     if (page == AppPage.scheme) {
       page = AppPage.input;
@@ -4583,6 +4626,10 @@ class AppController extends ChangeNotifier {
     final previous = accountUser?.id;
     accountUser = value;
     if (previous == value?.id) return;
+    aiEntitlement = null;
+    aiEntitlementError = null;
+    _aiRefreshGeneration++;
+    if (value != null) unawaited(refreshAiEntitlement());
     _dictionaryPullCooldown?.cancel();
     _schemeSyncDebounce?.cancel();
     _readySchemeSyncAccount = null;
@@ -4613,6 +4660,62 @@ class AppController extends ChangeNotifier {
       _startUserDictionaryPull();
     }
   }
+
+  AiEntitlementState? aiEntitlement;
+  String? aiEntitlementError;
+  int _aiRefreshGeneration = 0;
+  bool _aiSubscriptionRequested = false;
+
+  BillingChannel get billingChannel {
+    if (isIos) return BillingChannel.appStore;
+    if (isAndroid && _androidAppUpdateSource == 'package') {
+      return BillingChannel.direct;
+    }
+    if (isAndroid) return BillingChannel.googlePlay;
+    return BillingChannel.direct;
+  }
+
+  bool takeAiSubscriptionRequest() {
+    final requested = _aiSubscriptionRequested;
+    _aiSubscriptionRequested = false;
+    return requested;
+  }
+
+  Future<void> refreshAiEntitlement() async {
+    if (accountUser == null || _disposed) return;
+    final generation = ++_aiRefreshGeneration;
+    try {
+      final state = AiEntitlementState(await core.fetchAiEntitlement());
+      if (generation != _aiRefreshGeneration || _disposed) return;
+      aiEntitlement = state;
+      aiEntitlementError = null;
+    } catch (failure) {
+      if (generation != _aiRefreshGeneration || _disposed) return;
+      aiEntitlementError = errorText(failure);
+    }
+    _changed();
+  }
+
+  Future<void> claimAiTrial() async {
+    await core.claimAiTrial();
+    await refreshAiEntitlement();
+  }
+
+  Future<void> redeemAiCode(String code) async {
+    await core.redeemBillingCode(code: code);
+    await refreshAiEntitlement();
+  }
+
+  Future<Map<String, dynamic>> createAiCheckout(String plan, String channel) async =>
+      jsonDecode(await core.createBillingCheckout(planSlug: plan, channel: channel))
+          as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> queryAiOrder(String orderNo) async =>
+      jsonDecode(await core.queryBillingOrder(orderNo: orderNo))
+          as Map<String, dynamic>;
+
+  Future<void> submitAiPayerNote(String orderNo, String note) =>
+      core.submitBillingPayerNote(orderNo: orderNo, note: note);
 
   Future<void> _refreshAccountProfileSilently() async {
     if (accountUser == null) return;
@@ -7320,6 +7423,9 @@ class AppController extends ChangeNotifier {
     }
     if (isWindows && _events != null) {
       _windowsChannel.setMethodCallHandler(null);
+    }
+    if (isMobile && _events != null) {
+      _mobileAppLinkChannel.setMethodCallHandler(null);
     }
     unawaited(_events?.cancel());
     unawaited(_androidProgress?.cancel());

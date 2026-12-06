@@ -38,6 +38,7 @@ internal class KeytaoAiPanel(
     private val capture: () -> AiSource?,
     private val write: (AiSource, String, Boolean) -> Boolean,
     private val onModeChanged: () -> Unit,
+    private val openSubscription: () -> Unit,
     private val close: () -> Unit,
 ) : LinearLayout(context) {
     private val handler = Handler(Looper.getMainLooper())
@@ -56,6 +57,7 @@ internal class KeytaoAiPanel(
     private var result: String? = null
     private var detected = ""
     private var status = ""
+    private var subscriptionLabel: String? = null
     private var generation = 0
     private var request: Future<*>? = null
     private val refresh = Runnable { load(force = false) }
@@ -94,6 +96,7 @@ internal class KeytaoAiPanel(
         source = next
         result = null
         detected = ""
+        subscriptionLabel = null
         status = if (next == null) "请选择文字或输入一句话" else "处理中…"
         render()
         if (next == null) return
@@ -116,6 +119,18 @@ internal class KeytaoAiPanel(
                 detected = data?.optString("detectedLang").orEmpty()
                 status = if (result != null) "" else response?.optString("error")
                     ?.takeIf { it.isNotBlank() } ?: "处理失败，请重试"
+                val guidance = when (response?.optString("code")) {
+                    "AUTH_REQUIRED" -> "请登录 KeyTao App 后开启 AI 服务" to "登录并试用"
+                    "TRIAL_AVAILABLE" -> "先领取 3 天免费 AI 试用" to "领取试用"
+                    "SUBSCRIPTION_REQUIRED" -> "AI 订阅未开通或已到期" to "前往订阅"
+                    "DAILY_QUOTA_EXCEEDED" -> "今日 AI 额度已用完" to "升级额度"
+                    "MONTHLY_QUOTA_EXCEEDED" -> "当前周期 AI 额度已用完" to "升级额度"
+                    else -> null
+                }
+                if (result == null && guidance != null) {
+                    status = guidance.first
+                    subscriptionLabel = guidance.second
+                }
                 render()
             }
         }
@@ -150,7 +165,8 @@ internal class KeytaoAiPanel(
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(if (result == null) button("翻译") { load() } else button("替换上屏") { apply(true) })
+            row.addView(subscriptionLabel?.let { button(it, action = openSubscription) }
+                ?: if (result == null) button("翻译") { load() } else button("替换上屏") { apply(true) })
             return
         }
 
@@ -185,7 +201,7 @@ internal class KeytaoAiPanel(
         addRow(
             button("替换原文", enabled = result != null) { apply(true) },
             button("插入", enabled = result != null) { apply(false) },
-            button("重试") { load() },
+            subscriptionLabel?.let { button(it, action = openSubscription) } ?: button("重试") { load() },
         )
     }
 

@@ -2541,6 +2541,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
                 self.updateCloudBar()
                 self.layoutAiPanel()
             },
+            openSubscription: { [weak self] in self?.openContainingApp(page: "ai-subscribe") },
             close: { [weak self] in self?.closeAiPanel() }
         )
         aiPanel = panel
@@ -3471,7 +3472,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
 
     private func openContainingApp(page: String?) {
         let page = page ?? "home"
-        guard let url = URL(string: "keytao://\(page)") else {
+        let destination = page == "ai-subscribe" ? "ime/ai-subscribe" : page
+        guard let url = URL(string: "keytao://\(destination)") else {
             showMessage("请打开 KeyTao App")
             return
         }

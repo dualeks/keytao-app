@@ -10,7 +10,26 @@ struct AiTransformResult: Decodable {
 
 struct AiTransformFailure: LocalizedError {
     let message: String
+    let code: String?
+    let resetAt: String?
     var errorDescription: String? { message }
+
+    init(message: String, code: String? = nil, resetAt: String? = nil) {
+        self.message = message
+        self.code = code
+        self.resetAt = resetAt
+    }
+
+    var guidance: (message: String, action: String)? {
+        switch code {
+        case "AUTH_REQUIRED": ("请登录 KeyTao App 后开启 AI 服务", "登录并试用")
+        case "TRIAL_AVAILABLE": ("先领取 3 天免费 AI 试用", "领取试用")
+        case "SUBSCRIPTION_REQUIRED": ("AI 订阅未开通或已到期", "前往订阅")
+        case "DAILY_QUOTA_EXCEEDED": ("今日 AI 额度已用完", "升级额度")
+        case "MONTHLY_QUOTA_EXCEEDED": ("当前周期 AI 额度已用完", "升级额度")
+        default: nil
+        }
+    }
 }
 
 final class KeyTaoIOSCloudPredictionClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
@@ -73,7 +92,7 @@ final class KeyTaoIOSCloudPredictionClient: NSObject, URLSessionDataDelegate, @u
         let auth = readAuth(file: file)
         lock.unlock()
         guard let auth, !auth.auth_token.isEmpty else {
-            completion(.failure(AiTransformFailure(message: "请先在 KeyTao 应用中登录")))
+            completion(.failure(AiTransformFailure(message: "请先在 KeyTao 应用中登录", code: "AUTH_REQUIRED")))
             return nil
         }
         guard let url = endpoint("transform", auth: auth) else {
@@ -97,6 +116,14 @@ final class KeyTaoIOSCloudPredictionClient: NSObject, URLSessionDataDelegate, @u
                decoded.mode == mode, !decoded.result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 result = .success(decoded)
             } else {
+                struct ServerFailure: Decodable {
+                    let error: String?
+                    let code: String?
+                    let resetAt: String?
+                }
+                let failure = data.flatMap {
+                    $0.count <= 64 * 1024 ? try? JSONDecoder().decode(ServerFailure.self, from: $0) : nil
+                }
                 let message = switch status {
                 case 401: "登录已失效，请在 KeyTao 应用中重新登录"
                 case 403: "当前账号没有权限使用 AI 服务"
@@ -104,7 +131,11 @@ final class KeyTaoIOSCloudPredictionClient: NSObject, URLSessionDataDelegate, @u
                 case 429: "请求过于频繁，请稍后重试"
                 default: "处理失败，请重试"
                 }
-                result = .failure(AiTransformFailure(message: message))
+                result = .failure(AiTransformFailure(
+                    message: status == 400 ? failure?.error ?? message : message,
+                    code: status == 401 ? "AUTH_REQUIRED" : failure?.code,
+                    resetAt: failure?.resetAt
+                ))
             }
             DispatchQueue.main.async { completion(result) }
         }

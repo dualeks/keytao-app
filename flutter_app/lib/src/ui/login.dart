@@ -9,6 +9,7 @@ import '../app/strings.dart';
 import '../rust/api/core.dart' as core;
 import '../rust/api/types.dart';
 import 'app_icons.dart';
+import 'ai_subscription_dialog.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -109,6 +110,13 @@ class _LoginDialogState extends State<_LoginDialog> {
                   trailing: AccountBadges.hasAny(user)
                       ? AccountBadges(user: user)
                       : null,
+                ),
+                ActionButton(
+                  c.aiEntitlement?.canClaimTrial == true
+                      ? '开启 3 天免费试用'
+                      : 'KeyTao AI · 订阅与用量',
+                  primary: c.aiEntitlement?.canClaimTrial == true,
+                  onPress: () => showAiSubscriptionDialog(context, c),
                 ),
                 _AccountStats(key: ValueKey(user.id), controller: c),
               ],

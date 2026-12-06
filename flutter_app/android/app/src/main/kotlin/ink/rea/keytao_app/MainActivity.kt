@@ -8,9 +8,31 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var androidChannel: KeytaoAndroidChannel? = null
+    private var appLinkChannel: MethodChannel? = null
+
+    private fun takeAppUrl(intent: Intent?): String? {
+        if (intent?.getStringExtra("keytao_page") != "ai-subscribe") return null
+        intent.removeExtra("keytao_page")
+        return "keytao://ime/ai-subscribe"
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        appLinkChannel?.let { channel ->
+            takeAppUrl(intent)?.let { channel.invokeMethod("openAppUrl", it) }
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        appLinkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "keytao/app-links")
+            .apply {
+                setMethodCallHandler { call, result ->
+                    if (call.method == "takeAppUrl") result.success(takeAppUrl(intent))
+                    else result.notImplemented()
+                }
+            }
         val methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "keytao/android")
         val channel = KeytaoAndroidChannel(this, methodChannel)
         androidChannel = channel

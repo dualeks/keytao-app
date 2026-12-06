@@ -12,6 +12,7 @@ import 'package:forui/forui.dart';
 import '../app/controller.dart';
 import '../app/options.dart';
 import 'about_page.dart';
+import 'ai_subscription_dialog.dart';
 import 'input_page.dart';
 import 'keyboard_library.dart';
 import 'library_page.dart';
@@ -82,6 +83,7 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
+  bool _aiDialogScheduled = false;
   bool _cloudDialogOpen = false;
   bool _recommendedKeyboardDialogOpen = false;
   late AppPage _chromePage = widget.controller.activePage;
@@ -123,11 +125,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _controllerChanged() {
     final c = widget.controller;
+    if (!_aiDialogScheduled && c.takeAiSubscriptionRequest()) {
+      _aiDialogScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (mounted) await showAiSubscriptionDialog(context, c);
+        _aiDialogScheduled = false;
+        if (mounted) _controllerChanged();
+      });
+    }
     if (_chromePage != c.activePage) {
       _chromePage = c.activePage;
       _mobileChrome.value = 1;
       _scrollAnchor = null;
     }
+    if (_aiDialogScheduled) return;
     if (c.isMobile &&
         !_recommendedKeyboardDialogOpen &&
         !_cloudDialogOpen &&

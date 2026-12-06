@@ -94,7 +94,7 @@ fn transform_posts_authenticated_translation_with_default_target() {
     let request = r#"{"mode":"translate","text":"你好","style":"formal"}"#;
     assert_eq!(
         serde_json::from_str::<Value>(&ai_transform_json(Some(&client), Some(request))).unwrap(),
-        json!({"ok": false, "error": "请先登录 KeyTao App。"}),
+        json!({"ok": false, "error": "请先登录 KeyTao App。", "code": "AUTH_REQUIRED"}),
     );
     write_token(&provider, Some("test-token"), 1);
     let server = respond(
@@ -130,7 +130,7 @@ fn transform_validates_text_and_maps_http_errors() {
         style: "formal".into(),
     };
     assert_eq!(
-        client.transform(&request).err().unwrap(),
+        client.transform(&request).err().unwrap().error,
         "请输入 1–500 个字符。"
     );
     assert_no_request(&listener);
@@ -148,14 +148,30 @@ fn transform_validates_text_and_maps_http_errors() {
         ("503 Service Unavailable", "AI 服务暂时不可用，请稍后重试。"),
     ] {
         let server = respond(&listener, status, r#"{"error":"server error"}"#);
-        assert_eq!(client.transform(&request).err().unwrap(), expected);
+        assert_eq!(client.transform(&request).err().unwrap().error, expected);
         assert_eq!(
             server.join().unwrap().1,
             json!({"mode":"polish","text":"你好","style":"formal"})
         );
     }
-    let server = respond(&listener, "400 Bad Request", r#"{"error":"不支持的目标语言"}"#);
-    assert_eq!(client.transform(&request).err().unwrap(), "不支持的目标语言");
+    let server = respond(
+        &listener,
+        "400 Bad Request",
+        r#"{"error":"不支持的目标语言"}"#,
+    );
+    assert_eq!(
+        client.transform(&request).err().unwrap().error,
+        "不支持的目标语言"
+    );
+    server.join().unwrap();
+    let server = respond(
+        &listener,
+        "429 Too Many Requests",
+        r#"{"error":"额度已用完","code":"DAILY_QUOTA_EXCEEDED","resetAt":"2026-12-07T16:00:00Z"}"#,
+    );
+    let failure = client.transform(&request).unwrap_err();
+    assert_eq!(failure.code.as_deref(), Some("DAILY_QUOTA_EXCEEDED"));
+    assert_eq!(failure.reset_at.as_deref(), Some("2026-12-07T16:00:00Z"));
     server.join().unwrap();
 }
 
