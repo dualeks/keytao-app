@@ -4,6 +4,8 @@ import ApplicationServices
 final class AccessibilityPermissionHelper: NSObject {
     static let shared = AccessibilityPermissionHelper()
     private static let permissionRequested = Notification.Name("ink.rea.inputmethod.keytao.accessibility-requested")
+    private static let permissionRequestFromApp = Notification.Name("ink.rea.inputmethod.keytao.accessibility-request")
+    private static let permissionRefreshFromApp = Notification.Name("ink.rea.inputmethod.keytao.accessibility-refresh")
 
     struct Status: Codable, Equatable {
         let trusted: Bool
@@ -44,6 +46,14 @@ final class AccessibilityPermissionHelper: NSObject {
             self, selector: #selector(permissionRequested(_:)),
             name: Self.permissionRequested, object: nil, suspensionBehavior: .deliverImmediately
         )
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(handleAppRequest(_:)),
+            name: Self.permissionRequestFromApp, object: nil, suspensionBehavior: .deliverImmediately
+        )
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(handleAppRefresh(_:)),
+            name: Self.permissionRefreshFromApp, object: nil, suspensionBehavior: .deliverImmediately
+        )
     }
 
     static func requestAccess() {
@@ -64,7 +74,7 @@ final class AccessibilityPermissionHelper: NSObject {
     }
 
     @objc private func permissionChanged(_ notification: Notification) {
-        DispatchQueue.main.async { self.refreshStatus() }
+        DispatchQueue.main.async { self.refreshStatus(forceWriteSnapshot: true) }
     }
 
     @objc private func permissionRequested(_ notification: Notification) {
@@ -73,15 +83,36 @@ final class AccessibilityPermissionHelper: NSObject {
         }
     }
 
+    @objc private func handleAppRequest(_ notification: Notification) {
+        DispatchQueue.main.async {
+            self.startWatchingForGrant()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+                _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+                _ = CGRequestPostEventAccess()
+                DispatchQueue.main.async {
+                    self.refreshStatus(forceWriteSnapshot: true)
+                }
+            }
+        }
+    }
+
+    @objc private func handleAppRefresh(_ notification: Notification) {
+        DispatchQueue.main.async { self.refreshStatus(forceWriteSnapshot: true) }
+    }
+
     @discardableResult
-    private func refreshStatus(correctionTriggered: Bool = false) -> AccessibilityGrantDecision {
+    private func refreshStatus(
+        correctionTriggered: Bool = false,
+        forceWriteSnapshot: Bool = false
+    ) -> AccessibilityGrantDecision {
         let status = Status.read()
         let decision = AccessibilityGrantDecision(
             hadPostEventAccessAtLaunch: hadPostEventAccessAtLaunch,
             wasTrusted: lastStatus.trusted, trusted: status.trusted,
             postEventAccess: status.postEventAccess, correctionTriggered: correctionTriggered
         )
-        if status != lastStatus {
+        if forceWriteSnapshot || status != lastStatus {
             writeSnapshot(status)
             lastStatus = status
         }

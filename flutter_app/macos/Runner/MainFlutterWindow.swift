@@ -86,28 +86,40 @@ class MainFlutterWindow: NSWindow {
   }
 
   private static let imeBundleID = "ink.rea.inputmethod.keytao"
+  private static let imeAppURL = URL(
+    fileURLWithPath: "/Library/Input Methods/KeyTao.app")
   private static let imeExecutable = URL(
     fileURLWithPath: "/Library/Input Methods/KeyTao.app/Contents/MacOS/KeyTaoIME")
-
-  private struct ImeProbe: Decodable {
-    let trusted: Bool
-    let postEventAccess: Bool
-  }
+  private static let imeAccessibilityRequestNotification = Notification.Name(
+    "ink.rea.inputmethod.keytao.accessibility-request")
+  private static let imeAccessibilityRefreshNotification = Notification.Name(
+    "ink.rea.inputmethod.keytao.accessibility-refresh")
 
   private struct ImeSnapshot: Decodable {
     let pid: Int32
+    let trusted: Bool
     let postEventAccess: Bool
+    let updatedAt: Int64
   }
 
   private enum ImeAccessibilityError: Error {
-    case timedOut, probeFailed, liveStatusUnavailable, restartFailed
+    case timedOut, liveStatusUnavailable, restartFailed
   }
 
   private func handleImeAccessibility(_ method: String, result: @escaping FlutterResult) {
     accessibilityQueue.async {
       do {
         if method == "requestImeAccessibilityPermission" {
-          _ = try Self.runIme("--request-accessibility")
+          try Self.ensureImeRunningDetached()
+          // Ask the running IME process itself to trigger the TCC prompt so macOS
+          // attributes Accessibility permission strictly to the IME bundle instead
+          // of adding a duplicate entry for the main Flutter app.
+          DistributedNotificationCenter.default().postNotificationName(
+            Self.imeAccessibilityRequestNotification,
+            object: nil,
+            userInfo: nil,
+            deliverImmediately: true
+          )
           DispatchQueue.main.async {
             let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
             if let url { NSWorkspace.shared.open(url) }
@@ -120,7 +132,7 @@ class MainFlutterWindow: NSWindow {
           guard running.map({ $0.terminate() || $0.isTerminated }).allSatisfy({ $0 }) else {
             throw ImeAccessibilityError.restartFailed
           }
-          // Give the input method host time to observe the exit before probing.
+          // Give the input method host time to observe the exit before relaunching.
           Thread.sleep(forTimeInterval: 0.3)
         }
         let status = try Self.checkImeAccessibilityStatus()
@@ -133,50 +145,83 @@ class MainFlutterWindow: NSWindow {
     }
   }
 
-  private static func runIme(_ argument: String) throws -> Data {
-    let process = Process()
-    let output = Pipe()
-    let exited = DispatchSemaphore(value: 0)
-    process.executableURL = imeExecutable
-    process.arguments = [argument]
-    process.standardOutput = output
-    process.terminationHandler = { _ in exited.signal() }
-    try process.run()
-    guard exited.wait(timeout: .now() + 2) == .success else {
-      if process.isRunning { process.terminate() }
+  private static func ensureImeRunningDetached() throws {
+    guard FileManager.default.fileExists(atPath: imeExecutable.path) else { return }
+    if !NSRunningApplication.runningApplications(withBundleIdentifier: imeBundleID).isEmpty {
+      return
+    }
+    let semaphore = DispatchSemaphore(value: 0)
+    var launchError: Error?
+    let config = NSWorkspace.OpenConfiguration()
+    config.activates = false
+    config.addsToRecentItems = false
+    NSWorkspace.shared.openApplication(at: imeAppURL, configuration: config) { _, error in
+      launchError = error
+      semaphore.signal()
+    }
+    if semaphore.wait(timeout: .now() + 3) != .success {
       throw ImeAccessibilityError.timedOut
     }
-    guard process.terminationStatus == 0 else { throw ImeAccessibilityError.probeFailed }
-    return output.fileHandleForReading.readDataToEndOfFile()
+    if let launchError { throw launchError }
+    // Wait briefly for the freshly launched IME process to register its observers and snapshot.
+    let deadline = Date().addingTimeInterval(1.5)
+    while Date() < deadline {
+      if readLiveImeSnapshot() != nil { return }
+      Thread.sleep(forTimeInterval: 0.05)
+    }
+  }
+
+  private static func readLiveImeSnapshot() -> ImeSnapshot? {
+    let url = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("Library/keytao/.keytao-ime-accessibility.json")
+    guard let data = try? Data(contentsOf: url),
+      let snapshot = try? JSONDecoder().decode(ImeSnapshot.self, from: data),
+      snapshot.pid > 0, kill(snapshot.pid, 0) == 0
+    else {
+      return nil
+    }
+    var path = [CChar](repeating: 0, count: 4096)
+    guard proc_pidpath(snapshot.pid, &path, UInt32(path.count)) > 0,
+      String(cString: path) == imeExecutable.path
+    else {
+      return nil
+    }
+    return snapshot
   }
 
   private static func checkImeAccessibilityStatus() throws -> [String: Bool] {
     guard FileManager.default.fileExists(atPath: imeExecutable.path) else {
       return ["installed": false, "trusted": false, "effective": false, "needsRestart": false]
     }
-    let probe = try JSONDecoder().decode(ImeProbe.self, from: runIme("--check-accessibility"))
-    let url = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Library/keytao/.keytao-ime-accessibility.json")
-    let snapshot = (try? Data(contentsOf: url)).flatMap {
-      try? JSONDecoder().decode(ImeSnapshot.self, from: $0)
-    }
-    let liveSnapshot = snapshot.flatMap { snapshot -> ImeSnapshot? in
-      guard snapshot.pid > 0, kill(snapshot.pid, 0) == 0 else { return nil }
-      var path = [CChar](repeating: 0, count: 4096)
-      guard proc_pidpath(snapshot.pid, &path, UInt32(path.count)) > 0,
-        String(cString: path) == imeExecutable.path else { return nil }
-      return snapshot
-    }
-    let needsRestart = probe.trusted && liveSnapshot?.postEventAccess == false
-    if probe.trusted && liveSnapshot == nil {
-      let running = NSRunningApplication.runningApplications(withBundleIdentifier: imeBundleID)
-      guard running.isEmpty, probe.postEventAccess else {
-        throw ImeAccessibilityError.liveStatusUnavailable
+    try ensureImeRunningDetached()
+    let previousUpdatedAt = readLiveImeSnapshot()?.updatedAt ?? 0
+    DistributedNotificationCenter.default().postNotificationName(
+      imeAccessibilityRefreshNotification,
+      object: nil,
+      userInfo: nil,
+      deliverImmediately: true
+    )
+    let deadline = Date().addingTimeInterval(0.6)
+    var liveSnapshot = readLiveImeSnapshot()
+    while Date() < deadline {
+      if let current = readLiveImeSnapshot(), current.updatedAt > previousUpdatedAt {
+        liveSnapshot = current
+        break
       }
+      Thread.sleep(forTimeInterval: 0.05)
     }
+    if liveSnapshot == nil {
+      liveSnapshot = readLiveImeSnapshot()
+    }
+    guard let snapshot = liveSnapshot else {
+      throw ImeAccessibilityError.liveStatusUnavailable
+    }
+    let needsRestart = snapshot.trusted && !snapshot.postEventAccess
     return [
-      "installed": true, "trusted": probe.trusted,
-      "effective": probe.trusted && !needsRestart, "needsRestart": needsRestart,
+      "installed": true,
+      "trusted": snapshot.trusted,
+      "effective": snapshot.trusted && snapshot.postEventAccess,
+      "needsRestart": needsRestart,
     ]
   }
 
