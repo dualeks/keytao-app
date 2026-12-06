@@ -5,7 +5,6 @@ import 'package:forui/forui.dart';
 
 import '../app/controller.dart';
 import '../app/options.dart';
-import 'ai_subscription_dialog.dart';
 import 'progress.dart';
 import 'app_icons.dart';
 import 'scheme_page.dart';
@@ -35,8 +34,7 @@ class AiSetupGuide extends StatelessWidget {
         if (active)
           const Text('✓ 登录并开通 AI 服务')
         else
-          ActionButton('1. 登录或开启试用',
-            onPress: () => showAiSubscriptionDialog(context, controller)),
+          const Text('1. 在上方当前计划卡片登录或开启试用'),
         if (prediction)
           const Text('✓ 已开启云端联想')
         else

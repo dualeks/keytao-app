@@ -111,13 +111,7 @@ class _LoginDialogState extends State<_LoginDialog> {
                       ? AccountBadges(user: user)
                       : null,
                 ),
-                ActionButton(
-                  c.aiEntitlement?.canClaimTrial == true
-                      ? '开启 3 天免费试用'
-                      : 'KeyTao AI · 订阅与用量',
-                  primary: c.aiEntitlement?.canClaimTrial == true,
-                  onPress: () => showAiSubscriptionDialog(context, c),
-                ),
+                AiCurrentPlanCard(controller: c),
                 _AccountStats(key: ValueKey(user.id), controller: c),
               ],
             ),

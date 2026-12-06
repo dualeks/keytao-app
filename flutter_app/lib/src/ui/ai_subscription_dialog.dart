@@ -14,20 +14,95 @@ Future<void>? _activeDialog;
 
 Future<void> showAiSubscriptionDialog(
   BuildContext context,
-  AppController controller,
-) async {
+  AppController controller, {
+  AiSubscriptionEntryReason reason = AiSubscriptionEntryReason.general,
+}) async {
   if (_activeDialog case final active?) return active;
   unawaited(controller.refreshAiEntitlement());
   final result = showFDialog<void>(
     context: context,
     builder: (context, _, animation) =>
-        AiSubscriptionDialog(controller: controller),
+        AiSubscriptionDialog(controller: controller, entryReason: reason),
   );
   _activeDialog = result;
   try {
     await result;
   } finally {
     _activeDialog = null;
+  }
+}
+
+class AiCurrentPlanCard extends StatelessWidget {
+  const AiCurrentPlanCard({
+    super.key,
+    required this.controller,
+    this.showUsage = false,
+  });
+
+  final AppController controller;
+  final bool showUsage;
+
+  @override
+  Widget build(BuildContext context) {
+    final entitlement = controller.aiEntitlement;
+    final colors = context.theme.colors;
+    final plan = switch (entitlement) {
+      final state? when state.unlimited => '无限会员',
+      final state? when state.trial =>
+        '试用中 · 剩 ${state.data['daysRemaining']} 天',
+      final state? when state.active => switch ((state.data['tier'] ??
+              state.data['planName'])
+          .toString()
+          .toLowerCase()) {
+        'lite' => '轻享 Lite',
+        'pro' => '专业 Pro',
+        'max' => '旗舰 Max',
+        _ => '${state.data['planName'] ?? 'AI 会员'}',
+      },
+      _ => '免费版',
+    };
+    final action = controller.accountUser == null || entitlement?.canClaimTrial == true
+        ? '开启试用'
+        : entitlement?.unlimited == true
+        ? '查看'
+        : entitlement?.active == true
+        ? '升级'
+        : showUsage
+        ? '订阅'
+        : '升级';
+    void open() => showAiSubscriptionDialog(context, controller);
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        border: Border.all(color: colors.border),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 10,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text('当前计划'),
+              OutlinedButton(
+                onPressed: open,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: colors.primary,
+                  backgroundColor: colors.primary.withValues(alpha: .08),
+                ),
+                child: Text(plan),
+              ),
+              ActionButton(action, primary: true, onPress: open),
+            ],
+          ),
+          if (showUsage) AiUsageSummary(controller: controller),
+        ],
+      ),
+    );
   }
 }
 
@@ -116,8 +191,13 @@ class AiUsageSummary extends StatelessWidget {
 }
 
 class AiSubscriptionDialog extends StatefulWidget {
-  const AiSubscriptionDialog({super.key, required this.controller});
+  const AiSubscriptionDialog({
+    super.key,
+    required this.controller,
+    this.entryReason = AiSubscriptionEntryReason.general,
+  });
   final AppController controller;
+  final AiSubscriptionEntryReason entryReason;
 
   @override
   State<AiSubscriptionDialog> createState() => _AiSubscriptionDialogState();
@@ -358,6 +438,37 @@ class _AiSubscriptionDialogState extends State<AiSubscriptionDialog> {
     listenable: c,
     builder: (context, _) {
       final entitlement = c.aiEntitlement;
+      final reason = switch (widget.entryReason) {
+        AiSubscriptionEntryReason.general ||
+        AiSubscriptionEntryReason.subscriptionRequired =>
+          entitlement?.exhaustionReason ?? widget.entryReason,
+        final reason => reason,
+      };
+      final trialEnded =
+          reason == AiSubscriptionEntryReason.trialExpired ||
+          reason == AiSubscriptionEntryReason.trialExhausted;
+      final (title, subtitle) = switch (reason) {
+        AiSubscriptionEntryReason.trialExhausted ||
+        AiSubscriptionEntryReason.trialExpired => (
+          reason == AiSubscriptionEntryReason.trialExpired
+              ? '你的 3 天免费体验已结束'
+              : '你的体验用量已用完',
+          '感谢体验 KeyTao AI！订阅任意计划即可立即继续使用云端联想、上下文纠错与 AI 润色翻译，全平台账号通用。',
+        ),
+        AiSubscriptionEntryReason.dailyQuotaExceeded => (
+          '今日 AI 用量已用完',
+          '当前额度将于明日 00:00 自动恢复；升级更高档位可立即获得更高每日与每月配额，继续畅快使用。',
+        ),
+        AiSubscriptionEntryReason.monthlyQuotaExceeded => (
+          '本月 AI 用量已用完',
+          '升级更高档位或使用兑换码即可立即恢复使用。',
+        ),
+        _ when entitlement?.active == true && !entitlement!.trial => (
+          'KeyTao AI 订阅与用量',
+          '查看当前计划、剩余额度与升级选项。',
+        ),
+        _ => ('欢迎订阅 KeyTao AI', '云端联想、上下文纠错、润色与翻译，全平台账号通用。'),
+      };
       final cycle = _yearly ? 'yearly' : 'monthly';
       final plans = {
         for (final plan in entitlement?.plans ?? const <Map<String, dynamic>>[])
@@ -405,8 +516,22 @@ class _AiSubscriptionDialogState extends State<AiSubscriptionDialog> {
                           ),
                         ],
                       ),
-                      Text('欢迎订阅', style: context.theme.typography.display.xl2),
-                      const Text('云端联想 · 上下文纠错 · 润色与翻译 · 全端漫游'),
+                      Text(title, style: context.theme.typography.display.xl2),
+                      const SizedBox(height: 8),
+                      Text(subtitle),
+                      if (trialEnded)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Chip(
+                            backgroundColor: Colors.amber.withValues(
+                              alpha: .18,
+                            ),
+                            label: Text(
+                              '体验已结束 · 订阅后立即恢复',
+                              style: TextStyle(color: colors.foreground),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),

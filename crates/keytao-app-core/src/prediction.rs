@@ -272,6 +272,8 @@ impl AiTransformError {
                     code.as_str(),
                     "AUTH_REQUIRED"
                         | "TRIAL_AVAILABLE"
+                        | "TRIAL_EXHAUSTED"
+                        | "TRIAL_EXPIRED"
                         | "SUBSCRIPTION_REQUIRED"
                         | "DAILY_QUOTA_EXCEEDED"
                         | "MONTHLY_QUOTA_EXCEEDED"

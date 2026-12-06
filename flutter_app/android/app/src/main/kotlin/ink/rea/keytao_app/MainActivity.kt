@@ -1,6 +1,7 @@
 package ink.rea.keytao_app
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -13,8 +14,12 @@ class MainActivity : FlutterActivity() {
 
     private fun takeAppUrl(intent: Intent?): String? {
         if (intent?.getStringExtra("keytao_page") != "ai-subscribe") return null
+        val reason = intent.getStringExtra("keytao_ai_reason")
         intent.removeExtra("keytao_page")
-        return "keytao://ime/ai-subscribe"
+        intent.removeExtra("keytao_ai_reason")
+        val url = Uri.parse("keytao://ime/ai-subscribe").buildUpon()
+        if (reason != null) url.appendQueryParameter("reason", reason)
+        return url.toString()
     }
 
     override fun onNewIntent(intent: Intent) {

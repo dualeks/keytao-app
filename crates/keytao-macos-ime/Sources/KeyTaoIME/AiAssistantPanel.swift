@@ -34,6 +34,7 @@ final class AiAssistantPanel: NSPanel, NSTextViewDelegate {
     private lazy var insertButton = button("插入", #selector(insert))
     private lazy var copyButton = button("复制", #selector(copyResult))
     private lazy var subscriptionButton = button("订阅", #selector(openSubscription))
+    private var subscriptionReason: String?
     private var requestID = UUID()
     private var result: String?
     private var canReplace = false
@@ -297,8 +298,8 @@ final class AiAssistantPanel: NSPanel, NSTextViewDelegate {
 
     private func showFailure(_ reply: Reply?) {
         let guidance: (String, String)? = switch reply?.code {
-        case "AUTH_REQUIRED": ("请登录 KeyTao App 后开启 AI 服务。", "登录并试用")
-        case "TRIAL_AVAILABLE": ("先领取 3 天免费 AI 试用。", "领取试用")
+        case "TRIAL_EXHAUSTED": ("体验用量已用完。", "继续订阅使用")
+        case "TRIAL_EXPIRED": ("3 天免费体验已结束。", "继续订阅使用")
         case "SUBSCRIPTION_REQUIRED": ("AI 订阅未开通或已到期。", "前往订阅")
         case "DAILY_QUOTA_EXCEEDED": ("今日 AI 额度已用完。", "升级额度")
         case "MONTHLY_QUOTA_EXCEEDED": ("当前周期 AI 额度已用完。", "升级额度")
@@ -313,12 +314,16 @@ final class AiAssistantPanel: NSPanel, NSTextViewDelegate {
             }
         }
         subscriptionButton.isHidden = guidance == nil
+        subscriptionReason = guidance == nil ? nil : reply?.code
         if let guidance { subscriptionButton.title = guidance.1 }
     }
 
     @objc private func openSubscription() {
+        guard let subscriptionReason else { return }
+        var destination = URLComponents(string: "keytao://ime/ai-subscribe")
+        destination?.queryItems = [URLQueryItem(name: "reason", value: subscriptionReason)]
         dismiss()
-        if let url = URL(string: "keytao://ime/ai-subscribe") {
+        if let url = destination?.url {
             KeyTaoRuntime.openAppAction(url)
         }
     }

@@ -599,26 +599,54 @@ class _SettingsCardState extends State<SettingsCard> {
 
     final settings = c.cloudPredictionSettings;
     final editable = settings != null && c.accountUser != null && !c.busy;
+    final reason =
+        c.aiEntitlement?.exhaustionReason ?? AiSubscriptionEntryReason.general;
+    final exhaustion = switch (reason) {
+      AiSubscriptionEntryReason.trialExhausted => '体验用量已用完',
+      AiSubscriptionEntryReason.trialExpired => '3 天免费体验已结束',
+      AiSubscriptionEntryReason.dailyQuotaExceeded => '今日 AI 用量已用完',
+      AiSubscriptionEntryReason.monthlyQuotaExceeded => '本月 AI 用量已用完',
+      _ => null,
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
       children: [
         Text('KeyTao AI 智能服务', style: context.theme.typography.display.sm),
-        AiUsageSummary(controller: c),
-        ActionButton(
-          c.accountUser == null || c.aiEntitlement?.canClaimTrial == true
-              ? '开启 3 天试用'
-              : c.aiEntitlement?.active == true
-              ? '查看用量与升级'
-              : '订阅 AI 会员',
-          primary: true,
-          onPress: () => showAiSubscriptionDialog(context, c),
-        ),
+        AiCurrentPlanCard(controller: c, showUsage: true),
+        if (exhaustion != null)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFB300).withValues(alpha: .14),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(exhaustion),
+                ActionButton(
+                  c.aiEntitlement!.trial || c.aiEntitlement!.expired
+                      ? '继续订阅使用'
+                      : '升级额度',
+                  primary: true,
+                  onPress: () =>
+                      showAiSubscriptionDialog(context, c, reason: reason),
+                ),
+              ],
+            ),
+          ),
         if (c.isMobile || Platform.isMacOS)
           AiSetupGuide(
             controller: c,
-            enablePrediction: editable ? () => c.saveCloudPrediction(enabled: true) : null,
-            accessibility: Platform.isMacOS ? const _ImeAccessibilityCard() : null,
+            enablePrediction: editable
+                ? () => c.saveCloudPrediction(enabled: true)
+                : null,
+            accessibility: Platform.isMacOS
+                ? const _ImeAccessibilityCard()
+                : null,
           ),
         SwitchSetting(
           title,

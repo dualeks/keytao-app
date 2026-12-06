@@ -6,17 +6,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:keytao/src/app/controller.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/ui/ai_subscription_dialog.dart';
+import 'package:keytao/src/ui/settings.dart';
+import 'package:keytao/src/ui/shell.dart';
 import 'package:keytao/src/ui/theme.dart';
 
-class _Controller extends AppController {
+import 'view_fixture.dart';
+
+class _Controller extends ViewController {
   _Controller({this.channel = BillingChannel.direct, String status = 'NONE'})
-    : super(
-        info: const BridgeInfo(
-          platform: BridgePlatform.macOs,
-          appVersion: 'test',
-          userRoot: '',
-        ),
-      ) {
+    : super(BridgePlatform.macOs, appVersion: 'test', userRoot: '') {
+    uiSettings = null;
     accountUser = const AccountUserDto(id: 1);
     setStatus(status);
   }
@@ -28,6 +27,13 @@ class _Controller extends AppController {
   String? redeemedCode;
   final billingEvents = <String>[];
   bool failVerification = false;
+  bool activateOnRefresh = true;
+
+  @override
+  Future<void> reloadAccountSession({bool checkSchemeProfile = true}) async {}
+
+  @override
+  Future<void> refreshAccountProfile() async {}
 
   @override
   Future<void> verifyApplePurchase(String jws, String plan) async {
@@ -138,12 +144,17 @@ class _Controller extends AppController {
 
   @override
   Future<void> refreshAiEntitlement() async {
-    setStatus('ACTIVE');
+    if (activateOnRefresh) setStatus('ACTIVE');
     notifyListeners();
   }
 }
 
-Future<void> _pump(WidgetTester tester, _Controller controller) async {
+Future<void> _pump(
+  WidgetTester tester,
+  _Controller controller, {
+  AiSubscriptionEntryReason reason = AiSubscriptionEntryReason.general,
+  Widget? body,
+}) async {
   tester.view.physicalSize = const Size(960, 1120);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -152,13 +163,69 @@ Future<void> _pump(WidgetTester tester, _Controller controller) async {
   await tester.pumpWidget(
     KeyTaoTheme(
       platform: BridgePlatform.macOs,
-      home: Scaffold(body: AiSubscriptionDialog(controller: controller)),
+      home: Scaffold(
+        body:
+            body ??
+            AiSubscriptionDialog(controller: controller, entryReason: reason),
+      ),
     ),
   );
   await tester.pumpAndSettle();
 }
 
 void main() {
+  for (final (reason, status, title) in [
+    (AiSubscriptionEntryReason.trialExhausted, 'NONE', '你的体验用量已用完'),
+    (AiSubscriptionEntryReason.dailyQuotaExceeded, 'NONE', '今日 AI 用量已用完'),
+    (AiSubscriptionEntryReason.monthlyQuotaExceeded, 'NONE', '本月 AI 用量已用完'),
+    (AiSubscriptionEntryReason.general, 'TRIAL', '你的体验用量已用完'),
+    (AiSubscriptionEntryReason.general, 'EXPIRED', '你的 3 天免费体验已结束'),
+    (AiSubscriptionEntryReason.general, 'ACTIVE', '本月 AI 用量已用完'),
+  ]) {
+    testWidgets('shows $title for ${reason.name} / $status', (tester) async {
+      await _pump(tester, _Controller(status: status), reason: reason);
+      expect(find.text(title), findsOneWidget);
+    });
+  }
+
+  for (final action in ['专业 Pro', '升级']) {
+    testWidgets('我的 opens subscription from $action', (tester) async {
+      final controller = _Controller(status: 'ACTIVE');
+      await _pump(tester, controller, body: AppShell(controller: controller));
+      await tester.tap(find.bySemanticsLabel('我的'));
+      await tester.pumpAndSettle();
+      expect(find.text('当前计划'), findsOneWidget);
+      expect(find.text('专业 Pro'), findsOneWidget);
+      expect(find.byType(AiSubscriptionDialog), findsNothing);
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+      expect(find.byType(AiSubscriptionDialog), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+    });
+  }
+
+  testWidgets('input settings offers a free plan and trial entry', (
+    tester,
+  ) async {
+    final controller = _Controller()..activateOnRefresh = false;
+    await _pump(
+      tester,
+      controller,
+      body: SingleChildScrollView(child: SettingsCard(controller: controller)),
+    );
+    expect(find.text('当前计划'), findsOneWidget);
+    expect(find.text('免费版'), findsOneWidget);
+    expect(find.byType(AiSubscriptionDialog), findsNothing);
+    await tester.tap(find.text('开启试用'));
+    await tester.pumpAndSettle();
+    expect(find.text('欢迎订阅 KeyTao AI'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('compares all three tiers and updates yearly prices', (
     tester,
   ) async {
@@ -333,9 +400,30 @@ void main() {
   test('IME deep link queues exactly one subscription dialog', () {
     final controller = _Controller();
     addTearDown(controller.dispose);
-    expect(controller.handleLuaActionUrl('keytao://ime/ai-subscribe'), isTrue);
-    expect(controller.takeAiSubscriptionRequest(), isTrue);
-    expect(controller.takeAiSubscriptionRequest(), isFalse);
+    for (final (query, reason) in [
+      ('', AiSubscriptionEntryReason.general),
+      ('?reason=TRIAL_EXHAUSTED', AiSubscriptionEntryReason.trialExhausted),
+      ('?reason=TRIAL_EXPIRED', AiSubscriptionEntryReason.trialExpired),
+      (
+        '?reason=DAILY_QUOTA_EXCEEDED',
+        AiSubscriptionEntryReason.dailyQuotaExceeded,
+      ),
+      (
+        '?reason=MONTHLY_QUOTA_EXCEEDED',
+        AiSubscriptionEntryReason.monthlyQuotaExceeded,
+      ),
+      (
+        '?reason=SUBSCRIPTION_REQUIRED',
+        AiSubscriptionEntryReason.subscriptionRequired,
+      ),
+    ]) {
+      expect(
+        controller.handleLuaActionUrl('keytao://ime/ai-subscribe$query'),
+        isTrue,
+      );
+      expect(controller.takeAiSubscriptionRequest(), reason);
+      expect(controller.takeAiSubscriptionRequest(), isNull);
+    }
   });
 
   testWidgets(

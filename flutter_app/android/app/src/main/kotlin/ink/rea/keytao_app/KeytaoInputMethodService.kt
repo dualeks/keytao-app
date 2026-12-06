@@ -1372,7 +1372,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         }, {
             host.updateAiAccessibility()
             host.requestLayout()
-        }, { openAppPage("ai-subscribe") }, ::closeAiPanel)
+        }, { reason -> openAppPage("ai-subscribe", reason) }, ::closeAiPanel)
         panel.updateTheme(resolvePresentationTheme())
         host.showAiPanel(panel)
         panel.open()
@@ -4160,7 +4160,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         connection.setSelection(offset, offset)
     }
 
-    private fun openAppPage(page: String?) {
+    private fun openAppPage(page: String?, aiReason: String? = null) {
         if (page == "add-word") {
             openWordWindow(mapOf("packageKey" to engine.loadedPackageKey(), "schema" to currentState.schemaId))
             return
@@ -4171,6 +4171,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra("keytao_page", page ?: "home")
+            if (aiReason != null) putExtra("keytao_ai_reason", aiReason)
         }
         startActivity(intent)
     }

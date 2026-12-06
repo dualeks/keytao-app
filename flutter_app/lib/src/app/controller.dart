@@ -32,6 +32,24 @@ import 'strings.dart';
 
 export '../billing/billing_service.dart' show BillingChannel;
 
+enum AiSubscriptionEntryReason {
+  general,
+  trialExhausted,
+  trialExpired,
+  dailyQuotaExceeded,
+  monthlyQuotaExceeded,
+  subscriptionRequired;
+
+  static AiSubscriptionEntryReason fromLink(String? value) => switch (value) {
+    'TRIAL_EXHAUSTED' || 'trialExhausted' => trialExhausted,
+    'TRIAL_EXPIRED' || 'trialExpired' => trialExpired,
+    'DAILY_QUOTA_EXCEEDED' || 'dailyQuotaExceeded' => dailyQuotaExceeded,
+    'MONTHLY_QUOTA_EXCEEDED' || 'monthlyQuotaExceeded' => monthlyQuotaExceeded,
+    'SUBSCRIPTION_REQUIRED' || 'subscriptionRequired' => subscriptionRequired,
+    _ => general,
+  };
+}
+
 class AiEntitlementState {
   AiEntitlementState(String response)
     : data = jsonDecode(response) as Map<String, dynamic>;
@@ -42,6 +60,25 @@ class AiEntitlementState {
   bool get trial => data['status'] == 'TRIAL';
   bool get active => trial || data['status'] == 'ACTIVE' || unlimited;
   bool get expired => data['status'] == 'EXPIRED';
+  AiSubscriptionEntryReason get exhaustionReason {
+    if (unlimited) return AiSubscriptionEntryReason.general;
+    if (expired) return AiSubscriptionEntryReason.trialExpired;
+    if (!active) return AiSubscriptionEntryReason.general;
+    final remaining = usage['remaining'] as Map<String, dynamic>;
+    final bonus = usage['bonus'] as Map<String, dynamic>;
+    bool exhausted(String period) =>
+        (remaining['${period}Predict'] == 0 && bonus['predict'] == 0) ||
+        (remaining['${period}Transform'] == 0 && bonus['transform'] == 0);
+    if (exhausted('monthly')) {
+      return trial
+          ? AiSubscriptionEntryReason.trialExhausted
+          : AiSubscriptionEntryReason.monthlyQuotaExceeded;
+    }
+    return exhausted('daily')
+        ? AiSubscriptionEntryReason.dailyQuotaExceeded
+        : AiSubscriptionEntryReason.general;
+  }
+
   Map<String, dynamic> get usage => data['usage'] as Map<String, dynamic>;
   Map<String, dynamic> get channels => data['channels'] as Map<String, dynamic>;
   List<Map<String, dynamic>> get plans =>
@@ -378,8 +415,11 @@ class AppController extends ChangeNotifier {
     }
     final normalizedPath = uri.path.replaceAll(RegExp(r'^/+|/+$'), '');
     if (normalizedPath == 'ai-subscribe') {
-      _aiSubscriptionRequested = true;
-      _changed();
+      requestAiSubscription(
+        reason: AiSubscriptionEntryReason.fromLink(
+          uri.queryParameters['reason'],
+        ),
+      );
       return true;
     }
     if (normalizedPath == 'open') {
@@ -4665,7 +4705,7 @@ class AppController extends ChangeNotifier {
   AiEntitlementState? aiEntitlement;
   String? aiEntitlementError;
   int _aiRefreshGeneration = 0;
-  bool _aiSubscriptionRequested = false;
+  AiSubscriptionEntryReason? _aiSubscriptionRequested;
 
   BillingChannel get billingChannel => BillingChannel.resolve(
     const String.fromEnvironment('KEYTAO_BILLING_CHANNEL', defaultValue: 'direct'),
@@ -4679,9 +4719,16 @@ class AppController extends ChangeNotifier {
     BillingChannel.googlePlay => GooglePlayBillingService(this),
   };
 
-  bool takeAiSubscriptionRequest() {
+  void requestAiSubscription({
+    AiSubscriptionEntryReason reason = AiSubscriptionEntryReason.general,
+  }) {
+    _aiSubscriptionRequested = reason;
+    _changed();
+  }
+
+  AiSubscriptionEntryReason? takeAiSubscriptionRequest() {
     final requested = _aiSubscriptionRequested;
-    _aiSubscriptionRequested = false;
+    _aiSubscriptionRequested = null;
     return requested;
   }
 

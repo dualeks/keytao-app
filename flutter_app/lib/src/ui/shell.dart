@@ -125,10 +125,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _controllerChanged() {
     final c = widget.controller;
-    if (!_aiDialogScheduled && c.takeAiSubscriptionRequest()) {
+    final reason = _aiDialogScheduled ? null : c.takeAiSubscriptionRequest();
+    if (reason != null) {
       _aiDialogScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) async {
-        if (mounted) await showAiSubscriptionDialog(context, c);
+        if (mounted) await showAiSubscriptionDialog(context, c, reason: reason);
         _aiDialogScheduled = false;
         if (mounted) _controllerChanged();
       });

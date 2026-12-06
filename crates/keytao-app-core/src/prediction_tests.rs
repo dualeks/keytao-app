@@ -173,6 +173,17 @@ fn transform_validates_text_and_maps_http_errors() {
     assert_eq!(failure.code.as_deref(), Some("DAILY_QUOTA_EXCEEDED"));
     assert_eq!(failure.reset_at.as_deref(), Some("2026-12-07T16:00:00Z"));
     server.join().unwrap();
+    for (code, body) in [
+        ("TRIAL_EXHAUSTED", r#"{"code":"TRIAL_EXHAUSTED"}"#),
+        ("TRIAL_EXPIRED", r#"{"code":"TRIAL_EXPIRED"}"#),
+    ] {
+        let server = respond(&listener, "403 Forbidden", body);
+        assert_eq!(
+            client.transform(&request).unwrap_err().code.as_deref(),
+            Some(code)
+        );
+        server.join().unwrap();
+    }
 }
 
 #[test]
