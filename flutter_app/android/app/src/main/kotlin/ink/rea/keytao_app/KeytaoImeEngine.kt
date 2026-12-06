@@ -76,6 +76,7 @@ class KeytaoImeEngine(context: Context) {
     private var reloadStampSignature: String? = null
     private var inputPolicyComposing = true
     private var inputPolicyLearning = true
+    private var inputPolicyCandidateWordActions = true
     private val schemaNameDurations = KeytaoDurationHistogram()
     private data class SchemaLogoKey(val schemaId: String, val modifiedAt: Long, val generation: Long)
     private var schemaLogoGeneration = 0L
@@ -549,15 +550,19 @@ class KeytaoImeEngine(context: Context) {
     }
 
     /**
-     * Password and no-personalized-learning editors run with composing off, so
-     * keys never reach librime and cannot end up in the user dictionary.
+     * Apply editor capabilities to the active native session.
      */
     @Synchronized
-    fun setInputPolicy(composing: Boolean, learning: Boolean): KeytaoImeState? {
-        if (inputPolicyComposing == composing && inputPolicyLearning == learning) return null
+    internal fun setInputPolicy(policy: InputPrivacyMode): KeytaoImeState? {
+        val composing = policy.allowsComposing
+        val learning = policy.allowsLearning
+        val candidateWordActions = policy.allowsCandidateWordActions
+        if (inputPolicyComposing == composing && inputPolicyLearning == learning &&
+            inputPolicyCandidateWordActions == candidateWordActions) return null
         inputPolicyComposing = composing
         inputPolicyLearning = learning
-        val state = KeytaoNativeBridge.setInputPolicy(session, composing, learning)
+        inputPolicyCandidateWordActions = candidateWordActions
+        val state = KeytaoNativeBridge.setInputPolicy(session, composing, learning, candidateWordActions)
             ?.let { stableSchemaState(it) }
             ?: return null
         lastState = state.withoutTransientCommit()
@@ -632,7 +637,9 @@ class KeytaoImeEngine(context: Context) {
                 put("success", sessionCreated)
             }
             if (session != 0L && (!inputPolicyComposing || !inputPolicyLearning)) {
-                KeytaoNativeBridge.setInputPolicy(session, inputPolicyComposing, inputPolicyLearning)
+                KeytaoNativeBridge.setInputPolicy(
+                    session, inputPolicyComposing, inputPolicyLearning, inputPolicyCandidateWordActions,
+                )
             }
             if (sessionCreated && onPredictionChanged != null) {
                 val activeSession = session

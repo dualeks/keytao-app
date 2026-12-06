@@ -18,7 +18,19 @@ class KeytaoImeInteractionPolicyTest {
             listOf("pin_candidate", "delete", "edit_code_order", "insert_code_word"),
             candidateWordActions(hasTarget = true, hasPackage = true, canDelete = true),
         )
-        assertEquals(emptyList<String>(), candidateWordActions(hasTarget = false, hasPackage = false, canDelete = false))
+    }
+
+    @Test
+    fun candidateWordMenuOpensOnlyWhenAnActionIsAvailable() {
+        assertTrue(candidateWordActions(hasTarget = false, hasPackage = false, canDelete = false).isEmpty())
+        assertEquals(
+            listOf("delete"),
+            candidateWordActions(hasTarget = false, hasPackage = false, canDelete = true),
+        )
+        assertEquals(
+            listOf("edit_code_order", "insert_code_word"),
+            candidateWordActions(hasTarget = true, hasPackage = false, canDelete = false),
+        )
     }
     @Test
     fun `next page follows the final candidate within the scrolling viewport`() {

@@ -564,7 +564,7 @@ class KeytaoKeyboardView @JvmOverloads constructor(
         if (candidateDragging || expandedDragging) return@Runnable
         val candidate = pressedInlineCandidate ?: pressedExpandedCandidate ?: return@Runnable
         val target = pendingLongPressTarget?.takeIf { it == listener?.candidateWordTarget(candidate.index) }
-        showCandidateMenu(candidate, target)
+        candidateLongPressConsumed = showCandidateMenu(candidate, target)
     }
 
     private fun showCandidateMenu(candidate: CandidateRect, pressedTarget: CandidateWordTarget?): Boolean {
@@ -576,7 +576,6 @@ class KeytaoKeyboardView @JvmOverloads constructor(
             it.word == candidate.label && it.schema == state.schemaId &&
                 (!fromExpandedList || it.hasSameSource(expandedCandidateSource))
         }
-        candidateLongPressConsumed = true
         val menu = CandidateMenuState(
             globalIndex = candidate.index,
             pageIndex = pageIndex,

@@ -2152,6 +2152,7 @@ pub extern "C" fn keytao_session_set_input_policy_json(
         s.set_input_policy(InputContextPolicy {
             composing,
             learning,
+            allow_explicit_word_actions: false,
         })
         .map(|state| state_json(state, true))
     })

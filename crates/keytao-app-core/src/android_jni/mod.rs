@@ -1945,20 +1945,22 @@ pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeClearCo
 /// preedit appears and nothing is learned. Returns the state to apply.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeSetInputPolicy(
+pub extern "system" fn Java_ink_rea_keytao_1app_KeytaoNativeBridge_nativeSetEditorPolicy(
     mut env: JNIEnv<'_>,
     _receiver: JObject<'_>,
     session: jlong,
     composing: jboolean,
     learning: jboolean,
+    candidate_word_actions: jboolean,
 ) -> jstring {
-    android_jni_guard("nativeSetInputPolicy", std::ptr::null_mut(), || {
+    android_jni_guard("nativeSetEditorPolicy", std::ptr::null_mut(), || {
         let Some(session) = android_session(session) else {
             return std::ptr::null_mut();
         };
         let Some(state) = session.set_input_policy(keytao_core::InputContextPolicy {
             composing: composing != 0,
             learning: learning != 0,
+            allow_explicit_word_actions: candidate_word_actions != 0 && learning == 0,
         }) else {
             return std::ptr::null_mut();
         };

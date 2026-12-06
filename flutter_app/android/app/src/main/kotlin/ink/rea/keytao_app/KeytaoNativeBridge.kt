@@ -391,10 +391,10 @@ object KeytaoNativeBridge {
      * Sensitive editors turn composing off so keys never reach librime, which is
      * also what keeps them out of the user dictionary.
      */
-    fun setInputPolicy(session: Long, composing: Boolean, learning: Boolean): KeytaoImeState? {
+    fun setInputPolicy(session: Long, composing: Boolean, learning: Boolean, candidateWordActions: Boolean): KeytaoImeState? {
         if (!loaded || session == 0L) return null
         return KeytaoImeState.fromJson(
-            runCatching { nativeSetInputPolicy(session, composing, learning) }.getOrNull()
+            runCatching { nativeSetEditorPolicy(session, composing, learning, candidateWordActions) }.getOrNull()
         )
     }
 
@@ -607,7 +607,7 @@ object KeytaoNativeBridge {
 
     external fun nativeClearComposition(session: Long): String?
 
-    external fun nativeSetInputPolicy(session: Long, composing: Boolean, learning: Boolean): String?
+    private external fun nativeSetEditorPolicy(session: Long, composing: Boolean, learning: Boolean, candidateWordActions: Boolean): String?
 
     external fun nativeInputPolicyComposing(session: Long): Boolean
 

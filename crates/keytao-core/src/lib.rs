@@ -353,6 +353,9 @@ pub struct InputContextPolicy {
     /// clipboard and commit-history stores. A third-party schema with a user
     /// dictionary can still learn while composition remains enabled.
     pub learning: bool,
+    /// Allow explicit dictionary edits when automatic learning is disabled.
+    #[serde(default)]
+    pub allow_explicit_word_actions: bool,
 }
 
 impl Default for InputContextPolicy {
@@ -360,6 +363,7 @@ impl Default for InputContextPolicy {
         Self {
             composing: true,
             learning: true,
+            allow_explicit_word_actions: false,
         }
     }
 }
@@ -370,16 +374,22 @@ impl InputContextPolicy {
         Self {
             composing: false,
             learning: false,
+            allow_explicit_word_actions: false,
         }
     }
 
     /// Policy for contexts that forbid personalization but still expect normal
-    /// input, such as incognito and no-suggestion fields.
+    /// input, such as incognito fields.
     pub fn private() -> Self {
         Self {
             composing: true,
             learning: false,
+            allow_explicit_word_actions: false,
         }
+    }
+
+    pub fn allows_candidate_word_actions(self) -> bool {
+        self.composing && (self.learning || self.allow_explicit_word_actions)
     }
 }
 
@@ -390,19 +400,23 @@ struct SessionInputPolicy(AtomicU8);
 
 impl SessionInputPolicy {
     const CLEAR: u8 = 4;
+    const EXPLICIT_WORD_ACTIONS: u8 = 8;
 
     fn new(policy: InputContextPolicy) -> Self {
         Self(AtomicU8::new(Self::encode(policy)))
     }
 
     fn encode(policy: InputContextPolicy) -> u8 {
-        u8::from(policy.composing) | (u8::from(policy.learning) << 1)
+        u8::from(policy.composing)
+            | (u8::from(policy.learning) << 1)
+            | (u8::from(policy.allow_explicit_word_actions) * Self::EXPLICIT_WORD_ACTIONS)
     }
 
     fn decode(bits: u8) -> InputContextPolicy {
         InputContextPolicy {
             composing: bits & 1 != 0,
             learning: bits & 2 != 0,
+            allow_explicit_word_actions: bits & Self::EXPLICIT_WORD_ACTIONS != 0,
         }
     }
 
@@ -6469,14 +6483,16 @@ mod ime_runtime_tests {
             InputContextPolicy::default(),
             InputContextPolicy {
                 composing: true,
-                learning: true
+                learning: true,
+                allow_explicit_word_actions: false,
             }
         );
         assert_eq!(
             InputContextPolicy::sensitive(),
             InputContextPolicy {
                 composing: false,
-                learning: false
+                learning: false,
+                allow_explicit_word_actions: false,
             }
         );
     }
@@ -6487,10 +6503,28 @@ mod ime_runtime_tests {
             InputContextPolicy::private(),
             InputContextPolicy {
                 composing: true,
-                learning: false
+                learning: false,
+                allow_explicit_word_actions: false,
             }
         );
         assert!(!InputContextPolicy::sensitive().composing);
+    }
+
+    #[test]
+    fn explicit_word_actions_are_independent_of_automatic_learning() {
+        let no_suggestions = InputContextPolicy {
+            allow_explicit_word_actions: true,
+            ..InputContextPolicy::private()
+        };
+        let session = crate::SessionInputPolicy::new(no_suggestions);
+        let policy = session.current();
+        assert!(!policy.learning);
+        assert!(policy.allows_candidate_word_actions());
+        session.set(InputContextPolicy::private());
+        assert!(!session.current().allows_candidate_word_actions());
+        session.set(InputContextPolicy::sensitive());
+        assert!(!session.current().allows_candidate_word_actions());
+        assert!(InputContextPolicy::default().allows_candidate_word_actions());
     }
 
     #[test]
@@ -9581,7 +9615,7 @@ impl ImeRuntimeSession {
             return None;
         }
         self.with_engine_access_mode(false, false, false, |engine, policy, _, _, _| {
-            if !policy.composing || !policy.learning {
+            if !policy.allows_candidate_word_actions() {
                 return None;
             }
             let state = engine.state();

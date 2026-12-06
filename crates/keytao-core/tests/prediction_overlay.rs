@@ -370,6 +370,7 @@ fn auto_prediction_wraps_arrows_and_tab_commits_the_highlight() {
     assert!(fixture.session.state().prediction);
     assert!(state.preedit.is_empty());
     assert_eq!(state.page, 0);
+    assert!(fixture.session.candidate_word_action_global(0).is_none());
     assert!(state.is_last_page);
     assert_eq!(state.candidates.len(), 8);
     assert_eq!(state.highlighted_candidate_index, 0);
@@ -487,10 +488,7 @@ fn enabled_digits_and_candidate_selection_commit_but_composition_cleanup_does_no
 #[test]
 fn private_commits_and_passed_through_edits_leave_no_prediction_history() {
     let fixture = Fixture::new(Some(AUTO), false);
-    fixture.session.set_input_policy(InputContextPolicy {
-        composing: true,
-        learning: false,
-    });
+    fixture.session.set_input_policy(InputContextPolicy::private());
     fixture.commit_word(0);
     fixture.expect_no_request();
 
@@ -728,6 +726,10 @@ fn composing_prediction_delays_raw_snapshot_and_appends_distinct_cloud_candidate
     );
     let start = native.candidates.len();
     assert_eq!(state.cloud_start, Some(start));
+    let target = fixture.session.candidate_word_action_global(0).unwrap();
+    assert_eq!(target.word.as_deref(), Some(native.candidates[0].text.as_str()));
+    assert_eq!(target.code.as_deref(), Some("aa"));
+    assert!(fixture.session.candidate_word_action(start).is_none());
     assert!(!state.prediction);
     assert_eq!(state.preedit, native.preedit);
     assert_eq!(state.page, 0);
@@ -971,10 +973,7 @@ fn ordinary_composing_keys_keep_rime_behavior_with_cloud_candidates() {
     ];
     for action in actions {
         let fixture = Fixture::new(Some(COMPOSING_SPACE), false);
-        fixture.session.set_input_policy(InputContextPolicy {
-            composing: true,
-            learning: false,
-        });
+        fixture.session.set_input_policy(InputContextPolicy::private());
         fixture.type_code();
         let native = action(&fixture);
         fixture.session.clear_composition().unwrap();
@@ -1006,10 +1005,7 @@ fn composing_prediction_requires_an_enabled_provider_and_learning_context() {
     drop(fixture);
 
     let fixture = Fixture::new(Some(COMPOSING), false);
-    fixture.session.set_input_policy(InputContextPolicy {
-        composing: true,
-        learning: false,
-    });
+    fixture.session.set_input_policy(InputContextPolicy::private());
     assert!(!fixture.type_code().candidates.is_empty());
     fixture.expect_no_request();
 

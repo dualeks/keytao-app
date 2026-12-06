@@ -758,7 +758,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                     object : KeytaoEditorEngineUpdate {
                         override val ready: Boolean get() = engine.nativeReady
                         override fun reloadIfNeeded() { engine.reloadIfNeeded() }
-                        override fun applyPolicy() { engine.setInputPolicy(policy.allowsComposing, policy.allowsLearning) }
+                        override fun applyPolicy() { engine.setInputPolicy(policy) }
                         override fun clearComposition() { engine.clearComposition() }
                         override fun restoreMode() { engine.setAsciiMode(targetAsciiMode) }
                         override fun state() = engine.state()
@@ -1534,11 +1534,11 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     }
 
     override fun onCandidateIsUserPhrase(index: Int): Boolean {
-        return inputAvailable && engine.candidateIsUserPhrase(index)
+        return inputAvailable && privacyMode.allowsCandidateWordActions && engine.candidateIsUserPhrase(index)
     }
 
     override fun candidateWordTarget(index: Int): CandidateWordTarget? {
-        if (!inputAvailable || !privacyMode.allowsLearning) return null
+        if (!inputAvailable || !privacyMode.allowsCandidateWordActions) return null
         return engine.candidateWordTarget(index)?.takeIf { it.schema == currentState.schemaId }
     }
 
@@ -1560,6 +1560,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     }
 
     override fun onDeleteCandidate(index: Int): Boolean {
+        if (!privacyMode.allowsCandidateWordActions) return false
         onUserInteraction()
         if (!inputAvailable) {
             showUnavailableMessage()
