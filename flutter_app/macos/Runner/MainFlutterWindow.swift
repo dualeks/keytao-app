@@ -8,6 +8,8 @@ class MainFlutterWindow: NSWindow {
   private var themeSharePicker: NSSharingServicePicker?
   private var windowChannel: FlutterMethodChannel?
   private var quickAddChannel: FlutterMethodChannel?
+  private var pendingAppUrl: String?
+  private var flutterAppUrlReady = false
   private let fontQueue = DispatchQueue(label: "ink.rea.keytao.system-fonts", qos: .userInitiated)
   private let accessibilityQueue = DispatchQueue(
     label: "ink.rea.keytao.ime-accessibility", qos: .userInitiated)
@@ -18,7 +20,13 @@ class MainFlutterWindow: NSWindow {
     if isMiniaturized { deminiaturize(nil) }
     makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
-    if let url { windowChannel?.invokeMethod("openAppUrl", arguments: url) }
+    if let url {
+      if flutterAppUrlReady {
+        windowChannel?.invokeMethod("openAppUrl", arguments: url)
+      } else {
+        pendingAppUrl = url
+      }
+    }
   }
 
   override func close() {
@@ -50,6 +58,11 @@ class MainFlutterWindow: NSWindow {
     }
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
+      case "takeAppUrl":
+        self?.flutterAppUrlReady = true
+        let url = self?.pendingAppUrl
+        self?.pendingAppUrl = nil
+        result(url)
       case "checkImeAccessibilityStatus", "requestImeAccessibilityPermission",
         "restartImeForAccessibility":
         guard let self else {

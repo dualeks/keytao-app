@@ -121,6 +121,8 @@ internal class KeytaoAiPanel(
                     ?.takeIf { it.isNotBlank() } ?: "处理失败，请重试"
                 val code = response?.optString("code").orEmpty()
                 val guidance = when (code) {
+                    "AUTH_REQUIRED" -> "请先登录 KeyTao App" to "前往登录"
+                    "TRIAL_AVAILABLE" -> "可免费开启 3 天体验" to "开启 3 天试用"
                     "TRIAL_EXHAUSTED" -> "体验用量已用完" to "继续订阅使用"
                     "TRIAL_EXPIRED" -> "3 天免费体验已结束" to "继续订阅使用"
                     "SUBSCRIPTION_REQUIRED" -> "AI 订阅未开通或已到期" to "前往订阅"

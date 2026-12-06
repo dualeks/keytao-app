@@ -62,7 +62,11 @@ class AiEntitlementState {
   bool get expired => data['status'] == 'EXPIRED';
   AiSubscriptionEntryReason get exhaustionReason {
     if (unlimited) return AiSubscriptionEntryReason.general;
-    if (expired) return AiSubscriptionEntryReason.trialExpired;
+    if (expired) {
+      return data['trialExpired'] == false
+          ? AiSubscriptionEntryReason.subscriptionRequired
+          : AiSubscriptionEntryReason.trialExpired;
+    }
     if (!active) return AiSubscriptionEntryReason.general;
     final remaining = usage['remaining'] as Map<String, dynamic>;
     final bonus = usage['bonus'] as Map<String, dynamic>;
@@ -2044,11 +2048,23 @@ class AppController extends ChangeNotifier {
       _windowChannel.setMethodCallHandler((call) async {
         if (call.method == 'openAppUrl') {
           final url = call.arguments;
-          if (url is String) handleLuaActionUrl(url);
+          if (url is String && !_disposed) handleLuaActionUrl(url);
           return null;
         }
         throw MissingPluginException();
       });
+      if (info.platform == BridgePlatform.macOs) {
+        unawaited(() async {
+          try {
+            final url = await _windowChannel.invokeMethod<String>('takeAppUrl');
+            if (url is String && !_disposed) handleLuaActionUrl(url);
+          } on MissingPluginException {
+            // Older platform hosts do not expose pending window URLs.
+          } on PlatformException catch (failure) {
+            debugPrint('Window app link failed: ${errorText(failure)}');
+          }
+        }());
+      }
     }
     if (isWindows) {
       _windowsChannel.setMethodCallHandler((call) async {

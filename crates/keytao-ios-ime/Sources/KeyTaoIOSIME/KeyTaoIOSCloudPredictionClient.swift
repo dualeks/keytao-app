@@ -22,6 +22,8 @@ struct AiTransformFailure: LocalizedError {
 
     var guidance: (message: String, action: String)? {
         switch code {
+        case "AUTH_REQUIRED": ("请先在 KeyTao 应用中登录", "前往登录")
+        case "TRIAL_AVAILABLE": ("可免费开启 3 天体验", "开启 3 天试用")
         case "TRIAL_EXHAUSTED": ("体验用量已用完", "继续订阅使用")
         case "TRIAL_EXPIRED": ("3 天免费体验已结束", "继续订阅使用")
         case "SUBSCRIPTION_REQUIRED": ("AI 订阅未开通或已到期", "前往订阅")
