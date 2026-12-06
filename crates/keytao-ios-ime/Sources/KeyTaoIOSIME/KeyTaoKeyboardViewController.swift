@@ -131,6 +131,21 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     private var clipboardMediaCapturePending = false
     private var clipboardMediaCompletions: [([ClipboardEntry]) -> Void] = []
     private let clipboardMediaLifetime = KeyTaoClipboardMediaLifetime()
+    private enum EditUndoKind {
+        case insert
+        case deleteBackward
+        case deleteForward
+    }
+    private struct EditUndoEntry {
+        let kind: EditUndoKind
+        let text: String
+    }
+    private var editUndoStack: [EditUndoEntry] = [] {
+        didSet { keyboardView?.setNeedsDisplay() }
+    }
+    private var editRedoStack: [EditUndoEntry] = [] {
+        didSet { keyboardView?.setNeedsDisplay() }
+    }
     private var backspaceRestoreStack: [String] = [] {
         didSet { keyboardView?.setNeedsDisplay() }
     }
@@ -500,6 +515,8 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         queuedCommands.removeAll()
         cancelBackspaceSelection()
         backspaceRestoreStack.removeAll()
+        editUndoStack.removeAll()
+        editRedoStack.removeAll()
         doubleSpacePeriodTracker.reset()
         lastCommittedText = nil
         resetClipboardState()
@@ -1149,7 +1166,20 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
     }
 
     func keyboardViewCanUndo(_ view: KeyTaoIOSKeyboardView) -> Bool {
-        !backspaceRestoreStack.isEmpty
+        !editUndoStack.isEmpty || !backspaceRestoreStack.isEmpty
+    }
+
+    func keyboardViewCanRedo(_ view: KeyTaoIOSKeyboardView) -> Bool {
+        !editRedoStack.isEmpty
+    }
+
+    private func recordEditForUndo(_ kind: EditUndoKind, text: String) {
+        guard !text.isEmpty, !hostTraits.isSensitive else { return }
+        editUndoStack.append(EditUndoEntry(kind: kind, text: text))
+        if editUndoStack.count > 100 {
+            editUndoStack.removeFirst(editUndoStack.count - 100)
+        }
+        editRedoStack.removeAll()
     }
 
     /// Every mode goes through Rime first (D6). English mode is a librime
@@ -1401,6 +1431,13 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         resetCompositionBeforeBackspaceGesture()
         guard inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return false }
         return withHostTextMutation {
+            if let selected = textDocumentProxy.selectedText, !selected.isEmpty {
+                textDocumentProxy.deleteBackward()
+                guard inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return false }
+                backspaceRestoreStack.append(selected)
+                recordEditForUndo(.deleteBackward, text: selected)
+                return true
+            }
             guard let before = textDocumentProxy.documentContextBeforeInput,
                   let deleted = before.last else {
                 textDocumentProxy.deleteBackward()
@@ -1408,7 +1445,9 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
             }
             textDocumentProxy.deleteBackward()
             guard inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return false }
-            backspaceRestoreStack.append(String(deleted))
+            let deletedText = String(deleted)
+            backspaceRestoreStack.append(deletedText)
+            recordEditForUndo(.deleteBackward, text: deletedText)
             return true
         }
     }
@@ -1423,10 +1462,11 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         guard inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return }
         withHostTextMutation {
             var deleted = 0
+            var removedChunks: [String] = []
             while deleted < Self.deleteAllBatchLimit {
                 guard inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return }
                 guard let before = textDocumentProxy.documentContextBeforeInput, !before.isEmpty else {
-                    return
+                    break
                 }
                 let batch = keyTaoBackwardDeletionBatch(
                     before,
@@ -1437,8 +1477,12 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
                     textDocumentProxy.deleteBackward()
                     guard inputContextIsCurrent(generation, documentIdentifier: documentIdentifier) else { return }
                     backspaceRestoreStack.append(removedText)
+                    removedChunks.append(removedText)
                     deleted += 1
                 }
+            }
+            if !removedChunks.isEmpty {
+                recordEditForUndo(.deleteBackward, text: removedChunks.reversed().joined())
             }
         }
     }
@@ -1785,8 +1829,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         case "cursorDown":
             moveCursor(lineOffset: 1)
         case "undo":
-            clearCompositionBeforeEdit()
-            _ = restoreOneBackspaceText()
+            performUndo()
         case "deleteWord":
             deleteTrailingSegmentBeforeCursorForRestore()
         case "insertPair":
@@ -1794,7 +1837,9 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
                 commitDirect(pair)
                 moveCursor(byCharacterOffset: -1)
             }
-        case "redo", "clearAll":
+        case "redo":
+            performRedo()
+        case "clearAll":
             break
         case "forwardDelete":
             forwardDelete()
@@ -1908,12 +1953,113 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
 
     private func forwardDelete() {
         clearCompositionBeforeEdit()
-        guard textDocumentProxy.documentContextAfterInput?.isEmpty == false else {
+        if let selected = textDocumentProxy.selectedText, !selected.isEmpty {
+            withHostTextMutation {
+                textDocumentProxy.deleteBackward()
+            }
+            recordEditForUndo(.deleteForward, text: selected)
             return
         }
+        guard let after = textDocumentProxy.documentContextAfterInput,
+              let firstChar = after.first else {
+            return
+        }
+        let deleted = String(firstChar)
+        let utf16Count = max(1, deleted.utf16.count)
         withHostTextMutation {
-            textDocumentProxy.adjustTextPosition(byCharacterOffset: 1)
+            textDocumentProxy.adjustTextPosition(byCharacterOffset: utf16Count)
             textDocumentProxy.deleteBackward()
+        }
+        recordEditForUndo(.deleteForward, text: deleted)
+    }
+
+    private func performUndo() {
+        clearCompositionBeforeEdit()
+        flushPendingHostInsert()
+        guard !hostTraits.isSensitive else { return }
+        if let entry = editUndoStack.popLast() {
+            var applied = false
+            switch entry.kind {
+            case .insert:
+                if (textDocumentProxy.documentContextBeforeInput ?? "").hasSuffix(entry.text) {
+                    withHostTextMutation {
+                        for _ in 0..<entry.text.count {
+                            textDocumentProxy.deleteBackward()
+                        }
+                    }
+                    applied = true
+                } else {
+                    editUndoStack.removeAll()
+                    editRedoStack.removeAll()
+                }
+            case .deleteBackward:
+                withHostTextMutation {
+                    textDocumentProxy.insertText(entry.text)
+                }
+                if backspaceRestoreStack.last == entry.text {
+                    _ = backspaceRestoreStack.popLast()
+                }
+                applied = true
+            case .deleteForward:
+                let utf16Count = entry.text.utf16.count
+                withHostTextMutation {
+                    textDocumentProxy.insertText(entry.text)
+                    if utf16Count > 0 {
+                        textDocumentProxy.adjustTextPosition(byCharacterOffset: -utf16Count)
+                    }
+                }
+                applied = true
+            }
+            if applied {
+                editRedoStack.append(entry)
+                if editRedoStack.count > 100 {
+                    editRedoStack.removeFirst(editRedoStack.count - 100)
+                }
+                return
+            }
+        }
+        _ = restoreOneBackspaceText()
+    }
+
+    private func performRedo() {
+        clearCompositionBeforeEdit()
+        flushPendingHostInsert()
+        guard !hostTraits.isSensitive, let entry = editRedoStack.popLast() else { return }
+        var applied = false
+        switch entry.kind {
+        case .insert:
+            withHostTextMutation {
+                textDocumentProxy.insertText(entry.text)
+            }
+            applied = true
+        case .deleteBackward:
+            if (textDocumentProxy.documentContextBeforeInput ?? "").hasSuffix(entry.text) {
+                withHostTextMutation {
+                    for _ in 0..<entry.text.count {
+                        textDocumentProxy.deleteBackward()
+                    }
+                }
+                applied = true
+            }
+        case .deleteForward:
+            if (textDocumentProxy.documentContextAfterInput ?? "").hasPrefix(entry.text) {
+                let utf16Count = entry.text.utf16.count
+                withHostTextMutation {
+                    if utf16Count > 0 {
+                        textDocumentProxy.adjustTextPosition(byCharacterOffset: utf16Count)
+                    }
+                    for _ in 0..<entry.text.count {
+                        textDocumentProxy.deleteBackward()
+                    }
+                }
+                applied = true
+            }
+        }
+        if applied {
+            editUndoStack.append(entry)
+            if editUndoStack.count > 100 {
+                editUndoStack.removeFirst(editUndoStack.count - 100)
+            }
         }
     }
 
@@ -2289,6 +2435,7 @@ open class KeyTaoKeyboardViewController: UIInputViewController, KeyTaoIOSKeyboar
         let generation = inputContextGeneration
         let documentIdentifier = currentDocumentIdentifier()
         backspaceRestoreStack.removeAll()
+        recordEditForUndo(.insert, text: text)
         let code = markedTextOwnership.text
         if let pending = pendingHostInsert, pending.document == documentIdentifier {
             pendingHostInsert = (pending.text + text, pending.document)

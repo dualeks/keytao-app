@@ -6,7 +6,9 @@ import 'package:forui/forui.dart';
 import 'package:keytao/src/app/controller.dart';
 import 'package:keytao/src/rust/api/types.dart';
 import 'package:keytao/src/rust/frb_generated.dart';
+import 'package:keytao/src/ui/app_icons.dart';
 import 'package:keytao/src/ui/input_page.dart';
+import 'package:keytao/src/ui/keyboard_editor_page.dart';
 import 'package:keytao/src/ui/mobile_keyboard_preview.dart';
 import 'package:keytao/src/ui/shell.dart';
 import 'package:keytao/src/ui/skin_page.dart';
@@ -463,7 +465,7 @@ void main() {
   );
 
   testWidgets(
-    '更多键盘 opens detail page with key tap editing, instant live preview, effect test, and save',
+    '更多键盘 opens detail page with key tap editing, instant live preview, toolbar editor, and save',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(430, 960));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -551,47 +553,142 @@ void main() {
         findsOneWidget,
       );
 
-      // Switch to 效果测试 mode and tap the first key ("q") + layer key ("数").
-      await tester.tap(find.byKey(const ValueKey('mode-test-keyboard')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('keyboard-test-area')), findsOneWidget);
+      // 效果测试 mode has been removed.
+      expect(find.byKey(const ValueKey('mode-test-keyboard')), findsNothing);
 
-      await tester.tap(
-        find.byKey(const ValueKey('keyboard-interactive-key-0-0')),
+      // Switch to 候选工具栏 mode, add 撤销 preset, and verify it appears in live preview.
+      await tester.tap(find.byKey(const ValueKey('mode-toolbar-settings')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('keyboard-toolbar-settings')),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('toolbar-preset-undo')),
       );
       await tester.pumpAndSettle();
-      final inputField = tester.widget<EditableText>(find.descendant(
-        of: find.byKey(const ValueKey('keyboard-test-input')),
-        matching: find.byType(EditableText),
-      ));
-      expect(inputField.readOnly, isTrue);
-      expect(inputField.controller.text, 'q');
-
-      await tester.tap(find.text('中文'));
+      await tester.tap(find.byKey(const ValueKey('toolbar-preset-undo')));
       await tester.pumpAndSettle();
-      final englishKey = find.byKey(const ValueKey('keyboard-interactive-key-0-0'));
-      expect(find.descendant(of: englishKey, matching: find.text('p')), findsOneWidget);
-      await tester.tap(englishKey);
-      await tester.pumpAndSettle();
-      expect(inputField.controller.text, 'qp');
-      await tester.tap(find.byKey(const ValueKey('keyboard-interactive-key-0-1')));
-      await tester.pumpAndSettle();
-      expect(find.text('W!'), findsWidgets);
-
-      // Tap "数" key -> switches live preview to numbers layer!
-      await tester.tap(
-        find.byKey(const ValueKey('keyboard-interactive-key-1-0')),
+      expect(find.byKey(const ValueKey('toolbar-item-undo')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('keyboard-detail-live-preview')),
+          matching: find.text('撤销'),
+        ),
+        findsOneWidget,
       );
-      await tester.pumpAndSettle();
-      expect(find.textContaining('数字层'), findsAtLeastNWidgets(1));
 
       // Save edited built-in keyboard -> forks and persists via controller.
       await tester.tap(find.text('保存为自定义'));
       await tester.pumpAndSettle();
       expect(c.savedDocuments.length, 1);
       expect(c.savedDocuments.first.$1, 'keytao.qwerty26');
-      expect(jsonDecode(c.savedDocuments.first.$2)['rows'][1][2]['icon'], 'filled');
-      expect(jsonDecode(c.savedDocuments.first.$2)['asciiRows'], asciiRows);
+      final savedJson =
+          jsonDecode(c.savedDocuments.first.$2) as Map<String, dynamic>;
+      expect(savedJson['rows'][1][2]['icon'], 'filled');
+      expect(savedJson['asciiRows'], asciiRows);
+      final savedToolbar = savedJson['toolbarButtons'] as List;
+      expect(savedToolbar.any((b) => (b as Map)['id'] == 'undo'), isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'English letters layer can clear label, value, longPress, and alternates to empty without reverting',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(960, 860));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final c = _KeyboardTestController();
+      c.keyboards = _sixKeyboards(currentId: 'keytao.qwerty26');
+      final keyboard = c.keyboards.firstWhere((item) => item.current);
+      final layout =
+          jsonDecode(keyboard.previewLayoutJson) as Map<String, dynamic>;
+      layout['asciiRows'] = [
+        [
+          {
+            'label': 'q',
+            'value': 'q',
+            'longPress': {'type': 'input', 'value': '1'},
+            'alternates': [
+              {'label': '1', 'value': '1'},
+            ],
+          },
+          {'label': 'w', 'value': 'w'},
+        ],
+      ];
+      c.documents[keyboard.id] = jsonEncode(layout);
+
+      await tester.pumpWidget(
+        _testApp(
+          KeyboardDetailPage(
+            controller: c,
+            previewTheme: c.resolveCandidatePanelPreview(
+              colorScheme: UiColorSchemeDto.light,
+              accentColor: '#2563EB',
+              fontSize: 16,
+              systemDark: false,
+            ),
+            schemeName: '键道6',
+            initialKeyboardId: keyboard.id,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to English mode (edits asciiRows directly).
+      await tester.tap(find.text('中文'));
+      await tester.pumpAndSettle();
+      expect(find.text('英文'), findsOneWidget);
+
+      // Clear label and value to empty strings.
+      await tester.enterText(find.byKey(const ValueKey('key-label-input')), '');
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('key-value-input')), '');
+      await tester.pumpAndSettle();
+
+      // Switch to 长按与候选 tab, delete the only alternate, and clear longPress to 无.
+      await tester.tap(find.byKey(const ValueKey('inspector-tab-longPress')));
+      await tester.pumpAndSettle();
+      // Delete the alternate bubble item (first trash icon inside the longPress tab).
+      final inspector = find.byKey(const ValueKey('keyboard-key-inspector'));
+      final trashIcons = find.descendant(
+        of: inspector,
+        matching: find.byIcon(AppIcons.trash),
+      );
+      await tester.ensureVisible(trashIcons.last);
+      await tester.pumpAndSettle();
+      await tester.tap(trashIcons.last);
+      await tester.pumpAndSettle();
+
+      // Change longPress command type dropdown to '无 / 跟随默认'.
+      final longPressSelect = find.descendant(
+        of: inspector,
+        matching: find.text('常规输入 (input)'),
+      );
+      await tester.ensureVisible(longPressSelect);
+      await tester.pumpAndSettle();
+      await tester.tap(longPressSelect);
+      await tester.pumpAndSettle();
+      final noneItem = find.text('无 / 跟随默认').last;
+      await tester.ensureVisible(noneItem);
+      await tester.pumpAndSettle();
+      await tester.tap(noneItem, warnIfMissed: false);
+      await tester.pumpAndSettle();
+
+      // Save and inspect saved asciiRows JSON.
+      await tester.tap(find.text('保存为自定义'));
+      await tester.pumpAndSettle();
+      expect(c.savedDocuments.length, 1);
+      final saved =
+          jsonDecode(c.savedDocuments.first.$2) as Map<String, dynamic>;
+      final qKey = saved['asciiRows'][0][0] as Map<String, dynamic>;
+      expect(qKey['label'], '');
+      expect(qKey['value'], '');
+      expect(qKey.containsKey('longPress'), isFalse);
+      expect(qKey.containsKey('asciiLongPress'), isFalse);
+      expect(qKey.containsKey('alternates'), isFalse);
+      expect(qKey.containsKey('asciiAlternates'), isFalse);
       expect(tester.takeException(), isNull);
     },
   );

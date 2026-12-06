@@ -198,6 +198,10 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     // having installed a schema.
     private var unavailableMessage = preparingMessage
     private val backspaceRestoreStack = mutableListOf<String>()
+    private enum class EditUndoKind { INSERT, DELETE_BACKWARD, DELETE_FORWARD }
+    private data class EditUndoEntry(val kind: EditUndoKind, val text: String)
+    private val editUndoStack = mutableListOf<EditUndoEntry>()
+    private val editRedoStack = mutableListOf<EditUndoEntry>()
     private data class HostBackspaceSnapshot(val selectionStart: Int, val beforeCursor: String)
     private var pendingHostBackspace: HostBackspaceSnapshot? = null
     private var outstandingHostBackspaces = 0
@@ -419,6 +423,8 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             selectionModeActive = false
         }
         backspaceRestoreStack.clear()
+        editUndoStack.clear()
+        editRedoStack.clear()
         restoreAllOnNextDirectionalRestore = false
         recentCommittedUnits.clear()
         doubleSpacePeriodTracker.reset()
@@ -650,6 +656,8 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                 discardPendingHostBackspace()
                 cancelBackspaceSelection()
                 backspaceRestoreStack.clear()
+                editUndoStack.clear()
+                editRedoStack.clear()
                 recentCommittedUnits.clear()
                 lastCommittedText = null
                 restoreAllOnNextDirectionalRestore = false
@@ -803,6 +811,8 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         currentInputConnection?.finishComposingText()
         composing = false
         backspaceRestoreStack.clear()
+        editUndoStack.clear()
+        editRedoStack.clear()
         restoreAllOnNextDirectionalRestore = false
         recentCommittedUnits.clear()
         currentState = if (inputAvailable) {
@@ -1332,6 +1342,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
                 KeyCommandTypes.EDIT -> handleEditAction(command.value.orEmpty(), command.fallbackValue)
                 KeyCommandTypes.ONE_HANDED -> toggleOneHandedKeyboard()
                 KeyCommandTypes.FLOATING -> toggleFloatingKeyboard()
+                KeyCommandTypes.DISMISS_KEYBOARD -> requestHideSelf(0)
                 KeyCommandTypes.PANEL -> Unit
             }
         } finally {
@@ -2091,6 +2102,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
         backspaceRestoreStack.clear()
         if (privacyMode.allowsTextRecall) {
             backspaceRestoreStack.addAll(textUnits(selected).asReversed())
+            recordEditForUndo(EditUndoKind.DELETE_BACKWARD, selected.toString())
         }
         restoreAllOnNextDirectionalRestore = false
         recentCommittedUnits.clear()
@@ -2122,6 +2134,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             deleteSurroundingCodePoints(connection, unitCount)
         } else {
             backspaceRestoreStack.addAll(deletedUnits.asReversed())
+            recordEditForUndo(EditUndoKind.DELETE_BACKWARD, deletedUnits.joinToString(""))
             discardRecentCommittedSuffix(deletedUnits)
             connection.deleteSurroundingText(deletedUnits.sumOf(String::length), 0)
         }
@@ -2150,6 +2163,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             deleteSurroundingCodePoints(connection, backspaceContextLimit)
         } else {
             backspaceRestoreStack.addAll(recoverableUnits.asReversed())
+            recordEditForUndo(EditUndoKind.DELETE_BACKWARD, recoverableUnits.joinToString(""))
             recentCommittedUnits.clear()
             connection.deleteSurroundingText(beforeCursor.length, 0)
         }
@@ -2209,7 +2223,17 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
 
     private fun rememberCommittedText(text: String) {
         if (text.isEmpty()) return
+        recordEditForUndo(EditUndoKind.INSERT, text)
         rememberCommittedUnits(textUnits(text))
+    }
+
+    private fun recordEditForUndo(kind: EditUndoKind, text: String) {
+        if (text.isEmpty() || !privacyMode.allowsTextRecall) return
+        editUndoStack.add(EditUndoEntry(kind, text))
+        if (editUndoStack.size > 100) {
+            editUndoStack.removeAt(0)
+        }
+        editRedoStack.clear()
     }
 
     private fun rememberCommittedUnits(units: List<String>) {
@@ -2754,12 +2778,36 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
 
     private fun forwardDelete() {
         clearCompositionBeforeEdit()
+        val connection = currentInputConnection
+        if (connection != null) {
+            val selected = runCatching { connection.getSelectedText(0) }.getOrNull()?.toString()
+            if (!selected.isNullOrEmpty()) {
+                recordEditForUndo(EditUndoKind.DELETE_FORWARD, selected)
+                connection.commitText("", 1)
+                selectionModeActive = false
+                return
+            }
+            val after = runCatching { connection.getTextAfterCursor(16, 0) }.getOrNull()?.toString()
+            if (!after.isNullOrEmpty()) {
+                val unit = textUnits(after).firstOrNull()
+                    ?: after.substring(0, Character.charCount(after.codePointAt(0)))
+                if (unit.isNotEmpty() && connection.deleteSurroundingText(0, unit.length)) {
+                    recordEditForUndo(EditUndoKind.DELETE_FORWARD, unit)
+                    selectionModeActive = false
+                    return
+                }
+            }
+        }
         sendKeyStroke(KeyEvent.KEYCODE_FORWARD_DEL)
         selectionModeActive = false
     }
 
     private fun performUndoRedo(redo: Boolean) {
         clearCompositionBeforeEdit()
+        if (applyLocalEditUndoRedo(redo)) {
+            selectionModeActive = false
+            return
+        }
         performContextAction(if (redo) android.R.id.redo else android.R.id.undo) {
             val metaState = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON or (
                 if (redo) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0
@@ -2767,6 +2815,61 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
             sendKeyStroke(KeyEvent.KEYCODE_Z, metaState)
         }
         selectionModeActive = false
+    }
+
+    private fun applyLocalEditUndoRedo(redo: Boolean): Boolean {
+        if (!privacyMode.allowsTextRecall) return false
+        val connection = currentInputConnection ?: return false
+        val source = if (redo) editRedoStack else editUndoStack
+        val target = if (redo) editUndoStack else editRedoStack
+        val entry = if (source.isNotEmpty()) source.removeAt(source.lastIndex) else return false
+        val applied = if (!redo) {
+            when (entry.kind) {
+                EditUndoKind.INSERT -> {
+                    val before = runCatching {
+                        connection.getTextBeforeCursor(entry.text.length, 0)
+                    }.getOrNull()?.toString()
+                    if (before == entry.text) {
+                        connection.deleteSurroundingText(entry.text.length, 0)
+                    } else {
+                        editUndoStack.clear()
+                        editRedoStack.clear()
+                        false
+                    }
+                }
+                EditUndoKind.DELETE_BACKWARD -> connection.commitText(entry.text, 1)
+                EditUndoKind.DELETE_FORWARD -> connection.commitText(entry.text, 0)
+            }
+        } else {
+            when (entry.kind) {
+                EditUndoKind.INSERT -> connection.commitText(entry.text, 1)
+                EditUndoKind.DELETE_BACKWARD -> {
+                    val before = runCatching {
+                        connection.getTextBeforeCursor(entry.text.length, 0)
+                    }.getOrNull()?.toString()
+                    if (before == entry.text) {
+                        connection.deleteSurroundingText(entry.text.length, 0)
+                    } else {
+                        false
+                    }
+                }
+                EditUndoKind.DELETE_FORWARD -> {
+                    val after = runCatching {
+                        connection.getTextAfterCursor(entry.text.length, 0)
+                    }.getOrNull()?.toString()
+                    if (after == entry.text) {
+                        connection.deleteSurroundingText(0, entry.text.length)
+                    } else {
+                        false
+                    }
+                }
+            }
+        }
+        if (applied) {
+            target.add(entry)
+            if (target.size > 100) target.removeAt(0)
+        }
+        return applied
     }
 
     private fun clearAllText() {
@@ -3775,6 +3878,7 @@ class KeytaoInputMethodService : InputMethodService(), KeytaoKeyboardView.Listen
     }
 
     private fun commitDirect(text: String, editorConnection: InputConnection? = null) {
+        if (text.isEmpty()) return
         discardPendingHostBackspace()
         inputCounts.record("commit_direct")
         if (editorConnection == null && emojiSearchQuery != null) {
