@@ -235,6 +235,7 @@ class MobileKeyboardPreview extends StatelessWidget {
     this.fullHeight = false,
     this.layoutOverride,
     this.layoutJsonOverride,
+    this.toolbarButtonsOverride,
     this.layerName = 'letters',
     this.asciiMode = false,
     this.shifted = false,
@@ -265,6 +266,7 @@ class MobileKeyboardPreview extends StatelessWidget {
   final bool fullHeight;
   final Map<String, dynamic>? layoutOverride;
   final String? layoutJsonOverride;
+  final List<Map<String, dynamic>>? toolbarButtonsOverride;
   final String layerName;
   final bool asciiMode;
   final bool shifted;
@@ -2070,7 +2072,11 @@ class MobileKeyboardPreview extends StatelessWidget {
                                   active: true,
                                 ),
                               );
-                              final rawCustom = layout?['toolbarButtons'];
+                              final rawCustom =
+                                  (toolbarButtonsOverride != null &&
+                                      toolbarButtonsOverride!.isNotEmpty)
+                                  ? toolbarButtonsOverride
+                                  : layout?['toolbarButtons'];
                               if (rawCustom is List && rawCustom.isNotEmpty) {
                                 final items = <Widget>[];
                                 for (final entry in rawCustom) {

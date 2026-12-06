@@ -1115,6 +1115,9 @@ public struct KeyTaoIOSImeConfig: Codable, Equatable {
         if let toolbarActionOrder = runtime.toolbarActionOrder {
             next.toolbarActionOrder = Self.normalizeToolbarActionOrder(toolbarActionOrder)
         }
+        if let toolbarButtons = runtime.toolbarButtons {
+            next.toolbarButtons = Self.normalizeToolbarButtons(toolbarButtons)
+        }
         if let toolbarPinnedCount = runtime.toolbarPinnedCount {
             next.toolbarPinnedCount = Self.clampInt(toolbarPinnedCount, min: 1, max: 12)
         }
@@ -1532,6 +1535,7 @@ private struct KeyTaoIOSRuntimeSettings: Decodable {
     var backspaceGestureMode: String?
     var toolbarActionOrder: [String]?
     var toolbarPinnedCount: Int?
+    var toolbarButtons: [KeyTaoToolbarButtonSpec]?
     var keyboardHeightDp: CGFloat?
     var candidateBarHeightDp: CGFloat?
     var swipeThresholdDp: CGFloat?

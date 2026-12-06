@@ -1574,6 +1574,21 @@ pub async fn get_android_ime_input_settings() -> Result<AndroidImeInputSettingsD
     )
 }
 
+pub async fn get_mobile_toolbar_buttons() -> Result<String, String> {
+    keytao_app_core::ime_settings::get_mobile_toolbar_buttons(runtime::state()?.host.clone())
+        .await
+        .map_err(|error| error.to_string())
+}
+
+pub async fn set_mobile_toolbar_buttons(buttons_json: String) -> Result<String, String> {
+    keytao_app_core::ime_settings::set_mobile_toolbar_buttons(
+        runtime::state()?.host.clone(),
+        buttons_json,
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
 pub async fn get_mobile_key_sound_settings() -> Result<MobileKeySoundSettingsDto, String> {
     runtime::dto(
         keytao_app_core::ime_settings::get_mobile_key_sound_settings(

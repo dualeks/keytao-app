@@ -11,6 +11,7 @@ import 'candidate_panel_preview.dart';
 import 'color_picker.dart';
 import 'keyboard_library.dart';
 import 'login.dart';
+import 'mobile_toolbar_editor.dart';
 import 'app_icons.dart';
 import 'rime_sync_dialog.dart';
 import 'system_font_picker.dart';
@@ -1366,6 +1367,72 @@ class _SettingsCardState extends State<SettingsCard> {
         ),
       ),
       HairlineGridCell(child: _voiceInputSection(context)),
+      HairlineGridCell(
+        child: Section(
+          title: '候选工具栏',
+          children: [
+            ValueRow(
+              '当前按钮',
+              mobileToolbarSummary(c.mobileToolbarButtons),
+            ),
+            Text(
+              '全局生效，切换任意键盘布局都保持一致。可自由添加撤销、重做、向后删、粘贴等常用动作并调整顺序。',
+              style: context.theme.typography.body.xs.copyWith(
+                color: context.theme.colors.mutedForeground,
+              ),
+            ),
+            ActionRow(
+              children: [
+                ActionButton(
+                  '自定义工具栏',
+                  key: const ValueKey('mobile-toolbar-editor-button'),
+                  icon: AppIcons.gridDots,
+                  onPress: enabled
+                      ? () {
+                          final previewUi = c.uiSettings;
+                          final previewAccent =
+                              _previewAccent ??
+                              previewUi?.accentColor ??
+                              '#${(ChromeAccent.of(context).toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+                          final previewTheme = c.cachedCandidatePanelPreview(
+                            colorScheme:
+                                _previewScheme ??
+                                previewUi?.colorScheme ??
+                                UiColorSchemeDto.auto,
+                            accentColor: previewAccent,
+                            cornerRadius: _resetRadius
+                                ? null
+                                : _previewRadius ?? previewUi?.cornerRadius,
+                            backgroundColor:
+                                _previewBackground ??
+                                previewUi?.backgroundColor ??
+                                '',
+                            fontSize:
+                                _previewFontSize ?? previewUi?.fontSize ?? 18,
+                            systemDark:
+                                MediaQuery.platformBrightnessOf(context) ==
+                                Brightness.dark,
+                          );
+                          final schemeName =
+                              c.currentSchemaName ??
+                              c
+                                  .installedPackageFor(c.activeSchemeKey)
+                                  ?.displayName ??
+                              schemeDisplayName(c.activeSchemeKey);
+                          showMobileToolbarEditor(
+                            context,
+                            controller: c,
+                            previewTheme: previewTheme,
+                            schemeName: schemeName,
+                          );
+                        }
+                      : null,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
       HairlineGridCell(
         child: Section(
           title: AppStrings.clipboard,

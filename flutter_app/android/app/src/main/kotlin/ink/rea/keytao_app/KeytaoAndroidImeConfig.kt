@@ -925,6 +925,11 @@ data class KeytaoAndroidImeConfig(
                 },
                 symbolAutoReturn = runtimeRoot.optBoolean("symbolAutoReturn", config.symbolAutoReturn),
                 phrases = phraseList(runtimeRoot.opt("phrases")) ?: config.phrases,
+                toolbarButtons = if (runtimeRoot.has("toolbarButtons")) {
+                    parseToolbarButtons(runtimeRoot.optJSONArray("toolbarButtons"))
+                } else {
+                    config.toolbarButtons
+                },
                 clipboardHistoryEnabled = if (runtimeRoot.has("clipboardHistoryEnabled")) {
                     clipboardBoolean(runtimeRoot, null, "clipboardHistoryEnabled")
                 } else config.clipboardHistoryEnabled,

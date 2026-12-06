@@ -604,6 +604,14 @@ Future<DeployResultDto> deployActivePackage({
 Future<AndroidImeInputSettingsDto> getAndroidImeInputSettings() =>
     RustLib.instance.api.crateApiCoreGetAndroidImeInputSettings();
 
+Future<String> getMobileToolbarButtons() =>
+    RustLib.instance.api.crateApiCoreGetMobileToolbarButtons();
+
+Future<String> setMobileToolbarButtons({required String buttonsJson}) => RustLib
+    .instance
+    .api
+    .crateApiCoreSetMobileToolbarButtons(buttonsJson: buttonsJson);
+
 Future<MobileKeySoundSettingsDto> getMobileKeySoundSettings() =>
     RustLib.instance.api.crateApiCoreGetMobileKeySoundSettings();
 

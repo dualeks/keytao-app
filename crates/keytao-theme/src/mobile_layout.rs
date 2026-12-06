@@ -512,20 +512,7 @@ fn sanitize(mut layout: MobileLayout) -> MobileLayout {
     layout.floating.margin = clamp(layout.floating.margin, 0.0, 24.0);
     layout.floating.portrait.scale = clamp(layout.floating.portrait.scale, 0.70, 1.0);
     layout.floating.landscape.scale = clamp(layout.floating.landscape.scale, 0.45, 1.0);
-    let mut seen_toolbar_ids = std::collections::HashSet::new();
-    layout.toolbar_buttons.retain_mut(|button| {
-        button.id = button.id.trim().to_string();
-        button.label = button.label.trim().to_string();
-        if button.id.is_empty() || !seen_toolbar_ids.insert(button.id.clone()) {
-            return false;
-        }
-        let is_builtin = matches!(
-            button.id.as_str(),
-            "rime" | "language" | "editor" | "clipboard" | "emoji" | "layout" | "phrases"
-        );
-        is_builtin || button.action.is_some()
-    });
-    layout.toolbar_buttons.truncate(24);
+    sanitize_toolbar_buttons(&mut layout.toolbar_buttons);
     layout.layers.retain(|name, rows| {
         !name.trim().is_empty()
             && name != "letters"
@@ -565,6 +552,23 @@ fn sanitize(mut layout: MobileLayout) -> MobileLayout {
         }
     }
     layout
+}
+
+pub fn sanitize_toolbar_buttons(buttons: &mut Vec<MobileToolbarButton>) {
+    let mut seen_toolbar_ids = std::collections::HashSet::new();
+    buttons.retain_mut(|button| {
+        button.id = button.id.trim().to_string();
+        button.label = button.label.trim().to_string();
+        if button.id.is_empty() || !seen_toolbar_ids.insert(button.id.clone()) {
+            return false;
+        }
+        let is_builtin = matches!(
+            button.id.as_str(),
+            "rime" | "language" | "editor" | "clipboard" | "emoji" | "layout" | "phrases"
+        );
+        is_builtin || button.action.is_some()
+    });
+    buttons.truncate(24);
 }
 
 #[derive(Default, Clone, Deserialize)]

@@ -2416,6 +2416,65 @@ pub async fn import_custom_key_sound(
     import_custom_key_sound_at(&root, &slot, Path::new(&source_path)).map_err(CoreError::Other)
 }
 
+pub fn read_mobile_toolbar_buttons_at(
+    root: &Path,
+) -> Vec<keytao_theme::mobile_layout::MobileToolbarButton> {
+    let path = mobile_key_sound_config_path(root);
+    let config = read_json_object(&path);
+    let mut buttons: Vec<keytao_theme::mobile_layout::MobileToolbarButton> = config
+        .get("toolbarButtons")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+    keytao_theme::mobile_layout::sanitize_toolbar_buttons(&mut buttons);
+    buttons
+}
+
+pub fn save_mobile_toolbar_buttons_at(
+    root: &Path,
+    mut buttons: Vec<keytao_theme::mobile_layout::MobileToolbarButton>,
+) -> Result<Vec<keytao_theme::mobile_layout::MobileToolbarButton>, String> {
+    keytao_theme::mobile_layout::sanitize_toolbar_buttons(&mut buttons);
+    let path = mobile_key_sound_config_path(root);
+    let mut config = read_json_object(&path);
+    if buttons.is_empty() {
+        config.remove("toolbarButtons");
+    } else {
+        let value = serde_json::to_value(&buttons)
+            .map_err(|e| format!("序列化候选工具栏配置失败: {e}"))?;
+        config.insert("toolbarButtons".into(), value);
+    }
+    let content = serde_json::to_string_pretty(&serde_json::Value::Object(config))
+        .map_err(|e| format!("序列化移动端配置失败: {e}"))?;
+    write_file_atomic(&path, format!("{content}\n").as_bytes())
+        .map_err(|e| format!("写入候选工具栏配置失败: {e}"))?;
+    write_mobile_reload_stamp(root);
+    Ok(buttons)
+}
+
+pub async fn get_mobile_toolbar_buttons(host: impl ImeHost) -> Result<String, CoreError> {
+    let root = host.user_root().map_err(CoreError::Other)?;
+    let buttons = read_mobile_toolbar_buttons_at(&root);
+    serde_json::to_string(&buttons)
+        .map_err(|e| CoreError::Other(format!("序列化候选工具栏配置失败: {e}")))
+}
+
+pub async fn set_mobile_toolbar_buttons(
+    host: impl ImeHost,
+    buttons_json: String,
+) -> Result<String, CoreError> {
+    let root = host.user_root().map_err(CoreError::Other)?;
+    let trimmed = buttons_json.trim();
+    let buttons: Vec<keytao_theme::mobile_layout::MobileToolbarButton> = if trimmed.is_empty() {
+        Vec::new()
+    } else {
+        serde_json::from_str(trimmed)
+            .map_err(|e| CoreError::Other(format!("解析候选工具栏配置失败: {e}")))?
+    };
+    let saved = save_mobile_toolbar_buttons_at(&root, buttons).map_err(CoreError::Other)?;
+    serde_json::to_string(&saved)
+        .map_err(|e| CoreError::Other(format!("序列化候选工具栏配置失败: {e}")))
+}
+
 pub async fn clear_custom_key_sound(
     host: impl ImeHost,
     slot: String,
@@ -3312,5 +3371,56 @@ mod tests {
         assert!(deleted.library.is_empty());
         assert!(deleted.custom_return.is_none());
         assert_eq!(deleted.custom_space.as_deref(), Some("builtin:typewriter:return"));
+    }
+
+    #[test]
+    fn mobile_toolbar_buttons_round_trip_globally_and_preserve_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let config_path = mobile_key_sound_config_path(root);
+        std::fs::write(&config_path, r#"{"keySoundVolume": 80}"#).unwrap();
+
+        assert!(read_mobile_toolbar_buttons_at(root).is_empty());
+
+        let saved = save_mobile_toolbar_buttons_at(
+            root,
+            vec![
+                keytao_theme::mobile_layout::MobileToolbarButton {
+                    id: "rime".into(),
+                    label: String::new(),
+                    action: None,
+                    long_press: None,
+                    icon: None,
+                    enabled: true,
+                },
+                keytao_theme::mobile_layout::MobileToolbarButton {
+                    id: "undo".into(),
+                    label: "撤销".into(),
+                    action: Some(keytao_theme::mobile_layout::MobileCommand {
+                        command_type: "edit".into(),
+                        value: Some("undo".into()),
+                        fallback_value: None,
+                    }),
+                    long_press: None,
+                    icon: None,
+                    enabled: true,
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(saved.len(), 2);
+        assert_eq!(read_mobile_toolbar_buttons_at(root), saved);
+
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
+        assert_eq!(raw["keySoundVolume"], 80);
+        assert_eq!(raw["toolbarButtons"].as_array().unwrap().len(), 2);
+
+        // Saving empty list restores defaults by removing the key.
+        assert!(save_mobile_toolbar_buttons_at(root, Vec::new()).unwrap().is_empty());
+        let cleared: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
+        assert_eq!(cleared["keySoundVolume"], 80);
+        assert!(cleared.get("toolbarButtons").is_none());
     }
 }
