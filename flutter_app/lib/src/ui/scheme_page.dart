@@ -2217,9 +2217,7 @@ class VersionPicker extends StatelessWidget {
                   child: Text(
                     c.scheme != 'keytao' && c.releaseVersion != null
                         ? '${c.releaseVersion} · ${c.selectedSchemeAsset}'
-                        : c.latestRelease?.github == null
-                        ? c.latestRelease?.version ?? '—'
-                        : c.releaseVersion ?? '—',
+                        : c.releaseVersion ?? c.latestRelease?.version ?? '—',
                   ),
                 ),
               FTooltip(

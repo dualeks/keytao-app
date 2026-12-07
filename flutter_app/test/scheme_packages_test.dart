@@ -58,6 +58,7 @@ const packageRelease = ReleaseInfoDto(
 class PackageCore extends FakeCore {
   List<InstalledPackageDto> packages = [keytaoPackage, xmjdPackage];
   List<SchemeUpdateDto> updates = [xmjdUpdate];
+  ReleaseInfoDto latestReleaseResponse = packageRelease;
   final dismissed = <String, String>{};
   final downloadedSources = <String>[];
   String? currentPackage;
@@ -147,7 +148,7 @@ class PackageCore extends FakeCore {
   @override
   Future<ReleaseInfoDto> crateApiCoreFetchLatestRelease() {
     calls.add('latest');
-    if (!delayReleases) return Future.value(packageRelease);
+    if (!delayReleases) return Future.value(latestReleaseResponse);
     final request = Completer<ReleaseInfoDto>();
     latestRequests.add(request);
     return request.future;
@@ -987,6 +988,90 @@ void main() {
         containsAllInOrder(['schemas:xmjd:s1,s3', 'switch:xmjd']),
       );
       expect(controller.activeSchemeKey, 'xmjd');
+    },
+  );
+
+  test(
+    'fresh keytao install falls back to available mirror when preferred source is unavailable',
+    () async {
+      core.packages = [xmjdPackage];
+      core.delayReleases = false;
+      const giteeUrl =
+          'https://gitee.com/xkinput/KeyTao/releases/download/v1.4.3/keytao-v1.4.3.zip';
+      core.latestReleaseResponse = const ReleaseInfoDto(
+        version: 'v1.4.3',
+        name: 'KeyTao v1.4.3',
+        publishedAt: '',
+        body: '',
+        github: null,
+        gitee: PlatformReleaseDto(
+          version: 'v1.4.3',
+          downloadUrl: giteeUrl,
+          downloadUrls: DownloadUrlsDto(),
+        ),
+      );
+
+      controller.selectSource('github');
+      expect(await controller.refreshRelease(), isTrue);
+      expect(controller.releaseVersion, 'v1.4.3');
+      expect(controller.downloadUrl, giteeUrl);
+      expect(controller.canInstall, isTrue);
+
+      expect(await controller.installSchemePackage('keytao'), isTrue);
+      expect(controller.error, isNull);
+      expect(controller.source, 'github');
+      expect(core.calls, contains('install:$giteeUrl'));
+
+      // Symmetric fallback: gitee unavailable while github has a package.
+      core.calls.clear();
+      const githubUrl =
+          'https://github.com/xkinput/KeyTao/releases/download/v1.4.3/keytao-v1.4.3.zip';
+      core.latestReleaseResponse = const ReleaseInfoDto(
+        version: 'v1.4.3',
+        name: 'KeyTao v1.4.3',
+        publishedAt: '',
+        body: '',
+        github: PlatformReleaseDto(
+          version: 'v1.4.3',
+          downloadUrl: githubUrl,
+          downloadUrls: DownloadUrlsDto(),
+        ),
+        gitee: null,
+      );
+
+      controller.selectSource('gitee');
+      expect(await controller.refreshRelease(), isTrue);
+      expect(controller.releaseVersion, 'v1.4.3');
+      expect(controller.downloadUrl, githubUrl);
+      expect(controller.canInstall, isTrue);
+
+      expect(await controller.installSchemePackage('keytao'), isTrue);
+      expect(controller.error, isNull);
+      expect(controller.source, 'gitee');
+      expect(core.calls, contains('install:$githubUrl'));
+    },
+  );
+
+  test(
+    'keytao install reports actionable error when no mirror has a package for this platform',
+    () async {
+      core.packages = [xmjdPackage];
+      core.delayReleases = false;
+      core.latestReleaseResponse = const ReleaseInfoDto(
+        version: 'v1.4.3',
+        name: 'KeyTao v1.4.3',
+        publishedAt: '',
+        body: '',
+        github: null,
+        gitee: PlatformReleaseDto(
+          version: 'v1.4.3',
+          downloadUrls: DownloadUrlsDto(windows: 'https://example.com/win.zip'),
+        ),
+      );
+
+      controller.selectSource('github');
+      expect(await controller.installSchemePackage('keytao'), isFalse);
+      expect(controller.error, contains('缺少适用于此平台的方案安装包'));
     },
   );
 }

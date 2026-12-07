@@ -1993,8 +1993,17 @@ class AppController extends ChangeNotifier {
         (!hasOnboarding || macosIme?.installed == true);
   }
 
-  PlatformReleaseDto? get selectedRelease =>
-      source == 'github' ? latestRelease?.github : latestRelease?.gitee;
+  PlatformReleaseDto? get selectedRelease {
+    final primary = source == 'github'
+        ? latestRelease?.github
+        : latestRelease?.gitee;
+    final fallback = source == 'github'
+        ? latestRelease?.gitee
+        : latestRelease?.github;
+    if (_platformDownloadUrl(primary)?.isNotEmpty == true) return primary;
+    if (_platformDownloadUrl(fallback)?.isNotEmpty == true) return fallback;
+    return primary ?? fallback;
+  }
   String? get releaseVersion =>
       scheme == 'keytao' ? selectedRelease?.version : schemeRelease?.version;
   String? get downloadUrl => scheme == 'keytao'
@@ -3786,9 +3795,9 @@ class AppController extends ChangeNotifier {
         _manuallySelectedScheme = true;
         scheme = key;
         if (!await refreshRelease()) {
-          throw StateError(releaseError ?? AppStrings.installFailed);
+          throw StateError(releaseError ?? '获取方案版本信息失败，请检查网络后重试');
         }
-        if (latest && key == 'keytao') {
+        if (latest && key == 'keytao' && latestRelease != null) {
           final version = _normalizedVersion(latestRelease!.version);
           final matching = sourceVersions.entries.where(
             (entry) =>
@@ -3800,13 +3809,15 @@ class AppController extends ChangeNotifier {
                     )?.isNotEmpty ==
                     true,
           );
-          if (matching.isEmpty) throw StateError(AppStrings.installFailed);
+          if (matching.isEmpty) {
+            throw StateError('当前版本缺少适用于此平台的方案安装包，请稍后重试或切换下载源');
+          }
           if (!matching.any((entry) => entry.key == source)) {
             source = matching.first.key;
           }
         }
         if (downloadUrl?.isNotEmpty != true) {
-          throw StateError(AppStrings.installFailed);
+          throw StateError('当前版本缺少适用于此平台的方案安装包，请稍后重试或切换下载源');
         }
         await _install();
         if (verification.every((entry) => entry.ok)) {
